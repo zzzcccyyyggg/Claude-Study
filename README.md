@@ -14,7 +14,9 @@
 go run ./cmd/station -offline-panel demo
 ```
 
-省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。点击「调度状态」可核对排队情况、群聊状态和[附件收发记录](docs/CLAIMS.md)。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 31 条接口](docs/PANEL.md)。
+省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。点击「调度状态」可核对排队情况、群聊状态和[附件收发记录](docs/CLAIMS.md)。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作与 47 条本地示例](docs/PANEL.md)。
+
+工作区和通讯区都能通过「详情 → 出口管理」查看[共享目录](docs/CATALOG.md)，分区停机后可跟随默认项或固定选择。更改目录时先预览受影响的分区。另有[访问预览](docs/LOCALACCESS.md)与[宿主诊断](docs/HOSTCHECKS.md)。目录、访问与健康状态均使用模拟记录，不包含真实连接、口令或脚本。
 
 ## 运行完整示例
 
@@ -68,7 +70,7 @@ flowchart LR
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
 | [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |
-| 逐项复测[管理面板](docs/PANEL.md)的 31 个请求示例 | `python scripts/panel_examples.py` |
+| 逐项复测[管理面板](docs/PANEL.md)的 47 个请求示例 | `python scripts/panel_examples.py` |
 | 调整[区域](docs/LOCALE.md)、[端口](docs/OPENPORTS.md)和[站点](docs/STATIONS.md)，[更新后恢复待办](docs/MAINTENANCE.md) | `python scripts/maintenance.py` |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |
 | 从空白主机逐行输入并保存测试状态 | `go run ./cmd/station -offline-zones-empty-store ../empty-session`，详见[存储](docs/STORE.md) |

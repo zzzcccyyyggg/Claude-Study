@@ -24,7 +24,7 @@
 
 ## 从管理面板或参数数组操作
 
-[面板请求](PANEL.md)和 [CLI 参数](CLI.md)指向同一份管理状态。在 `-offline-zones` 中按顺序输入以下合成请求，观察端口变化如何影响配对。
+[面板请求](PANEL.md)和 [CLI 参数](CLI.md)指向同一份管理状态。`admin` 覆盖 **40/40 个命令名**，`panel-api` 有 **47/47 个方法与路径组合**的本地示例。两组数分别统计入口，部分入口只返回合成观测或预览。在 `-offline-zones` 中按顺序输入以下合成请求，观察端口变化如何影响配对。
 
 ```jsonl
 {"op":"admin","admin":{"argv":["set-port","ws01","6770"]}}
@@ -41,9 +41,12 @@
 |---|---|
 | `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 读取[合成资源清单与容量](INVENTORY.md)，按编号预留、准备、启动或停止。新分配的记录不会接管既有聊天 |
 | `host-packages`、`comm-packages` | 用 `payload` 提供[合成依赖清单](PACKAGES.md)，返回缺失项与准备状态。只计算计划，不安装软件 |
+| `fw-compat` | 读取[兼容性报告](HOSTCHECKS.md)。可传入合成链和标记，统计缺项及通道数量，不生成或应用宿主规则 |
 | `setup`、`agent`、`repair-agents` | [环境准备与智能体维护](SETUP.md)。通过 `payload` 注入安装器忙、缺依赖等状态，保留用户主动卸载的选择 |
 | `destroy` | 指定 `--keep-home` 或 `--delete-home`，失效的配属不会因为编号重用而自动恢复 |
 | `files-list`、`files-info` | [检查文件通道](FILES.md)的工作区、配属和状态 |
+| `set-sshkey`、`clear-sshkey` | 用 1 至 99 的 `fixture` 编号登记或移除[模拟文件授权](../workspace/access_state.go)。清除时省略编号会清空该工作区的模拟操作员授权。无需密钥材料 |
+| `rdp-password` | 只预览桌面就绪状态。可用 `observed` 指定合成结果，不读取或返回实际口令 |
 | `port-group` | [批量切换端口组](PORTGROUP.md)，已完成的调整和故障位置可从本地会话恢复 |
 | `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、组件和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
 | `wxbridge-mode`、`wxbridge-status` | 操作当前通信区的桥。模式切换用模拟时钟的毫秒值作序号，连续切换需用 `advance` 推进时钟 |
@@ -52,10 +55,12 @@
 | `link`、`pair-offer` | 检查[入口及一次性配对状态](ACCESS.md)，不提交凭据 |
 | `orca-runtime status/update/run/restart-stale` | 查看[版本和作业](ORCA-RUNTIME.md)，提交、执行模拟更新或重启旧版本实例 |
 | `set-identity`、`clear-identity` | 停机后更新或清除[工作区区域配置](LOCALE.md) |
+| `mihomo` | 维护[合成来源目录](CATALOG.md)、默认项与工作区引用。数据由样例提供，不下载订阅 |
+| `set-egress`、`clear-egress`、`test-egress` | 设置或清除[模拟出口选择](EGRESS.md)，根据传入观测判断状态与超时，不发起网络探测 |
 | `set-open-ports`、`open-ports-list` | 校验、保存和查看[模拟开放端口](OPENPORTS.md) |
 | `host-clean scan/run/auto` | 预览和清理[内存中的模拟磁盘条目](HOSTCLEAN.md) |
 
-`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 32 个命令名已接入上述操作。尚未接入 `fw-compat`、`rdp-password`、`set-egress`、`clear-egress`、`test-egress`、`set-sshkey`、`clear-sshkey` 和 `mihomo`。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
+`admin` 收到参数错误时返回固定错误码和步骤，不会把参数作为外部程序执行。请只使用合成数据，勿传入真实地址、凭据或配置。命令与面板示例覆盖了本地处理分支，真实服务的副作用、异步执行和权限判断仍需单独验证。可用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
 
 在已准备的演示环境中可以依次测试下面的动作。需要从零开始时，见[空白主机示例](BOOTSTRAP.md)。
 

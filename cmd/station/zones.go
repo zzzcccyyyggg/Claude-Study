@@ -63,6 +63,8 @@ type zoneSession struct {
 	serial      uint32
 	orcaRuntime workspace.OrcaRuntime
 	cleanup     workspace.HostClean
+	catalog     workspace.SourceCatalog
+	egress      workspace.EgressState
 
 	store  *wxbridge.Store
 	fenced bool

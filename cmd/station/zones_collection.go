@@ -34,6 +34,9 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 		"setupVersion": view.SetupVersion, "setupMissing": view.SetupMissing, "failedStep": view.FailedStep,
 		"target": nil, "contact": nil, "contacts": nil, "groups": nil, "link": nil, "xfer": nil,
 		"linkedFrom": []string{}, "xferFrom": []string{}, "openPorts": []int{}, "openPortNames": row{}}
+	if status, e := z.egress.Status(c.ID, z.now.Unix(), z.manager, &z.catalog); e == nil && (status.Configured || status.Pending) {
+		item["egress"] = status
+	}
 	if identity, e := z.manager.LocaleStatus(c.ID); e == nil && identity.Identity.Configured {
 		item["identity"] = identity.Identity
 	}

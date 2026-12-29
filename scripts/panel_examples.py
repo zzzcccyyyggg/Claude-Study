@@ -39,7 +39,7 @@ def example(method, path, body):
     action = path.removeprefix(WORKSPACES + "/:id/")
     if action in ("wxbridge-mode", "orcalink", "filelink", "contacts"):
         target = "ws02"
-    if action in ("start", "identity", "identity/clear", "resources"):
+    if action in ("egress", "egress/test", "egress/clear", "start", "identity", "identity/clear", "resources"):
         events.append(panel("POST", WORKSPACES + "/ws01/stop"))
     if action == "identity/clear":
         identity = {"timezone": "Asia/Shanghai", "locale": "zh_CN.UTF-8", "screen": "1440x900"}
@@ -57,9 +57,18 @@ def example(method, path, body):
             "latest": "1.4.297", "installed": "1.4.249-1",
             "sha256": hashlib.sha256(b"synthetic").hexdigest(),
         }))
+    if path in {"/api/mihomo/" + key for key in ("update", "remove", "default", "test", "refresh")}:
+        src = {"kind": "manual", "name": "示例甲"}
+        if path.endswith("/refresh"):
+            src = {"kind": "subscription", "name": "示例甲", "nodes": [{"name": "节点甲"}]}
+        events.append(admin(["mihomo", "add"], src))
+    if action in ("egress/test", "egress/clear"):
+        events.append(panel("POST", WORKSPACES + "/ws01/egress", {"mode": "follow"}))
     events.append(panel(method, path.replace(":id", target), body))
     if path == WORKSPACES:
         expected = (202, 4) if method == "POST" else (200, 0)
+    elif action in ("tunnel", "rdp-tunnel", "novnc-tunnel", "/api/client-script", "/api/server-address"):
+        expected = (200, 0)
     else:
         expected = (200, 2 if action in TWO_STEPS else 1)
     return events, expected
@@ -95,8 +104,8 @@ def exercise(binary, folder):
         if result != expected:
             raise RuntimeError(f"{method} {path} 期望 {expected}，实际 {result}")
         runs[key] = {"status": result[0], "steps": result[1], "ok": True}
-    if len(runs) != 31:
-        raise ValueError(f"文档应包含 31 个不同示例，读到 {len(runs)} 个")
+    if len(runs) != 47:
+        raise ValueError(f"文档应包含 47 个不同示例，读到 {len(runs)} 个")
     return runs
 
 

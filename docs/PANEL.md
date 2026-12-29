@@ -37,14 +37,30 @@
 
 在仓库根目录运行 `python scripts/panel_examples.py`。该[脚本](../scripts/panel_examples.py)直接读取下表中的方法、路径和 JSON，用本机编译的程序为每个示例启动一个独立进程。每项都先准备所需状态，再检查请求成功、状态码和完成步骤数。例如，`provision` 需要新分配的编号，`setup` 需要先执行 `provision`，调整区域需要先停机。脚本不连接网络，不会改动已打开的演示面板。
 
-所留存版本的服务端中辨认出 40 个直接登记的 API 和 7 个循环登记的 API，按方法和路径共计 47 项。表内 31 项各有一个本地成功样例。剩余 16 项包括代理配置 7 项、出站配置及测试 3 项、访问通道 3 项，以及远程桌面口令、客户端脚本、服务器地址各 1 项。这个清单只描述所查版本的请求入口。原版响应字段、权限检查、后台服务和页面流程需要分别验证。
+所留存版本的服务端中辨认出 40 个直接登记的 API 和 7 个循环登记的 API，按方法和路径共计 47 项。表内 47 项各有一个本地样例。其中 7 项为合成目录管理，3 项为分区出口状态，6 项为桌面与客户端预览。后六项不返回连接命令、脚本内容、地址或口令。这个清单只描述所查版本的请求入口。原版响应字段、权限检查、后台服务和页面流程需要分别验证。
 
-## 已映射的 31 条路由
+## 47 条路由的本地示例
 
 下表中 `W` 表示 `/api/workspaces/ws01` 或换成对应编号后的路径。ID 来自路径，必须是 `ws01` 至 `ws08`。每个事件只选一个方法和一条路径。
 
 | 方法及路径 | 示例正文 | 本地操作 |
 |---|---|---|
+| GET `/api/mihomo` | 无 | 目录、引用与默认选择 |
+| POST `/api/mihomo/add` | `{"kind":"manual","name":"示例甲","dryRun":true}` | 预览添加 |
+| POST `/api/mihomo/update` | `{"id":"s1","name":"示例乙","dryRun":true}` | 预览更名 |
+| POST `/api/mihomo/refresh` | `{"id":"s1","nodes":[{"name":"节点乙"}],"dryRun":true}` | 预览替换合成快照 |
+| POST `/api/mihomo/remove` | `{"id":"s1","dryRun":true}` | 查看移除影响 |
+| POST `/api/mihomo/default` | `{"source":"s1","name":"示例甲","dryRun":true}` | 预览切换默认项 |
+| POST `/api/mihomo/test` | `{"source":"s1","name":"示例甲","delay":12}` | 返回所给观测 |
+| POST `W/egress` | `{"mode":"follow"}` | 跟随默认项 |
+| POST `W/egress/clear` | `{"direct":true}` | 确认清除选择 |
+| POST `W/egress/test` | `{}` | 查看已有观测 |
+| GET `W/tunnel` | 无 | 工作区端口预览 |
+| GET `W/rdp-tunnel` | 无 | 已准备桌面的 RDP 端口预览 |
+| GET `W/novnc-tunnel` | 无 | 已准备桌面的 noVNC 端口预览 |
+| POST `W/rdp-password` | `{}` | 只读就绪标记 |
+| GET `/api/client-script` | 无 | 客户端类型和文件名预览 |
+| GET `/api/server-address` | 无 | 地址已隐去的提示 |
 | GET `/api/host` | 无 | host-status |
 | GET `/api/workspaces` | 无 | 查看工作区、配属、组件、智能体与运行状态 |
 | POST `/api/workspaces` | `{"name":"研发","role":"work"}` | 分配、配置、准备并尝试启动 |
@@ -78,6 +94,8 @@
 | POST `W/compute/disconnect` | `{"slot":2}` | 断开二号站。`{}` 断开所有站 |
 
 在创建请求中也可以嵌入上述 `identity` 对象。分配并配置工作区后先设置区域再准备环境。通过 JSON 事件提交更新时，需另用 `admin` 的 `["orca-runtime","run"]` 执行模拟作业。完整示例见[维护和恢复](MAINTENANCE.md)。
+
+出口设置参见[目录](CATALOG.md)与[工作区出口](EGRESS.md)。修改目录时先用 `dryRun` 查看影响，再把返回的 `check` 代替 `dryRun` 提交。示例预先创建 `s1`，刷新使用合成订阅快照，其余使用手动项。五条只读的[访问预览](LOCALACCESS.md)不调用管理命令，`completed` 为 0。
 
 集合路径由[集合处理器](../cmd/station/zones_collection.go)直接处理。可用 `{"name":"联络","role":"comm","target":"ws01","contact":"主控"}` 创建通讯区，默认尝试配对会话，传入 `"orcalink":false` 可关闭自动配对。成功返回 202，离线版在返回前同步完成准备。步骤失败时保留已分配的编号便于恢复。显示名限 1 到 40 个汉字、英文字母、数字、空格、下划线或短横线。
 

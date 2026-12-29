@@ -41,6 +41,30 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 	if len(body) > 4096 || len(body) > 0 && (!utf8.Valid(body) || !json.Valid(body)) {
 		return nil, ErrInvalid
 	}
+	if method == "GET" && path == "/api/mihomo" {
+		if len(body) != 0 {
+			return nil, ErrInvalid
+		}
+		return panelSteps(nil, []string{"mihomo", "list"})
+	}
+	if action, ok := strings.CutPrefix(path, "/api/mihomo/"); ok && method == "POST" {
+		switch action {
+		case "add", "update", "refresh", "remove", "default", "test":
+			fields, e := panelObject(body)
+			if e != nil {
+				return nil, ErrInvalid
+			}
+			if action != "test" && string(fields["dryRun"]) != "true" {
+				var check string
+				if json.Unmarshal(fields["check"], &check) != nil || len(check) != 64 || strings.Trim(check, "0123456789abcdef") != "" {
+					return nil, ErrInvalid
+				}
+			}
+			return panelSteps(body, []string{"mihomo", action})
+		default:
+			return nil, ErrNotFound
+		}
+	}
 	if path == "/api/host/clean" {
 		switch method {
 		case "GET":
@@ -93,6 +117,30 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 		return nil, ErrNotFound
 	}
 	switch route {
+	case "egress", "egress/clear":
+		if len(body) > 0 {
+			if _, e := panelObject(body); e != nil {
+				return nil, ErrInvalid
+			}
+		}
+		verb := "set-egress"
+		if route == "egress/clear" {
+			verb = "clear-egress"
+		}
+		if len(body) == 0 {
+			return panelSteps(nil, []string{verb, id})
+		}
+		return panelSteps(body, []string{verb, id})
+	case "egress/test", "rdp-password":
+		if len(body) > 0 {
+			if _, e := requestFields(body, nil); e != nil {
+				return nil, ErrInvalid
+			}
+		}
+		if route == "egress/test" {
+			return panelSteps(nil, []string{"test-egress", id})
+		}
+		return panelSteps(nil, []string{"rdp-password", id})
 	case "compute/tiers":
 		tiers, e := ParseComputeTiers(body)
 		if e != nil || len(tiers) > 0 && tiers[0] != "task" {

@@ -59,9 +59,32 @@ func (z *zoneSession) preflightPanel(c workspace.Command) row {
 	return nil
 }
 
+func panelStepFailure(name string) bool {
+	switch name {
+	case "rdp-password", "set-egress", "clear-egress", "test-egress", "mihomo",
+		"orca-runtime", "set-open-ports", "link", "pair-offer":
+		return true
+	}
+	return false
+}
+
 // This is synchronous playback. "completed" counts successful commands.
 // No listener, remote client or external process is needed.
 func (z *zoneSession) panelAPI(a *panelRequest) row {
+	if a.Method == "GET" {
+		v, e := z.manager.PreviewClient(a.Path)
+		switch e {
+		case nil:
+			if len(a.Body) != 0 {
+				return panelFailure(400, "BAD_REQUEST", 0)
+			}
+			return row{"action": "panel-api", "ok": true, "status": 200, "completed": 0, "data": v}
+		case workspace.ErrInvalid:
+			return panelFailure(400, "BAD_REQUEST", 0)
+		case workspace.ErrState:
+			return panelFailure(409, "PRECONDITION", 0)
+		}
+	}
 	if a.Path == "/api/workspaces" {
 		return z.collection(a)
 	}
@@ -94,7 +117,7 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 			if s.Argv[0] == "pair-offer" && r["step"] == "Orca 版本" {
 				return panelFailure(409, "ORCA_OLD", i)
 			}
-			if r["code"] == 6 && (s.Argv[0] == "orca-runtime" || s.Argv[0] == "set-open-ports" || s.Argv[0] == "link" || s.Argv[0] == "pair-offer") {
+			if r["code"] == 6 && panelStepFailure(s.Argv[0]) {
 				failure := panelFailure(500, "STEP_FAILED", i)
 				if r["changed"] == true {
 					failure["changed"] = true

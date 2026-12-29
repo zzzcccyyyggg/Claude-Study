@@ -37,6 +37,24 @@ func (z *zoneSession) ingressReady() bool {
 // The administrator channel accepts an argument vector, never a shell string.
 // Its only targets are the in-process manager and the selected test pair.
 func (z *zoneSession) admin(a *adminInput) row {
+	cr, er := z.catalog.Revision(), z.egress.Revision()
+	r := z.executeAdmin(a)
+	// Failed refreshes may still update the last error. Replay these
+	// state changes even when the panel receives a failure response.
+	if r["ok"] == false && (cr != z.catalog.Revision() || er != z.egress.Revision()) {
+		r["changed"] = true
+	}
+	return r
+}
+
+func (z *zoneSession) startManaged(id string) error {
+	if e := z.egress.CheckStart(id, z.manager); e != nil {
+		return e
+	}
+	return z.manager.Start(id)
+}
+
+func (z *zoneSession) executeAdmin(a *adminInput) row {
 	cmd, err := workspace.ParseCommand(a.Argv)
 	var usage *workspace.UsageError
 	if errors.As(err, &usage) {
@@ -96,7 +114,8 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	id := cmd.ID
 	if len(raw) > 0 {
 		switch cmd.Name {
-		case "setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
+		case "fw-compat", "rdp-password", "set-sshkey", "clear-sshkey", "mihomo", "set-egress", "clear-egress", "test-egress",
+			"setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
 			// Only operations with typed payloads reach their decoders below.
 		case "compute":
 			if cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
@@ -108,6 +127,35 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	}
 	var err error
 	switch cmd.Name {
+	case "fw-compat":
+		if len(raw) == 0 {
+			return m.FWCompat(), nil
+		}
+		var fixture workspace.FWFixture
+		if station.DecodeStrict(raw, &fixture) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		return m.CheckFWCompat(fixture)
+	case "rdp-password":
+		return m.DesktopStatus(id, raw)
+	case "set-sshkey", "clear-sshkey":
+		return m.FileGrantChange(id, cmd.Name == "clear-sshkey", raw)
+	case "mihomo":
+		if id != "" {
+			var q struct {
+				Verified *bool  `json:"verified,omitempty"`
+				Ready    *bool  `json:"ready,omitempty"`
+				ID       string `json:"id"`
+			}
+			if len(raw) > 0 && (station.DecodeStrict(raw, &q) != nil || q.ID != "") {
+				return nil, workspace.ErrInvalid
+			}
+			q.ID = id
+			raw, _ = json.Marshal(q)
+		}
+		return z.catalog.Apply(cmd.Option, raw, z.now.Unix(), m.List())
+	case "set-egress", "clear-egress", "test-egress":
+		return z.egress.Apply(cmd.Name, id, raw, z.now.Unix(), m, &z.catalog)
 	case "link", "pair-offer":
 		var q workspace.AccessFixture
 		if len(raw) > 0 && station.DecodeStrict(raw, &q) != nil {
@@ -181,7 +229,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		err = m.Provision(id)
 	case "status":
 	case "start":
-		err = m.Start(id)
+		err = z.startManaged(id)
 		if err == nil {
 			z.orcaRuntime.Forget(id)
 		}

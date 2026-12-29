@@ -120,6 +120,9 @@ func (m *Manager) SetFileLink(id string, state Xfer) error {
 	if state.Keyed && (!c.Xfer.Enabled || !livePair(c, w)) {
 		return ErrDenied
 	}
+	if state.Keyed && !c.Xfer.Keyed && len(m.fileSummary(w, FileObservation{}).Files.Keys) >= fileGrantLimit {
+		return grantLimitError()
+	}
 	*c.Xfer = state
 	return nil
 }

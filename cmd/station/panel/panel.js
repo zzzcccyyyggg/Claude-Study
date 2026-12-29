@@ -331,6 +331,100 @@ async function runtime(){
   show("Orca 运行时",...children);
 }
 
+async function clientPreview(rec,kind="ps1"){
+  const path="/api/workspaces/"+rec.id+"/";
+  const [entry,client,server]=await Promise.all([
+    request(path+"tunnel"),request("/api/client-script?kind="+kind),request("/api/server-address")
+  ]);
+  const fields=[line(small("工作区端口"),node("strong","",String(entry.port)))];
+  if(rec.setupVersion>=1){
+    const [rdp,vnc,desktop]=await Promise.all([
+      request(path+"rdp-tunnel"),request(path+"novnc-tunnel"),change(rec,"rdp-password")
+    ]);
+    fields.push(line(small("RDP"),String(rdp.port),small("noVNC"),String(vnc.port)),
+      hint(desktop.available?"根据已安装的环境推断桌面已准备，未读取口令。":"暂无可用的桌面观察。"));
+  }else fields.push(hint("环境准备完成后才有桌面端口。"));
+  const target=field("客户端类型","select",kind,[
+    ["ps1","Windows · PowerShell"],["cmd","Windows · CMD"],["command","macOS"],["pl","Perl"]
+  ]);
+  target.el.onchange=()=>run(()=>clientPreview(rec,target.el.value));
+  show("访问预览 · "+rec.id,...fields,target.box,line(small("文件名"),client.name,small("端口组 "+client.group)),
+    hint(server.redacted?"仅显示模拟记录。服务器地址已隐去，不生成连接命令或下载文件。":""),
+    line(spacer(),button("返回详情",()=>details(rec))));
+}
+const modeName={follow:"跟随默认",pinned:"固定选择",blocked:"已停用"};
+async function chooseExit(rec,note=""){
+  const cat=await request("/api/mihomo"), current=cat.workspaces.find(r=>r.id===rec.id);
+  const editable=["stopped","failed"].includes(rec.state);
+  const list=node("div","");
+  const back=()=>run(()=>chooseExit(rec));
+  const action=(label,fn)=>button(label,()=>run(fn));
+  async function reload(msg){
+    await refresh();
+    await chooseExit(get(rec.id),msg);
+  }
+  const preview=async(op,q,title)=>{
+    const url="/api/mihomo/"+op;
+    const view=await request(url,{...q,dryRun:true});
+    const affects=view.affected||view.followers?.map(x=>x.id)||[];
+    const impacted=affects.length?"涉及分区 "+affects.join("、"):"没有需要同步的分区";
+    const refs=view.refs?.length?"当前引用 "+view.refs.join("、")+"。移除后相应选择会停用。":"";
+    show("预览变更",node("strong","",title),hint(impacted),hint(refs),
+      line(spacer(),button("返回",back),button("确认变更",()=>run(async()=>{
+        if(!view.check)throw Error("请重新获取预览。");
+        await request(url,{...q,check:view.check});
+        await reload("目录已更新");
+      }),"primary")));
+  };
+  const apply=(label,body)=>action(label,async()=>{
+    await change(rec,"egress",body);
+    await reload("已更新 "+rec.id+" 的出口记录");
+  });
+  const top=line(node("strong","",current?modeName[current.mode]:(rec.egress?.pending?"等待选择":"未指定")),
+    small(current?.effective?.name||"暂无有效选择"),spacer());
+  if(rec.egress?.configured)top.append(action("查看观测",async()=>{
+    const v=await change(rec,"egress/test");
+    await chooseExit(rec,v.timedOut?"观测超时":!v.forwarder?"没有运行记录":v.health?.ok?"观测正常":"没有成功的观测");
+  }));
+  const controls=line();
+  if(editable)controls.append(apply("跟随默认",{mode:"follow"}));
+  if(editable||rec.state==="running"&&rec.egress?.configured)
+    controls.append(apply("停用出口",{mode:"blocked"}));
+  if(editable&&rec.egress)controls.append(button("清除选择",()=>{
+    show("清除选择",hint("将 "+rec.id+" 改为直连状态。只改变本机测试记录。"),
+      line(spacer(),button("返回",back),action("确认清除",async()=>{
+        await change(rec,"egress/clear",{direct:true}); await reload("已清除");
+      })));
+  }));
+  for(const src of cat.sources){
+    const pick={source:src.id,name:src.name};
+    const item=node("div","item",node("strong","",src.name),small(src.id));
+    if(cat.default?.source===src.id)item.append(small("默认项"));
+    if(src.kind==="manual"){
+      if(editable)item.append(apply("选用",{mode:"pinned",...pick}));
+      if(cat.default?.source!==src.id)
+        item.append(action("设为默认",()=>preview("default",pick,"默认选择改为 "+src.name)));
+      item.append(action("模拟检查",async()=>{
+        const v=await request("/api/mihomo/test",{...pick,delay:12});
+        await chooseExit(rec,src.name+" · "+(v.ok?"模拟可用（样例 "+v.delay+" ms）":"模拟不可用"));
+      }));
+    }
+    item.append(action("移除",()=>preview("remove",{id:src.id,block:true},"移除 "+src.name)));
+    list.append(item);
+  }
+  const name=field("添加合成名称","text","");
+  name.el.placeholder="例如，示例甲";
+  name.el.maxLength=24;
+  show("出口管理 · "+rec.id,top,controls,...(note?[node("p","notice-inline",note)]:[]),
+    hint(editable?"选择仅作用于当前分区。":"停止分区后可更换选择。"),
+    node("h3","","共享目录"),list,hint("仅使用模拟标签。不会联网，不要填写地址、链接或凭据。"),
+    name.box,line(button("返回详情",()=>details(rec)),spacer(),action("预览添加",()=>{
+      const value=name.el.value.trim();
+      if(!value)throw Error("请先填写示例名称。");
+      return preview("add",{kind:"manual",name:value},"添加 "+value);
+    })));
+}
+
 function details(rec){
   const controls=node("div","");
   const modify=(title,path,body={})=>button(title,()=>update(()=>change(rec,path,body),()=>details(get(rec.id))));
@@ -368,6 +462,8 @@ function details(rec){
       if(rec.setupVersion)row("智能体维护",modify("检查","agents",{agent:"all",action:"check"}),modify("修复","repair-agents"));
     }
     if(rec.state==="running")row("Orca 入口",button("查看启动记录",()=>run(()=>access(rec,false))));
+    row("出口与访问",small(modeName[rec.egress?.mode]||(rec.egress?.pending?"等待选择":"未指定")),
+      button("出口管理",()=>run(()=>chooseExit(rec))),button("访问预览",()=>run(()=>clientPreview(rec))));
     const region=rec.identity||defaultRegion;
     row("端口",small(rec.openPorts.length+" / 4"),button("编辑清单",()=>ports(rec)));
     row("区域",small(region.timezone+" · "+region.locale+" · "+region.screen));

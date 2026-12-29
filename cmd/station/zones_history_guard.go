@@ -157,11 +157,13 @@ func readOnlyZoneEvent(q zoneInput) bool {
 			return len(q.Admin.Argv) == 2 && q.Admin.Argv[1] == "scan" && len(q.Admin.Payload) == 0
 		case "orca-runtime":
 			return len(q.Admin.Argv) == 2 && q.Admin.Argv[1] == "status" && len(q.Admin.Payload) == 0
-		case "open-ports-list", "link", "pair-offer", "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
+		case "mihomo":
+			return len(q.Admin.Argv) >= 2 && (q.Admin.Argv[1] == "list" || q.Admin.Argv[1] == "test" || q.Admin.Argv[1] == "verify" || q.Admin.Argv[1] == "ready")
+		case "fw-compat", "rdp-password", "test-egress", "open-ports-list", "link", "pair-offer", "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
 			return true
 		}
 	}
-	if q.Op == "panel-api" && q.API != nil && q.API.Method == "POST" && strings.HasSuffix(q.API.Path, "/pairing") {
+	if q.Op == "panel-api" && q.API != nil && q.API.Method == "POST" && (strings.HasSuffix(q.API.Path, "/pairing") || strings.HasSuffix(q.API.Path, "/rdp-password") || strings.HasSuffix(q.API.Path, "/egress/test") || q.API.Path == "/api/mihomo/test") {
 		return true
 	}
 	return q.Op == "status" || q.Op == "zone-status" || q.Op == "diagnose" || q.Op == "panel-api" && q.API != nil && q.API.Method == "GET"

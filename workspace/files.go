@@ -22,9 +22,10 @@ type FileUnit struct {
 	Present bool   `json:"present"`
 }
 
-// FileGrant records only synthetic communication-zone assignments.
+// FileGrant records only synthetic assignments.
 // The model does not hold credentials or calculate identities from them.
 type FileGrant struct {
+	Fixture     int     `json:"fixture,omitempty"`
 	Comment     string  `json:"comment"`
 	Fingerprint *string `json:"fingerprint"`
 }
@@ -74,6 +75,9 @@ func (m *Manager) fileSummary(u *unit, o FileObservation) FilesInfoResult {
 		OK:      o.Active == "active" && o.Sub == "running" && o.Listening,
 		Address: strings.TrimSuffix(u.CIDR, ".0/24") + ".2", Port: 2222,
 		User: u.ID + "f", WorkspaceUser: u.User, SyncDir: "data", Keys: []FileGrant{},
+	}
+	for _, n := range u.operatorGrants {
+		state.Keys = append(state.Keys, FileGrant{Comment: "operator", Fixture: n})
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.records)) {
 		c := m.records[id]

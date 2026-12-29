@@ -110,3 +110,6 @@ button{padding:6px 10px}
 
 .dispatch-result p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
 .dispatch-result:not(:empty){padding:14px 16px;background:#f2f6fc;border-radius:10px}
+
+.notice-inline{background:#edf5ff;color:#1744a1;padding:9px 12px;border-radius:7px;overflow-wrap:anywhere}
+#content strong{overflow-wrap:anywhere}

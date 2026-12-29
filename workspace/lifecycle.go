@@ -204,6 +204,7 @@ func (m *Manager) Destroy(id string, keepHome bool) error {
 		}
 	}
 	u.stations = stationSet{}
+	u.operatorGrants = nil
 	u.move("destroyed")
 	u.HomeKept = keepHome
 	if !keepHome {

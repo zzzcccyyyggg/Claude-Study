@@ -89,7 +89,11 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
-	if r.Host != p.host || r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.IsAbs() {
+	apiPath := r.URL.Path
+	if r.URL.RawQuery != "" && r.Method == http.MethodGet && apiPath == "/api/client-script" {
+		apiPath += "?" + r.URL.RawQuery
+	}
+	if r.Host != p.host || r.URL.RawQuery != "" && apiPath == r.URL.Path || r.URL.RawPath != "" || r.URL.IsAbs() {
 		http.Error(w, "Invalid request", http.StatusForbidden)
 		return
 	}
@@ -145,7 +149,7 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: r.URL.Path, Body: body})
+		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: apiPath, Body: body})
 		status := result["status"].(int)
 		if result["ok"] == true {
 			// The HTTP demo has no background service. Only after the update

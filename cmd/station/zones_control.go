@@ -49,7 +49,7 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 	var err error
 	switch q.Op {
 	case "zone-start":
-		err = z.manager.Start(id)
+		err = z.startManaged(id)
 		if err == nil {
 			z.orcaRuntime.Forget(id)
 		}

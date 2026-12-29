@@ -101,6 +101,7 @@ type unit struct {
 	setup                        setupState
 	locale                       localeState
 	openPorts                    openPortSet
+	operatorGrants               []int
 }
 type Manager struct {
 	mu       sync.RWMutex

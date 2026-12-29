@@ -70,6 +70,8 @@ func (z *zoneSession) retire(id string, keep bool) (any, error) {
 	}
 	z.orcaRuntime.Forget(id)
 	z.cleanup.ForgetAllocation(id)
+	z.egress.Forget(id)
+	_ = z.catalog.SetReference(id, "", nil, z.now.Unix())
 	for key, r := range z.routes {
 		if r.comm == id || r.work == id {
 			r.close()

@@ -1,6 +1,6 @@
 # 工作区命令的参数解析
 
-[解析器](../workspace/cli.go) · [公开测试](../workspace/cli_test.go) · [工作区状态模型](WORKSPACE.md)
+[解析器](../workspace/cli.go) · [公开测试](../workspace/cli_test.go) · [管理操作](CONTROL.md) · [工作区状态模型](WORKSPACE.md)
 
 `workspace.ParseCommand(argv []string) (workspace.Command, error)` 接收已经分好的参数。第一个元素是子命令，省略程序名称。大小写、参数位置和数目均须匹配。解析器只判断语法并返回字段，不读取标准输入、文件、环境或账户，也不会运行收到的命令。
 
@@ -12,6 +12,7 @@ cmd, err := workspace.ParseCommand([]string{"compute", "status", "ws02"})
 | 参数数组示例 | 成功时填写的字段 |
 |---|---|
 | `["host-status"]` | Name |
+| `["fw-compat"]` | Name |
 | `["status", "ws01"]` | Name、ID |
 | `["set-port", "ws01", "7768"]` | Name、ID、Port。Port 是整数 |
 | `["set-component", "ws02", "wxbridge", "off"]` | Name、ID、Component、Option |
@@ -19,6 +20,7 @@ cmd, err := workspace.ParseCommand([]string{"compute", "status", "ws02"})
 | `["agent", "ws01", "check", "all"]` | Name、ID、Option、Component |
 | `["orcalink", "pair", "ws02"]` | Name、Option、ID |
 | `["orca-runtime", "status"]` | Name、Option |
+| `["mihomo", "list"]` | Name、Option |
 
 ## 约束
 
@@ -28,8 +30,22 @@ cmd, err := workspace.ParseCommand([]string{"compute", "status", "ws02"})
 - 先检查参数个数和固定选项，再核对编号，最后检查端口。错误返回零值 `Command` 和 `*workspace.UsageError`。错误的 `Code` 为 2，`Step` 为“参数校验”，`Message` 取固定文案。调用方可用 `errors.Is(err, workspace.ErrInvalid)` 判断。
 - 特殊维护词也按字面参与语法验证。通过校验只表示格式可识别。运行时可用的操作、权限与状态转换须单独判断。
 
+## 从解析到离线处理
+
+站端的 [`admin` 分派器](../cmd/station/zones_admin.go)为 **40/40 个命令名**提供了本地处理。命令名只计一次，包含多个动作的命令也只计一项。运行 `go run ./cmd/station -offline-zones` 后，可逐行输入以下合成请求。
+
+```jsonl
+{"op":"admin","admin":{"argv":["fw-compat"]}}
+{"op":"admin","admin":{"argv":["mihomo","list"]}}
+{"op":"admin","admin":{"argv":["rdp-password","ws01"],"payload":{"observed":"available"}}}
+```
+
+三个回执分别展示[兼容性统计](HOSTCHECKS.md)、[来源目录](CATALOG.md)和桌面就绪标记。`rdp-password` 只预览状态，不读取或返回口令。参数校验通过后，仍会检查正文、配属和工作区状态。
+
+[面板](PANEL.md)按请求方法和路径组合计数，**47/47 项**各有一个本地示例。一个请求可以对应多步管理操作。预览只验证所列字段与分支，不证明真实主机、权限检查或后台服务行为等价。
+
 ## 复验
 
-在仓库根目录执行 `go test -count=1 ./workspace -run '^TestCLI'`。公开用例覆盖全部 40 个名称，并枚举 10,000 个四位数字串，其中 32 个符合端口语法。
+在仓库根目录执行 `go test -count=1 ./workspace -run '^TestCLI'`。[执行回归](../cmd/station/zones_command_coverage_test.go)可用 `go test -count=1 ./cmd/station -run TestZonesCommandCoverage -v` 单独运行，依次通过 40 个主命令的成功样例。参数解析的公开用例覆盖全部 40 个名称，并枚举 10,000 个四位数字串，其中 32 个符合端口语法。
 
 本地独立对照从参考代码中仅提取参数校验函数、静态规则和分派表中的名字。比较了 11,706 个不同的参数数组，含 775 个合法组合、10,931 个拒绝样例。接受时的五项字段和拒绝时的错误码、步骤、固定消息均一致。该结果只覆盖参数解析层。
