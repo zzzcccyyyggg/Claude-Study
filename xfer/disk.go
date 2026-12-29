@@ -132,6 +132,9 @@ func (d *diskStore) close() error {
 // Close invalidates disk-backed operations, closes pending writers and removes
 // this instance's files. On an in-memory server it is a no-op.
 func (s *Server) Close() error {
+	if s != nil && s.pipe != nil {
+		return s.closePipe()
+	}
 	if s == nil || s.disk == nil {
 		return nil
 	}

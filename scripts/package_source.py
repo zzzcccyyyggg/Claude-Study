@@ -13,6 +13,10 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
+    "scripts/workers.py", "scripts/panel_ocr.py", "docs/WORKERS.md", "docs/PANEL-OCR.md",
+    "docs/ORCA-CLI.md", "docs/XFER-PROCESS.md", "orca/cli_plan.go", "orca/terminal_runtime.go",
+    "cmd/station/zones_assistant_process.go", "cmd/station/zones_xfer_process.go", "cmd/station/worker_lines.go",
+    "cmd/station/panel_ocr.go", "xfer/pipe.go", "xfer/pipe_receiver.go",
     "docs/ARCHIVES.md", "docs/XFER-SWEEP.md", "cmd/station/panel_calibration_test.go",
     "cmd/station/zones_archive.go", "cmd/station/zones_archive_test.go", "wxbridge/archive.go",
     "wxbridge/archive_fs.go", "wxbridge/archive_test.go", "wxbridge/archive_more_test.go",

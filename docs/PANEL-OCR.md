@@ -1,0 +1,59 @@
+# 在浏览器中离线识别合成 PNG
+
+本机 RapidOCR 按已校准的标题区和消息区识别文字。只需要一张合成聊天窗口 PNG，无需预先制作文字 JSON。识别和提交观察分开执行，便于先检查错字、联系人和群聊标记。
+
+校准页面会绑定当前通信区及其分配代次。若另一标签页拆除通信区后复用了同一编号，原页面的读取、识别、保存及提交操作将收到 `409 STALE_ALLOCATION`。刷新并重新确认目标后再操作。首次配属兼容仅发送 `X-Local-Comm` 的旧调用，编号复用后写入和识别需携带当前布局返回的 `X-Local-Allocation`。
+
+## 准备本地依赖
+
+需要仓库源码、Go 工具链或编译好的 `station`、可信 Python 解释器及一个独立的本地包目录。已验证 Windows x64、CPython 3.12.10。仓库不含模型、Python 或第三方依赖，面板不会自动下载。使用 [OCR 依赖表](OCR.md) 中与当前 Python 版本和平台匹配的十个 wheel。已准备好包目录可直接跳到启动步骤。
+
+下面的 PowerShell 示例只从已备齐的本地 wheel 目录安装到**新目录**。请把示例路径替换成本机路径。模型随 RapidOCR 的 wheel 提供。包目录内的代码会由解释器加载，请先核对来源。
+
+```powershell
+$python = (Resolve-Path -LiteralPath 'C:\local-ocr\python.exe').Path
+$wheels = (Resolve-Path -LiteralPath 'C:\local-ocr\wheels').Path
+$packages = 'C:\local-ocr\packages'
+if (Test-Path -LiteralPath $packages) { throw '请指定空闲目录' }
+$wheel = Join-Path $wheels 'rapidocr_onnxruntime-1.4.4-py3-none-any.whl'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $wheel).Hash -ne '971d7d5f223a7a808662229df1ef69893809d8457d834e6373d3854bc1782cbf') { throw 'RapidOCR 文件校验失败' }
+& $python -I -B -m pip --isolated --disable-pip-version-check install --target $packages --no-index --find-links $wheels --only-binary=:all: --no-deps --no-cache-dir --no-compile rapidocr-onnxruntime==1.4.4 onnxruntime==1.20.1 opencv-python-headless==4.10.0.84 numpy==1.26.4 Pillow==11.3.0 pyclipper==1.4.0 shapely==2.1.2 PyYAML==6.0.3 six==1.17.0 tqdm==4.70.1
+```
+
+## 启动与退出
+
+在源码根目录运行下面的命令。若使用已安装的依赖，直接按本机绝对路径设置两个变量。
+
+```powershell
+$python = (Resolve-Path -LiteralPath 'C:\local-ocr\python.exe').Path
+$packages = (Resolve-Path -LiteralPath 'C:\local-ocr\packages').Path
+$env:GOPROXY = 'off'
+$env:GOTOOLCHAIN = 'local'
+go run ./cmd/station -offline-panel-ocr demo $python $packages
+```
+
+浏览器打开程序打印的本机地址。保留 `demo` 可使用预设分区。省略它会启动空白主机，需要先创建工作区和通讯区、配对会话通道、启用微信桥自动模式。已有编译版本可在同一源码目录用 `.\station.exe` 替换 `go run ./cmd/station`。启动时核对 RapidOCR 版本、配置文件和三个模型的 SHA-256，使用 CPU 推理。回到终端按 Ctrl+C 退出，面板状态随进程清空。普通 `-offline-panel` 模式无需 Python，继续支持内置示例和手工导入。
+
+## 从选择图片到提交观察
+
+1. 在运行中的通讯区点 **五点校准**，再点 **选择 PNG**。只选择合成测试窗口，避免真实聊天、账号和凭据。请选择完整窗口，使用静态 PNG，单边最多 8192 像素，合计最多 800 万像素。导入文件与浏览器重新编码后的 PNG 各限 2 MiB。
+2. 首次使用按 [五点校准](CALIBRATION.md) 选取标题、消息区左上角和右下角、输入框、搜索框，再点 **保存校准**。同一通讯区后续同尺寸、同布局的图片可直接使用已存坐标。位置或尺寸变化时请重新确认。内置示例自带文字，选择自己的合成 PNG 后才可使用识别按钮。
+3. 合成群聊图请勾选 **按群聊识别**。点 **本机识别**，核对下方标题、正文和 **核对文字及坐标** 中的原始识别框。改变群聊选项会清除本次识别结果，保存不同布局后需要重新识别。也可以选择 **导入文字 JSON** 使用已有合成数据，该文件里的 `group` 决定手动导入的会话类型。
+4. 勾选 **已核对合成图和文字内容** 后点 **提交观察**。首屏建立基线。再选一张保留部分旧气泡且新增一条消息的合成图，重复识别和提交。普通新增文字只有 OCR 依据时会进入待核对流程，重复画面不会再次交付。管理指令可能改变模拟状态，请先核对内容。
+
+## 常见问题
+
+| 现象或错误 | 处理方式 |
+| --- | --- |
+| 本机 OCR 初始化失败、`OCR_UNAVAILABLE` | 检查当前目录是否有 `scripts/panel_ocr.py` 和 `scripts/recognize.py`，解释器与 wheel 架构是否一致，包目录是否直接包含 `rapidocr_onnxruntime`。 |
+| 看不到识别按钮 | 确认启动参数是 `-offline-panel-ocr`，并打开该进程打印的地址。 |
+| 按钮不可用、`OCR_LAYOUT` | 选择合成 PNG，核对通讯区、会话通道和自动模式，重新保存与图像尺寸匹配的五点布局。 |
+| `OCR_NO_TITLE` | 检查标题点是否位于右侧聊天标题中央。识别范围为上下各 20 像素、左右各 260 像素，裁剪到窗口内。 |
+| `OCR_INPUT`、`OCR_IMAGE` | 检查单帧 PNG 和尺寸限制。请勿附加路径、模型参数或坐标字段。 |
+| `OCR_FAILED` | 重试较小或更清晰的合成图，也可手工导入已核对的文字 JSON。 |
+
+## 数据范围
+
+- 选图仅在浏览器中预览，保存布局只发送坐标。点击识别后，浏览器向本机 `POST /lab/recognize` 发送去掉附加元数据及标注的整张 PNG 和群聊选择。程序按当前通讯区编号和已保存布局取区。浏览器不能指定程序、模型路径或识别区域。
+- [内部识别进程](../scripts/panel_ocr.py) 在启动时加载一次模型，通过标准输入输出处理每条 UTF-8 JSON 请求。正常响应只含 `header`、`lines`、`group`。坐标相对于原始整图的左上角。识别出错返回固定错误码，进程不记录图片或正文。
+- 点击提交观察才会将这张图和文字框交给通讯区处理。识别结果不会自动生成复制、通知、附件或送达证据。整个流程无需访问真实微信、系统桌面、剪贴板或外部模型服务。

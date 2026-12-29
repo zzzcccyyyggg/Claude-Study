@@ -55,6 +55,7 @@ func (z *zoneSession) activate(id string) error {
 }
 func (r *zoneRoute) close() {
 	r.closeSlots()
+	r.closeAssistant()
 	r.archive.close()
 	for _, t := range r.turns {
 		t.closeTransfer()
@@ -66,6 +67,10 @@ func (r *zoneRoute) close() {
 	if r.inbox != nil {
 		_ = r.inbox.Close()
 		r.inbox = nil
+	}
+	if r.xferWorker != nil {
+		_ = r.xferWorker.Close()
+		r.xferWorker = nil
 	}
 }
 

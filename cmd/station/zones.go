@@ -77,14 +77,15 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
-	archiveFault   bool
-	legacyArchive  bool
-	legacyStorage  bool
-	processes      bool
-	jobsLost       bool
-	legacyWorkflow bool
-	legacyInbound  bool
-	legacyModel    bool
+	legacyHost, workerFault bool
+	archiveFault            bool
+	legacyArchive           bool
+	legacyStorage           bool
+	processes               bool
+	jobsLost                bool
+	legacyWorkflow          bool
+	legacyInbound           bool
+	legacyModel             bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -110,6 +111,8 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	xferWorker     *xfer.PipeWorker
+	assistantHost  *assistantHost
 	archive        bridgeArchive
 	calibration    *wxbridge.Calibration
 	jobOwners      []stationOwner

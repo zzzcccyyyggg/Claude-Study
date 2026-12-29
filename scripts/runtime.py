@@ -61,11 +61,15 @@ def exercise(binary, root):
         submitted = step("compute", "submitted", id=rid, task="ZIP打包", mode="background")
         view = step("runtime-status")
         worker, = view["stations"]
+        check(view["transfer"]["connected"] and view["assistant"]["connected"], view)
+        check(view["assistant"]["active"] == 1 and view["assistant"]["stats"] ==
+              dict(calls=5, submissions=1, recovered=0), view)
         check(worker["slot"] == 1 and worker["process"] and worker["connected"] and worker["outstanding"], view)
         check(len(list(root.glob("zones-slot-*"))) == 1, view)
         check(view["files"]["disk"] and view["files"]["in"] == 1 and view["files"]["bytes"] == len(raw), view)
         step("file-unlink")
-        check("files" not in step("runtime-status"), "撤权后仍然报告文件目录")
+        revoked = step("runtime-status")
+        check("files" not in revoked and "transfer" not in revoked, "撤权后仍然报告文件目录")
         step("file-link")
         job = step("wait", "completed", id=submitted["job"])
         after = step("runtime-status")
@@ -83,6 +87,7 @@ def exercise(binary, root):
     with station(binary, root, state) as step:
         view = step("runtime-status")
         check(not view["stations"] and view["files"]["results"] == 1, view)
+        check(view["transfer"]["connected"] and "assistant" not in view, view)
         check(step("dispatch-peek", "outbox") == offer, "待发文件没有保留原回执")
         step("ack", id=offer["id"])
         check(step("runtime-status")["files"]["results"] == 0, "确认后没有释放临时出件")

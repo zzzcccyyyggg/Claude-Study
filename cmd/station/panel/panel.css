@@ -149,6 +149,9 @@ dialog:has(.calibration){width:min(1080px,96vw);max-height:95vh}
 .cal-json,.cal-outcome:not(:empty){margin:0;max-height:180px;overflow:auto;background:#f3f6fc;border-radius:7px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .cal-outcome:empty{display:none}
 .cal-outcome p{margin-top:6px}
+.cal-transcript:empty{display:none}
+.cal-transcript:not(:empty){border-left:3px solid var(--blue);padding:10px 14px;border-radius:4px;background:#f4f8ff;overflow-wrap:anywhere}
+.cal-transcript p{white-space:pre-wrap;max-height:150px;overflow:auto;margin:5px 0}
 @media(max-width:780px){
   #content:has(.calibration){padding:12px}
   .cal-grid{grid-template-columns:minmax(0,1fr);gap:10px}

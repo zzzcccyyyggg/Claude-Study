@@ -4,6 +4,13 @@ const dialog = $("dialog"), content = $("content");
 const roles = {work:"工作区", comm:"通讯区"};
 const states = {running:"运行中", stopped:"已停止", destroyed:"已拆除", failed:"失败", allocating:"已预留"};
 const failures = {
+  STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
+  OCR_INPUT:"请核对识别请求和群聊选项。",
+  OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",
+  OCR_LAYOUT:"图片与当前窗口不匹配，请检查尺寸和五点布局。",
+  OCR_NO_TITLE:"未识别到会话标题，请核对标题点及图片清晰度。",
+  OCR_FAILED:"本机识别未完成，请重试或导入文字 JSON。",
+  OCR_UNAVAILABLE:"本机识别进程未就绪，仍可导入文字 JSON。",
   ORCA_OLD:"此版本只支持查看启动配对信息。",
   BAD_REQUEST:"参数不符合要求，请核对名称和数值。",
   PRECONDITION:"当前条件不满足，请核对两个分区的状态、内存和可用名额。",
@@ -48,12 +55,14 @@ function notify(text){
   $("notice").hidden=false;
   noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
 }
-async function request(path,body,commID){
+async function request(path,body,commID,allocation){
   const res=await fetch(path,{method:body===undefined?"GET":"POST",
-    headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{})},
+    headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{}),
+      ...(allocation!==undefined?{"X-Local-Allocation":allocation}:{})},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json();
   if(!res.ok)throw Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。");
+  if(path==="/lab/event"&&body.op==="status")data.allocation=res.headers.get("X-Local-Allocation");
   return data;
 }
 const eventCall = (op,payload={})=>request("/lab/event",{op,...payload});
@@ -606,7 +615,7 @@ async function refresh(){
   const [{capacity:c},list,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
   ]);
-  if(selected.comm&&selected.comm!==status.comm){
+  if(selected.comm&&(selected.comm!==status.comm||selected.allocation!==status.allocation)){
     if(download)URL.revokeObjectURL(download);
     $("events").replaceChildren();
   }
@@ -770,6 +779,8 @@ async function exercise(zip){
     }
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
     const runtime=await eventCall("runtime-status");
+    if(runtime.assistant?.connected)log("隔离区的本机模拟助手已连接，当前进程累计提交 "+runtime.assistant.stats.submissions+" 次。");
+    if(runtime.transfer?.connected)log("工作区文件进程已连接。");
     const station=runtime.stations.find(v=>v.slot===result.slot);
     if(station?.process&&station.connected)log("已连接独立算力站进程 · "+station.slot+" 号站。");
     if(zip&&runtime.files?.disk)log("临时文件通道已核对 · 入件 "+runtime.files.in+" 份，待领取的站端文件 "+runtime.files.results+" 份。");
@@ -832,7 +843,7 @@ for(const b of $("filters").children)b.onclick=()=>{kind=b.dataset.kind;render()
 run(refresh);
 
 // Calibration uses a detached source canvas. Only the preview receives
-// markers. A save sends coordinates alone; observing is a separate action.
+// markers. Saving, local recognition and observation are separate actions.
 const chatMarks=[
   ["title","聊天标题"],["msg_tl","消息区左上角"],["msg_br","消息区右下角"],
   ["input","输入框"],["search","搜索框"]
@@ -925,9 +936,12 @@ async function calibrationText(file){
 }
 
 async function calibrateChat(rec){
+  // Keep the allocation that opened this dialog, even after a page refresh.
+  const allocation=selected.allocation;
+  const currentRoute=()=>rec&&allocation&&rec.id===selected.comm&&allocation===selected.allocation;
   const call=(op,fields={})=>{
-    if(!rec||rec.id!==selected.comm)throw Error("通讯区已变更，请刷新面板。");
-    return request("/lab/event",{op,...fields},rec.id);
+    if(!currentRoute())throw Error("通讯区已变更，请关闭窗口并刷新面板。");
+    return request("/lab/event",{op,...fields},rec.id,allocation);
   };
   let saved=await call("calibration");
   const sample=next=>chatSample(rec.contacts?.[0]?.name||"主控",next);
@@ -944,6 +958,18 @@ async function calibrateChat(rec){
   const setPoint=button("确定坐标",()=>pick([x.el.valueAsNumber,y.el.valueAsNumber]));
   const apply=action("保存校准",save,"primary");
   const submit=action("提交观察",observe,"primary");
+  const recognize=action("本机识别",readImage);
+  const group=field("按群聊识别","checkbox","");
+  group.box.className="line";
+  const machine=line(group.box,recognize);
+  const transcript=node("div","cal-transcript");
+  transcript.setAttribute("role","status");
+  group.el.onchange=()=>{
+    if(frame.scan){
+      frame.ocr=frame.scan=null;
+      review();
+    }
+  };
   const restore=button("用已存点",()=>reset(true)), clear=button("重新取点",()=>reset(false));
   const undo=button("撤销",()=>{
     if(busy||!tracks.length)return;
@@ -966,24 +992,25 @@ async function calibrateChat(rec){
   });
   const pic=node("div","cal-pic",stage,line(caption,spacer(),location,size));
   const controls=node("div","cal-toolbar",fileButton("选择 PNG","image/png,.png",async file=>{
-    if(!frame.sample){frame.ocr=null;review()}
+    if(!frame.sample){frame.ocr=frame.scan=null;review()}
     load(await calibrationImage(file));
   }),fileButton("导入文字 JSON","application/json,.json",async file=>{
     if(frame.sample)throw Error("请先选择与文字对应的合成 PNG。");
-    frame.ocr=null;
+    frame.ocr=frame.scan=null;
     review();
     frame.ocr=await calibrationText(file);
     select(active);
     review();
-  }),spacer(),button("示例首屏",()=>load(sample(false))),button("示例下一屏",()=>load(sample(true))));
+  }),machine,spacer(),button("示例首屏",()=>load(sample(false))),button("示例下一屏",()=>load(sample(true))));
   const root=node("div","calibration",line(info,spacer(),action("读取布局",async()=>{
     const current=await call("calibration");
     if(!root.isConnected)return;
     saved=current;
     reset(true);
-  })),hint("仅用合成图。选图只在本页预览，保存只提交坐标。提交观察会把图像和文字送到本机通讯区，可能产生模拟消息。"),
+  })),hint(saved.ocr?"仅用合成图。选图在本页预览，保存只提交坐标。点击本机识别才把图发给本机模型，提交观察会处理模拟消息。":
+      "仅用合成图。选图只在本页预览，保存只提交坐标。提交观察会把图像和文字送到本机通讯区，可能产生模拟消息。"),
     controls,node("div","cal-grid",pic,side),
-    node("div","cal-evidence",line(textStatus,spacer(),check.box,submit),preview,outcome));
+    node("div","cal-evidence",transcript,line(textStatus,spacer(),check.box,submit),preview,outcome));
   show("微信窗口校准 · "+rec.id,root);
   function fileButton(label,accept,work){
     const input=node("input");
@@ -1022,6 +1049,14 @@ async function calibrateChat(rec){
     preview.open=false;
     preview.hidden=!frame.ocr;
     evidence.textContent=frame.ocr?JSON.stringify(frame.ocr,null,2):"";
+    transcript.replaceChildren();
+    if(frame.scan&&frame.ocr){
+      const {header,lines,group}=frame.ocr;
+      const titles=header.filter(row=>row.x1>saved.points.msg_tl[0]-8).sort((a,b)=>a.x0-b.x0);
+      transcript.append(node("strong","",(group?"群聊":"私聊")+" · "+titles.map(row=>row.text).join(" ")),
+        node("p","",lines.map(row=>row.text).join("\n")||"未识别到消息文字。"),
+        small("请对照图片核对标题和正文。识别文字不会充当复制或通知证据。"));
+    }
     updateSubmit();
   }
   function matches(){
@@ -1162,13 +1197,21 @@ async function calibrateChat(rec){
     if(timer)select(active);
   };
   mode.el.onchange=()=>select(active);
+  const layoutKey=()=>matches()&&chatMarks.every(([key],i)=>point(i)?.join()===saved.points[key].join())
+    ?JSON.stringify(chatMarks.map(([key])=>saved.points[key])):"";
   function updateSubmit(){
     let reason="";
-    if(!frame.ocr)reason="请为这张合成图导入文字 JSON。";
-    else if(!matches()||!chatMarks.every(([key],i)=>point(i)?.join()===saved.points[key].join()))
-      reason="先保存与图片匹配的五点布局。";
-    else if(!selected.linked||selected.mode!=="auto"||get(rec.id)?.wxbridge?.state!=="running")
-      reason="请先启用会话通道和微信桥自动模式。";
+    const key=layoutKey();
+    machine.hidden=!saved.ocr;
+    const ready=selected.linked&&selected.mode==="auto"&&get(rec.id)?.wxbridge?.state==="running";
+    recognize.disabled=frame.sample||!key||!ready;
+    group.el.disabled=frame.sample;
+    recognize.title=frame.sample?"先选择合成 PNG。":!key?"先保存与图片匹配的五点布局。":
+      !ready?"请先启用会话通道和微信桥自动模式。":"只识别，不提交观察。";
+    if(!key)reason="先保存与图片匹配的五点布局。";
+    else if(frame.scan&&frame.scan!==key)reason="五点布局已更改，请再次识别。";
+    else if(!ready)reason="请先启用会话通道和微信桥自动模式。";
+    else if(!frame.ocr)reason=saved.ocr?"点击本机识别或导入文字 JSON。":"请为这张合成图导入文字 JSON。";
     else{
       const {header,lines}=frame.ocr;
       const [x,y]=point(0), [l,t]=point(1), [r,b]=point(2);
@@ -1178,6 +1221,7 @@ async function calibrateChat(rec){
       else if(!inside(lines,l,t,r,b))reason="文字框超出消息区，请调整第 2、3 点。";
     }
     submit.disabled=!!reason||!frame.sample&&!check.el.checked;
+    if(reason)check.el.checked=false;
     textStatus.textContent=reason||"标题 "+frame.ocr.header.length+" 行 · 消息 "+frame.ocr.lines.length+" 行";
   }
   async function save(){
@@ -1193,12 +1237,43 @@ async function calibrateChat(rec){
       throw Error("布局已变更，请重新读取。");
     feedback("五点校准已保存并回读。");
   }
-  async function observe(){
-    stop();
-    if(submit.disabled)return;
+  function encodeImage(){
     const png=frame.image.toDataURL("image/png").split(",")[1];
     if(!png||png.length>Math.ceil(2*1024*1024/3)*4||atob(png).length>2*1024*1024)
       throw Error("去除元数据后图片超过 2 MiB，请用更简洁的合成图。");
+    return png;
+  }
+  async function readImage(){
+    stop();
+    if(!saved.ocr||recognize.disabled)return;
+    if(!currentRoute())throw Error("通讯区已变更，请关闭窗口并刷新面板。");
+    const key=layoutKey(), source=frame, isGroup=group.el.checked;
+    frame.ocr=frame.scan=null;
+    review();
+    recognize.disabled=group.el.disabled=true;
+    recognize.textContent="正在识别…";
+    try{
+      const result=await request("/lab/recognize",{png:encodeImage(),group:isGroup},rec.id,allocation);
+      if(!root.isConnected||frame!==source)return;
+      if(layoutKey()!==key||group.el.checked!==isGroup)throw Error("布局或群聊选项已改变，请重新识别。");
+      if(result.group!==isGroup||!Array.isArray(result.header)||!result.header.length||!Array.isArray(result.lines))
+        throw Error("本机识别没有返回有效的文字框。");
+      frame.ocr={header:result.header,lines:result.lines,group:isGroup};
+      frame.scan=key;
+      review();
+      feedback("识别完成，请核对下方文字。");
+      transcript.scrollIntoView({block:"nearest"});
+    }catch(e){
+      if(root.isConnected&&frame===source)feedback(e instanceof TypeError?"本机识别连接中断。":e.message,true);
+    }finally{
+      recognize.textContent="本机识别";
+      updateSubmit();
+    }
+  }
+  async function observe(){
+    stop();
+    if(submit.disabled)return;
+    const png=encodeImage();
     const observed=await call("observe",{id:crypto.randomUUID(),panel:{png,...frame.ocr}});
     if(!root.isConnected)return;
     const alignment={first:"已建立首屏基线",overlap:"已对齐上次画面",same:"与上次相同",lost:"画面未对齐"};

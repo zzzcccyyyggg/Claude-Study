@@ -164,6 +164,11 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput)
 	if a.Startup != "" && need.Next != "open" && need.Next != "before" || a.Wait != "" && need.Next != "wait" {
 		return nil, errNoTurn
 	}
+	if !z.legacyHost && need.Next == "open" {
+		if _, e := orca.CLIPlanFor(p, orca.Transition{Next: "send", Handle: "term_preflight"}, t.choice.Command()); e != nil {
+			return nil, errNoTurn
+		}
+	}
 	steps := []string{}
 	signals := []string{}
 	out := row{"action": "assistant", "id": p.ID, "choice": t.choice, "thread": p.Sender}
@@ -179,8 +184,11 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput)
 		return out, nil
 	}
 	for range 12 {
-		frame, e := z.fixture.Frame(z.now, p, need, a)
+		frame, e := z.assistantFrame(p, t, need, a)
 		if e != nil {
+			if e == errWorker {
+				z.workerFault = true
+			}
 			break
 		}
 		next, e := z.backendStep(t, frame)

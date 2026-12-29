@@ -84,23 +84,30 @@ func (c *Client) call(ctx context.Context, command string, body []byte, download
 	ctx, cancel := context.WithTimeout(ctx, clientLimit)
 	defer cancel()
 
-	// The receiver may reject a duplicate without reading any input.
-	// Independent half-pipes let that reply pass while the sender is blocked.
-	in, send := io.Pipe()
-	receive, out := io.Pipe()
-	var group sync.WaitGroup
-	group.Go(func() {
-		defer send.Close()
-		_ = writeChunks(send, body)
-	})
-	group.Go(func() {
-		defer in.Close()
-		defer out.Close()
-		c.server.serve(ctx, c.grant, command, in, out)
-	})
-	obj, data, err := readReply(receive, download)
-	receive.Close()
-	group.Wait()
+	var obj fields
+	var data []byte
+	var err error
+	if c.server.pipe != nil {
+		obj, data, err = c.server.pipeCall(ctx, pipeChannel, command, body, download, c.grant)
+	} else {
+		// The receiver may reject a duplicate without reading any input.
+		// Independent half-pipes let that reply pass while the sender is blocked.
+		in, send := io.Pipe()
+		receive, out := io.Pipe()
+		var group sync.WaitGroup
+		group.Go(func() {
+			defer send.Close()
+			_ = writeChunks(send, body)
+		})
+		group.Go(func() {
+			defer in.Close()
+			defer out.Close()
+			c.server.serve(ctx, c.grant, command, in, out)
+		})
+		obj, data, err = readReply(receive, download)
+		receive.Close()
+		group.Wait()
+	}
 	// Recheck access before disclosing names as well as bytes. A callback
 	// may itself cancel the request, so check ctx after the last callback.
 	if err == nil && ctx.Err() == nil && (download || strings.HasPrefix(command, "ls ")) && c.grant() != nil {

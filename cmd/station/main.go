@@ -214,6 +214,17 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	}
 }
 func run() error {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "-offline-xfer-worker":
+			return xferWorker()
+		case "-offline-assistant-worker":
+			return assistantWorker()
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-offline-panel-ocr" {
+		return runOCRPanel(os.Args[2:])
+	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-station-worker" {
 		var tools string
 		if len(os.Args) == 3 {

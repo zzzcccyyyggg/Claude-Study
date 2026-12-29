@@ -31,6 +31,7 @@ type Server struct {
 	in, out map[string]file
 	serial  uint64
 	disk    *diskStore
+	pipe    *pipeArea
 	audit   auditLog
 }
 
@@ -46,6 +47,9 @@ func NewServer(now func() time.Time) *Server {
 func (s *Server) Input(name string) ([]byte, error) {
 	if !validName(name) {
 		return nil, ErrBadName
+	}
+	if s.pipe != nil {
+		return s.workspacePipe(pipeInput, name, nil)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,6 +78,10 @@ func (s *Server) Publish(name string, data []byte) error {
 	}
 	if len(data) > MaxFileSize {
 		return ErrTooBig
+	}
+	if s.pipe != nil {
+		_, err := s.workspacePipe(pipePublish, name, data)
+		return err
 	}
 	f := file{modified: s.now(), hash: digest(data)}
 	s.mu.Lock()

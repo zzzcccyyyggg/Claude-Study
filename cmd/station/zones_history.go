@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 7
+const zoneRevision = 8
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 8 validates the offline terminal calls before admission.
 	// Revision 7 adds communication archives and staged output expiry.
 	// Revision 6 adds calibrated observations, terminal startup and disk transfers.
 	// Revision 5 adds terminal observations, lifecycle receipts and background tasks.
@@ -117,6 +118,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyInbound = rec.Revision < 4
 		z.legacyStorage = rec.Revision < 6
 		z.legacyArchive = rec.Revision < 7
+		z.legacyHost = rec.Revision < 8
 		z.legacyWorkflow = rec.Revision < 5
 		z.outcome = rec.Outcome
 		if z.legacyEvents && z.wechat != nil {
@@ -152,6 +154,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyInbound = false
 	z.legacyStorage = false
 	z.legacyArchive = false
+	z.legacyHost = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
@@ -216,6 +219,14 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errHistoryCapacity
 	}
 	result, err := z.step(ctx, q)
+	if z.workerFault {
+		z.workerFault = false
+		if z.history != nil {
+			z.history.full = true
+			z.fenced = z.store != nil
+		}
+		return nil, errWorker
+	}
 	if z.archiveFault && z.history != nil {
 		// A later replay could write successfully and produce a different
 		// receipt. Preserve the previous durable snapshot instead.

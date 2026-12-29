@@ -26,8 +26,18 @@ func (z *zoneSession) runtimeStatus(ctx context.Context, q zoneInput) (row, erro
 		stations = append(stations, row{"slot": n, "process": s.worker != nil, "connected": s.gateway.LocalStatus().Online, "outstanding": z.stationInUse(n)})
 	}
 	out := row{"action": "runtime-status", "work": z.work, "comm": z.comm, "stations": stations}
+	if h := z.assistantHost; h != nil {
+		out["assistant"] = row{"connected": h.worker.connected(), "active": len(h.receipts), "stats": h.stats}
+	}
 	if z.manager.AuthorizeFiles(z.comm, z.work) != nil {
 		return out, nil
+	}
+	if z.xferWorker != nil {
+		connected := z.xferWorker.Connected()
+		out["transfer"] = row{"connected": connected}
+		if !connected {
+			return out, nil
+		}
 	}
 	inspect, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

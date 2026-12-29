@@ -49,6 +49,6 @@ func roundTrip() (string, error) {
 
 ## 排版与文件观察
 
-[Split 和 Pacer](../orca/reply.go) 独立于队列。原始回复保持完整。私聊调用 `Split(text, agent, "")`，群聊第三个参数传发话人显示名。每条连同前缀最多 1500 个 Unicode 码点，最多三段。发生截断时返回 true，前两段展示开头，第三段说明长度。第 7 版通信区调用方在保存全文后使用 [SplitArchived](ARCHIVES.md) 追加可查询的逻辑名称。`Pacer.Reserve` 在间隔不足 1.5 秒或过去一分钟已有 15 条时返回 false。
+[Split 和 Pacer](../orca/reply.go) 独立于队列。原始回复保持完整。私聊调用 `Split(text, agent, "")`，群聊第三个参数传发话人显示名。每条连同前缀最多 1500 个 Unicode 码点，最多三段。发生截断时返回 true，前两段展示开头，第三段说明长度。从第 7 版起，通信区调用方在保存全文后使用 [SplitArchived](ARCHIVES.md) 追加可查询的逻辑名称。`Pacer.Reserve` 在间隔不足 1.5 秒或过去一分钟已有 15 条时返回 false。
 
 [FileScanner](../orca/files.go) 每个会话使用独立实例。连续两次观察文件名、大小和修改时间一致，且相隔至少 3 秒后，按修改时间从早到晚每轮给出至多五项。完成后以 `Record` 登记调用方提供的字节。同名文件只改时间且内容未变时不会重复计入。文件记录保留最近 500 项。文件记录和限速时间只在各自的实例中保存，不包含在消息快照里。

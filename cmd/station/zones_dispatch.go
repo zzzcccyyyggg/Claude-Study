@@ -106,6 +106,7 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 }
 
 func (z *zoneSession) completed(t *zoneTurn, answered bool) {
+	z.releaseAssistant(t)
 	d := &z.dispatch
 	t.dispatch.completed = d.next()
 	if answered {

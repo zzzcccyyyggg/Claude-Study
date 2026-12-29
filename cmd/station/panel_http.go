@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,12 +24,34 @@ import (
 var panelAssets embed.FS
 
 type localPanel struct {
-	mu   sync.Mutex
-	host string
-	z    *zoneSession
+	ocr             *localOCR
+	mu              sync.Mutex
+	host            string
+	z               *zoneSession
+	firstAllocation map[string]uint32
+}
+
+// A number such as ws02 may be allocated again. The header distinguishes
+// allocations without changing the zone event wire format or stored history.
+// Called with p.mu held, before the current request can replace the route.
+func (p *localPanel) allocationHeader() string {
+	if p.z.zoneRoute == nil || p.z.comm == "" {
+		return ""
+	}
+	if p.firstAllocation == nil {
+		p.firstAllocation = make(map[string]uint32)
+	}
+	if _, ok := p.firstAllocation[p.z.comm]; !ok {
+		p.firstAllocation[p.z.comm] = p.z.allocation
+	}
+	return strconv.FormatUint(uint64(p.z.allocation), 10)
 }
 
 func servePanel(demo bool) error {
+	return servePanelWithOCR(demo, nil)
+}
+
+func servePanelWithOCR(demo bool, ocr *localOCR) error {
 	var z *zoneSession
 	var err error
 	if demo {
@@ -62,7 +85,7 @@ func servePanel(demo bool) error {
 	}
 	defer ln.Close()
 	z.processes = true
-	app := &localPanel{host: ln.Addr().String(), z: z}
+	app := &localPanel{host: ln.Addr().String(), z: z, ocr: ocr}
 	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -144,7 +167,7 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	comm := r.Header.Values("X-Local-Comm")
 	if r.Method == "POST" {
 		limit := int64(64 << 10)
-		if r.URL.Path == "/lab/event" && len(comm) == 1 && comm[0] != "" {
+		if (r.URL.Path == "/lab/event" || r.URL.Path == "/lab/recognize") && len(comm) == 1 && comm[0] != "" {
 			limit = 3 << 20 // one PNG plus its OCR observations
 		}
 		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
@@ -156,6 +179,36 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	allocation := p.allocationHeader()
+	checkSelection := func(query bool) bool {
+		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
+			reject(409, "PRECONDITION")
+			return false
+		}
+		// Legacy clients may read the current layout or use an ID that has
+		// never been recycled. After reuse, a write or scan must be bound.
+		values := r.Header.Values("X-Local-Allocation")
+		if len(values) == 0 && (query || p.firstAllocation[p.z.comm] == p.z.allocation) {
+			return true
+		}
+		if len(values) != 1 || values[0] != allocation {
+			reject(409, "STALE_ALLOCATION")
+			return false
+		}
+		return true
+	}
+	if r.URL.Path == "/lab/recognize" && r.Method == "POST" && p.ocr != nil {
+		if !checkSelection(false) {
+			return
+		}
+		result, code := p.recognize(r.Context(), body)
+		if code != "" {
+			reject(422, code)
+			return
+		}
+		reply(200, result)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: apiPath, Body: body})
 		status := result["status"].(int)
@@ -183,9 +236,7 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch event.Op {
 	case "calibrate", "calibration", "observe":
-		// A different tab can change the active allocation during the upload.
-		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
-			reject(409, "PRECONDITION")
+		if !checkSelection(event.Op == "calibration") {
 			return
 		}
 	}
@@ -193,6 +244,12 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		reject(409, "PRECONDITION")
 		return
+	}
+	if event.Op == "calibration" && p.ocr != nil {
+		data["ocr"] = true
+	}
+	if allocation != "" && (event.Op == "status" || event.Op == "calibration") {
+		h.Set("X-Local-Allocation", allocation)
 	}
 	reply(200, data)
 }

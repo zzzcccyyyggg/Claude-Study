@@ -1,0 +1,243 @@
+package orca
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// PaneState is the bridge's recovery information for a single session.
+// It contains no command, question, terminal transcript or model reply.
+type PaneState struct {
+	Serial   uint64
+	Handle   string
+	Previous []string
+}
+
+func (f *Fixture) PaneState(p Receipt) (PaneState, error) {
+	pane, ok := f.panes[p.Session]
+	if ok && pane.owner != p.route() {
+		return PaneState{}, ErrConflict
+	}
+	return PaneState{f.serial, pane.current, slices.Clone(pane.remaining)}, nil
+}
+
+// BindCreated records only the handle accepted by the isolated runtime.
+// The same sequence is used by transcript replay, which starts no terminal.
+func (f *Fixture) BindCreated(p Receipt, frame Frame) error {
+	state, e := f.PaneState(p)
+	if e != nil || state.Handle != "" || frame.Kind != "create" {
+		return ErrConflict
+	}
+	v := DecodeEnvelope("create", frame.Envelope)
+	if v.Why != "" || v.Handle != fmt.Sprintf("term_fixture-%016x", state.Serial+1) {
+		return ErrConflict
+	}
+	if f.panes == nil {
+		f.panes = map[string]fixturePane{}
+	}
+	f.panes[p.Session] = fixturePane{owner: p.route(), current: v.Handle, remaining: state.Previous}
+	f.serial++
+	return nil
+}
+
+// TerminalRequest travels on a private pipe. Plan is data; no operating
+// system command line, shell or network connection is created from it.
+// The question travels only with send. Resume is a prompt anchor taken
+// from an already confirmed local receipt after a process restart.
+type TerminalRequest struct {
+	Plan    CLIPlan
+	Route   Receipt
+	Need    Transition
+	State   PaneState
+	Observe AssistantInput
+	Resume  string
+}
+
+type TerminalStats struct {
+	Calls     int `json:"calls"`
+	Sends     int `json:"submissions"`
+	Recovered int `json:"recovered"`
+}
+
+type submission struct {
+	request, retry, handle, anchor string
+	owner                          route
+	digest                         [32]byte
+}
+
+type OfflineTerminals struct {
+	workspace string
+	sent      map[string]submission
+	stats     TerminalStats
+}
+
+func (r *OfflineTerminals) Stats() TerminalStats { return r.stats }
+
+// The renderer only uses the first non-blank 40-character echo. Never
+// retain the rest of an accepted question in a terminal's state.
+func promptAnchor(s string) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		chars := []rune(screenFold(line))
+		if len(chars) > 0 {
+			return string(chars[:min(40, len(chars))])
+		}
+		break
+	}
+	return " "
+}
+
+func (f *Fixture) PrepareCLI(p Receipt, need Transition, command string, a AssistantInput, resume bool) (TerminalRequest, error) {
+	plan, e := CLIPlanFor(p, need, command)
+	if e != nil || len(plan.Args) == 0 || !label(p.Session) || !label(p.ID) || a.Validate() != nil {
+		return TerminalRequest{}, ErrInvalid
+	}
+	state, e := f.PaneState(p)
+	if e != nil {
+		return TerminalRequest{}, e
+	}
+	q := TerminalRequest{Plan: plan, Route: p, Need: need, State: state}
+	q.Route.Text = ""
+	var ok bool
+	if q.Observe, ok = projectObservation(need.Next, a); !ok {
+		return TerminalRequest{}, ErrInvalid
+	}
+	if resume {
+		if need.Next != "wait" && need.Next != "probe" && need.Next != "after" {
+			return TerminalRequest{}, ErrConflict
+		}
+		q.Resume = promptAnchor(cliMessage(p.Agent, p.Text))
+	}
+	return q, nil
+}
+
+func projectObservation(kind string, a AssistantInput) (out AssistantInput, ok bool) {
+	switch kind {
+	case "create", "list", "relist", "idle", "send":
+	case "before":
+		out.Startup = a.Startup
+	case "wait":
+		out.Wait, out.Blocked, out.Busy = a.Wait, a.Blocked, a.Busy
+		if strings.TrimSpace(a.Answer) != "" {
+			out.Answer = "ready"
+		}
+	case "probe":
+		out.Wait = a.Wait
+	case "after":
+		out.Answer, out.Wait = a.Answer, a.Wait
+	default:
+		return out, false
+	}
+	return out, true
+}
+
+func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
+	p, n := q.Route, q.Need
+	if observation, ok := projectObservation(n.Next, q.Observe); !ok || q.Observe != observation {
+		return Frame{}, ErrInvalid
+	}
+	// Recover positional data from the same command shape as the original
+	// CLI. Reject extra options, different selectors, or a redirected target.
+	if p.Text != "" || !label(p.ID) || !label(p.Session) || p.Position != 1 || p.Duplicate ||
+		(r.workspace != "" && p.Workspace != r.workspace) || q.Observe.Validate() != nil {
+		return Frame{}, ErrInvalid
+	}
+	args := q.Plan.Args
+	command := p.Agent
+	switch n.Next {
+	case "create":
+		if len(args) < 9 || q.State.Handle != "" {
+			return Frame{}, ErrConflict
+		}
+		command = args[8]
+	case "send":
+		if len(args) < 7 {
+			return Frame{}, ErrInvalid
+		}
+		p.Text = args[6]
+	case "list", "relist", "before", "idle", "wait", "probe", "after":
+	default:
+		return Frame{}, ErrInvalid
+	}
+	expected, e := CLIPlanFor(p, n, command)
+	if e != nil || !slices.Equal(expected.Args, args) || expected.TimeoutMS != q.Plan.TimeoutMS {
+		return Frame{}, ErrInvalid
+	}
+	if q.State.Handle != "" && !terminalID.MatchString(q.State.Handle) {
+		return Frame{}, ErrInvalid
+	}
+	for _, prev := range q.State.Previous {
+		if !terminalID.MatchString(prev) || prev == q.State.Handle {
+			return Frame{}, ErrInvalid
+		}
+	}
+
+	sub, active := r.sent[p.Session]
+	matches := active && sub.request == p.ID && sub.owner == p.route() && sub.handle == n.Handle
+	reading := n.Next == "wait" || n.Next == "probe" || n.Next == "after"
+	if active && (!matches || !reading && n.Next != "send") {
+		return Frame{}, ErrConflict
+	}
+	for session, other := range r.sent {
+		if session != p.Session && (other.request == p.ID || other.handle == n.Handle || other.owner == p.route()) {
+			return Frame{}, ErrConflict
+		}
+	}
+	restoring := q.Resume != ""
+	if restoring {
+		if !reading || active || len([]rune(q.Resume)) > 40 || !validText(q.Resume) {
+			return Frame{}, ErrConflict
+		}
+		sub = submission{request: p.ID, retry: n.Retry, owner: p.route(), handle: n.Handle, anchor: q.Resume}
+	} else if reading && !matches {
+		return Frame{}, ErrConflict
+	}
+	if n.Next == "send" {
+		digest := sha256.Sum256([]byte(p.Text))
+		if active && (sub.retry != n.Retry || sub.digest != digest) {
+			return Frame{}, ErrConflict
+		}
+		sub = submission{request: p.ID, retry: n.Retry, owner: p.route(), handle: n.Handle, anchor: promptAnchor(p.Text), digest: digest}
+	}
+	p.Text = "observation"
+	if n.Next == "after" && sub.anchor == " " {
+		p.Text = "\u200b"
+	} else if n.Next == "after" {
+		p.Text = sub.anchor
+	}
+	var render Fixture
+	render.serial = q.State.Serial
+	if q.State.Handle != "" || len(q.State.Previous) > 0 {
+		render.panes = map[string]fixturePane{p.Session: {owner: p.route(), current: q.State.Handle, remaining: q.State.Previous}}
+	}
+	frame, e := render.Frame(time.Time{}, p, n, q.Observe)
+	if e != nil {
+		return Frame{}, e
+	}
+	r.workspace = p.Workspace
+	r.stats.Calls++
+	if n.Next == "send" && !active || restoring {
+		if r.sent == nil {
+			r.sent = make(map[string]submission)
+		}
+		r.sent[p.Session] = sub
+		if restoring {
+			r.stats.Recovered++
+		} else {
+			r.stats.Sends++
+		}
+	}
+	return frame, nil
+}
+func (r *OfflineTerminals) Release(session, id string) bool {
+	if sub, ok := r.sent[session]; ok && sub.request == id {
+		delete(r.sent, session)
+		return true
+	}
+	return false
+}

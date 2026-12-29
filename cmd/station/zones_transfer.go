@@ -31,7 +31,7 @@ func (z *zoneSession) allowFiles(enable bool) error {
 
 func (z *zoneSession) newTransfer(now func() time.Time) (*xfer.Server, error) {
 	if z.processes {
-		return xfer.NewDiskServer(now)
+		return z.openXfer(now)
 	}
 	return xfer.NewServer(now), nil
 }
@@ -43,6 +43,7 @@ func (t *zoneTurn) closeTransfer() {
 }
 
 func (z *zoneSession) discardTurn(id string) {
+	z.releaseAssistant(z.turns[id])
 	z.turns[id].closeTransfer()
 	delete(z.turns, id)
 }
