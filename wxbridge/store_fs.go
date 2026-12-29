@@ -32,6 +32,10 @@ func validStoreKey(name string) bool {
 // Walk components by directory handle. OpenRoot alone would follow links
 // in the supplied directory name. Never inspect an unrelated subtree.
 func openStoreDir(dir string) (*os.Root, error) {
+	return walkStoreDir(dir, true)
+}
+
+func walkStoreDir(dir string, create bool) (*os.Root, error) {
 	if dir == "" || !utf8.ValidString(dir) || filepath.Clean(dir) == "." ||
 		strings.HasPrefix(filepath.ToSlash(dir), "//") || filepath.VolumeName(dir) != "" && !filepath.IsAbs(dir) {
 		return nil, ErrStoreUnsafe
@@ -55,7 +59,7 @@ func openStoreDir(dir string) (*os.Root, error) {
 		return nil, err
 	}
 	for _, part := range strings.Split(strings.TrimPrefix(abs, base), string(filepath.Separator)) {
-		child, e := stepStoreDir(root, part)
+		child, e := walkStoreStep(root, part, create)
 		root.Close()
 		if e != nil {
 			return nil, e
@@ -66,11 +70,15 @@ func openStoreDir(dir string) (*os.Root, error) {
 }
 
 func stepStoreDir(parent *os.Root, name string) (*os.Root, error) {
+	return walkStoreStep(parent, name, true)
+}
+
+func walkStoreStep(parent *os.Root, name string, create bool) (*os.Root, error) {
 	if name == "" || !filepath.IsLocal(name) || strings.Contains(name, ":") {
 		return nil, ErrStoreUnsafe
 	}
 	info, err := parent.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
+	if create && errors.Is(err, os.ErrNotExist) {
 		if err = parent.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}

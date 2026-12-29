@@ -1,0 +1,368 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"wscompute/orca"
+	"wscompute/wxbridge"
+)
+
+type nativeRequest struct {
+	ID     string            `json:"id"`
+	Text   string            `json:"text"`
+	At     json.Number       `json:"at"`
+	State  string            `json:"state"`
+	Seen   json.Number       `json:"seen,omitempty"`
+	Sender string            `json:"sender,omitempty"`
+	Acked  bool              `json:"acked,omitempty"`
+	Before *orca.SavedScreen `json:"before,omitempty"`
+	Retry  *string           `json:"retry,omitempty"`
+	SentAt json.Number       `json:"sentAt,omitempty"`
+}
+
+type nativeTimes struct {
+	Seen    json.Number `json:"seen,omitempty"`
+	Queued  json.Number `json:"queued,omitempty"`
+	Started json.Number `json:"started,omitempty"`
+	Early   bool        `json:"early,omitempty"`
+}
+type nativeReply struct {
+	ID     string       `json:"id"`
+	Text   string       `json:"text"`
+	To     string       `json:"to,omitempty"`
+	Kind   string       `json:"kind,omitempty"`
+	Target string       `json:"target,omitempty"`
+	Times  *nativeTimes `json:"times,omitempty"`
+}
+
+var nativeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
+
+func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
+	if m.Queued.IsZero() {
+		return nil
+	}
+	return &nativeTimes{wxbridge.NativeStamp(m.Seen), wxbridge.NativeStamp(m.Queued), wxbridge.NativeStamp(m.Started), m.Early}
+}
+
+func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex) error {
+	// Imported IDs are stable but may overlap the new session's counters.
+	// Reserve those first across both queues and all attachment bindings.
+	used := map[string]bool{}
+	for _, t := range z.turns {
+		used[t.nativeID] = true
+	}
+	for _, n := range z.dispatch.notes {
+		used[n.nativeID] = true
+	}
+	allocate := func(preferred string) string {
+		id := preferred
+		for i := 1; used[id]; i++ {
+			id = fmt.Sprintf("%s-copy-%d", preferred, i)
+		}
+		used[id] = true
+		return id
+	}
+	peers := map[string]wxbridge.PeerSlot{}
+	queues := map[string][]nativeRequest{}
+	for _, p := range z.wechat.PeerSlots() {
+		peers[p.Name] = p
+		for _, t := range z.wechat.DispatchTargets(p.Name) {
+			queues[peerPath(p, "queue/"+t.Agent+".json")] = []nativeRequest{}
+		}
+	}
+	for _, r := range z.queue.Pending() {
+		t := z.turns[r.ID]
+		state, ok := z.queue.Progress(r.ID)
+		if !ok || !z.permitted(t) || t.job != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
+			return errNative
+		}
+		marks := t.dispatch.marks
+		item := nativeRequest{ID: t.nativeID, Text: r.Text, At: wxbridge.NativeStamp(marks.Queued), Seen: wxbridge.NativeStamp(marks.Seen), Sender: t.member, Acked: t.dispatch.early, State: state.Phase}
+		if item.ID == "" {
+			item.ID = allocate(r.ID)
+		}
+		if len(t.inputs) > 0 || t.canCompute {
+			links := nativeLinks{Slot: peers[t.peer].Slot, Thread: t.thread, CanCompute: t.canCompute}
+			if err := links.storeInputs(z, t, tree); err != nil {
+				return err
+			}
+			meta.Tasks[item.ID] = links
+		}
+		if item.State == "sent" {
+			before, ok := t.terminal.SavedScreen()
+			if !ok || !t.synthetic || t.dispatch.sent.IsZero() {
+				return errNative
+			}
+			item.Before = &before
+			item.SentAt = wxbridge.NativeStamp(t.dispatch.sent)
+		}
+		if item.At == "" {
+			return errNative
+		}
+		key := peerPath(peers[t.peer], "queue/"+t.agent+".json")
+		if _, ok := queues[key]; !ok {
+			return errNative
+		}
+		queues[key] = append(queues[key], item)
+	}
+	for k, q := range queues {
+		tree[k] = nativeJSON(q)
+	}
+	type envelope struct {
+		serial uint64
+		reply  nativeReply
+	}
+	pending := []envelope{}
+	for _, n := range z.dispatch.notes {
+		if n.needsFiles || n.file != nil || n.attachment != nil || n.cursor.started || n.to != n.peer || n.text == "" {
+			return errNative
+		}
+		id := n.nativeID
+		if id == "" {
+			id = allocate(n.id)
+		}
+		pending = append(pending, envelope{n.serial, nativeReply{id, n.text, n.to, n.kind, n.agent, nativeMarks(n.marks)}})
+	}
+	for _, t := range z.turns {
+		if t.dispatch.completed == 0 {
+			continue
+		}
+		r, ok := z.queue.PendingReply(t.id)
+		if !ok || t.output != nil || t.decision != nil || t.withheld || t.outboxName != "" || t.dispatch.cursor.started {
+			return errNative
+		}
+		parts, truncated := z.splitReply(r.Text, t)
+		if truncated || len(parts) == 0 {
+			return errNative
+		}
+		for i, part := range parts {
+			reply := nativeReply{ID: allocate(fmt.Sprintf("%s-%d", r.ID, i)), Text: part, To: t.peer, Target: t.agent, Kind: "answer"}
+			if i == 0 {
+				reply.Times = nativeMarks(t.dispatch.carried)
+			}
+			pending = append(pending, envelope{t.dispatch.completed, reply})
+		}
+	}
+	slices.SortStableFunc(pending, func(a, b envelope) int { return int(a.serial) - int(b.serial) })
+	replies := make([]nativeReply, len(pending))
+	for i, v := range pending {
+		replies[i] = v.reply
+	}
+	tree[nativeRoot+"sendq.json"] = nativeJSON(replies)
+	return nil
+}
+
+func nativeList[T any](raw []byte, limit int) ([]T, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var items []T
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&items) != nil || items == nil || len(items) > limit {
+		return nil, errNative
+	}
+	return items, nil
+}
+
+func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex, staged map[string]string) error {
+	seenIDs := map[string]bool{}
+	known := map[string]bool{}
+	expected := map[string]bool{}
+	heads := map[string]*zoneTurn{}
+	var uncertain []*zoneTurn
+	for _, p := range peers {
+		known[p.Name] = true
+		for _, target := range z.wechat.DispatchTargets(p.Name) {
+			key := peerPath(p, "queue/"+target.Agent+".json")
+			expected[key] = true
+			items, e := nativeList[nativeRequest](tree[key], orca.QueueLimit)
+			if e != nil {
+				return e
+			}
+			for i, item := range items {
+				if !nativeID.MatchString(item.ID) || seenIDs[item.ID] || p.Group != (item.Sender != "") || item.Retry != nil || strings.TrimSpace(item.Text) == "" {
+					return errNative
+				}
+				seenIDs[item.ID] = true
+				at, ok := wxbridge.NativeTime(item.At)
+				if !ok || at.IsZero() {
+					return errNative
+				}
+				observed, ok := wxbridge.NativeTime(item.Seen)
+				if !ok {
+					return errNative
+				}
+				sel, ok := z.wechat.ModelFor(p.Name, target.Agent)
+				if !ok {
+					return errNative
+				}
+				r := wxbridge.Result{Action: "forward", Peer: p.Name, Sender: item.Sender, Thread: target.Thread, Agent: target.Agent, Model: sel.Model, Effort: sel.Effort, Body: item.Text, SeenAt: observed}
+				links, bound := meta.Tasks[item.ID]
+				if bound {
+					if links.Slot != p.Slot || links.Thread != target.Thread || links.CanCompute && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
+						return errNative
+					}
+					for j, name := range links.Names {
+						if slices.Contains(links.Names[:j], name) {
+							return errNative
+						}
+					}
+					files, err := z.restoreNativeInputs(tree, staged, p.Name, links.Names)
+					if err != nil {
+						return err
+					}
+					r.Attachments = files
+					for range files {
+						r.Staged = append(r.Staged, true)
+					}
+					delete(meta.Tasks, item.ID)
+				}
+				out := z.accept(r, "")
+				id, ok := out["id"].(string)
+				if !ok || out["action"] != "forward" {
+					return errNative
+				}
+				t := z.turns[id]
+				if i == 0 {
+					heads[target.Thread] = t
+				}
+				t.nativeID = item.ID
+				t.dispatch.early = item.Acked
+				t.dispatch.marks = wxbridge.TimingMarks{Seen: observed, Queued: at, Early: item.Acked}
+				if item.State != "sent" && (item.SentAt != "" || item.Before != nil) {
+					return errNative
+				}
+				switch item.State {
+				case "queued":
+				case "sending":
+					if i != 0 || !z.queue.Begin(id) {
+						return errNative
+					}
+					uncertain = append(uncertain, t)
+				case "sent":
+					sent, ok := wxbridge.NativeTime(item.SentAt)
+					if !ok || sent.IsZero() || sent.Before(at) || sent.After(z.now) || i != 0 || item.Before == nil || z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil {
+						return errNative
+					}
+					t.synthetic = true
+					t.canCompute = links.CanCompute
+					t.dispatch.started, t.dispatch.sent = sent, sent
+					t.dispatch.marks = t.dispatch.marks.Submitted(sent)
+					if z.terminalOwners == nil {
+						z.terminalOwners = map[string]string{}
+					}
+					z.terminalOwners[t.session] = t.peer
+					if !p.Group {
+						z.activity.Start(p.Name, t.thread, sent)
+					}
+				default:
+					return errNative
+				}
+			}
+		}
+	}
+	if len(meta.Tasks) != 0 {
+		return errNative
+	}
+	for k := range tree {
+		if strings.HasPrefix(k, nativeRoot) && strings.Contains(k, "/queue/") && !expected[k] {
+			return errNative
+		}
+	}
+	// Rehydrating a queue must not enqueue a second early acknowledgement.
+	z.dispatch.notes = nil
+	z.dispatch.sequence = 0
+	replies, e := nativeList[nativeReply](tree[nativeRoot+"sendq.json"], 256)
+	if e != nil {
+		return e
+	}
+	rec, _ := z.manager.Get(z.comm)
+	for _, item := range replies {
+		if item.To == "" {
+			item.To = z.wechat.PrimaryContact()
+		}
+		if !known[item.To] || !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
+			return errNative
+		}
+		seenIDs[item.ID] = true
+		member, thread := "", ""
+		for _, g := range rec.Groups {
+			if g.Name == item.To {
+				for _, m := range g.Members {
+					if strings.HasPrefix(item.Text, m+"：") {
+						if member != "" {
+							return errNative
+						}
+						member = m
+					}
+				}
+				if member == "" {
+					return errNative
+				}
+			}
+		}
+		for _, t := range z.wechat.DispatchTargets(item.To) {
+			if item.Target == t.Agent {
+				thread = t.Thread
+			}
+		}
+		if item.Target != "" && thread == "" {
+			return errNative
+		}
+		switch item.Kind {
+		case "":
+			item.Kind = "notice"
+		case "ack", "notice", "queued", "answer", "waiting", "blocked", "reconnected", "restarted", "warning", "reply", "retry":
+		default:
+			return errNative
+		}
+		if !z.permitted(&zoneTurn{work: z.work, peer: item.To, member: member}) {
+			return errNative
+		}
+		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, false)
+		n := &z.dispatch.notes[len(z.dispatch.notes)-1]
+		n.nativeID, n.thread = item.ID, thread
+		// An answer can belong to an earlier, now completed request.
+		if head := heads[thread]; item.Kind == "ack" && head != nil && head.member == member {
+			n.request = head.id
+		}
+		if item.Times != nil {
+			var ok bool
+			if n.marks.Seen, ok = wxbridge.NativeTime(item.Times.Seen); !ok {
+				return errNative
+			}
+			if n.marks.Started, ok = wxbridge.NativeTime(item.Times.Started); !ok {
+				return errNative
+			}
+			if n.marks.Queued, ok = wxbridge.NativeTime(item.Times.Queued); !ok {
+				return errNative
+			}
+			n.marks.Early = item.Times.Early
+		}
+	}
+	// Only the receiver knows whether a sending entry actually landed.
+	// Recover it once as an explanation, never as another submission.
+	for _, t := range uncertain {
+		var gist string
+		for _, req := range z.queue.Pending() {
+			if req.ID == t.id {
+				gist = wxbridge.InflightGist(req.Text)
+				break
+			}
+		}
+		message := "重启前这条不确定发出去没有，为了不让智能体收两遍，没有重发：「" + gist + "」。需要的话再发一次"
+		if z.queue.Complete(t.id, message) != nil {
+			return errNative
+		}
+		z.completed(t, false)
+		t.closeTransfer()
+		t.inputs = nil
+		z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+	}
+	return nil
+}

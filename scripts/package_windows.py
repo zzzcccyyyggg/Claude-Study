@@ -26,7 +26,12 @@ EXAMPLES = {
 README = """Claude-Study · Windows x64 三区离线体验
 
 请完整解压到普通目录，再双击启动文件。本包不需要管理员权限。
-网页只监听本机回环地址，状态随进程退出清空。不要输入真实聊天内容或账号信息。
+网页只监听本机回环地址。请使用合成消息和附件，避免输入真实聊天内容或账号信息。
+
+resume.cmd     首次打开示例环境，关闭后再运行可继续。校准、名单、消息和附件保存在
+               %LOCALAPPDATA%\\Claude-Study-Session。存储为明文。请勿共享此目录。
+               同时只能打开一个保存面板。达到上限后仍可查看原记录。
+               demo.cmd 与 empty.cmd 使用临时会话，退出清空。
 
 demo.cmd       打开示例环境。保持窗口开启，复制显示的 127.0.0.1 网址到浏览器。
                点击「运行算力站自检」，核对开始回执、模拟助手和站端任务编号。
@@ -58,7 +63,10 @@ def sha(data):
 
 
 def launcher(args, interactive):
-    lines = ["@echo off", "setlocal", "chcp 65001 >nul", '"%~dp0station.exe" ' + args,
+    lines = ["@echo off", "setlocal DisableDelayedExpansion", "chcp 65001 >nul"]
+    if "%LOCALAPPDATA%" in args:
+        lines.append("if not defined LOCALAPPDATA exit /b 1")
+    lines += ['"%~dp0station.exe" ' + args,
              'set "rc=%errorlevel%"', "if errorlevel 1 pause" if interactive else "pause",
              "exit /b %rc%", ""]
     return "\r\n".join(lines).encode("ascii")
@@ -80,6 +88,7 @@ def assemble(binary, digest):
         "station.exe": binary,
         "说明.txt": README.format(digest=digest).replace("\n", "\r\n").encode("utf-8-sig"),
         "demo.cmd": launcher("-offline-panel demo", True),
+        "resume.cmd": launcher(r'-offline-panel-store "%LOCALAPPDATA%\Claude-Study-Session"', True),
         "empty.cmd": launcher("-offline-panel", True),
     }
     for key, (doc, count) in EXAMPLES.items():

@@ -20,6 +20,7 @@ python scripts/terminal.py
 python scripts/jobs.py
 python scripts/runtime.py
 python scripts/workers.py
+python scripts/bridge_files.py
 python scripts/archives.py
 python scripts/calibration.py
 python scripts/startup.py
@@ -40,6 +41,7 @@ python scripts/package_source.py
 | [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
 | [archives.py](../scripts/archives.py) | 50 次交互、三次重启。核对未删节的原文、投递失败分段、过期和清理 |
 | [workers.py](../scripts/workers.py) | 45 次交互、三次重启。已提交的私聊和群聊分别继续，未投给错误会话 |
+| [bridge_files.py](../scripts/bridge_files.py) | 73 次交互。迁移 27 个文件，移除源目录，恢复确认与附件批次，算力站将两份同名附件打包，仅原会话可以领取 |
 | [runtime.py](../scripts/runtime.py) | 32 次交互、两次重启。核对历史去重、独立算力站进程和收发文件在磁盘上的内容 |
 | [calibration.py](../scripts/calibration.py) | 12 次交互、两次重启，使用合成五点鼠标轨迹和 PNG 核对校准 |
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
@@ -128,8 +130,13 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 722 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 745 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
+| [会话槽号](PEER-SLOTS.md) | 157 / 157 | 在 1,430 次名单变更中核对私聊与群的编号、目录及目标 |
+| [待确认消息和附件批次](PEER-BATCH.md) | 288 / 288 | 核对文件表示、会话归属、到期及重新载入 |
+| [通信区状态文件](BRIDGE-STATUS-FILE.md) | 293 / 293 | 核对离线状态、队列计数、联系人和延迟字段 |
+| [原格式互读](BRIDGE-FILES.md) | 31 次交互、6 次迁移 | 留存部署的原函数重写合成文件后，无附加索引也能继续两条已提交请求，重复提交为零 |
+| [面板重启](PANEL-STORE.md) | 2 次刷新、2 个浏览器上下文 | 五点布局、两名联系人、一组群聊和自检结果保留。第 512 条后拒写且可读 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
 |[分块传输](STATION-CHUNKS.md)|36 次交互、5 个进程|20 MiB 分三块核对完整摘要。超出 1 字节时不上传。另验证 3 次持久化重启|

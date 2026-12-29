@@ -4,6 +4,9 @@ const dialog = $("dialog"), content = $("content");
 const roles = {work:"工作区", comm:"通讯区"};
 const states = {running:"运行中", stopped:"已停止", destroyed:"已拆除", failed:"失败", allocating:"已预留"};
 const failures = {
+  STORE_FAILED:"本地记录写入失败，面板已停止接受操作。请检查存储目录并重启程序。",
+  STORE_FULL:"本地会话记录已到容量上限，本次操作未执行。请保留原目录并换用新目录。",
+  STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",
   STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
   OCR_INPUT:"请核对识别请求和群聊选项。",
   OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",

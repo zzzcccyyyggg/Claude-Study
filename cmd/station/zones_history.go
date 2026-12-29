@@ -39,7 +39,8 @@ type zoneRecord struct {
 	Outcome  *recordedJob
 }
 type zoneHistory struct {
-	Empty   bool `json:"Empty,omitempty"`
+	Bridge  *bridgeSeed `json:"Bridge,omitempty"`
+	Empty   bool        `json:"Empty,omitempty"`
 	Version int
 	Epoch   time.Time
 	Events  []zoneRecord
@@ -102,6 +103,13 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.processes = ctx.Value(stationProcesses{}) == true
 	z.now = h.Epoch
 	z.replaying = true
+	if h.Bridge != nil {
+		h.used = len(nativeJSON(h.Bridge)) + 16
+		if h.Empty || h.used > historyLimit-64*1024 || z.loadBridgeSeed(h.Bridge) != nil {
+			z.close()
+			return nil, errRestore
+		}
+	}
 	for _, rec := range h.Events {
 		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || !rec.validOutcome() {
 			z.close()

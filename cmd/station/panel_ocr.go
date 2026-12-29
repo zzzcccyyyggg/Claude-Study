@@ -20,6 +20,12 @@ type localOCR struct {
 }
 
 func runOCRPanel(args []string) error {
+	if len(args) == 4 && (args[0] == "store" || args[0] == "empty-store") && args[1] != "" {
+		return runOCRConfigured(args[2:], args[1], args[0] == "empty-store")
+	}
+	return runOCRConfigured(args, "", false)
+}
+func runOCRConfigured(args []string, dir string, empty bool) error {
 	demo := len(args) > 0 && args[0] == "demo"
 	if demo {
 		args = args[1:]
@@ -56,6 +62,9 @@ func runOCRPanel(args []string) error {
 		return errors.New("本机 OCR 初始化失败，请核对本地依赖和模型")
 	}
 	defer func() { engine.worker.close() }()
+	if dir != "" {
+		return serveStoredPanel(dir, empty, engine)
+	}
 	return servePanelWithOCR(demo, engine)
 }
 

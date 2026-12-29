@@ -81,6 +81,14 @@ func loadStored(ctx context.Context, s *wxbridge.Store, newDir bool) (*zoneSessi
 }
 
 func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) (*zoneSession, error) {
+	return readStoredHost(ctx, s, newDir, empty, false)
+}
+
+func loadStoredForExport(ctx context.Context, s *wxbridge.Store) (*zoneSession, error) {
+	return readStoredHost(ctx, s, false, false, true)
+}
+
+func readStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty, export bool) (*zoneSession, error) {
 	var prev savedZones
 	raw, err := s.ReadBytes("session.json")
 	if errors.Is(err, os.ErrNotExist) && newDir && s.Created() {
@@ -117,7 +125,7 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 	// Check the initial host, even if all of its original allocations
 	// have since been retired. An interrupted job must remain untouched
 	// when a directory is opened with the wrong mode.
-	if z.history.Empty != empty {
+	if !export && z.history.Empty != empty {
 		z.close()
 		return nil, errRestore
 	}
@@ -150,7 +158,7 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 		z.close()
 		return nil, err
 	}
-	if prev.Incoming != nil || prev.Pending != "" || recovery != nil || z.jobsLost || len(z.history.Events) != before {
+	if !export && (prev.Incoming != nil || prev.Pending != "" || recovery != nil || z.jobsLost || len(z.history.Events) != before) {
 		if err = z.save(s, ""); err != nil {
 			z.close()
 			return nil, err
@@ -186,18 +194,12 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 		case station.DecodeStrict(in.Bytes(), &q) != nil || len(in.Bytes()) > 512<<10 && !q.carriesFile() || q.Op == "resume" || q.Op == "checkpoint":
 			reply = row{"action": "error", "error": "此输入不能写入持久会话"}
 		default:
-			before := len(z.history.Events)
-			reply, e = z.event(ctx, q)
+			reply, e = z.persistEvent(ctx, q)
 			if e != nil {
 				if z.fenced {
 					return e
 				}
 				reply = row{"action": "error", "error": e.Error()}
-			} else if z.fenced || z.history.full || len(z.history.Events) != before {
-				if e = z.save(s, ""); e != nil {
-					return e
-				}
-				z.fenced = false
 			}
 		}
 		if e = out.Encode(reply); e != nil {
@@ -205,4 +207,28 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 		}
 	}
 	return in.Err()
+}
+
+// persistEvent is shared by the streaming CLI and the stored panel. Once
+// a commit fails, do not accept another operation against uncommitted state.
+func (z *zoneSession) persistEvent(ctx context.Context, q zoneInput) (row, error) {
+	if z.store == nil {
+		return z.event(ctx, q)
+	}
+	if z.fenced {
+		return nil, errRestore
+	}
+	before := len(z.history.Events)
+	reply, e := z.event(ctx, q)
+	if e != nil {
+		return nil, e
+	}
+	if z.fenced || z.history.full || len(z.history.Events) != before {
+		if e = z.save(z.store, ""); e != nil {
+			z.fenced = true
+			return nil, e
+		}
+		z.fenced = false
+	}
+	return reply, nil
 }

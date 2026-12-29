@@ -23,12 +23,12 @@ type Attachment struct {
 	Data []byte `json:"data"`
 }
 type batch struct {
-	seen         time.Time
-	files        []Attachment
-	staged       []bool
-	text         []string
-	agent        string
-	start, until time.Time
+	seen               time.Time
+	files              []Attachment
+	staged             []bool
+	items              []peerBatchItem
+	agent              string
+	start, last, until time.Time
 }
 
 func fileKind(data []byte) string {
@@ -201,7 +201,13 @@ func (b *Bridge) finish(p *route) Result {
 	q := p.batch
 	p.batch = nil
 	r := b.result(p, q.agent, "forward")
-	words := strings.TrimSpace(strings.Join(q.text, "\n"))
+	var captions []string
+	for _, item := range q.items {
+		if item.Kind == "text" {
+			captions = append(captions, item.Text)
+		}
+	}
+	words := strings.TrimSpace(strings.Join(captions, "\n"))
 	for _, a := range q.files {
 		words += " @data/transfer/in/" + a.Name
 	}
@@ -231,6 +237,7 @@ func (b *Bridge) bufferFile(now time.Time, p *route, r Result, file Attachment, 
 	q := p.batch
 	q.files = append(q.files, file)
 	q.staged = append(q.staged, staged)
+	q.record(now, peerBatchItem{Kind: "file", Name: file.Name})
 	if until := now.Add(10 * time.Second); until.After(q.until) {
 		q.until = until
 	}
@@ -246,7 +253,7 @@ func (b *Bridge) deliver(now time.Time, p *route, r Result, text string) Result 
 		if q.agent == "" {
 			q.agent = r.Agent
 		}
-		q.text = append(q.text, text)
+		q.record(now, peerBatchItem{Kind: "text", Target: r.Agent, Text: text})
 		q.seen = now
 		q.until = now.Add(3 * time.Second)
 		r.Action = "buffer"

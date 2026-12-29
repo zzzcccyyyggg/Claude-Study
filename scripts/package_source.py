@@ -13,6 +13,15 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
+    "scripts/bridge_files.py", "docs/BRIDGE-FILES.md", "docs/BRIDGE-STATUS-FILE.md", "docs/PANEL-STORE.md",
+    "docs/PEER-SLOTS.md", "docs/PEER-BATCH.md", "orca/saved_turn.go",
+    "cmd/station/panel_store.go", "cmd/station/panel_store_test.go",
+    "cmd/station/zones_bridge_status_file.go", "cmd/station/zones_bridge_status_file_test.go",
+    "cmd/station/zones_native.go", "cmd/station/zones_native_queue.go",
+    "cmd/station/zones_native_snapshot.go", "cmd/station/zones_native_test.go",
+    "wxbridge/bridge_tree.go", "wxbridge/bridge_tree_test.go", "wxbridge/native_peer.go",
+    "wxbridge/peer_batch.go", "wxbridge/peer_batch_json.go", "wxbridge/peer_batch_test.go",
+    "wxbridge/slots.go", "wxbridge/slots_test.go",
     "scripts/workers.py", "scripts/panel_ocr.py", "docs/WORKERS.md", "docs/PANEL-OCR.md",
     "docs/ORCA-CLI.md", "docs/XFER-PROCESS.md", "orca/cli_plan.go", "orca/terminal_runtime.go",
     "cmd/station/zones_assistant_process.go", "cmd/station/zones_xfer_process.go", "cmd/station/worker_lines.go",

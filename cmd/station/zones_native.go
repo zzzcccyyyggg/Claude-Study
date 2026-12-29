@@ -1,0 +1,397 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"wscompute/station"
+	"wscompute/wxbridge"
+)
+
+const (
+	nativeRoot    = ".wxbridge/"
+	nativeControl = "control/contacts.json"
+	nativeInput   = "data/transfer/in/"
+)
+
+var errNative = errors.New("通信区目录不完整、包含不支持的状态或不符合本地存储要求")
+
+// These files are carried in the initial history, independently of event
+// records. Restarts never reopen the source directory.
+type bridgeSeed struct {
+	Files wxbridge.BridgeTree `json:"files"`
+}
+
+type bridgeConfig struct {
+	Contact string `json:"contact,omitempty"`
+	Quote   string `json:"quote,omitempty"`
+	OutAuto *bool  `json:"outAuto,omitempty"`
+}
+
+func nativeJSON(v any) []byte {
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return nil
+	}
+	return raw
+}
+
+func peerPath(p wxbridge.PeerSlot, name string) string { return path.Join(nativeRoot, p.Dir, name) }
+func peerHeader(p wxbridge.PeerSlot) string {
+	if p.Group {
+		return p.Name + "(1)"
+	}
+	return p.Name
+}
+
+// Do not let a duplicate key silently replace a destination or a state.
+func nativeUnique(d *json.Decoder, depth int, exactKeys bool) bool {
+	if depth > 32 {
+		return false
+	}
+	t, e := d.Token()
+	if e != nil {
+		return false
+	}
+	delim, ok := t.(json.Delim)
+	if !ok {
+		return true
+	}
+	if delim != '{' && delim != '[' {
+		return false
+	}
+	keys := map[string]bool{}
+	for d.More() {
+		childMap := false
+		if delim == '{' {
+			k, e := d.Token()
+			field, ok := k.(string)
+			if !exactKeys {
+				// encoding/json also accepts case variants of tagged fields.
+				field = strings.ToUpper(field)
+				childMap = depth == 0 && (field == "SLOTS" || field == "TASKS" || field == "SHA256")
+			}
+			if e != nil || !ok || keys[field] {
+				return false
+			}
+			keys[field] = true
+		}
+		if !nativeUnique(d, depth+1, childMap) {
+			return false
+		}
+	}
+	_, e = d.Token()
+	return e == nil
+}
+
+func validateNative(tree wxbridge.BridgeTree) error {
+	if len(tree) == 0 || len(tree) > 200 || len(tree[nativeControl]) == 0 || len(tree[nativeControl]) > 16384 {
+		return errNative
+	}
+	room := 3 << 20
+	for key, v := range tree {
+		room -= len(v)
+		if room < 0 || len(key) > 512 {
+			return errHistoryCapacity
+		}
+		if strings.HasPrefix(key, nativeInput) {
+			name := strings.TrimPrefix(key, nativeInput)
+			if !station.ValidSharedName(name) || !wxbridge.VisibleOutputName(name) || restrictedAttachment(name, v) || wxbridge.CheckInbound(time.Time{}, 0, wxbridge.Attachment{Name: name, Data: v}).Reason != "" {
+				return errNative
+			}
+			continue
+		}
+		if key == nativeRoot+"pause" && len(v) == 0 {
+			continue
+		}
+		if !strings.HasSuffix(key, ".json") || len(v) > 512<<10 || !utf8.Valid(v) || !json.Valid(v) || !nativeUnique(json.NewDecoder(bytes.NewReader(v)), 0, false) {
+			return errNative
+		}
+		if restrictedJSON(v) {
+			return errHistorySensitive
+		}
+	}
+	return nil
+}
+
+func (z *zoneSession) nativeSnapshot() (wxbridge.BridgeTree, error) {
+	if z.wechat == nil || z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
+		return nil, errNative
+	}
+	b := z.wechat
+	mode := b.SavedMode()
+	cfg := bridgeConfig{Contact: b.PrimaryContact(), Quote: "drop"}
+	if mode.Inline {
+		cfg.Quote = "inline"
+	}
+	auto := z.outbound.Automatic()
+	cfg.OutAuto = &auto
+	slots := b.ExportSlots()
+	tree := wxbridge.BridgeTree{
+		nativeControl:                   []byte(z.roster),
+		nativeRoot + "peers.json":       slots.Peers,
+		nativeRoot + "group-slots.json": slots.Groups,
+		nativeRoot + "config.json":      nativeJSON(cfg),
+		nativeRoot + "status.json":      nativeJSON(z.bridgeStatusFile()),
+	}
+	if mode.Manual {
+		tree[nativeRoot+"pause"] = []byte{}
+	}
+	if mode.HaveSequence {
+		tree[nativeRoot+"modeseq.json"] = nativeJSON(row{"seq": mode.Sequence})
+	}
+	if cal := z.activeCalibration(); cal != nil {
+		tree[nativeRoot+"layout.json"] = nativeJSON(cal)
+	}
+	for _, p := range b.PeerSlots() {
+		route, ok := b.SavedRoute(p.Name, p.Group)
+		if !ok {
+			return nil, errNative
+		}
+		tree[peerPath(p, "route.json")] = nativeJSON(route)
+		seen, ok := b.ExportSeen(peerHeader(p), p.Group)
+		if !ok {
+			return nil, errNative
+		}
+		if !bytes.Equal(seen, []byte("null")) {
+			tree[peerPath(p, "bubbles.json")] = seen
+		}
+		pending, ok := b.ExportPending(p.Name, p.Group, z.now)
+		if !ok {
+			return nil, errNative
+		}
+		tree[peerPath(p, "pending.json")] = pending
+		batch, ok := b.ExportBatch(p.Name, p.Group)
+		if !ok {
+			return nil, errNative
+		}
+		tree[peerPath(p, "batch.json")] = batch
+		files, ok := b.ExportBatchFiles(p.Name, p.Group)
+		if !ok {
+			return nil, errNative
+		}
+		for _, f := range files {
+			if z.inbox == nil || z.manager.AuthorizeFiles(z.comm, z.work) != nil {
+				return nil, errNative
+			}
+			raw, err := z.inbox.Input(f.Name)
+			if err != nil || !bytes.Equal(raw, f.Data) {
+				return nil, errNative
+			}
+			tree[nativeInput+f.Name] = raw
+		}
+	}
+	meta := newNativeIndex(z.now)
+	if e := z.exportNativeQueues(tree, meta); e != nil {
+		return nil, e
+	}
+	meta.seal(tree)
+	return tree, validateNative(tree)
+}
+
+func (z *zoneSession) loadBridgeSeed(seed *bridgeSeed) error {
+	tree := seed.Files
+	if e := validateNative(tree); e != nil {
+		return e
+	}
+	meta, e := readNativeIndex(tree)
+	if e != nil || !meta.At.IsZero() && !z.now.Equal(meta.At) {
+		return errNative
+	}
+	if _, e := z.replaceRoster(tree[nativeControl]); e != nil {
+		return errNative
+	}
+	b, e := wxbridge.NewFromControlWithSlots([]byte(z.roster), wxbridge.PeerSlotFiles{Peers: tree[nativeRoot+"peers.json"], Groups: tree[nativeRoot+"group-slots.json"]})
+	if e != nil {
+		return errNative
+	}
+	z.wechat = b
+	var cfg bridgeConfig
+	if data, ok := tree[nativeRoot+"config.json"]; ok && station.DecodeStrict(data, &cfg) != nil {
+		return errNative
+	}
+	z.outbound = wxbridge.NewOutbound(cfg.OutAuto == nil || *cfg.OutAuto)
+	_, manual := tree[nativeRoot+"pause"]
+	mode := wxbridge.SavedMode{Manual: manual, Inline: cfg.Quote == "inline"}
+	if data, ok := tree[nativeRoot+"modeseq.json"]; ok {
+		var saved struct {
+			Seq *uint64 `json:"seq"`
+		}
+		if station.DecodeStrict(data, &saved) != nil || saved.Seq == nil {
+			return errNative
+		}
+		mode.HaveSequence = true
+		mode.Sequence = *saved.Seq
+	}
+	b.RestoreMode(mode)
+	b.SetReady(z.ingressReady())
+	z.bindIntake()
+	if data, ok := tree[nativeRoot+"layout.json"]; ok {
+		var saved wxbridge.Calibration
+		if station.DecodeStrict(data, &saved) != nil || !saved.Valid() {
+			return errNative
+		}
+		z.calibration = &saved
+	}
+	// Only the current roster chooses paths and destinations.
+	live := map[string]bool{}
+	staged := map[string]string{}
+	peers := b.PeerSlots()
+	for _, p := range peers {
+		live[peerPath(p, ".")] = true
+		if data, ok := tree[peerPath(p, "route.json")]; ok {
+			var route wxbridge.SavedRoute
+			if station.DecodeStrict(data, &route) != nil || !b.RestoreRoute(p.Name, p.Group, route) {
+				return errNative
+			}
+		}
+		if data, ok := tree[peerPath(p, "bubbles.json")]; ok {
+			if wxbridge.DecodeSeen(data) == nil || !b.LoadSeen(peerHeader(p), p.Group, data) {
+				return errNative
+			}
+		}
+	}
+	for _, p := range peers {
+		if data, ok := tree[peerPath(p, "pending.json")]; ok && !b.LoadPending(p.Name, p.Group, z.now, data) {
+			return errNative
+		}
+		if data, ok := tree[peerPath(p, "batch.json")]; ok {
+			names, valid := wxbridge.BatchNames(data)
+			if !valid {
+				return errNative
+			}
+			attachments, e := z.restoreNativeInputs(tree, staged, p.Name, names)
+			if e != nil {
+				return e
+			}
+			if !b.LoadBatchAt(p.Name, p.Group, data, attachments, z.now) {
+				return errNative
+			}
+		}
+	}
+	if e = z.loadNativeQueues(tree, peers, meta, staged); e != nil {
+		return e
+	}
+	for key := range tree {
+		if strings.HasPrefix(key, nativeInput) && staged[strings.TrimPrefix(key, nativeInput)] == "" {
+			return errNative
+		}
+		switch key {
+		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json":
+			if !live[path.Dir(key)] {
+				return errNative
+			}
+		}
+		if strings.HasPrefix(key, nativeRoot+"peers/") {
+			dir := path.Dir(key)
+			if path.Base(dir) == "queue" {
+				dir = path.Dir(dir)
+			}
+			if !live[dir] {
+				return errNative
+			}
+		}
+	}
+
+	for _, p := range peers {
+		if data, ok := tree[peerPath(p, "inflight.json")]; ok {
+			z.notifyIntake(b.RecoverInflightJSON(z.now, p.Name, "", p.Group, data))
+		}
+	}
+	return nil
+}
+
+func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) error {
+	a, e := filepath.Abs(src)
+	if e != nil {
+		return errNative
+	}
+	b, e := filepath.Abs(dest)
+	if e != nil {
+		return errNative
+	}
+	a, b = strings.ToLower(filepath.Clean(a))+string(os.PathSeparator), strings.ToLower(filepath.Clean(b))+string(os.PathSeparator)
+	if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+		return errNative
+	}
+	summary := row{"action": op}
+	switch op {
+	case "bridge-export":
+		store, e := wxbridge.OpenTransferStore(src, false)
+		if e != nil {
+			return e
+		}
+		defer store.Close()
+		z, e := loadStoredForExport(ctx, store)
+		if e != nil {
+			return e
+		}
+		defer z.close()
+		tree, e := z.nativeSnapshot()
+		if e != nil {
+			return e
+		}
+		// Validate ownership and combined queue limits before creating a destination.
+		check, e := newZones()
+		if e != nil {
+			return e
+		}
+		check.now = z.now
+		e = check.loadBridgeSeed(&bridgeSeed{Files: tree})
+		check.close()
+		if e != nil {
+			return e
+		}
+		if e = tree.WriteNew(dest); e != nil {
+			return e
+		}
+		summary["files"], summary["comm"], summary["work"] = len(tree), z.comm, z.work
+	case "bridge-import":
+		tree, e := wxbridge.ReadBridgeTree(src)
+		if e != nil {
+			return e
+		}
+		z, e := newZones()
+		if e != nil {
+			return e
+		}
+		defer z.close()
+		z.processes = ctx.Value(stationProcesses{}) == true
+		meta, e := readNativeIndex(tree)
+		if e != nil {
+			return e
+		}
+		if !meta.At.IsZero() {
+			z.now = meta.At.UTC()
+		}
+		seed := &bridgeSeed{Files: tree}
+		z.history = &zoneHistory{Version: 1, Epoch: z.now, Bridge: seed, used: len(nativeJSON(seed)) + 16}
+		if e = z.loadBridgeSeed(seed); e != nil {
+			return e
+		}
+		if !z.roomForRecovery("") || z.history.used > historyLimit-64*1024 {
+			return errHistoryCapacity
+		}
+		store, e := wxbridge.OpenTransferStore(dest, true)
+		if e != nil {
+			return e
+		}
+		defer store.Close()
+		if e = z.save(store, ""); e != nil {
+			return e
+		}
+		summary["files"], summary["comm"], summary["work"] = len(tree), z.comm, z.work
+	default:
+		return errNative
+	}
+	return json.NewEncoder(w).Encode(summary)
+}

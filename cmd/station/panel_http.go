@@ -24,6 +24,7 @@ import (
 var panelAssets embed.FS
 
 type localPanel struct {
+	storeFailed     bool
 	ocr             *localOCR
 	mu              sync.Mutex
 	host            string
@@ -78,6 +79,10 @@ func servePanelWithOCR(demo bool, ocr *localOCR) error {
 			return e
 		}
 	}
+	return servePanelSession(z, ocr)
+}
+
+func servePanelSession(z *zoneSession, ocr *localOCR) error {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		z.close()
@@ -155,6 +160,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			types := map[string]string{"/index.html": "text/html", "/panel.css": "text/css", "/panel.js": "text/javascript"}
 			h.Set("Content-Type", types[path]+"; charset=utf-8")
+			if path == "/index.html" && p.z.store != nil {
+				data = persistentPage(data)
+			}
 			_, _ = w.Write(data)
 			return
 		}
@@ -179,6 +187,10 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.storeFailed {
+		reject(503, "STORE_FAILED")
+		return
+	}
 	allocation := p.allocationHeader()
 	checkSelection := func(query bool) bool {
 		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
@@ -210,14 +222,19 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: apiPath, Body: body})
+		result, ok := p.perform(r.Context(), zoneInput{Op: "panel-api", API: &panelRequest{Method: r.Method, Path: apiPath, Body: body}}, reject)
+		if !ok {
+			return
+		}
 		status := result["status"].(int)
 		if result["ok"] == true {
 			// The HTTP demo has no background service. Only after the update
 			// has been admitted do we advance its local worker. The browser
 			// fetches the final job state independently, including failures.
 			if r.URL.Path == "/api/orca-runtime/update" && r.Method == "POST" {
-				p.z.admin(&adminInput{Argv: []string{"orca-runtime", "run"}})
+				if _, ok := p.perform(r.Context(), zoneInput{Op: "admin", Admin: &adminInput{Argv: []string{"orca-runtime", "run"}}}, reject); !ok {
+					return
+				}
 			}
 			reply(status, result["data"])
 		} else {
@@ -240,9 +257,8 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data, e := p.z.event(r.Context(), event)
-	if e != nil {
-		reject(409, "PRECONDITION")
+	data, ok := p.perform(r.Context(), event, reject)
+	if !ok {
 		return
 	}
 	if event.Op == "calibration" && p.ocr != nil {

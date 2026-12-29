@@ -52,6 +52,7 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	nativeID                              string
 	stagedAt                              time.Time
 	outboxName                            string
 	withheld                              bool

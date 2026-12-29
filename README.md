@@ -12,6 +12,10 @@
 
 ## 打开本机面板
 
+**首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再打包示例文件。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
+
+从源码运行[可保存的面板](docs/PANEL-STORE.md)时，执行 `go run ./cmd/station -offline-panel-store ../study-session`。面板与命令行共用同一份本机记录，切换前先关闭占用目录的进程。要把当前通信区换到另一份测试环境，请按[原格式目录迁移](docs/BRIDGE-FILES.md)操作。
+
 在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。选择「运行算力站自检」或「打包示例文件」。后者会将两份合成附件交给算力站，取回真实 ZIP 并提供下载。微信输入和回执都由本机模拟。
 
 自检和打包会让[隔离区助手](docs/ASSISTANT.md)接收任务、从模拟终端读取当前任务的结果并回给原会话。连续点击两次自检可观察会话复用。在「调度状态」点 `/模型` 可查看设置。[模型切换](docs/MODEL.md)和[旧终端处理](docs/RELAUNCH.md)均使用本机测试数据。
@@ -24,7 +28,7 @@
 go run ./cmd/station -offline-panel demo
 ```
 
-省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。任务完成后，打开「本地算力站 → 查看站点状态」可核对版本、作业上限与最近传输字节数。[站点观测](docs/TELEMETRY.md)使用本机网关记录。点击「调度状态」可核对排队情况、群聊状态和[附件收发记录](docs/CLAIMS.md)。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作与 47 条本地示例](docs/PANEL.md)。
+省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。任务完成后，打开「本地算力站 → 查看站点状态」可核对版本、作业上限与最近传输字节数。[站点观测](docs/TELEMETRY.md)使用本机网关记录。点击「调度状态」可核对排队情况、群聊状态和[附件收发记录](docs/CLAIMS.md)。按 Ctrl+C 停止。`-offline-panel` 临时模式的记录随进程退出清空，保存模式会保留记录。详见[面板操作与 47 条本地示例](docs/PANEL.md)。
 
 工作区和通讯区都能通过「详情 → 出口管理」查看[共享目录](docs/CATALOG.md)，分区停机后可跟随默认项或固定选择。更改目录时先预览受影响的分区。另有[访问预览](docs/LOCALACCESS.md)与[宿主诊断](docs/HOSTCHECKS.md)。目录、访问与健康状态均使用模拟记录，不包含真实连接、口令或脚本。
 
@@ -88,6 +92,7 @@ flowchart LR
 | [微信查询助手状态与停止排队](docs/TERMINAL.md) | `python scripts/terminal.py` |
 | [两类分区的分阶段启动、失败与重试](docs/LIFECYCLE.md) | `python scripts/lifecycle.py` |
 | [并行私聊和群聊，重启后继续等待原回合](docs/WORKERS.md) | `python scripts/workers.py` |
+| [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
 | [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |
 | [原文存档、失败重试、跨进程恢复和到期清理](docs/ARCHIVES.md) | `python scripts/archives.py` |
 | [微信窗口五点校准和恢复](docs/CALIBRATION.md) | `python scripts/calibration.py` |
