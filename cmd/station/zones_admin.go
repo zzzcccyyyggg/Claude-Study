@@ -19,9 +19,12 @@ func adminFailure(code int, step, msg string) row {
 
 var errUnsupported = errors.New("离线管理入口未实现此操作")
 
+func (z *zoneSession) runtimeReady(comm, work string) bool {
+	return !z.orcaRuntime.Down(comm) && !z.orcaRuntime.Down(work)
+}
 func (z *zoneSession) ingressReady() bool {
 	c, ok := z.manager.Get(z.comm)
-	return !z.yield.Blocked() && ok && c.Components["wxbridge"] && c.Components["desktop"] && z.manager.Authorize(z.comm, z.work) == nil
+	return !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && ok && c.Components["wxbridge"] && c.Components["desktop"] && z.manager.Authorize(z.comm, z.work) == nil
 }
 
 // The administrator channel accepts an argument vector, never a shell string.
@@ -39,12 +42,17 @@ func (z *zoneSession) admin(a *adminInput) row {
 		if setup {
 			before, _ = z.manager.SetupStatus(cmd.ID)
 		}
+		rev, cleanRev := z.orcaRuntime.Revision(), z.cleanup.Revision()
 		data, err = z.applyCommand(cmd, a.Payload)
+		var ports *workspace.OpenPortError
+		if errors.As(err, &ports) {
+			return adminFailure(ports.Code, ports.Step, ports.Message)
+		}
 		var se *workspace.SetupError
 		if errors.As(err, &se) {
 			failure := adminFailure(se.Code, se.Step, se.Message)
 			after, _ := z.manager.SetupStatus(cmd.ID)
-			if !reflect.DeepEqual(before, after) {
+			if (setup && !reflect.DeepEqual(before, after)) || z.orcaRuntime.Revision() != rev || z.cleanup.Revision() != cleanRev {
 				failure["changed"] = true
 			}
 			return failure
@@ -72,11 +80,47 @@ func (z *zoneSession) admin(a *adminInput) row {
 func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (any, error) {
 	m := z.manager
 	id := cmd.ID
-	if len(raw) > 0 && cmd.Name != "setup" && cmd.Name != "agent" && cmd.Name != "repair-agents" && cmd.Name != "host-status" && cmd.Name != "host-packages" && cmd.Name != "comm-packages" && cmd.Name != "allocate" && cmd.Name != "set-contacts" && cmd.Name != "set-resources" && !(cmd.Name == "compute" && cmd.Option == "stations") {
-		return nil, workspace.ErrInvalid
+	if len(raw) > 0 {
+		switch cmd.Name {
+		case "setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer":
+			// Only operations with typed payloads reach their decoders below.
+		case "compute":
+			if cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
+				return nil, workspace.ErrInvalid
+			}
+		default:
+			return nil, workspace.ErrInvalid
+		}
 	}
 	var err error
 	switch cmd.Name {
+	case "link", "pair-offer":
+		var q workspace.AccessFixture
+		if len(raw) > 0 && station.DecodeStrict(raw, &q) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		return m.Access(id, cmd.Name == "pair-offer", q)
+	case "orca-runtime":
+		var q workspace.OrcaRuntimeInput
+		if len(raw) > 0 && station.DecodeStrict(raw, &q) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		q.Now = z.now.Unix()
+		v, err := z.orcaRuntime.Apply(cmd.Option, q, m.List())
+		if z.wechat != nil && (cmd.Option != "status" || len(raw) > 0) {
+			z.wechat.SetReady(z.ingressReady())
+		}
+		return v, err
+	case "set-identity":
+		return m.SetLocaleJSON(id, raw)
+	case "clear-identity":
+		return m.ClearLocale(id)
+	case "set-open-ports":
+		return m.SetOpenPortsJSON(id, raw)
+	case "host-clean":
+		return z.cleanup.Apply(cmd.Option, raw, m.List())
+	case "open-ports-list":
+		return m.OpenPortsList(), nil
 	case "host-status":
 		if len(raw) == 0 {
 			return m.HostInventory()
@@ -124,6 +168,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	case "status":
 	case "start":
 		err = m.Start(id)
+		if err == nil {
+			z.orcaRuntime.Forget(id)
+		}
 	case "stop":
 		err = m.Stop(id)
 	case "set-port":
@@ -155,7 +202,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			return nil, workspace.ErrState
 		}
 		rec, _ := m.Get(id)
-		active := rec.Components["desktop"] && rec.Components["wxbridge"] && !r.yield.Blocked() && m.Authorize(id, r.work) == nil
+		active := rec.Components["desktop"] && rec.Components["wxbridge"] && !r.yield.Blocked() && z.runtimeReady(id, r.work) && m.Authorize(id, r.work) == nil
 		status, _ := m.WXBridgeStatus(id, z.bridgeObservation(rec), z.now.Unix())
 		return row{"id": id, "mode": r.wechat.Mode(), "ready": active, "status": status}, nil
 	case "orcalink":
@@ -182,7 +229,27 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			}
 			return config, e
 		case "status":
-			return m.SelectStation(id, 0)
+			return m.ComputeStatus(id)
+		case "set":
+			return m.SetComputeTiers(id, raw)
+		case "renew":
+			return m.RenewStation(id, raw, z.now)
+		case "remove":
+			result, e := m.DisconnectStation(id, raw)
+			if e == nil {
+				for _, route := range z.routes {
+					if route.work != id {
+						continue
+					}
+					for n, s := range route.slots {
+						if result.Slot == 0 || result.Slot == n {
+							s.close()
+							delete(route.slots, n)
+						}
+					}
+				}
+			}
+			return result, e
 		default:
 			return nil, errUnsupported
 		}

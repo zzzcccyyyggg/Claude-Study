@@ -14,6 +14,7 @@ func validDisplay(s string) bool { return strings.TrimSpace(s) != "" && panelNam
 // Display names, orchestration preferences and the allocation payload have
 // different owners. Only the allocation request goes to the manager.
 type PanelCreate struct {
+	Identity string        `json:"identity,omitempty"`
 	Name     string        `json:"name"`
 	Request  CreateRequest `json:"request"`
 	AutoPair bool          `json:"orcalink"`
@@ -44,6 +45,11 @@ func ParsePanelCreate(body json.RawMessage) (PanelCreate, error) {
 			err = json.Unmarshal(v, &q.Role)
 		case "target":
 			err = json.Unmarshal(v, &q.Target)
+		case "identity":
+			if !ValidateLocaleJSON(v) {
+				return PanelCreate{}, ErrInvalid
+			}
+			draft.Identity = string(v)
 		case "orcalink":
 			err = json.Unmarshal(v, &draft.AutoPair)
 		case "cpus", "memoryMB":

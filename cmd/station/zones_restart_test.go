@@ -162,6 +162,37 @@ func TestZoneRestartSensitiveInputs(t *testing.T) {
 	if !sensitiveRecord(zoneRecord{Outcome: &recordedJob{Job: labTask{File: &labFile{Data: []byte(sample)}}}}) {
 		t.Fatal("unfiltered output")
 	}
+	// The same credential warning must be recognised in legacy Chinese text.
+	marked := []byte{0xc3, 0xdc, 0xc2, 0xeb, 0x3a, 0x20, 'd', 'e', 'm', 'o', '1', '2', '3', '4'}
+	if !restrictedContent(marked) || restrictedContent([]byte{0xd6, 0xd0, 0xce, 0xc4}) {
+		t.Fatal("GB18030 inspection")
+	}
+	wide := append([]byte("password"), 0xa3, 0xba, 'd', 'e', 'm', 'o')
+	if !restrictedAttachment("note.txt", wide) || !restrictedAttachment("note.txt", []byte("password：demo")) {
+		t.Fatal("outbound and storage must both reject a full-width separator")
+	}
+	damaged := append(marked, 0x81)
+	for _, ext := range []string{"txt", "MD", "jSoN", "csv", "log"} {
+		name := "sample.part." + ext
+		q := zoneInput{Op: "message", Message: &wxbridge.Event{ID: "bad", Side: "L", Title: "主控",
+			Attachment: &wxbridge.Attachment{Name: name, Data: damaged}}}
+		if _, err := z.event(t.Context(), q); err != errHistorySensitive {
+			t.Fatalf("malformed %s input reached history: %v", ext, err)
+		}
+		file := &labFile{Name: name, Data: damaged}
+		if !sensitiveRecord(zoneRecord{Outcome: &recordedJob{Job: labTask{File: file}}}) {
+			t.Fatalf("unfiltered malformed %s output", ext)
+		}
+		if !restrictedAttachment(name, []byte("ok\x00tail")) || restrictedAttachment(name, []byte{0xd6, 0xd0, 0xce, 0xc4}) {
+			t.Fatalf("inconsistent %s text classification", ext)
+		}
+	}
+	archive := []byte{'P', 'K', 3, 4, 0, 0xff}
+	in := zoneInput{Op: "message", Message: &wxbridge.Event{Attachment: &wxbridge.Attachment{Name: "sample.txt.zip", Data: archive}}}
+	out := zoneRecord{Outcome: &recordedJob{Job: labTask{File: &labFile{Name: "sample.txt.zip", Data: archive}}}}
+	if sensitiveEvent(in) || sensitiveRecord(out) {
+		t.Fatal("non-text binary treated as malformed text")
+	}
 	invalid, err := z.event(t.Context(), zoneInput{Op: "admin", Admin: &adminInput{Argv: []string{"invalid-command"}}})
 	if err != nil || invalid["ok"] != false {
 		t.Fatal(invalid, err)

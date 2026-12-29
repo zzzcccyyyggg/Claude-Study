@@ -50,6 +50,9 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 	switch q.Op {
 	case "zone-start":
 		err = z.manager.Start(id)
+		if err == nil {
+			z.orcaRuntime.Forget(id)
+		}
 		action = "zone-started"
 	case "zone-stop":
 		err = z.manager.Stop(id)

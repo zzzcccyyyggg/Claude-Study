@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -23,6 +24,8 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
+	grant     []string
+	expiry    [4]time.Time
 	labels    map[int]string
 	mode      string
 	preferred int
@@ -95,6 +98,19 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 			rows[n] = r
 		} else if r.Label != "" {
 			s.labels[n] = r.Label
+		}
+	}
+	// Only a new demo inventory gets the default. An explicit empty grant
+	// survives inventory refreshes and registering a previously removed slot.
+	if len(rows) > 0 && s.grant == nil {
+		s.grant = []string{"task"}
+	}
+	for slot := range s.rows {
+		if row, ok := rows[slot]; !ok {
+			s.expiry[slot] = time.Time{}
+		} else if !s.expiry[slot].IsZero() {
+			row.Expired = s.rows[slot].Expired
+			rows[slot] = row
 		}
 	}
 	s.mode, s.rows = mode, rows
@@ -198,7 +214,7 @@ func (m *Manager) RouteStation(commID, workID string, slot int) (Station, error)
 	if e != nil {
 		return Station{}, e
 	}
-	if !s.Ready() {
+	if !s.Ready() || !slices.Contains(m.records[c.Target].stations.grant, "task") {
 		return Station{}, ErrStation
 	}
 	return s, nil

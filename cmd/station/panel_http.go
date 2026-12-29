@@ -37,6 +37,22 @@ func servePanel(demo bool) error {
 	} else {
 		z = newZoneHost(workspace.New())
 	}
+	// A synthetic release catalog gives the browser the same update path
+	// without ever checking the machine or contacting a package source.
+	if demo {
+		sample := []byte(`{"disk":{"freeMB":3600,"totalMB":20480},"aptBytes":536870912,"journalBytes":419430400}`)
+		if _, e := z.cleanup.Apply("scan", sample, z.manager.List()); e != nil {
+			z.close()
+			return e
+		}
+		installed, latest := "1.4.249", "1.4.297"
+		if _, e := z.orcaRuntime.Apply("status", workspace.OrcaRuntimeInput{
+			Installed: &installed, Latest: &latest, SHA256: strings.Repeat("a", 64), Now: z.now.Unix(),
+		}, z.manager.List()); e != nil {
+			z.close()
+			return e
+		}
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		z.close()
@@ -132,6 +148,12 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: r.URL.Path, Body: body})
 		status := result["status"].(int)
 		if result["ok"] == true {
+			// The HTTP demo has no background service. Only after the update
+			// has been admitted do we advance its local worker. The browser
+			// fetches the final job state independently, including failures.
+			if r.URL.Path == "/api/orca-runtime/update" && r.Method == "POST" {
+				p.z.admin(&adminInput{Argv: []string{"orca-runtime", "run"}})
+			}
 			reply(status, result["data"])
 		} else {
 			reject(status, result["code"].(string))

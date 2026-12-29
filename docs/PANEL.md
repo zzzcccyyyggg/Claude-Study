@@ -30,9 +30,9 @@
 
 消费入口会先检查角色和运行条件，再按顺序调用本地管理模型。返回结果中的 `completed` 表示已经完成的步骤数。开启通道时两步都应成功。关闭只需要一步。工作区停止后无法开启通道，关闭桌面后无法通过面板开启 RDP。
 
-算力站模式写入成功后会查询一次状态。若查询失败，写入依然有效，此时 `completed` 为 1，并返回 `enabled: true` 的默认视图。单独的 GET 查询失败时会报告错误。正常查询展示所有已登记槽位。未实测的延迟和版本保留为空，站点作业内容不会进入面板结果。
+算力站模式写入成功后会查询一次状态。若查询失败，写入依然有效，此时 `completed` 为 1，并返回 `enabled: true` 的默认视图。单独的 GET 查询失败时会报告错误。正常查询展示三个槽位，包括空位。顶层状态固定对应一号站，当前实际派发目标可另查[站点状态](STATIONS.md)。未实测的延迟和版本保留为空，站点作业内容不会进入面板结果。
 
-## 已映射的 20 条路由
+## 已映射的 31 条路由
 
 下表中 `W` 表示 `/api/workspaces/ws01` 或换成对应编号后的路径。ID 来自路径，必须是 `ws01` 至 `ws08`。每个事件只选一个方法和一条路径。
 
@@ -58,6 +58,19 @@
 | POST `W/contacts` | `{"contacts":[{"name":"主控"}]}` | set-contacts，整份替换名单 |
 | POST `W/port` | `{"port":6771}` | set-port |
 | POST `W/compute/mode` | `{"mode":"single"}` | compute stations 后查询 compute status |
+| GET `/api/orca-runtime` | 无 | 查看合成版本、缓存和更新任务 |
+| POST `/api/orca-runtime/update` | `{}` | 登记更新，网页自动运行本地模拟任务 |
+| GET `/api/host/clean` | 无 | 预览模拟磁盘的清理项 |
+| POST `/api/host/clean` | `{"items":["apt-cache"]}` | 仅修改所选模拟记录 |
+| GET `W/link` | 无 | 查询工作区浏览器入口状态 |
+| POST `W/pairing` | `{}` | 核对配对状态，不执行真实交接 |
+| POST `W/identity` | `{"timezone":"Asia/Shanghai","locale":"zh_CN.UTF-8","screen":"1440x900"}` | 停机或故障时设置区域和分辨率 |
+| POST `W/identity/clear` | `{}` | 恢复默认区域 |
+| POST `W/open-ports` | `{"ports":[8123],"names":{"8123":"示例"}}` | 替换模拟清单，不打开端口 |
+| POST `W/compute/tiers` | `{"tiers":["task"]}` | 允许固定任务。空数组暂停新任务 |
+| POST `W/compute/disconnect` | `{"slot":2}` | 断开二号站。`{}` 断开所有站 |
+
+在创建请求中也可以嵌入上述 `identity` 对象。分配并配置工作区后先设置区域再准备环境。通过 JSON 事件提交更新时，需另用 `admin` 的 `["orca-runtime","run"]` 执行模拟作业。完整示例见[维护和恢复](MAINTENANCE.md)。
 
 集合路径由[集合处理器](../cmd/station/zones_collection.go)直接处理。可用 `{"name":"联络","role":"comm","target":"ws01","contact":"主控"}` 创建通讯区，默认尝试配对会话，传入 `"orcalink":false` 可关闭自动配对。成功返回 202，离线版在返回前同步完成准备。步骤失败时保留已分配的编号便于恢复。显示名限 1 到 40 个汉字、英文字母、数字、空格、下划线或短横线。
 

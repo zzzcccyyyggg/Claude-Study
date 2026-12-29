@@ -3,7 +3,6 @@ package wxbridge
 import (
 	"bytes"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -37,7 +36,8 @@ var sensitiveHeader = regexp.MustCompile("(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY|
 var sensitiveValue = regexp.MustCompile("(^|[^a-zA-Z0-9])(?:sk-[-\\w]{16,}|gh[pours]_[a-zA-Z0-9]{20,}|github_pat_\\w{20,}|xox[abposr]-[-a-zA-Z0-9]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|glpat-[-\\w]{20,}|AIza[-\\w]{35}|eyJ[-\\w]{8,}\\.eyJ[-\\w]{8,}\\.[-\\w]{8,})")
 var secretLabel = regexp.MustCompile("(?i)(?:^|[^a-z0-9])(pass(?:word|wd|phrase)|pwd|token|secret|(?:api|access|private)[_-]?key|client[_-]?secret|密码|口令|令牌|密钥|秘钥)[\"']?\\s*[:=：为是]\\s*[\"'“「]?")
 
-func sensitiveText(data []byte) bool {
+// SensitiveAttachmentText applies the outbound policy to decoded UTF-8 text.
+func SensitiveAttachmentText(data []byte) bool {
 	if sensitiveHeader.Match(data) || sensitiveValue.Match(data) {
 		return true
 	}
@@ -73,7 +73,7 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 	if len(f.Data) > 20<<20 {
 		return "", "too-big", false
 	}
-	kind := fileKind(f.Data)
+	kind, text := inspectAttachment(f.Data)
 	if len(f.Data) >= 12 && string(f.Data[:4]) == "RIFF" && string(f.Data[8:12]) == "WEBP" {
 		kind = "webp"
 	}
@@ -93,10 +93,10 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 		ext = "jpg"
 	}
 	if kind == "text" {
-		if !slices.Contains([]string{"log", "json", "md", "csv", "txt"}, ext) {
+		if !TextAttachmentExtension(ext) {
 			return "", "name-ext-mismatch", false
 		}
-		if sensitiveText(f.Data) {
+		if SensitiveAttachmentText(text) {
 			return "", "secret", false
 		}
 	} else if kind != ext {

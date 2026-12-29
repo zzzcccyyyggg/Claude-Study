@@ -28,7 +28,7 @@ func TestZonePanelAPI(t *testing.T) {
 	post("ws02/compute/mode", `{"mode":"multi"}`, 409, 0)
 	post("ws02/orcalink", off, 200, 1)
 	post("ws01/stop", "", 200, 1)
-	post("ws01/compute/mode", `{"mode":"multi"}`, 200, 1)
+	post("ws01/compute/mode", `{"mode":"multi"}`, 200, 2)
 	if z.stationMode != "multi" {
 		t.Fatal("status failure discarded the saved mode")
 	}
@@ -44,7 +44,7 @@ func TestZonePanelAPI(t *testing.T) {
 		t.Fatal(view)
 	}
 	data := view["data"].(row)
-	if data["mode"] != "multi" || data["online"] != true || len(data["stations"].([]row)) != 2 {
+	if data["mode"] != "multi" || data["online"] != true || len(data["stations"].([]row)) != 3 || data["stations"].([]row)[2]["paired"] != false {
 		t.Fatal(data)
 	}
 	if !z.ingressReady() {

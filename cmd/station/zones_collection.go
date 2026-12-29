@@ -20,7 +20,7 @@ func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
 		state = "no-window"
 	case r.wechat.Mode() == "manual":
 		state = "paused"
-	case z.manager.Authorize(c.ID, r.work) != nil:
+	case !z.runtimeReady(c.ID, r.work) || z.manager.Authorize(c.ID, r.work) != nil:
 		state = "not-ready"
 	}
 	raw, _ := json.Marshal(row{"state": state, "updatedAt": z.now.Unix(), "contacts": len(c.Contacts), "groups": len(c.Groups), "manual": r.wechat.Mode() == "manual"})
@@ -34,6 +34,12 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 		"setupVersion": view.SetupVersion, "setupMissing": view.SetupMissing, "failedStep": view.FailedStep,
 		"target": nil, "contact": nil, "contacts": nil, "groups": nil, "link": nil, "xfer": nil,
 		"linkedFrom": []string{}, "xferFrom": []string{}, "openPorts": []int{}, "openPortNames": row{}}
+	if identity, e := z.manager.LocaleStatus(c.ID); e == nil && identity.Identity.Configured {
+		item["identity"] = identity.Identity
+	}
+	if ports, e := z.manager.OpenPortStatus(c.ID); e == nil && len(ports.OpenPorts) > 0 {
+		item["openPorts"], item["openPortNames"] = ports.OpenPorts, ports.OpenPortNames
+	}
 	if name, ok := z.names[c.ID]; ok {
 		item["name"] = name
 	}
@@ -79,7 +85,8 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 					}
 				}
 			}
-			item["compute"] = row{"paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
+			pol, _ := z.manager.ComputeStatus(c.ID)
+			item["compute"] = row{"taskEnabled": len(pol.Set) > 0, "paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
 		}
 	}
 	return item
@@ -135,8 +142,16 @@ func (z *zoneSession) collection(a *panelRequest) row {
 	z.names[id] = d.Name
 	n := 1
 	// A failed preparation preserves the reservation for recovery.
-	for _, cmd := range []string{"provision", "setup", "start"} {
-		r := z.admin(&adminInput{Argv: []string{cmd, id}})
+	commands := []string{"provision"}
+	if d.Identity != "" {
+		commands = append(commands, "set-identity")
+	}
+	for _, cmd := range append(commands, "setup", "start") {
+		q := adminInput{Argv: []string{cmd, id}}
+		if cmd == "set-identity" {
+			q.Payload = json.RawMessage(d.Identity)
+		}
+		r := z.admin(&q)
 		if r["ok"] != true {
 			if cmd == "start" && rec.Role == workspace.Work && r["code"] == 4 {
 				break

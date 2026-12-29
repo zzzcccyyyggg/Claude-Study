@@ -9,6 +9,7 @@ import (
 
 	"wscompute/orca"
 	"wscompute/station"
+	"wscompute/wxbridge"
 )
 
 var (
@@ -75,10 +76,30 @@ func restrictedJSON(raw []byte) bool {
 }
 
 func restrictedContent(data []byte) bool {
-	if len(data) == 0 || !utf8.Valid(data) {
+	if len(data) == 0 {
 		return false
 	}
-	return orca.ScreenSensitive(string(data)) || json.Valid(data) && restrictedJSON(data)
+	if !utf8.Valid(data) {
+		decoded, ok := wxbridge.DecodeAttachmentText(data)
+		if !ok {
+			return false
+		}
+		data = decoded
+	}
+	return wxbridge.SensitiveAttachmentText(data) || orca.ScreenSensitive(string(data)) || json.Valid(data) && restrictedJSON(data)
+}
+
+// The bridge can reject a malformed attachment with a normal reply. Its
+// original bytes would still be part of the recorded event. Require a
+// complete decode for every text extension accepted by the file guard.
+func restrictedAttachment(name string, data []byte) bool {
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		if wxbridge.TextAttachmentExtension(name[dot+1:]) {
+			text, ok := wxbridge.DecodeAttachmentText(data)
+			return !ok || restrictedContent(text)
+		}
+	}
+	return restrictedContent(data)
 }
 
 func sensitiveEvent(q zoneInput) bool {
@@ -92,7 +113,7 @@ func sensitiveEvent(q zoneInput) bool {
 	// mutate the event owned by the caller when dropping encoded copies.
 	if q.Message != nil && q.Message.Attachment != nil {
 		m, a := *q.Message, *q.Message.Attachment
-		if restrictedContent(a.Data) {
+		if restrictedAttachment(a.Name, a.Data) {
 			return true
 		}
 		a.Data = nil
@@ -119,7 +140,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 	job := rec.Outcome.Job
 	if job.File != nil {
 		f := *job.File
-		if restrictedContent(f.Data) {
+		if restrictedAttachment(f.Name, f.Data) {
 			return true
 		}
 		f.Data = nil
@@ -132,9 +153,16 @@ func sensitiveRecord(rec zoneRecord) bool {
 func readOnlyZoneEvent(q zoneInput) bool {
 	if q.Op == "admin" && q.Admin != nil && len(q.Admin.Argv) > 0 {
 		switch q.Admin.Argv[0] {
-		case "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
+		case "host-clean":
+			return len(q.Admin.Argv) == 2 && q.Admin.Argv[1] == "scan" && len(q.Admin.Payload) == 0
+		case "orca-runtime":
+			return len(q.Admin.Argv) == 2 && q.Admin.Argv[1] == "status" && len(q.Admin.Payload) == 0
+		case "open-ports-list", "link", "pair-offer", "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
 			return true
 		}
+	}
+	if q.Op == "panel-api" && q.API != nil && q.API.Method == "POST" && strings.HasSuffix(q.API.Path, "/pairing") {
+		return true
 	}
 	return q.Op == "status" || q.Op == "zone-status" || q.Op == "diagnose" || q.Op == "panel-api" && q.API != nil && q.API.Method == "GET"
 }

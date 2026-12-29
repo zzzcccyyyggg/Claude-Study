@@ -122,7 +122,7 @@ func (b *Bridge) selectRoute(label string) *route {
 	for i, s := range parts {
 		parts[i] = core(s)
 	}
-	var exact, near *route
+	var near *route
 	ambiguous := false
 	for _, p := range b.routes {
 		if p.group() != isGroup {
@@ -130,10 +130,9 @@ func (b *Bridge) selectRoute(label string) *route {
 		}
 		for _, part := range parts {
 			if part == p.title {
-				if exact != nil && exact != p {
-					return nil
-				}
-				exact = p
+				// OCR uses the first exact hit in roster order, regardless
+				// of line order. selected still checks the entire title.
+				return p
 			} else if nearName(p.title, part) {
 				if near != nil && near != p {
 					ambiguous = true
@@ -141,9 +140,6 @@ func (b *Bridge) selectRoute(label string) *route {
 				near = p
 			}
 		}
-	}
-	if exact != nil {
-		return exact
 	}
 	if ambiguous {
 		return nil

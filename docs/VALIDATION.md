@@ -9,6 +9,8 @@
 ```sh
 python scripts/check.py
 python scripts/zones.py
+python scripts/bootstrap.py
+python scripts/maintenance.py
 python scripts/demo.py
 python scripts/package_source.py
 ```
@@ -17,6 +19,8 @@ python scripts/package_source.py
 | --- | --- |
 | [check.py](../scripts/check.py) | `gofmt -l` 没有待格式化的文件，`go test` 与 `go vet` 成功，并在临时目录构建 11 个目标，最后显示 `Checks passed.` |
 | [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
+| [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
+| [maintenance.py](../scripts/maintenance.py) | 74 次交互，模拟更新失败，两次重启后确认旧回复、执行站端自检并核对区域 |
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |
 
@@ -91,10 +95,17 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
-| Go 回归 | 406 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 446 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
-| 微信细项对照 | 539 / 543 | 4 个已知差异见[分区覆盖](ZONE-COVERAGE.md) |
+| 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
+|[区域与桌面](LOCALE.md)|687 / 687|语言、时区、屏幕尺寸、字体和回滚|
+|[受管目录与进程](MANAGED.md)|846 / 846|权限记录、进程结果、渲染和残留判断|
+|[开放端口](OPENPORTS.md)|366 / 366|预留、占用、别名、准入和回滚|
+|[主机清理](HOSTCLEAN.md)|297 / 297|合成磁盘、缓存、临时目录、日志和保留版本|
+|[Orca 运行时](ORCA-RUNTIME.md)|752 / 752|升级、缓存、锁、恢复失败及重启|
+|[配对与启动入口](ACCESS.md)|328 / 346|18 例本地拒绝条件更严格，未分类差异为 0|
+| 维护与历史升级 | 74 次交互及旧版升级 | 从 `a1731e2` 保存的状态恢复已选站点和待确认回复，旧任务不重跑 |
 | 主机与通信区依赖 | 183 / 183 | 合成版本、缓存、摘要和补齐规则 |
 | 环境准备与智能体 | 653 / 653 | 状态、故障注入、重试和维护 |
 | 文件通道和用户目录 | 360 / 360 | 列表、授权、通信桥状态及合成目录 |
@@ -115,7 +126,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 可选工具 | 49 条命令 | 检查 14 个音视频相关输出、6 个文档和 3 个模型输出，含下载后的摘要对照 |
 | 设置回放 | 57 次交互 | 18 条路径成功，含 2 次额外的合成配对回调，兼测状态冲突、参数错误和方法拒绝 |
 
-Windows 权限不足，仅 `TestStoreSymlinks` 跳过。硬链接用例通过。另在无网卡 Linux 客机中确认 `TestStoreSymlinks` 通过。上述分项结果仅适用于各自的对照样本。管理参数映射、[20 条面板路径](PANEL.md)和站端设置回放属于不同接口。
+Windows 权限不足，仅 `TestStoreSymlinks` 跳过。硬链接用例通过。另在无网卡 Linux 客机中确认 `TestStoreSymlinks` 通过。上述分项结果仅适用于各自的对照样本。管理参数映射、[31 条面板路径](PANEL.md)和站端设置回放属于不同接口。
 
 四进程环境的外侧和内侧使用两条虚拟串口，Linux 客机不配置网卡。站端和 VM 分开持有各自的目录。文件样本为 537,865 字节，超过初始窗口。放入后从客机核对内容，反转字节再取回，接着测试重名和空文件。7 次开流中 5 次接受、2 次拒绝，拒绝后再次操作成功。两端均观测到非控制流的窗口更新。没有把文件正文写入流量统计。
 

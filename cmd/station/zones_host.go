@@ -67,6 +67,8 @@ func (z *zoneSession) retire(id string, keep bool) (any, error) {
 	if err := z.manager.Destroy(id, keep); err != nil {
 		return nil, err
 	}
+	z.orcaRuntime.Forget(id)
+	z.cleanup.ForgetAllocation(id)
 	for key, r := range z.routes {
 		if r.comm == id || r.work == id {
 			r.close()

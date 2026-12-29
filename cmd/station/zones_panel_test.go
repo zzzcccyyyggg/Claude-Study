@@ -95,8 +95,15 @@ func TestZoneLinkDirections(t *testing.T) {
 	got := f.step("outbox", peek)
 	name := got["file"].(wxbridge.FileDecision).Name
 	f.step("file-unlink", zoneInput{Op: "file-unlink"})
+	ack := zoneInput{Op: "ack", ID: got["id"].(string)}
+	f.refuse(ack)
+	f.refuse(peek)
 	f.private("drop", "attempt", "/取 "+name)
 	f.step("file-link", zoneInput{Op: "file-link"})
+	if retry := f.step("outbox", peek); retry["id"] != ack.ID {
+		t.Fatal("pending receipt changed during revocation", retry)
+	}
+	f.step("ack", ack)
 	if r := f.private("reply", "claim", "/取 "+name); r["attachment"] == nil {
 		t.Fatal(r)
 	}

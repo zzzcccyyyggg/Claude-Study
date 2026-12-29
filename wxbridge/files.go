@@ -30,13 +30,20 @@ type batch struct {
 }
 
 func fileKind(data []byte) string {
+	kind, _ := inspectAttachment(data)
+	return kind
+}
+
+// Return the decoded inspection view alongside a text classification so
+// that outgoing filters never need to inspect undecoded fallback bytes.
+func inspectAttachment(data []byte) (string, []byte) {
 	switch {
 	case bytes.HasPrefix(data, []byte("%PDF-")):
-		return "pdf"
+		return "pdf", nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")):
 		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil || len(z.File) > 20000 {
-			return ""
+			return "", nil
 		}
 		kind, manifest := "zip", false
 		for _, f := range z.File {
@@ -52,19 +59,20 @@ func fileKind(data []byte) string {
 			}
 		}
 		if manifest {
-			return kind
+			return kind, nil
 		}
-		return "zip"
+		return "zip", nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		return "png"
+		return "png", nil
 	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
-		return "jpg"
+		return "jpg", nil
 	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
-		return "gif"
-	case utf8.Valid(data) && bytes.IndexByte(data, 0) < 0:
-		return "text"
+		return "gif", nil
 	}
-	return ""
+	if text, ok := DecodeAttachmentText(data); ok {
+		return "text", text
+	}
+	return "", nil
 }
 
 func imageBytes(kind string, data []byte) []byte {
@@ -149,7 +157,7 @@ func (b *Bridge) prepare(now time.Time, in Attachment) (Attachment, string) {
 			ext = "jpg"
 		}
 		if kind == "text" {
-			if !slices.Contains([]string{"txt", "md", "json", "csv", "log"}, ext) {
+			if !TextAttachmentExtension(ext) {
 				return Attachment{}, "name-ext-mismatch"
 			}
 		} else if kind != ext {
@@ -256,4 +264,9 @@ func (b *Bridge) flush(now time.Time, force bool) []Result {
 		}
 	}
 	return out
+}
+
+// TextAttachmentExtension recognizes file extensions without a leading dot.
+func TextAttachmentExtension(ext string) bool {
+	return slices.Contains([]string{"txt", "md", "json", "csv", "log"}, strings.ToLower(ext))
 }

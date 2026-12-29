@@ -26,6 +26,13 @@ func (z *zoneSession) preflightPanel(c workspace.Command) row {
 	}
 	pre := panelFailure(409, "PRECONDITION", 0)
 	switch c.Name {
+	case "link", "pair-offer":
+		if rec.State == "destroyed" && c.Name == "pair-offer" {
+			return panelFailure(404, "NOT_FOUND", 0)
+		}
+		if rec.State != "running" || z.orcaRuntime.Down(c.ID) {
+			return pre
+		}
 	case "set-component":
 		if c.Component == "wxbridge" && rec.Role != workspace.Comm || c.Component == "rdp" && c.Option == "on" && !rec.Components["desktop"] {
 			return pre
@@ -84,6 +91,16 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 	for i, s := range steps {
 		r := z.admin(&adminInput{Argv: s.Argv, Payload: s.Payload})
 		if r["ok"] != true {
+			if s.Argv[0] == "pair-offer" && r["step"] == "Orca 版本" {
+				return panelFailure(409, "ORCA_OLD", i)
+			}
+			if r["code"] == 6 && (s.Argv[0] == "orca-runtime" || s.Argv[0] == "set-open-ports" || s.Argv[0] == "link" || s.Argv[0] == "pair-offer") {
+				failure := panelFailure(500, "STEP_FAILED", i)
+				if r["changed"] == true {
+					failure["changed"] = true
+				}
+				return failure
+			}
 			// A mode update has already committed. A subsequent status
 			// failure only loses the fresh status, not the update.
 			if i == 1 && s.Argv[0] == "compute" && s.Argv[1] == "status" {
@@ -106,18 +123,32 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 			}
 		}
 		data = r["data"]
+		if v, ok := data.(workspace.OrcaRuntimeUpdate); ok {
+			data = row{"started": v.Started, "to": v.To, "restart": v.Restart}
+		}
 		if s.Argv[0] == "status" {
 			rec, _ := z.manager.Get(s.Argv[1])
 			data = z.panelItem(rec, z.manager.List())
 		}
 		if s.Argv[0] == "compute" && s.Argv[1] == "status" {
-			current := data.(workspace.Station)
-			data = z.panelCompute(s.Argv[2], &current)
+			data = panelStationView(data.(workspace.ComputeStatus))
 		}
 	}
 	return row{"action": "panel-api", "ok": true, "status": 200, "completed": len(steps), "data": data}
 }
 
+func panelStationView(v workspace.ComputeStatus) row {
+	out := row{"id": v.ID, "enabled": v.Enabled, "server": v.Server, "set": v.Set, "station": v.Station, "effective": v.Effective, "paired": v.Paired, "online": v.Online, "paused": v.Paused, "waiting": false, "version": nil, "pendingExpires": nil, "rttMs": nil, "since": nil, "lastOnline": nil, "lastXfer": nil, "mode": v.Mode, "maxStations": v.MaxStations}
+	list := make([]row, 0, len(v.Stations))
+	for _, s := range v.Stations {
+		list = append(list, row{"slot": s.Slot, "label": s.Label, "paired": s.Paired, "waiting": false, "online": s.Online, "paused": s.Paused, "version": nil, "expires": s.Expires, "expired": s.Expired, "lastOnline": nil, "pendingExpires": nil, "effective": s.Effective})
+	}
+	out["stations"] = list
+	return out
+}
+
+// The earlier release recorded a selected-station projection instead of all
+// three slots. Keep the exact representation for validation of old histories.
 // Only surface fields present in the panel projection. Missing runtime
 // telemetry stays empty, and station job descriptions never enter the view.
 func (z *zoneSession) panelCompute(id string, selected *workspace.Station) row {

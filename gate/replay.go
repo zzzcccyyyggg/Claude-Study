@@ -64,6 +64,20 @@ func (r *Replay) AttachLocal(c net.Conn) error {
 	go func() { _ = r.peer.stationLoop() }()
 	return nil
 }
+
+// PublishLocalRegion delivers only the existing fixed-job grant to a
+// negotiated local station. It never adds a capability or a native tier.
+func (r *Replay) PublishLocalRegion(region proto.WorkspaceRegion) error {
+	if r.peer == nil || !r.State.Paired || !region.Valid() || !slices.Contains(r.peer.sess.Caps, "workspace-region") || !slices.Contains(intersect(r.State.Policy.Server, r.State.Policy.Set), "task") {
+		return errors.New("local region policy unavailable")
+	}
+	msg, e := proto.NewMsg("policy", 0, proto.Policy{Allowed: []string{"task"}, Region: &region})
+	if e != nil {
+		return e
+	}
+	return r.peer.sess.Send(msg)
+}
+
 func (r *Replay) Close() {
 	if r.peer != nil {
 		r.peer.sess.Close()

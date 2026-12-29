@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"wscompute/orca"
+	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/workspace"
 	"wscompute/wxbridge"
@@ -56,9 +57,11 @@ type zoneTurn struct {
 }
 type zoneSession struct {
 	*zoneRoute
-	routes map[string]*zoneRoute
-	names  map[string]string
-	serial uint32
+	routes      map[string]*zoneRoute
+	names       map[string]string
+	serial      uint32
+	orcaRuntime workspace.OrcaRuntime
+	cleanup     workspace.HostClean
 
 	store  *wxbridge.Store
 	fenced bool
@@ -132,7 +135,7 @@ func newZones() (*zoneSession, error) {
 var errNoTurn = errors.New("该会话当前不可处理")
 
 func (z *zoneSession) authorized(t *zoneTurn) bool {
-	return !z.yield.Blocked() && z.wechat.Mode() == "auto" && z.permitted(t)
+	return !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && z.wechat.Mode() == "auto" && z.permitted(t)
 }
 
 // A batch closed by /pause may wait in the queue. Acting on it or
@@ -256,6 +259,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errors.New("请提供一个工作区答复或一个固定任务")
 	}
 	var slot workspace.Station
+	var region proto.WorkspaceRegion
 	var s *localSlot
 	var e error
 	if q.Task != "" {
@@ -266,6 +270,14 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		if z.replaying && z.outcome == nil {
 			return nil, errRestore
 		}
+		view, err := z.manager.LocaleStatus(t.work)
+		if err != nil {
+			return nil, err
+		}
+		region = proto.WorkspaceRegion{Timezone: view.Identity.Timezone, Locale: view.Identity.Locale}
+		if z.replaying && z.outcome.Job.Region != nil && *z.outcome.Job.Region != region {
+			return nil, errRestore
+		}
 		s = z.slots[slot.Slot]
 		if !z.replaying && s == nil {
 			s, e = openSlotWithTools(z.tools)
@@ -273,6 +285,13 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 				return nil, errors.New("站端没有就绪")
 			}
 			z.slots[slot.Slot] = s
+		}
+		if !z.replaying {
+			if e = s.configure(ctx, region); e != nil {
+				s.close()
+				delete(z.slots, slot.Slot)
+				return nil, e
+			}
 		}
 	}
 	if !viaBackend && !z.queue.Begin(q.ID) {
@@ -302,9 +321,14 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			received := s.region
+			job.Region = &received
 			if z.history != nil {
 				z.outcome = &recordedJob{Job: job, Failed: err != nil}
 			}
+		}
+		if job.Region != nil {
+			out["region"] = *job.Region
 		}
 		out["slot"], out["task"], out["job"], out["requests"] = slot.Slot, job.Task, job.ID, job.Trace
 		if err != nil {
@@ -348,14 +372,16 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	if !z.authorized(t) || t.agent != msg.Agent || t.work != msg.Workspace || t.thread != msg.Sender {
 		return nil, errNoTurn
 	}
+	// A file channel can be revoked between peek and acknowledgment.
+	// Keep the pending receipt until the channel is available again.
+	if (t.output != nil || t.decision != nil) && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+		return nil, errNoTurn
+	}
 	if q.Op == "ack" || q.Op == "verify-delivery" {
 		if !t.presented || q.ID != msg.ID {
 			return nil, errNoTurn
 		}
 		if q.Op == "verify-delivery" {
-			if (t.output != nil || t.decision != nil) && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
-				return nil, errNoTurn
-			}
 			if result, e := z.confirmDelivery(q, t, msg.Text); result != nil || e != nil {
 				return result, e
 			}
@@ -369,9 +395,6 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	parts, truncated := orca.Split(msg.Text, t.agent, t.member)
 	out := row{"action": "outbox", "id": msg.ID, "request": msg.RequestID, "to": t.peer, "parts": parts, "truncated": truncated}
 	if t.output != nil || t.decision != nil {
-		if z.manager.AuthorizeFiles(z.comm, t.work) != nil {
-			return nil, errNoTurn
-		}
 		if !t.presented {
 			ready, e := z.download(t)
 			if e != nil {
@@ -550,9 +573,10 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errors.New("时间增量超出范围")
 		}
 		z.now = z.now.Add(time.Duration(q.Seconds) * time.Second)
+		z.manager.ExpireStations(z.now)
 		z.expireOffers()
 		rows := []row{}
-		if z.yield.Blocked() {
+		if z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
 			return row{"action": "flushed", "items": rows}, nil
 		}
 		for _, r := range z.wechat.Flush(z.now, false) {

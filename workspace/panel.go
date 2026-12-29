@@ -41,6 +41,31 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 	if len(body) > 4096 || len(body) > 0 && (!utf8.Valid(body) || !json.Valid(body)) {
 		return nil, ErrInvalid
 	}
+	if path == "/api/host/clean" {
+		switch method {
+		case "GET":
+			return panelSteps(nil, []string{"host-clean", "scan"})
+		case "POST":
+			var items []string
+			if _, e := requestFields(body, map[string]any{"items": &items}); e != nil || len(items) == 0 || len(items) > cleanMaxItems {
+				return nil, ErrInvalid
+			}
+			seen := map[string]bool{}
+			for _, k := range items {
+				if !cleanItemPattern.MatchString(k) || seen[k] {
+					return nil, ErrInvalid
+				}
+				seen[k] = true
+			}
+			return panelSteps(body, []string{"host-clean", "run"})
+		}
+	}
+	if method == "GET" && path == "/api/orca-runtime" {
+		return panelSteps(nil, []string{"orca-runtime", "status"})
+	}
+	if method == "POST" && path == "/api/orca-runtime/update" {
+		return panelSteps(nil, []string{"orca-runtime", "update"})
+	}
 	if method == "GET" && path == "/api/host" {
 		return panelSteps(nil, []string{"host-status"})
 	}
@@ -56,6 +81,8 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 		switch {
 		case !hasSuffix:
 			return panelSteps(nil, []string{"status", id})
+		case route == "link":
+			return panelSteps(nil, []string{"status", id}, []string{"link", id})
 		case route == "compute":
 			return panelSteps(nil, []string{"compute", "status", id})
 		default:
@@ -66,6 +93,51 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 		return nil, ErrNotFound
 	}
 	switch route {
+	case "compute/tiers":
+		tiers, e := ParseComputeTiers(body)
+		if e != nil || len(tiers) > 0 && tiers[0] != "task" {
+			return nil, ErrInvalid
+		}
+		return panelSteps(map[string][]string{"tiers": tiers}, []string{"compute", "set", id}, []string{"compute", "status", id})
+	case "compute/disconnect":
+		slot, e := ParseStationRemoval(body)
+		if e != nil {
+			return nil, ErrInvalid
+		}
+		var q any
+		if slot != 0 {
+			q = map[string]int{"slot": slot}
+		}
+		return panelSteps(q, []string{"compute", "remove", id}, []string{"compute", "status", id})
+	case "pairing":
+		return panelSteps(nil, []string{"status", id}, []string{"pair-offer", id})
+	case "identity":
+		if !ValidateLocaleJSON(body) {
+			return nil, ErrInvalid
+		}
+		return panelSteps(body, []string{"set-identity", id})
+	case "identity/clear":
+		return panelSteps(nil, []string{"clear-identity", id})
+	case "open-ports":
+		obj, err := panelObject(body)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		if names, ok := obj["names"]; ok {
+			if _, err = panelObject(names); err != nil {
+				return nil, ErrInvalid
+			}
+		}
+		q, err := ParseOpenPorts(body)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		for _, port := range q.Ports {
+			if OpenPortReservedReason(port, 0) != "" {
+				return nil, ErrInvalid
+			}
+		}
+		return panelSteps(body, []string{"set-open-ports", id})
 	case "agents":
 		var action, agent string
 		keys, e := requestFields(body, map[string]any{"agent": &agent, "action": &action})

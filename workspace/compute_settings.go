@@ -1,0 +1,227 @@
+package workspace
+
+import (
+	"slices"
+	"time"
+)
+
+// The observed in-process worker advertises fixed jobs only. Parsing all
+// three original tier names does not authorize unsupported execution.
+type ComputeSettings struct {
+	ID     string   `json:"id"`
+	Tiers  []string `json:"tiers"`
+	Server []string `json:"server"`
+}
+
+func ParseComputeTiers(raw []byte) ([]string, error) {
+	var values []string
+	if len(raw) > 4096 {
+		return nil, ErrInvalid
+	}
+	if _, e := requestFields(raw, map[string]any{"tiers": &values}); e != nil || values == nil || len(values) > 3 {
+		return nil, ErrInvalid
+	}
+	out := []string{}
+	for _, tier := range []string{"task", "script", "native"} {
+		if slices.Contains(values, tier) {
+			out = append(out, tier)
+		}
+	}
+	if len(values) != len(out) {
+		return nil, ErrInvalid
+	}
+	return out, nil
+}
+func ParseStationRemoval(raw []byte) (int, error) {
+	if len(raw) == 0 {
+		return 0, nil
+	}
+	var slot int
+	keys, e := requestFields(raw, map[string]any{"slot": &slot})
+	if len(raw) > 4096 || e != nil || keys["slot"] && (slot < 1 || slot > 3) {
+		return 0, ErrInvalid
+	}
+	return slot, nil
+}
+func ParseRenewal(raw []byte) (slot, days int, err error) {
+	keys, e := requestFields(raw, map[string]any{"slot": &slot, "days": &days})
+	if len(raw) > 4096 || e != nil || len(keys) != 2 || slot < 1 || slot > 3 || days < 0 || days > 3650 {
+		return 0, 0, ErrInvalid
+	}
+	return slot, days, nil
+}
+func (m *Manager) computeUnit(id string) (*unit, error) {
+	u := m.records[id]
+	if u == nil {
+		return nil, ErrNotFound
+	}
+	if u.Role != Work || u.retired() {
+		return nil, ErrDenied
+	}
+	return u, nil
+}
+func (m *Manager) SetComputeTiers(id string, raw []byte) (ComputeSettings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, e := m.computeUnit(id)
+	if e != nil {
+		return ComputeSettings{}, e
+	}
+	tiers, e := ParseComputeTiers(raw)
+	if e != nil {
+		return ComputeSettings{}, e
+	}
+	if len(tiers) > 0 && (len(tiers) != 1 || tiers[0] != "task") {
+		return ComputeSettings{}, ErrDenied
+	}
+	u.stations.grant = tiers
+	return ComputeSettings{id, slices.Clone(tiers), []string{"task"}}, nil
+}
+
+// RenewStation updates a synthetic expiry in UTC. The observation clock is
+// supplied by the caller, making it reproducible across session restoration.
+type Renewal struct {
+	ID      string  `json:"id"`
+	Slot    int     `json:"slot"`
+	Expires *string `json:"expires"`
+}
+
+func (m *Manager) RenewStation(id string, raw []byte, now time.Time) (Renewal, error) {
+	slot, days, e := ParseRenewal(raw)
+	if e != nil {
+		return Renewal{}, e
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, e := m.computeUnit(id)
+	if e != nil {
+		return Renewal{}, e
+	}
+	row, ok := u.stations.rows[slot]
+	if !ok {
+		return Renewal{}, ErrDenied
+	}
+	out := Renewal{ID: id, Slot: slot}
+	var expires time.Time
+	if days > 0 {
+		expires = now.UTC().Truncate(time.Second).AddDate(0, 0, days)
+		text := expires.Format(time.RFC3339)
+		out.Expires = &text
+	}
+	row.Expired = false
+	u.stations.expiry[slot] = expires
+	u.stations.rows[slot] = row
+	return out, nil
+}
+func (m *Manager) ExpireStations(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.records {
+		for n, v := range u.stations.rows {
+			expiry := u.stations.expiry[n]
+			if !expiry.IsZero() && !now.Before(expiry) {
+				v.Expired = true
+				u.stations.rows[n] = v
+			}
+		}
+	}
+}
+
+type Disconnection struct {
+	ID           string `json:"id"`
+	Slot         int    `json:"slot,omitempty"`
+	KeysRemoved  bool   `json:"keysRemoved"`
+	Disconnected bool   `json:"disconnected"`
+}
+
+func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error) {
+	slot, e := ParseStationRemoval(raw)
+	if e != nil {
+		return Disconnection{}, e
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, e := m.computeUnit(id)
+	if e != nil {
+		return Disconnection{}, e
+	}
+	s := &u.stations
+	out := Disconnection{ID: id}
+	for n, v := range s.rows {
+		if slot == 0 || slot == n {
+			out.KeysRemoved = true
+			out.Disconnected = out.Disconnected || v.Online
+			delete(s.rows, n)
+			s.expiry[n] = time.Time{}
+		}
+	}
+	if len(s.rows) == 0 {
+		s.grant = []string{}
+	} else {
+		out.Slot = slot
+		out.Disconnected = out.KeysRemoved
+	}
+	return out, nil
+}
+
+// Slot one is the legacy status projection regardless of operator choice.
+// A vacant slot keeps its label, but never inherits the old expiry.
+type ComputeSlot struct {
+	Slot      int      `json:"slot"`
+	Label     string   `json:"label"`
+	Paired    bool     `json:"paired"`
+	Online    bool     `json:"online"`
+	Waiting   bool     `json:"waiting"`
+	Paused    bool     `json:"paused"`
+	Expired   bool     `json:"expired"`
+	Expires   *string  `json:"expires"`
+	Effective []string `json:"effective"`
+}
+type ComputeStatus struct {
+	ID          string        `json:"id"`
+	Enabled     bool          `json:"enabled"`
+	Valid       bool          `json:"valid"`
+	Server      []string      `json:"server"`
+	Set         []string      `json:"set"`
+	Station     []string      `json:"station"`
+	Effective   []string      `json:"effective"`
+	Paired      bool          `json:"paired"`
+	Online      bool          `json:"online"`
+	Waiting     bool          `json:"waiting"`
+	Paused      bool          `json:"paused"`
+	Mode        string        `json:"mode"`
+	MaxStations int           `json:"maxStations"`
+	Stations    []ComputeSlot `json:"stations"`
+}
+
+func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	u, e := m.computeUnit(id)
+	if e != nil {
+		return ComputeStatus{}, e
+	}
+	s := u.stations
+	out := ComputeStatus{ID: id, Enabled: true, Valid: true, Server: []string{"task"}, Set: append([]string{}, s.grant...), Station: []string{}, Mode: s.mode, MaxStations: 3}
+	if out.Mode == "" {
+		out.Mode = "single"
+	}
+	for i := 1; i <= 3; i++ {
+		r, ok := s.rows[i]
+		v := ComputeSlot{Slot: i, Label: s.labels[i], Paired: ok, Online: ok && r.Online, Paused: ok && r.Online && r.Paused, Expired: r.Expired, Effective: []string{}}
+		if ok && !s.expiry[i].IsZero() {
+			text := s.expiry[i].Format(time.RFC3339)
+			v.Expires = &text
+		}
+		if ok && r.Ready() {
+			v.Effective = slices.Clone(out.Set)
+		}
+		out.Stations = append(out.Stations, v)
+	}
+	first := out.Stations[0]
+	out.Paired, out.Online, out.Paused, out.Effective = first.Paired, first.Online, first.Paused, slices.Clone(first.Effective)
+	if first.Online {
+		out.Station = []string{"task"}
+	}
+	return out, nil
+}

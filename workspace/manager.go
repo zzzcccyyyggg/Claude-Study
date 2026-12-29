@@ -99,6 +99,8 @@ type unit struct {
 	history                      []string
 	stations                     stationSet
 	setup                        setupState
+	locale                       localeState
+	openPorts                    openPortSet
 }
 type Manager struct {
 	mu       sync.RWMutex

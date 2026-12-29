@@ -94,7 +94,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		}
 		z.outcome = rec.Outcome
 		result, e := z.step(ctx, rec.Request)
-		if e != nil || z.outcome != nil || rowHash(result) != rec.Result || failedWithoutChanges(rec.Request, result) {
+		if e != nil || z.outcome != nil || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
 			return nil, errRestore
 		}
@@ -110,6 +110,38 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.history = &h
 	return z, nil
 }
+
+// Only the two known readback shapes from a1731e2 are eligible for
+// compatibility. All state transitions and result hashes are still checked.
+func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
+	if rowHash(result) == rec.Result {
+		return true
+	}
+	q := rec.Request
+	if result["ok"] != true {
+		return false
+	}
+	if q.Op == "admin" && q.Admin != nil {
+		args := q.Admin.Argv
+		if len(args) == 3 && args[0] == "compute" && args[1] == "status" {
+			s, e := z.manager.SelectStation(args[2], 0)
+			return e == nil && rowHash(row{"action": "admin", "ok": true, "data": s}) == rec.Result
+		}
+	}
+	if q.Op == "panel-api" && q.API != nil && q.API.Method == "POST" {
+		steps, e := workspace.PlanPanel(q.API.Method, q.API.Path, q.API.Body)
+		if e == nil && len(steps) == 2 && len(steps[0].Argv) == 3 && steps[0].Argv[0] == "compute" && steps[0].Argv[1] == "stations" {
+			id := steps[0].Argv[2]
+			s, err := z.manager.SelectStation(id, 0)
+			if err != nil {
+				return rowHash(panelOK(1, z.panelCompute(id, nil))) == rec.Result
+			}
+			return rowHash(panelOK(2, z.panelCompute(id, &s))) == rec.Result
+		}
+	}
+	return false
+}
+
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if q.Op == "checkpoint" && z.history != nil {
 		return z.history.checkpoint()

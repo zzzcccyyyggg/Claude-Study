@@ -105,7 +105,7 @@ func TestPanelRejectsInvalidBody(t *testing.T) {
 }
 
 func TestPanelRouteBoundary(t *testing.T) {
-	for _, path := range []string{"/api/workspaces/ws00/start", "/api/workspaces/WS01/start", "/api/workspaces/ws09/start", "/api/workspaces/%77s01/start", "/api/workspaces/ws01/compute/stations", "/api/workspaces/ws01/start/", "/api/workspaces/ws01/start?extra", "/api/workspaces/ws01/destroy", "/api/workspaces/ws01/link", "/api/workspaces/ws01/pairing", "/api/workspaces/ws01/rdp-password", "/api/host", "other"} {
+	for _, path := range []string{"/api/workspaces/ws00/start", "/api/workspaces/WS01/start", "/api/workspaces/ws09/start", "/api/workspaces/%77s01/start", "/api/workspaces/ws01/compute/stations", "/api/workspaces/ws01/start/", "/api/workspaces/ws01/start?extra", "/api/workspaces/ws01/destroy", "/api/workspaces/ws01/link", "/api/workspaces/ws01/pairing/invalid", "/api/workspaces/ws01/rdp-password", "/api/host", "other"} {
 		if plan, err := PlanPanel("POST", path, nil); err == nil || plan != nil {
 			t.Fatal("unexpected route", path)
 		}

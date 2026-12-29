@@ -14,7 +14,7 @@
 go run ./cmd/station -offline-panel demo
 ```
 
-省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 20 条接口](docs/PANEL.md)。
+省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 31 条接口](docs/PANEL.md)。
 
 ## 运行完整示例
 
@@ -32,6 +32,8 @@ python scripts/zones.py
 2. 模拟助手发送时连接中断，带原请求编号重试。收到开始信号后，将两个文件送到第二台算力站，实际打包并取回 ZIP。
 3. 从助手终端画面提取答复。重启后确认原私聊能通过 `/取 文件名` 领到结果，核对压缩包里的文件和字节，并验证群聊无法代领。
 4. 回放管理面板请求，切换组件、站点模式与跨区通道，核对停机、改端口和撤销名单后的行为。检查合成资源和软件清单并解析诊断信息。再次启动进程，检查已确认回复不会重发。
+
+还可以运行 `python scripts/maintenance.py`。这组 74 次交互会让隔离区更新后启动失败，保留通信区的待发回执和算力任务，重启两次再完成交付。它也会核对算力站实际收到的语言和时区。详见[维护与恢复](docs/MAINTENANCE.md)。
 
 ## 三个区域如何协作
 
@@ -65,6 +67,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| 调整[区域](docs/LOCALE.md)、[端口](docs/OPENPORTS.md)和[站点](docs/STATIONS.md)，[更新后恢复待办](docs/MAINTENANCE.md) | `python scripts/maintenance.py` |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |
 | 从空白主机逐行输入并保存测试状态 | `go run ./cmd/station -offline-zones-empty-store ../empty-session`，详见[存储](docs/STORE.md) |
 | 手工逐行输入 JSON 事件 | `go run ./cmd/station -offline-zones` |

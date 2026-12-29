@@ -97,3 +97,13 @@ article,#trial,#content{padding:16px}
 button{padding:6px 10px}
 #trial button{width:100%}
 }
+
+.log{background:#f5f8fd;border-radius:7px;padding:14px;max-height:220px;overflow:auto;font-size:13px;overflow-wrap:anywhere}
+.log p+p{margin-top:6px}
+.item small{overflow-wrap:anywhere}
+@media(max-width:520px){
+#storage span,#runtime span{display:none}
+.bar{gap:5px}
+.bar button{padding:5px 8px}
+#reload{display:none}
+}

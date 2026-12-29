@@ -4,6 +4,7 @@ const dialog = $("dialog"), content = $("content");
 const roles = {work:"工作区", comm:"通讯区"};
 const states = {running:"运行中", stopped:"已停止", destroyed:"已拆除", failed:"失败", allocating:"已预留"};
 const failures = {
+  ORCA_OLD:"此版本只支持查看启动配对信息。",
   BAD_REQUEST:"参数不符合要求，请核对名称和数值。",
   PRECONDITION:"当前条件不满足，请核对两个分区的状态、内存和可用名额。",
   NO_RESOURCE:"没有空闲编号、端口或内存。",
@@ -202,6 +203,17 @@ function stations(rec){
     stations:checks.filter(c=>c.el.el.checked).map(c=>c.prior||{slot:c.slot,label:"本机 "+c.slot+" 号",online:true})}),
     mode.box,hint("勾选模拟已配对的站点，每台使用独立的临时目录。取消勾选将清空对应的测试目录。"),...checks.map(c=>c.el.box));
   const nodes=[f];
+  if(list.length){
+    const on=rec.compute.taskEnabled;
+    nodes.push(line(node("strong","","固定任务"),small(on?"允许":"已停用"),spacer(),
+      button(on?"暂停任务授权":"恢复任务授权",()=>update(()=>change(rec,"compute/tiers",{tiers:on?[]:["task"]})))));
+    nodes.push(hint("取消授权会阻止新的固定任务，站点和待处理消息保留。"));
+    for(const s of list){
+      const disconnect=()=>show("断开算力站",hint("将清空「"+s.label+"」的临时目录，保留槽位备注。"),
+        line(spacer(),button("取消",()=>stations(rec)),button("确认断开",()=>update(()=>change(rec,"compute/disconnect",{slot:s.slot})),"danger")));
+      nodes.push(line(s.label||("站点 "+s.slot),spacer(),button("断开 "+s.slot+" 号站",disconnect)));
+    }
+  }
   if(selected.work===rec.id&&list.length){
     nodes.push(hint("当前选择"),line(...list.map(s=>{
       const b=button((s.slot===selected.slot?"✓ ":"")+s.label,()=>update(()=>eventCall("select",{slot:s.slot})));
@@ -210,6 +222,113 @@ function stations(rec){
     })));
   }
   show("本地算力站",...nodes);
+}
+
+const defaultRegion={timezone:"America/Los_Angeles",locale:"C.UTF-8",screen:"1600x900"};
+function language(rec){
+  const region=rec.identity||defaultRegion;
+  const options=list=>list.map(v=>[v,v]);
+  const tz=field("时区","select",region.timezone,options([
+    "America/Los_Angeles","America/New_York","UTC","Etc/UTC","Asia/Shanghai","Asia/Tokyo","Europe/London"
+  ]));
+  const languages=options(["C.UTF-8","en_US.UTF-8","en_GB.UTF-8","zh_CN.UTF-8","ja_JP.UTF-8"]);
+  if(!languages.some(([id])=>id===region.locale))languages.push([region.locale,region.locale]);
+  const lang=field("语言","select",region.locale,languages);
+  const screen=field("桌面分辨率","text",region.screen);
+  show("区域与桌面",form("保存设置",()=>change(rec,"identity",{
+    timezone:tz.el.value,locale:lang.el.value,screen:screen.el.value
+  }),tz.box,lang.box,screen.box,hint("宽 800 到 3840，高 600 到 2160，例如 1920x1080。"),
+    hint(rec.role==="work"?"下次执行任务时，网关会把此时区和语言发送给算力站。":"此处设置仅用于通讯区。")),
+    button("恢复默认设置",()=>update(()=>change(rec,"identity/clear"))));
+}
+function ports(rec){
+  const state={listening:"模拟监听",conflict:"冲突",stopped:"已停止",failed:"失败"};
+  const entries=[0,1,2,3].map(i=>{
+    const row=rec.openPorts[i];
+    const port=field("端口 "+(i+1),"number",row?.port||"");
+    Object.assign(port.el,{min:1024,max:65535});
+    const name=field("别名","text",rec.openPortNames[row?.port]||"");
+    name.el.maxLength=16;
+    const line=node("div","stack",node("div","pair",port.box,name.box));
+    if(row)line.append(small(state[row.state]||row.state));
+    return {port:port.el,name:name.el,line};
+  });
+  show("端口清单",form("保存清单",()=>{
+    const names={},ports=[];
+    for(const {port,name} of entries){
+      if(!port.value&&!name.value)continue;
+      if(!port.value||ports.includes(+port.value))throw Error("请检查空端口或重复编号。");
+      ports.push(+port.value);
+      if(name.value.trim())names[port.valueAsNumber]=name.value.trim();
+    }
+    ports.sort((a,b)=>a-b);
+    return change(rec,"open-ports",{ports,names});
+  },hint("每个分区最多 4 项。留空可移除。只检查模拟资源冲突，不会在本机监听或转发。"),
+    ...entries.map(e=>e.line),hint("别名最多 16 字，首尾限汉字、字母或数字。")));
+}
+
+async function access(rec,fresh){
+  const view=fresh?await change(rec,"pairing"):await request("/api/workspaces/"+rec.id+"/link");
+  const children=[hint("只校验本地测试数据。不会生成可登录的链接或绑定真实设备。"),
+    line(node("strong","",rec.name),"端口 "+view.port),
+    line("配对信息",small(view.pairing?"本工作区校验通过":"不可用"))];
+  if(!fresh)children.push(line("浏览器入口",small(view.browser?"有启动记录":"未找到")));
+  children.push(line(spacer(),button(fresh?"查看启动记录":"检查新配对码",()=>run(()=>access(rec,!fresh)),"primary")));
+  show(fresh?"Orca 新配对检查":"Orca 启动检查",...children);
+}
+function storageView(scan,result){
+  const rows=[];
+  const bytes=n=>(n/1048576).toLocaleString("zh-CN",{maximumFractionDigits:1})+" MiB";
+  if(result){
+    for(const r of result.results)rows.push(line(node("strong","",r.id),
+      small((r.ok?"模拟释放 ":"未完成 ")+bytes(r.bytes)),small(r.reason||"")));
+  }
+  const size=scan.disk;
+  if(size?.freeMB!=null)rows.push(hint("示例磁盘剩余 "+size.freeMB+" / "+size.totalMB+" MiB"));
+  if(scan.partial)rows.push(hint("部分清单仍不完整。"));
+  if(!scan.items.length)rows.push(hint("当前没有可清理的模拟文件。"));
+  else{
+    const checks=scan.items.map(i=>{
+      const entry=field(i.label+" · "+bytes(i.bytes),"checkbox","");
+      entry.box.className="line";
+      entry.el.checked=i.checked;
+      entry.el.disabled=!!i.skipped;
+      if(i.skipped)entry.box.append(small(i.skipped));
+      return {entry,id:i.id};
+    });
+    const action=button("模拟清理所选项",()=>run(async()=>{
+      const items=checks.filter(c=>c.entry.el.checked&&!c.entry.el.disabled).map(c=>c.id);
+      if(!items.length)throw Error("请先选择清理项。");
+      const out=await request("/api/host/clean",{items});
+      storageView(await request("/api/host/clean"),out);
+    }),"primary");
+    rows.push(...checks.map(c=>c.entry.box),line(spacer(),action));
+  }
+  show("主机空间",hint("仅处理内存中的合成清单，不读取或删除本机文件。"),...rows);
+}
+
+async function runtime(){
+  const r=await request("/api/orca-runtime");
+  const children=[
+    hint("这里使用示例版本和更新记录，所有操作仅作用于当前进程。"),
+    line("当前版本",node("strong","",r.installed||"未知"),spacer(),"可用版本",node("strong","",r.latest||"无样本")),
+    line("运行中",small(r.running.join("、")||"无")),
+    line("待重启",small(r.stale.join("、")||"无"))
+  ];
+  if(r.job){
+    children.push(line("最近任务",node("strong","",({running:"更新中",done:"更新完成",failed:"未完成"})[r.job.state])),
+      node("div","log",...r.job.lines.map(s=>node("p","",s))));
+  }
+  if(r.ready&&r.newer&&r.job?.state!=="running"){
+    children.push(hint("模拟更新会依次暂停和恢复双方的 Orca 服务。"),
+      line(spacer(),button("模拟更新",()=>run(async()=>{
+        await request("/api/orca-runtime/update",{});
+        await refresh();
+        await runtime();
+      }),"primary")));
+  }
+  if(!r.latest)children.push(hint("使用 demo 启动面板可加载示例版本。"));
+  show("Orca 运行时",...children);
 }
 
 function details(rec){
@@ -248,14 +367,18 @@ function details(rec){
       }
       if(rec.setupVersion)row("智能体维护",modify("检查","agents",{agent:"all",action:"check"}),modify("修复","repair-agents"));
     }
+    if(rec.state==="running")row("Orca 入口",button("查看启动记录",()=>run(()=>access(rec,false))));
+    const region=rec.identity||defaultRegion;
+    row("端口",small(rec.openPorts.length+" / 4"),button("编辑清单",()=>ports(rec)));
+    row("区域",small(region.timezone+" · "+region.locale+" · "+region.screen));
     for(const [k,v] of Object.entries(rec.components)){
       row(({desktop:"桌面",rdp:"远程桌面入口",files:"文件服务",wxbridge:"微信桥服务"})[k]||k,
         small(v?"已开启":"已关闭"),modify(v?"关闭":"开启","components",{component:k,on:!v}));
     }
     if(rec.state==="stopped"||rec.state==="failed"){
-      row("资源",button("调整配额",()=>resources(rec)));
+      row("资源",button("区域与桌面",()=>language(rec)),button("调整配额",()=>resources(rec)));
       row("环境",modify("重新准备","setup"));
-    }else row("资源",small("停止后可调整配额"));
+    }else row("资源",small("停止后可调整配额与区域"));
   }
   row("拆除",button(rec.homeKept?"释放编号":"拆除"+roles[rec.role],()=>remove(rec),"danger"));
   show(rec.name+" · "+rec.id,hint("组件状态与维护结果仅作用于本机测试记录。"),controls);
@@ -322,7 +445,8 @@ async function refresh(){
     status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
     comm.wxbridge?.state!=="running"?"请检查通讯区的桌面和微信桥服务。":
     !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
-    !ready?"请在工作区的「本地算力站」中勾选一台站点。":"";
+    !ready?"请在工作区的「本地算力站」中勾选一台站点。":
+    !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));
   $("review").hidden=!status.pending;
@@ -339,6 +463,7 @@ async function exercise(zip){
   const comm=get(selected.comm), title=comm.contacts[0].name;
   const send=fields=>eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",...fields}});
   const task=zip?"ZIP打包":"自检";
+  $("notice").hidden=true;
   events.replaceChildren();
   if(download)URL.revokeObjectURL(download);
   $("run").disabled=$("zip").disabled=true;
@@ -359,6 +484,7 @@ async function exercise(zip){
     log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
     const result=await eventCall("act",{id:q.id,task});
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
+    if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
     if(result.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+result.requests.join(" → ")+"。");
     await eventCall("advance",{seconds:3});
     const out=await eventCall("peek");
@@ -405,6 +531,8 @@ $("run").onclick=()=>run(()=>exercise(false));
 $("zip").onclick=()=>run(()=>exercise(true));
 $("create").onclick=()=>create("work");
 $("close").onclick=()=>dialog.close();
+$("storage").onclick=()=>run(async()=>storageView(await request("/api/host/clean")));
+$("runtime").onclick=()=>run(runtime);
 $("reload").onclick=()=>run(refresh);
 for(const b of $("filters").children)b.onclick=()=>{kind=b.dataset.kind;render()};
 run(refresh);

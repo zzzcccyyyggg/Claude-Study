@@ -84,7 +84,7 @@ func TestSelectionAndControl(t *testing.T) {
 	b := testBridge(t)
 	for _, c := range []struct{ title, side, thread string }{
 		{"主控\n?", "L", "ext-claude"}, {"主控(3)", "L", ""}, {"主控2", "L", ""}, {"王控", "L", "ext-claude"},
-		{"Me 12:45", "L", "ext-codex-2"}, {"Ｍｅ", "L", "ext-codex-2"}, {"Ajoker", "L", ""}, {"主控\nMe", "L", ""},
+		{"Me 12:45", "L", "ext-codex-2"}, {"Ｍｅ", "L", "ext-codex-2"}, {"Ajoker", "L", ""}, {"主控\nMe", "L", "ext-claude"},
 		{"项目组", "L", ""}, {"项目组[12]", "L", "ext-codex-g1"}, {"主控", "R", ""},
 	} {
 		r := b.Handle(epoch, Event{Title: c.title, Side: c.side, Sender: "张三", Text: "@助手 内容"})
@@ -95,6 +95,15 @@ func TestSelectionAndControl(t *testing.T) {
 	ambiguous, err := New(Config{Contacts: []Contact{{Name: "主控"}, {Name: "主机"}}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, title := range []string{"主控\n主机", "主机\n主控"} {
+		e := Event{Title: title, Side: "L", Text: "标题复核"}
+		if r := ambiguous.Handle(epoch, e); r.Peer != "主控" {
+			t.Fatal("roster order", r)
+		}
+		if r := ambiguous.HandleSelected(epoch, e); r.Action != "drop" {
+			t.Fatal("ambiguous selected chat", r)
+		}
 	}
 	if r := ambiguous.Handle(epoch, Event{Title: "主人", Side: "L", Text: "内容"}); r.Action != "drop" {
 		t.Fatal(r)

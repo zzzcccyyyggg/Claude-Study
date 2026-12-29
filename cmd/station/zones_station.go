@@ -17,10 +17,12 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
-	gateway gate.Replay
-	done    chan error
-	cleanup func()
-	seq     uint64
+	observed chan proto.WorkspaceRegion
+	region   proto.WorkspaceRegion
+	gateway  gate.Replay
+	done     chan error
+	cleanup  func()
+	seq      uint64
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
@@ -47,7 +49,7 @@ func openSlotWithTools(tools string) (*localSlot, error) {
 		os.RemoveAll(dir)
 		return nil, e
 	}
-	s := &localSlot{done: make(chan error, 1)}
+	s := &localSlot{done: make(chan error, 1), observed: make(chan proto.WorkspaceRegion, 1)}
 	s.cleanup = func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
 	if tools != "" {
 		if e = f.UseWindowsTools(tools); e != nil {
@@ -55,9 +57,9 @@ func openSlotWithTools(tools string) (*localSlot, error) {
 			return nil, e
 		}
 	}
-	s.gateway.State = gate.Snapshot{Paired: true, Policy: gate.PolicyFile{Server: []string{"task"}, Set: []string{"task"}}}
+	s.gateway.State = gate.Snapshot{Paired: true, Caps: []string{"workspace-region"}, Policy: gate.PolicyFile{Server: []string{"task"}, Set: []string{"task"}}}
 	a, b := net.Pipe()
-	go func() { defer b.Close(); s.done <- serve(b, f, nil) }()
+	go func() { defer b.Close(); s.done <- serveObserved(b, f, nil, s.observed) }()
 	if e = s.gateway.AttachLocal(a); e != nil {
 		a.Close()
 		<-s.done
@@ -68,17 +70,42 @@ func openSlotWithTools(tools string) (*localSlot, error) {
 }
 func (s *localSlot) close() { s.gateway.Close(); <-s.done; s.cleanup() }
 
+func (s *localSlot) configure(ctx context.Context, next proto.WorkspaceRegion) error {
+	if !next.Valid() {
+		return errors.New("无效的工作区区域设置")
+	}
+	if s.region == next {
+		return nil
+	}
+	if e := s.gateway.PublishLocalRegion(next); e != nil {
+		return e
+	}
+	select {
+	case got := <-s.observed:
+		if got != next {
+			return errors.New("算力站区域设置不一致")
+		}
+		s.region = got
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+		return errors.New("算力站未收到区域设置")
+	}
+}
+
 type labFile struct {
 	Name string `json:"name"`
 	Data []byte `json:"data"`
 }
 type labTask struct {
-	ID    string   `json:"id"`
-	Task  string   `json:"task"`
-	State string   `json:"state"`
-	Trace []string `json:"requests"`
-	Text  string   `json:"text"`
-	File  *labFile `json:"file,omitempty"`
+	Region *proto.WorkspaceRegion `json:"region,omitempty"`
+	ID     string                 `json:"id"`
+	Task   string                 `json:"task"`
+	State  string                 `json:"state"`
+	Trace  []string               `json:"requests"`
+	Text   string                 `json:"text"`
+	File   *labFile               `json:"file,omitempty"`
 }
 
 func (s *localSlot) call(t *labTask, kind string, q, v any) error {

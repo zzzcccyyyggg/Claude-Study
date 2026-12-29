@@ -27,7 +27,8 @@ func TestZoneOperatorLifecycle(t *testing.T) {
 	}
 	call(2, "", "set-port", "ws11", "bad")
 	call(7, "", "status", "ws08")
-	call(6, "", "orca-runtime", "status")
+	call(6, "", "fw-compat")
+	call(0, "", "orca-runtime", "status")
 	call(2, `{"unknown":true}`, "allocate")
 	call(2, `{"ignored":true}`, "stop", "ws01")
 	if len(z.history.Events) > 0 {
@@ -83,7 +84,7 @@ func TestZoneOperatorLifecycle(t *testing.T) {
 		t.Fatal("expected manual")
 	}
 	call(0, `{"mode":"multi","labels":{"1":"电脑"}}`, "compute", "stations", "ws01")
-	if row := call(0, "", "compute", "status", "ws01").(workspace.Station); row.Label != "电脑" {
+	if row := call(0, "", "compute", "status", "ws01").(workspace.ComputeStatus); row.Stations[0].Label != "电脑" {
 		t.Fatal(row)
 	}
 	call(0, `{"contacts":[{"name":"甲"}]}`, "set-contacts", "ws02")

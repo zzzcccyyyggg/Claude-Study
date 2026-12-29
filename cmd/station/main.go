@@ -18,7 +18,16 @@ import (
 )
 
 func serve(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink) error {
+	return serveObserved(conn, folder, guest, nil)
+}
+
+// The in-memory fixture can observe receipt after the same policy parser
+// and authority update used by the desktop. No extra wire message is sent.
+func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink, observed chan<- proto.WorkspaceRegion) error {
 	var caps []string
+	if observed != nil {
+		caps = []string{"workspace-region"}
+	}
 	if guest != nil {
 		caps = guest.session.Caps
 	}
@@ -126,10 +135,18 @@ func serve(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink) erro
 			return e
 		}
 		if m.T == "policy" {
-			if _, err := allowed.apply(m); err != nil {
+			p, err := allowed.apply(m)
+			if err != nil {
 				return err
 			}
 			authority.setPolicy(allowed)
+			if observed != nil && p.Region != nil {
+				select {
+				case observed <- *p.Region:
+				default:
+					return errors.New("unexpected concurrent station policy")
+				}
+			}
 			if !allowed.task {
 				jobs.CancelTier("task")
 			}
