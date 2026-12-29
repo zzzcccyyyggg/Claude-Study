@@ -67,6 +67,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| 逐项复测[管理面板](docs/PANEL.md)的 31 个请求示例 | `python scripts/panel_examples.py` |
 | 调整[区域](docs/LOCALE.md)、[端口](docs/OPENPORTS.md)和[站点](docs/STATIONS.md)，[更新后恢复待办](docs/MAINTENANCE.md) | `python scripts/maintenance.py` |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |
 | 从空白主机逐行输入并保存测试状态 | `go run ./cmd/station -offline-zones-empty-store ../empty-session`，详见[存储](docs/STORE.md) |

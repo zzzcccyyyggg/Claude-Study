@@ -11,6 +11,7 @@ python scripts/check.py
 python scripts/zones.py
 python scripts/bootstrap.py
 python scripts/maintenance.py
+python scripts/panel_examples.py
 python scripts/demo.py
 python scripts/package_source.py
 ```
@@ -20,6 +21,7 @@ python scripts/package_source.py
 | [check.py](../scripts/check.py) | `gofmt -l` 没有待格式化的文件，`go test` 与 `go vet` 成功，并在临时目录构建 11 个目标，最后显示 `Checks passed.` |
 | [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
+| [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 31 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
 | [maintenance.py](../scripts/maintenance.py) | 74 次交互，模拟更新失败，两次重启后确认旧回复、执行站端自检并核对区域 |
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |
