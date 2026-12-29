@@ -13,6 +13,9 @@ type assistantInput struct {
 }
 
 func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, error) {
+	if t == nil || t.job != nil {
+		return orca.Transition{}, errNoTurn
+	}
 	next, e := z.backend.Step(z.queue, z.now, t.id, &t.terminal, f)
 	if e != nil {
 		return orca.Transition{}, e
@@ -23,6 +26,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, e
 		}
 		z.terminalOwners[t.session] = t.peer
 	}
+	z.fixture.ObserveTerminal(&z.backend, &t.terminal, f.Kind, next)
 	z.backendProgress(t, f.Kind, next)
 	if !t.synthetic || f.Kind == "send" {
 		t.canCompute = f.Kind == "send" && next.Next == "wait"
@@ -44,6 +48,10 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, e
 }
 
 func (z *zoneSession) canObserve(t *zoneTurn) bool {
+	return z.canInspect(t) && t.job == nil
+}
+
+func (z *zoneSession) canInspect(t *zoneTurn) bool {
 	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
 }
 
@@ -55,11 +63,19 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		states := []row{}
 		for _, p := range z.queue.Pending() {
 			t := z.turns[p.ID]
-			if !z.canObserve(t) {
+			if !z.canInspect(t) {
 				continue
 			}
 			state := row{"id": p.ID, "thread": p.Sender, "agent": p.Agent, "position": p.Position, "next": "queued", "synthetic": t.synthetic}
-			if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
+			if t.job != nil {
+				// A receipt is an observation, never a new poll. In particular a
+				// terminal state on submit does not mean the file was collected.
+				if !z.manager.CanCollectStationJob(z.comm, t.work, t.stationSlot) {
+					continue
+				}
+				state["next"], state["can_compute"], state["has_result"] = "wait-station", false, false
+				state["slot"], state["job"], state["task"], state["receipt_state"] = t.stationSlot, t.stationJobID, t.job.task, t.job.state
+			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next
 				state["delay"] = next.Delay
 				state["can_compute"] = t.canCompute

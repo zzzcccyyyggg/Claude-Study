@@ -78,6 +78,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 		result, e := z.manager.DestroyObserved(id, keep, raw)
 		if e != nil {
 			if result.ChannelsRetired {
+				z.stationDisconnected(id, 0)
 				for _, r := range z.routes {
 					if r.comm == id || r.work == id {
 						r.close()
@@ -144,11 +145,17 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 		return nil, e
 	}
 	for _, prev := range old {
-		retained := false
+		retained, exists := false, false
 		for _, v := range *q.Stations {
+			if prev.Slot == v.Slot {
+				exists = true
+			}
 			if prev.Slot == v.Slot && prev.Online == v.Online && prev.Paused == v.Paused {
 				retained = true
 			}
+		}
+		if !exists {
+			z.stationDisconnected(q.ID, prev.Slot)
 		}
 		if !retained {
 			z.dropTelemetry(q.ID, prev.Slot)

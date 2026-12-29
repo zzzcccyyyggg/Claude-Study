@@ -24,7 +24,7 @@ python scripts/assistant.py
 ```
 
 - 不给 `id` 时，空的 `assistant` 会依次派发可用目标的队首，返回 `items`。每个目标最多派发一条。已有回合在等待时不会重发。也可在 `bridge-tick` 的 `tick` 内加 `"dispatch":true`，从 `assistants` 读取当轮派发结果。
-- `assistant-status` 可查看请求编号、目标和队列位置。可推进的队首还显示 `next`、`delay`、`can_compute` 和 `has_result`。只有 `can_compute` 为真才能运行一次固定任务。使用 `use_result` 时，同一请求必须已有结果，且不能附带其他观测。
+- `assistant-status` 可查看请求编号、目标和队列位置。等待[站端任务](JOBS.md)时，`next` 为 `wait-station`，同时列出站点、编号、任务名和上次提交或取消的回执状态 `receipt_state`。查看最新状态用 `jobs`。可推进的队首还显示 `next`、`delay`、`can_compute` 和 `has_result`。只有 `can_compute` 为真才能运行一次固定任务。使用 `use_result` 时，同一请求必须已有结果，且不能附带其他观测。
 - 若已收到一段要模拟的回答，可直接向队首提交 `{"op":"assistant","id":"<请求编号>","assistant":{"answer":"这是合成答复。"}}`。这可以从首次派发一直推进到回答完成。既有屏幕解析器仍会去除工具记录、状态行和回显，识别人工确认提示，暂缓包含敏感信息的答复。最终文字可能与输入有差别。
 - 已派发请求接受 `{"busy":true}` 或空观测，均保持等待。也可以提交 `{"blocked":"agent-approval-prompt"}` 表示等待人工处理。相同阻塞只提醒一次，站端需等满 10 秒才能再次观察，可以用 `{"op":"advance","seconds":10}` 推进本地时间。时间流逝不会代为同意提示。
 - `next` 为 `completed` 表示答复进入待发流程。读取待发内容与确认送达是两个独立步骤。脚本演示了从 `dispatch-peek` 取到各段后，用合成前后画面调用 `verify-delivery`，并检查重复确认遭拒。

@@ -750,7 +750,17 @@ async function exercise(zip){
     requireStep(started.next==="wait"&&started.can_compute,"隔离区助手没有确认收到本次任务。");
     const model=started.choice.model||"默认模型";
     log("隔离区模拟助手已"+(started.steps.includes("create")?"新建":"复用")+"会话，使用 "+model+"。");
-    const result=await eventCall("compute",{id:q.id,task});
+    let result=await eventCall("compute",{id:q.id,task,mode:"background"});
+    if(result.action==="submitted"){
+      const list=await eventCall("jobs");
+      const entry=list.jobs.find(v=>v.id===result.job&&v.task===task);
+      requireStep(entry&&list.slot===result.slot,"任务已提交，站点列表里没有对应的编号。");
+      const states={queued:"排队中",running:"执行中",cancelling:"取消中",done:"已完成",failed:"失败",cancelled:"已取消"};
+      log("已核对站端任务 "+entry.id+" · "+task+" · "+states[entry.state]+"。");
+      const received=await eventCall("wait",{id:entry.id});
+      requireStep(received.job===entry.id&&received.id===q.id&&received.slot===list.slot,"领取的结果与原任务不匹配。");
+      result=received;
+    }
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
     const finished=await eventCall("assistant",{id:q.id,assistant:{use_result:true}});
     requireStep(finished.next==="completed"&&finished.handle===started.handle,"助手未取回本次算力结果。");

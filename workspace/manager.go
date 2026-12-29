@@ -99,6 +99,7 @@ type unit struct {
 	history                      []string
 	stations                     stationSet
 	setup                        setupState
+	lifecycle                    *LifecycleDetail
 	locale                       localeState
 	openPorts                    openPortSet
 	operatorGrants               []int
@@ -299,5 +300,11 @@ func (m *Manager) SetComponent(id, name string, enabled bool) error {
 		return ErrInvalid
 	}
 	r.Components[name] = enabled
+	if d := r.lifecycle; d != nil && r.State == "running" && (name == "desktop" || name == "rdp") {
+		d.Desktop = r.setup.version >= 1 && r.Components["desktop"]
+		entry := d.Desktop && r.Components["rdp"]
+		d.RDP, d.RDPPort, d.RDPForward = entry, entry, entry
+		d.Browser = entry && d.BrowserDeployed
+	}
 	return nil
 }

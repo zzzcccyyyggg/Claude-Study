@@ -13,7 +13,13 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
-    "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/zones.py",
+    "scripts/jobs.py", "docs/JOBS.md", "docs/STATION-JOBS.md", "cmd/station/zones_job.go",
+    "cmd/station/zones_job_test.go", "cmd/station/zones_station_jobs.go", "cmd/station/zones_station_jobs_test.go",
+    "workspace/station_lookup.go", "workspace/lifecycle_observed.go", "workspace/lifecycle_observed_test.go",
+    "scripts/lifecycle.py", "docs/LIFECYCLE.md", "cmd/station/zones_lifecycle.go", "cmd/station/zones_lifecycle_test.go",
+    "scripts/terminal.py", "docs/TERMINAL.md", "cmd/station/zones_terminal.go", "cmd/station/zones_terminal_test.go",
+    "orca/fixture_terminal.go", "orca/fixture_terminal_test.go",
+    "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/package_windows.py", "scripts/zones.py",
     "proto/pipe_test.go", "proto/connection.go",
     "scripts/inbound.py", "scripts/chunks.py", "scripts/generate_file_nfc.py",
     "docs/INBOUND.md", "docs/FILEGUARD.md", "docs/PICTURE.md", "docs/STATION-CHUNKS.md",
@@ -97,7 +103,8 @@ def sources(directory):
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):
-            if top == "dist" and path.name in {ARCHIVE, CHECKSUM}:
+            if top == "dist" and path.name in {ARCHIVE, CHECKSUM, "Claude-Study-Windows-x64.zip",
+                                                "Claude-Study-Windows-x64.zip.sha256"}:
                 continue
             doc = top == "docs" and path.suffix == ".md"
             go = top in GO_DIRS and path.suffix == ".go" and not name.startswith("vmproto/catalog/")

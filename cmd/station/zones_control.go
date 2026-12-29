@@ -143,6 +143,13 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 			z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool { return c.peer == peer })
 		}
 	}
+	z.jobOwners = slices.DeleteFunc(z.jobOwners, func(o stationOwner) bool {
+		if o.member == "" {
+			return !private[o.peer]
+		}
+		group, ok := groups[o.peer]
+		return !ok || o.member == group.Self || !slices.Contains(group.Members, o.member)
+	})
 	before := len(z.offers)
 	z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool {
 		return a.work == z.work && !keepOwner[a.peer]
@@ -164,6 +171,11 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 		}
 		if z.legacyModel {
 			z.backend.Forget(t.session)
+		}
+		if t.job != nil {
+			if s := z.slots[t.stationSlot]; s != nil {
+				s.forget(t.stationJobID)
+			}
 		}
 		z.queue.Discard(id)
 		delete(z.turns, id)

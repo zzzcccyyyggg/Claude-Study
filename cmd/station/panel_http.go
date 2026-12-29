@@ -191,8 +191,14 @@ func browserEvent(q zoneInput) bool {
 	if q.Op == "assistant" {
 		return q.ID != "" && q.Assistant != nil && reflect.DeepEqual(q, zoneInput{Op: "assistant", ID: q.ID, Assistant: &assistantInput{UseResult: q.Assistant.UseResult}})
 	}
+	if q.Op == "jobs" {
+		return reflect.DeepEqual(q, zoneInput{Op: "jobs"})
+	}
+	if q.Op == "wait" {
+		return slotJobID.MatchString(q.ID) && reflect.DeepEqual(q, zoneInput{Op: "wait", ID: q.ID})
+	}
 	if q.Op == "compute" {
-		return q.ID != "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验") && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task})
+		return q.ID != "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验") && (q.Mode == "" || q.Mode == "background") && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task, Mode: q.Mode})
 	}
 	if q.Assistant != nil || q.Tick != nil || q.Output != nil && q.Op != "workspace-output" {
 		return false

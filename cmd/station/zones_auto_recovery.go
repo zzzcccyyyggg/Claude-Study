@@ -9,12 +9,17 @@ import (
 )
 
 // Do not commit a store image that could not record its own cold start.
-// All routes share one auto-recover event. The independent fixed task
-// fence needs a second slot only while a job is being executed.
+// Reserve at most one record per recovery kind, shared across routes.
 func (z *zoneSession) roomForRecovery(fence string, reserved ...zoneInput) bool {
 	h := z.history
 	if fence != "" {
 		reserved = append(reserved, zoneInput{Op: "interrupted", ID: fence})
+	}
+	for _, r := range z.routes {
+		if r.hasPendingJob() {
+			reserved = append(reserved, zoneInput{Op: "lost-jobs"})
+			break
+		}
 	}
 routes:
 	for _, r := range z.routes {
@@ -25,7 +30,7 @@ routes:
 		for _, item := range r.queue.Pending() {
 			// Begin may already have claimed this fixed job in memory.
 			// Its durable history still ends immediately before that claim.
-			if item.ID == fence {
+			if t := r.turns[item.ID]; item.ID == fence || t != nil && t.job != nil {
 				continue
 			}
 			if p, ok := r.queue.Progress(item.ID); ok && p.Phase == "sending" && p.RetryID == "" {

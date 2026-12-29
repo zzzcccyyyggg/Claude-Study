@@ -31,11 +31,12 @@ func (s AssistantInput) Validate() error {
 }
 
 // Fixture generates result envelopes for a serialized Backend event loop.
-// Its zero value is ready to use. Only routing labels and synthetic terminal
-// IDs survive a step. The current question and answer are never cached here.
+// Its zero value is ready to use. It keeps only routing labels, synthetic
+// terminal IDs and status metadata. Questions and answers are never cached.
 type Fixture struct {
 	serial uint64
 	panes  map[string]fixturePane
+	views  map[string]terminalView
 }
 
 type fixturePane struct {
@@ -47,6 +48,7 @@ type fixturePane struct {
 // Relaunch mirrors Backend.Relaunch. A failed close leaves a live, same-title
 // listing for the backend to discard. It never carries a usable screen.
 func (f *Fixture) Relaunch(session string, closed bool) {
+	delete(f.views, session)
 	p, ok := f.panes[session]
 	if !ok || p.current == "" {
 		return

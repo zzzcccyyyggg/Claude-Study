@@ -22,6 +22,10 @@ go run ./cmd/station -offline-panel demo
 
 工作区和通讯区都能通过「详情 → 出口管理」查看[共享目录](docs/CATALOG.md)，分区停机后可跟随默认项或固定选择。更改目录时先预览受影响的分区。另有[访问预览](docs/LOCALACCESS.md)与[宿主诊断](docs/HOSTCHECKS.md)。目录、访问与健康状态均使用模拟记录，不包含真实连接、口令或脚本。
 
+### 打包到另一台 Windows 电脑
+
+运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。程序未签名，仅供本机离线测试。
+
 ## 运行完整示例
 
 准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。默认示例只用标准库。Linux 可将 `python` 换成 `python3`。
@@ -40,6 +44,8 @@ python scripts/zones.py
 4. 回放管理面板请求，切换组件、站点模式与跨区通道，核对停机、改端口和撤销名单后的行为。检查合成资源和软件清单并解析诊断信息。再次启动进程，检查已确认回复不会重发。
 
 还可以运行 `python scripts/maintenance.py`。这组 74 次交互会让隔离区更新后启动失败，保留通信区的待发回执和算力任务，重启两次再完成交付。它也会核对算力站实际收到的语言和时区。详见[维护与恢复](docs/MAINTENANCE.md)。
+
+要单独检验换站后的结果归属，运行 [`python scripts/jobs.py`](docs/JOBS.md)。它会在一号站提交打包任务，改选二号站后从原站取回结果，再从原私聊领取 ZIP 并逐字节比对附件。
 
 ## 三个区域如何协作
 
@@ -72,6 +78,9 @@ flowchart LR
 
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
+| [后台作业](docs/STATION-JOBS.md)、撤权、切换电脑与原站领取 | `python scripts/jobs.py` |
+| [微信查询助手状态与停止排队](docs/TERMINAL.md) | `python scripts/terminal.py` |
+| [两类分区的分阶段启动、失败与重试](docs/LIFECYCLE.md) | `python scripts/lifecycle.py` |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
 | [附件收取、重名处理和打包领取](docs/INBOUND.md)，含三次进程重启 | `python scripts/inbound.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |

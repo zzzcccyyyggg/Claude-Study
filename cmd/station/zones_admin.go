@@ -77,18 +77,20 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 		if errors.As(err, &se) {
 			failure := adminFailure(se.Code, se.Step, se.Message)
 			after, _ := z.manager.SetupStatus(cmd.ID)
-			portsChanged := false
+			changed := false
 			switch v := data.(type) {
+			case workspace.LifecycleView:
+				changed = v.Changed
 			case workspace.ProvisionResult:
-				portsChanged = v.Changed
+				changed = v.Changed
 			case workspace.RetireResult:
-				portsChanged = v.Changed
+				changed = v.Changed
 			case workspace.PortMigration:
-				portsChanged = v.Changed
+				changed = v.Changed
 			case workspace.PortChange:
-				portsChanged = v.Changed
+				changed = v.Changed
 			}
-			if portsChanged || (setup && !reflect.DeepEqual(before, after)) || z.orcaRuntime.Revision() != rev || z.cleanup.Revision() != cleanRev {
+			if changed || (setup && !reflect.DeepEqual(before, after)) || z.orcaRuntime.Revision() != rev || z.cleanup.Revision() != cleanRev {
 				failure["changed"] = true
 			}
 			return failure
@@ -118,6 +120,10 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	id := cmd.ID
 	if len(raw) > 0 {
 		switch cmd.Name {
+		case "start", "stop":
+			if z.legacyWorkflow {
+				return nil, workspace.ErrInvalid
+			}
 		case "provision", "destroy", "fw-compat", "rdp-password", "set-sshkey", "clear-sshkey", "mihomo", "set-egress", "clear-egress", "test-egress",
 			"setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
 			// Only operations with typed payloads reach their decoders below.
@@ -239,13 +245,32 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 		err = m.Provision(id)
 	case "status":
-	case "start":
-		err = z.startManaged(id)
-		if err == nil {
+		if !z.legacyWorkflow {
+			view, e := m.LifecycleStatus(id)
+			if e != nil {
+				return nil, e
+			}
+			// Preserve the pre-observation projection for allocations that
+			// have not started or produced any lifecycle result.
+			if view.Lifecycle.Operation == "" && !view.ServiceLive && view.FailedStep == nil {
+				return view.Record, nil
+			}
+			return view, nil
+		}
+	case "start", "stop":
+		if !z.legacyWorkflow {
+			view, e := z.observeLifecycle(id, cmd.Name, raw)
+			if e != nil {
+				return view, e
+			}
+		} else if cmd.Name == "start" {
+			err = z.startManaged(id)
+		} else {
+			err = m.Stop(id)
+		}
+		if cmd.Name == "start" && err == nil {
 			z.orcaRuntime.Forget(id)
 		}
-	case "stop":
-		err = m.Stop(id)
 	case "port-group":
 		migration, e := m.MigratePortGroup(raw)
 		if migration.Changed {
@@ -327,6 +352,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			result, e := m.DisconnectStation(id, raw)
 			if e == nil {
 				z.dropTelemetry(id, result.Slot)
+				z.stationDisconnected(id, result.Slot)
 				for _, route := range z.routes {
 					if route.work != id {
 						continue

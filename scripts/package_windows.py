@@ -1,0 +1,119 @@
+"""Build a portable offline Windows x64 demo and its matching source archive."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+from package_source import ARCHIVE, DIST, ROOT, main as package_source
+
+NAME = "Claude-Study-Windows-x64.zip"
+EXAMPLES = {
+    "cycle": ("ASSISTANT", 12),
+    "inbound": ("INBOUND", 14),
+    "terminal": ("TERMINAL", 9),
+    "lifecycle": ("LIFECYCLE", 7),
+}
+README = """Claude-Study · Windows x64 三区离线体验
+
+请完整解压到普通目录，再双击启动文件。本包不需要管理员权限。
+网页只监听本机回环地址，状态随进程退出清空。不要输入真实聊天内容或账号信息。
+
+demo.cmd       打开示例环境。保持窗口开启，复制显示的 127.0.0.1 网址到浏览器。
+               点击「运行算力站自检」，核对开始回执、模拟助手和站端任务编号。
+               点击「打包示例文件」，等待领取，下载 ZIP 并查看两份文件。
+               点击「调度状态」查看排队情况、最近的文件收发和待领成果。
+               按 Ctrl+C 退出。已下载文件仍保留。
+empty.cmd      从空白主机开始。创建工作区，选择一个本地算力站，再创建指向
+               该工作区的通讯区。测试打包前，另在通讯区详情中开启文件通道。
+
+下面四个示例会分别运行一次，在窗口里逐行打印回执。输入见各自的 .jsonl 文件。
+cycle.cmd      通信区识别消息，隔离区助手发起自检，算力站返回结果并确认交付。
+inbound.cmd    两份同名文件进入隔离区，等待说明后打包，查看待领 ZIP。
+terminal.cmd   查询模拟助手状态，对比中断失败与成功，最后查看助手是否空闲。
+lifecycle.cmd  模拟桌面启动失败，查看资源占用和失败阶段，再试启动。
+
+本程序未签名。微信事件、助手终端、资源和服务启停均使用合成数据。
+算力站在临时目录实际处理示例文件。未接入线上模型和真实微信，未安装宿主服务。
+仓库 https://github.com/zzzcccyyyggg/Claude-Study
+对应源码包 SHA-256 为 {digest}
+"""
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def launcher(args, interactive):
+    lines = ["@echo off", "setlocal", "chcp 65001 >nul", '"%~dp0station.exe" ' + args,
+             'set "rc=%errorlevel%"', "if errorlevel 1 pause" if interactive else "pause",
+             "exit /b %rc%", ""]
+    return "\r\n".join(lines).encode("ascii")
+
+
+def example(doc, count):
+    source = (ROOT / "docs" / (doc + ".md")).read_text("utf-8")
+    blocks = re.findall(r"^```jsonl\n(.*?)^```$", source, re.S | re.M)
+    # The inbound exercise separates receipt and dispatch with an explanation.
+    data = "".join(blocks) if doc == "INBOUND" else "".join(blocks[-1:])
+    lines = data.splitlines()
+    if len(lines) != count or not all(json.loads(line).get("op") for line in lines):
+        raise ValueError("Invalid example in " + doc)
+    return data.encode("utf-8")
+
+
+def assemble(binary, digest):
+    files = {
+        "station.exe": binary,
+        "说明.txt": README.format(digest=digest).replace("\n", "\r\n").encode("utf-8-sig"),
+        "demo.cmd": launcher("-offline-panel demo", True),
+        "empty.cmd": launcher("-offline-panel", True),
+    }
+    for key, (doc, count) in EXAMPLES.items():
+        files[key + ".jsonl"] = example(doc, count)
+        files[key + ".cmd"] = launcher(f'-offline-zones < "%~dp0{key}.jsonl"', False)
+    files["SHA256SUMS.txt"] = "".join(
+        f"{sha(body)}  {name}\r\n" for name, body in files.items()
+    ).encode("utf-8")
+    return files
+
+
+def main():
+    package_source()
+    digest = sha((DIST / ARCHIVE).read_bytes())
+    env = dict(os.environ, GOOS="windows", GOARCH="amd64", GOAMD64="v1", GOENV="off",
+               CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off", GOPROXY="off",
+               GONOPROXY="none", GOVCS="*:off", GOFLAGS="-buildvcs=false -trimpath -mod=readonly",
+               GOSUMDB="off", GOTELEMETRY="off")
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        out = Path(tmp) / NAME
+        exe = Path(tmp) / "station.exe"
+        subprocess.run(["go", "build", "-o", exe, "./cmd/station"], cwd=ROOT, env=env, check=True)
+        files = assemble(exe.read_bytes(), digest)
+        with zipfile.ZipFile(out, "x") as archive:
+            for name, data in files.items():
+                entry = zipfile.ZipInfo("Claude-Study/" + name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+        checksum = sha(out.read_bytes())
+        sidecar = Path(tmp) / (NAME + ".sha256")
+        sidecar.write_bytes(f"{checksum}  {NAME}\n".encode("ascii"))
+        out.replace(DIST / NAME)
+        sidecar.replace(DIST / sidecar.name)
+    print(f"{len(files)} files in dist/{NAME}")
+    print(f"SHA-256 {checksum}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(str(exc)) from None

@@ -48,6 +48,9 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	job                                   *pendingStationJob
+	stationJobID                          string
+	stationSlot                           int
 	manualBackend, synthetic              bool
 	choice                                wxbridge.ModelChoice
 	stationAnswer                         string
@@ -66,8 +69,10 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
-	legacyInbound bool
-	legacyModel   bool
+	jobsLost       bool
+	legacyWorkflow bool
+	legacyInbound  bool
+	legacyModel    bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -93,6 +98,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	jobOwners      []stationOwner
 	inbox          *xfer.Server
 	modelsChanged  bool
 	terminalOwners map[string]string
@@ -297,7 +303,11 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	t := z.turns[q.ID]
 	viaBackend := q.Op == "compute"
-	if !z.authorized(t) {
+	background := !z.legacyWorkflow && q.Mode == "background"
+	if !z.legacyWorkflow && q.Mode != "" && !validBackground(q) {
+		return nil, errNoTurn
+	}
+	if !z.authorized(t) || t.job != nil {
 		return nil, errNoTurn
 	}
 	if viaBackend {
@@ -379,7 +389,11 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			}
 			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
-			job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			if background {
+				job, err = s.launch(run, q.Task, t.inputs, q.Params...)
+			} else {
+				job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			}
 			snapshot := s.gateway.LocalStatus()
 			job.Status = &snapshot
 			received := s.region
@@ -395,6 +409,12 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			out["region"] = *job.Region
 		}
 		out["slot"], out["task"], out["job"], out["requests"] = slot.Slot, job.Task, job.ID, job.Trace
+		if !z.legacyWorkflow {
+			z.remember(t, slot.Slot, job)
+		}
+		if background && err == nil {
+			return z.startStationJob(t, job, viaBackend, out)
+		}
 		if err != nil {
 			text = "算力任务未完成，请检查输入和算力站状态。"
 			out["action"] = "failed"
@@ -406,6 +426,10 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			}
 		}
 	}
+	return z.finishStationTurn(t, viaBackend, out, text)
+}
+
+func (z *zoneSession) finishStationTurn(t *zoneTurn, viaBackend bool, out row, text string) (row, error) {
 	if viaBackend {
 		t.inputs = nil
 		t.canCompute = false
@@ -415,7 +439,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		out["result"] = text
 		return out, nil
 	}
-	if e = z.queue.Complete(q.ID, text); e != nil {
+	if e := z.queue.Complete(t.id, text); e != nil {
 		return nil, e
 	}
 	z.completed(t, true)
@@ -512,6 +536,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	if q.Tick != nil || q.Interrupted != nil && q.Op != "lost-input" || q.Index != 0 && q.Op != "drain" && q.Op != "unsent" || q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Op != "drain" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
+	if q.Op == "lost-jobs" {
+		return z.replayLostJobs(q)
+	}
 	if q.Op == "auto-recover" {
 		return z.autoRecover(ctx, q)
 	}
@@ -573,7 +600,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.interrupted(q.ID)
 	case "backend":
 		t := z.turns[q.ID]
-		if q.Backend == nil || !z.authorized(t) || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
+		if q.Backend == nil || !z.authorized(t) || t.job != nil || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
 			return nil, errNoTurn
 		}
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
@@ -594,6 +621,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	case "roster", "zone-status", "zone-stop", "zone-start", "station-mode":
 		return z.control(q)
 	case "recover":
+		if z.hasPendingJob() {
+			return nil, errNoTurn
+		}
 		// Only restart the handoff queue. The enclosing process retains
 		// the temporary station, files and recipients.
 		saved, e := z.queue.Snapshot()
@@ -643,7 +673,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		z.wechat.SetReady(z.ingressReady())
 		return row{"action": "linked"}, nil
 	case "select":
-		if e := z.manager.UseStation(z.work, q.Slot); e != nil {
+		if e := z.selectStation(ctx, q.Slot); e != nil {
 			return nil, e
 		}
 		return row{"action": "selected", "slot": q.Slot}, nil
@@ -691,7 +721,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if !z.legacyModel && q.Mode == "close-failed" && incoming.ModelChanged {
 			incoming = z.changeModel(incoming, false)
 		}
-		return z.receive(incoming, q.Message.ID), nil
+		return z.terminalCommand(incoming, q.Message.ID, q.Mode), nil
 	case "advance":
 		if q.Mode != "" && q.Mode != "unread" {
 			return nil, errNoTurn
@@ -713,6 +743,10 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			rows = append(rows, z.accept(r, ""))
 		}
 		return row{"action": "flushed", "items": rows}, nil
+	case "jobs":
+		return z.jobs(ctx, q)
+	case "wait", "cancel":
+		return z.stationAction(ctx, q)
 	case "act", "compute":
 		return z.act(ctx, q)
 	case "peek", "dispatch-peek", "ack":

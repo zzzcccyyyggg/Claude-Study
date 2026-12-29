@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 4
+const zoneRevision = 5
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 5 adds terminal observations, lifecycle receipts and background tasks.
 	// Revision 4 stages inbound files before waiting for captions.
 	// Revision 3 adds model changes and local terminal observations.
 	// Revision 2 adds delivery timings, diagnostics and interrupted intake.
@@ -98,7 +99,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.now = h.Epoch
 	z.replaying = true
 	for _, rec := range h.Events {
-		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || rec.Outcome != nil && ((rec.Request.Op != "act" && rec.Request.Op != "compute") || rec.Request.Task == "" || rec.Request.Task != rec.Outcome.Job.Task) {
+		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || !rec.validOutcome() {
 			z.close()
 			return nil, errRestore
 		}
@@ -111,6 +112,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyDelivery = rec.Revision < 2
 		z.legacyModel = rec.Revision < 3
 		z.legacyInbound = rec.Revision < 4
+		z.legacyWorkflow = rec.Revision < 5
 		z.outcome = rec.Outcome
 		if z.legacyEvents && z.wechat != nil {
 			z.wechat.SetLegacyComparison(true)
@@ -143,8 +145,13 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyDelivery = false
 	z.legacyModel = false
 	z.legacyInbound = false
+	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
+	if e := z.resolveStationSnapshot(); e != nil {
+		z.close()
+		return nil, e
+	}
 	return z, nil
 }
 
@@ -187,18 +194,19 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errors.New("附件和复制的文字需分别提供，请将说明作为下一条消息")
 	}
 	if q.Op == "checkpoint" && z.history != nil {
+		if z.tracksStationJobs() && !z.roomForRecovery("") {
+			return nil, errHistoryCapacity
+		}
 		return z.history.checkpoint()
 	}
 	if len(q.Snapshot) > 0 {
 		return nil, errRestore
 	}
-	if z.store != nil {
-		if sensitiveEvent(q) {
-			return nil, errHistorySensitive
-		}
-		if !readOnlyZoneEvent(q) && !z.history.room(q) {
-			return nil, errHistoryCapacity
-		}
+	if z.store != nil && sensitiveEvent(q) {
+		return nil, errHistorySensitive
+	}
+	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || q.Mode == "background" || z.tracksStationJobs()) && !z.roomForEvent(q) {
+		return nil, errHistoryCapacity
 	}
 	result, err := z.step(ctx, q)
 	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {

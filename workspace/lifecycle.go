@@ -37,6 +37,9 @@ func (u *unit) move(state string) {
 	if !LegalTransition(u.State, state) {
 		panic("internal workspace transition")
 	}
+	// Another management operation can replace the synthetic service set.
+	// An observed start/stop installs its own new snapshot after the move.
+	u.lifecycle = nil
 	u.State = state
 	switch state {
 	case "running":

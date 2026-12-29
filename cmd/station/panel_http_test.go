@@ -229,6 +229,9 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 		`{"op":"verify-delivery"}`, `{"op":"verify-delivery","id":"demo","delivery":[]}`,
 		`{"op":"assistant","assistant":{}}`, `{"op":"assistant","id":"m","assistant":{"answer":"外部答复"}}`,
 		`{"op":"assistant","id":"m","assistant":{"blocked":"prompt"}}`, `{"op":"assistant-status"}`,
+		`{"op":"jobs","slot":1}`, `{"op":"wait"}`, `{"op":"wait","id":"j","mode":"extra"}`,
+		`{"op":"wait","id":"j","slot":1}`, `{"op":"cancel","id":"j"}`,
+		`{"op":"compute","id":"m","task":"自检","mode":"detached"}`, `{"op":"compute","id":"m","task":"自检","mode":"background","slot":2}`,
 		`{"op":"compute","task":"自检"}`, `{"op":"compute","id":"m","task":"自检","slot":1}`,
 		`{"op":"compute","id":"m","task":"文档转PDF"}`, `{"op":"compute","id":"m","task":"自检","params":["extra"]}`,
 		`{"op":"status","extra":true}`, `{"op":"message"}`, `{"op":"act","task":"文档转PDF"}`,
@@ -240,6 +243,9 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 	send(`{"op":"assistant","id":"m","assistant":{}}`, 409, "PRECONDITION")
 	send(`{"op":"assistant","id":"m","assistant":{"use_result":true}}`, 409, "PRECONDITION")
 	send(`{"op":"compute","id":"m","task":"自检"}`, 409, "PRECONDITION")
+	send(`{"op":"compute","id":"m","task":"自检","mode":"background"}`, 409, "PRECONDITION")
+	send(`{"op":"wait","id":"j"}`, 409, "PRECONDITION")
+	send(`{"op":"jobs"}`, 409, "PRECONDITION")
 	for _, task := range []string{"自检", "ZIP打包", "文件校验"} {
 		send(`{"op":"act","task":"`+task+`"}`, 409, "PRECONDITION")
 	}

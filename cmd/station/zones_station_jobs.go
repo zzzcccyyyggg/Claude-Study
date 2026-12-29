@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+	"wscompute/proto"
+	"wscompute/station"
+)
+
+// The slot event loop is serialized. Retain only the facts necessary to
+// validate a later observation, never the staging buffers or the output.
+type slotJobCheck struct {
+	task, name, digest, expected string
+	size                         int64
+}
+
+var slotJobID = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
+var errSlotJob = errors.New("任务编号、名称或状态不符")
+
+func slotJobPending(state string) bool {
+	return state == "queued" || state == "running" || state == "cancelling"
+}
+
+func validSlotJob(id, task, state string) bool {
+	return slotJobID.MatchString(id) && !strings.HasPrefix(id, "vm-") && task != "" && (slotJobPending(state) || state == "done" || state == "failed" || state == "cancelled")
+}
+
+func (s *localSlot) forget(id string) { delete(s.checks, id) }
+
+// launch makes no follow-up wait/get request, even if the initial reply
+// already reports a terminal state. The caller explicitly collects via wait.
+func (s *localSlot) launch(ctx context.Context, kind string, files []labFile, params ...string) (labTask, error) {
+	return s.submitFixed(ctx, &station.JobInfo{}, kind, files, params...)
+}
+
+// Only an explicit workspace step selects a fixed task. No paths or
+// executable instructions are taken from chat text.
+func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, kind string, files []labFile, params ...string) (t labTask, e error) {
+	t.Task = kind
+	q, paths, files, e := zoneTask(kind, fmt.Sprintf("素材/批次-%d/", s.seq+1), files, params)
+	if e != nil {
+		return t, e
+	}
+	for i, f := range files {
+		if e = ctx.Err(); e != nil {
+			return t, e
+		}
+		if len(f.Data) > station.InlineBytes {
+			s.seq++
+			trace, err := s.gateway.PutLocalBlocks(ctx, s.seq, paths[i], f.Data)
+			t.Trace = append(t.Trace, trace...)
+			if err != nil {
+				return t, err
+			}
+			continue
+		}
+		var put proto.PutReply
+		if e = s.call(&t, "put", proto.PutReq{Path: paths[i], Size: int64(len(f.Data)), Sha256: digestFile(f.Data), Data: f.Data}, &put); e != nil {
+			return t, e
+		}
+		if !put.Done {
+			return t, errors.New("附件没有完整写入")
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return t, e
+	}
+	if e = s.call(&t, "run", q, job); e != nil {
+		return t, e
+	}
+
+	if !validSlotJob(job.ID, job.Task, job.State) || job.Task != kind {
+		return t, errSlotJob
+	}
+	if s.checks == nil {
+		s.checks = make(map[string]slotJobCheck)
+	}
+	if _, exists := s.checks[job.ID]; exists {
+		return t, errSlotJob
+	}
+	ref := slotJobCheck{task: kind}
+	if kind == "文件校验" {
+		ref.name = files[0].Name
+		ref.size = int64(len(files[0].Data))
+		ref.digest = digestFile(files[0].Data)
+		if len(params) == 1 {
+			ref.expected = strings.ToLower(params[0])
+		}
+	}
+	s.checks[job.ID] = ref
+	t.ID, t.State = job.ID, job.State
+	return t, nil
+}
+
+// list includes finished history in the same newest-first order as the
+// station. A lost local check is never recreated from a list observation.
+func (s *localSlot) list(ctx context.Context) ([]proto.ActiveJob, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	var reply struct {
+		Jobs []proto.ActiveJob `json:"jobs"`
+	}
+	if e := s.call(&labTask{}, "jobs", struct{}{}, &reply); e != nil {
+		return nil, e
+	}
+	if reply.Jobs == nil || len(reply.Jobs) > station.FixedHistory {
+		return nil, errSlotJob
+	}
+	seen := map[string]bool{}
+	for _, job := range reply.Jobs {
+		ref, known := s.checks[job.ID]
+		if seen[job.ID] || !validSlotJob(job.ID, job.Task, job.State) || known && job.Task != ref.task {
+			return nil, errSlotJob
+		}
+		seen[job.ID] = true
+	}
+	for id := range s.checks {
+		if !seen[id] {
+			s.forget(id)
+		}
+	}
+	return reply.Jobs, nil
+}
+
+func (s *localSlot) wait(ctx context.Context, id string) (labTask, error) {
+	return s.jobAction(ctx, "wait", id)
+}
+
+func (s *localSlot) cancel(ctx context.Context, id string) (labTask, error) {
+	return s.jobAction(ctx, "cancel", id)
+}
+
+func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, error) {
+	ref, ok := s.checks[id]
+	if !ok || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" {
+		return labTask{}, errSlotJob
+	}
+	t := labTask{ID: id, Task: ref.task}
+	if e := ctx.Err(); e != nil {
+		return t, e
+	}
+	var job station.JobInfo
+	if e := s.call(&t, action, station.TaskAction{ID: id}, &job); e != nil {
+		return t, e
+	}
+	if !validSlotJob(job.ID, job.Task, job.State) || job.ID != id || job.Task != ref.task {
+		return t, errSlotJob
+	}
+	t.State = job.State
+	if action == "wait" && t.State == "done" {
+		return s.collectFixed(ctx, t, job, ref)
+	}
+	return t, nil
+}
+
+// run preserves synchronous traces. A complete run result is collected
+// directly, without fabricating an extra wait request for short jobs.
+func (s *localSlot) run(ctx context.Context, kind string, files []labFile, params ...string) (labTask, error) {
+	var job station.JobInfo
+	t, e := s.submitFixed(ctx, &job, kind, files, params...)
+	if e != nil {
+		return t, e
+	}
+	defer s.forget(t.ID)
+	if t.State == "done" {
+		return s.collectFixed(ctx, t, job, s.checks[t.ID])
+	}
+	for slotJobPending(t.State) {
+		select {
+		case <-ctx.Done():
+			canceled, _ := s.cancel(context.WithoutCancel(ctx), t.ID)
+			t.Trace = append(t.Trace, canceled.Trace...)
+			return t, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+		next, err := s.wait(ctx, t.ID)
+		next.Trace = append(t.Trace, next.Trace...)
+		if err != nil {
+			if ctx.Err() != nil && next.State == "" {
+				canceled, _ := s.cancel(context.WithoutCancel(ctx), t.ID)
+				next.Trace = append(next.Trace, canceled.Trace...)
+			}
+			return next, err
+		}
+		t = next
+	}
+	if t.State != "done" {
+		return t, errors.New("算力任务没有正常完成")
+	}
+	return t, nil
+}
+
+func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.JobInfo, ref slotJobCheck) (labTask, error) {
+	if e := ctx.Err(); e != nil {
+		return t, e
+	}
+	if t.ID != job.ID || t.Task != job.Task || ref.task != job.Task || job.State != "done" || t.State != job.State {
+		return t, errSlotJob
+	}
+	kind := ref.task
+	if kind == "文件校验" && job.Checksum == nil {
+		return t, errors.New("算力任务缺少校验结果")
+	}
+	var e error
+	switch {
+	case job.Checksum != nil:
+		if kind != "文件校验" || job.Checksum.SHA256 != ref.digest || job.Checksum.Bytes != ref.size || ref.expected != "" && job.Checksum.SHA256 != ref.expected {
+			return t, errors.New("校验结果与附件不符")
+		}
+		t.Text = fmt.Sprintf("%s 共 %d 字节，SHA-256 为 %s", ref.name, job.Checksum.Bytes, job.Checksum.SHA256)
+	case job.Output != nil || job.Frame != nil:
+		knownSize := job.Output != nil
+		if !knownSize {
+			job.Output = &station.OutputFile{Path: job.Frame.Path}
+		}
+		name := path.Base(job.Output.Path)
+		ext := path.Ext(name)
+		if job.Output.Bytes < 0 || job.Output.Bytes > station.InlineBytes ||
+			job.Output.Path != "成果/"+name || !station.ValidSharedName(name) ||
+			ext == "" || !strings.HasSuffix(strings.TrimSuffix(name, ext), "-"+job.ID) ||
+			job.Frame != nil && job.Frame.Path != job.Output.Path {
+			return t, errors.New("成果超出演示下载范围")
+		}
+		var get proto.GetReply
+		if e = s.call(&t, "get", proto.GetReq{Path: job.Output.Path, Max: station.InlineBytes}, &get); e != nil {
+			return t, e
+		}
+		if get.Xfer != "" || knownSize && get.Size != job.Output.Bytes || get.Size != int64(len(get.Data)) || get.Sha256 != digestFile(get.Data) {
+			return t, errors.New("成果内容不完整")
+		}
+		t.File = &labFile{Name: path.Base(job.Output.Path), Data: get.Data}
+		t.Text = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", kind, get.Size)
+	case job.CSV != nil:
+		t.Text = fmt.Sprintf("表格共 %d 行，%d 列。", job.CSV.Rows, len(job.CSV.Columns))
+	case job.Stats != nil:
+		t.Text = fmt.Sprintf("统计完成，共 %d 行，%d 列。", job.Stats.Rows, len(job.Stats.Columns))
+	case job.Unpacked != nil:
+		t.Text = fmt.Sprintf("解包完成，共 %d 个文件，%d 字节。", job.Unpacked.Files, job.Unpacked.Bytes)
+	case job.Query != nil:
+		t.Text = fmt.Sprintf("查询完成，共 %d 行，%d 列。", job.Query.Rows, len(job.Query.Columns))
+	case job.Video != nil:
+		t.Text = fmt.Sprintf("视频 %d × %d，时长 %d 毫秒。", job.Video.Width, job.Video.Height, job.Video.DurationMS)
+	case kind == "工具自检":
+		t.Text = "工具自检已完成。"
+	case kind == "自检":
+		t.Text = "算力站自检已完成。"
+	default:
+		return t, errors.New("算力任务缺少结果")
+	}
+	return t, nil
+}

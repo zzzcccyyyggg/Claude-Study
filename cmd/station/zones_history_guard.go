@@ -241,7 +241,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
-	if q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
+	if q.Op == "jobs" || q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
 		return true
 	}
 	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {
@@ -272,9 +272,11 @@ func failedWithoutChanges(q zoneInput, result row) bool {
 	return q.Op == "verify-delivery" && result["action"] == "unconfirmed" || result["changed"] != true && result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
 }
 
-// Bound a record before changing the queue. The result hash is an array
-// of JSON numbers, so 255 in every position gives the longest encoding.
-func (h *zoneHistory) room(q zoneInput) bool {
+// Bound the new record before changing the queue. Preserve room for a
+// wait, an optional assistant reply and the final peek/ack on each active
+// station request. Unrelated operations must not consume those slots.
+func (z *zoneSession) roomForEvent(q zoneInput) bool {
+	h := z.history
 	if h == nil || h.full {
 		return false
 	}
@@ -287,12 +289,47 @@ func (h *zoneHistory) room(q zoneInput) bool {
 		return false
 	}
 	size, events := len(b)+1, 1
-	if (q.Op == "act" || q.Op == "compute") && q.Task != "" {
-		// A task may return one inline file and a polling trace. Leave
-		// room for both presenting and acknowledging the pending reply.
-		task, _ := json.Marshal(q.Task)
-		size += ((station.InlineBytes+2)/3)*4 + len(task) + (64 << 10) + 1024
-		events += 2
+	const observation = 64 << 10
+	const reply = ((station.InlineBytes+2)/3)*4 + observation + 4096
+	reserveResult := func(assistant bool) {
+		size += reply
+		events += 2 // peek, ack
+		if assistant {
+			events++
+			size += 1024
+		}
+	}
+	for _, r := range z.routes {
+		for _, t := range r.turns {
+			if t.job == nil {
+				continue
+			}
+			if r != z.zoneRoute || q.Op != "wait" || q.ID != t.stationJobID {
+				events++ // wait is still outstanding
+			}
+			reserveResult(t.job.viaBackend)
+		}
+	}
+	switch {
+	case (q.Op == "act" || q.Op == "compute") && q.Task != "":
+		if q.Mode == "background" {
+			// Include one cancellation receipt and a separate collection.
+			events += 2
+			size += 2 * (observation + 1024)
+		}
+		reserveResult(q.Op == "compute")
+	case q.Op == "cancel":
+		size += observation + 1024
 	}
 	return len(h.Events)+events <= historyCount && h.used+size <= historyLimit-256
+}
+
+// Manual logs need the same protection while they carry a station receipt.
+func (z *zoneSession) tracksStationJobs() bool {
+	for _, r := range z.routes {
+		if r.hasPendingJob() {
+			return true
+		}
+	}
+	return false
 }

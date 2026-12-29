@@ -16,6 +16,9 @@ python scripts/outputs.py
 python scripts/assistant.py
 python scripts/inbound.py
 python scripts/chunks.py
+python scripts/terminal.py
+python scripts/jobs.py
+python scripts/lifecycle.py
 python scripts/cycle.py
 python scripts/delivery.py
 python scripts/panel_examples.py
@@ -30,6 +33,9 @@ python scripts/package_source.py
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
 | [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
+| [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
+| [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |
+| [lifecycle.py](../scripts/lifecycle.py) | 53 次交互、三次重启。核对启停故障与资源保留 |
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
@@ -112,7 +118,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 632 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 655 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
@@ -136,6 +142,11 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[文件记录与待领列表](CLAIMS.md)|285 / 285|元数据、保留上限、大小和时间显示|
 |[跨区文件批次与传输恢复](XFER.md)|116 / 116|480 次合成请求，含中断、重试和元数据复查|
 |[端口组迁移](PORTGROUP.md)|380 / 380|分配、保留端口、冲突、部分失败及重试|
+|[助手终端](TERMINAL.md)|80 / 80|544 个事件。核对忙闲、句柄失效、群聊隔离和中断回执|
+|[分区启停](LIFECYCLE.md)|349 / 349 条时间线|1,511 次操作。注入服务启停回执，核对失败后的资源和重试|
+|[单站切换](STATION-JOBS.md)|2,304 / 2,304|对照原客户端选择逻辑。另在本地站端占满四个执行名额，验证拒绝切换|
+|[后台任务重启与撤权](JOBS.md)|9 / 9 个场景|297 个事件、19 次重启。核对跨通信区归属、站点移除、授权撤回及重启后结果|
+|[旧会话升级](JOBS.md)|45 次交互、5 个进程|从 `459a8a1` 读取旧记录，按第 5 版保存后续操作|
 |[消息调度](DISPATCH.md)|955 / 955|1,302 次合成交互，含取消后的提示、重试时钟和状态文字|
 |[文字比较](UNICODE.md)|21,439 / 21,439|包括按批比较全部 Unicode 标量值、组合、大小写和历史对齐|
 |[准备与拆除](PROVISION.md)|360 / 360|970 项检查，含部分失败、重试与撤权|

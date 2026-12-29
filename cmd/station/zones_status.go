@@ -52,10 +52,9 @@ func (z *zoneSession) ago(at time.Time) string {
 	return fmt.Sprintf("%d 分钟前", int(z.now.Sub(at)/time.Minute))
 }
 
-func (z *zoneSession) describe(r wxbridge.Result) string {
+func (z *zoneSession) describe(r wxbridge.Result, mode string) string {
 	var lines []string
 	var queues []wxbridge.QueueCount
-	view, err := z.manager.SetupStatus(z.work)
 	for _, t := range z.wechat.DispatchTargets(r.Peer) {
 		status := z.targetStatus(t.Thread)
 		if r.Command == "bridge" {
@@ -63,20 +62,23 @@ func (z *zoneSession) describe(r wxbridge.Result) string {
 			lines = append(lines, fmt.Sprintf("%s %d", t.Agent, status.pending))
 			continue
 		}
-		// No external probe: report only what this session and the synthetic
-		// installer establish. Installed by itself does not prove an idle terminal.
-		state := "不知道（后端不可用）"
-		if err == nil {
-			for _, a := range view.Agents {
-				if a.ID == t.Agent && a.State != "ok" {
-					state = "未运行"
+		state := terminalLabel("unknown")
+		if z.legacyWorkflow {
+			// Preserve the installation/queue heuristic in pre-v5 receipts.
+			if view, err := z.manager.SetupStatus(z.work); err == nil {
+				for _, a := range view.Agents {
+					if a.ID == t.Agent && a.State != "ok" {
+						state = "未运行"
+					}
 				}
 			}
-		}
-		if status.phase != "空闲" {
-			state = "忙"
-		} else if !z.dispatch.lastReply[t.Thread].IsZero() && state != "未运行" {
-			state = "空闲"
+			if status.phase != "空闲" {
+				state = "忙"
+			} else if !z.dispatch.lastReply[t.Thread].IsZero() && state != "未运行" {
+				state = "空闲"
+			}
+		} else if mode != "probe-failed" {
+			state = terminalLabel(z.terminal(r.Peer, t.Thread, t.Agent).State)
 		}
 		mark := " "
 		if t.Agent == r.Agent {
@@ -101,12 +103,16 @@ func (z *zoneSession) describe(r wxbridge.Result) string {
 }
 
 func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
+	return z.dispatchObserved(r, out, "")
+}
+
+func (z *zoneSession) dispatchObserved(r wxbridge.Result, out row, mode string) row {
 	if !z.ingressReady() || r.ReplyTo == "" || r.Peer != r.ReplyTo && z.wechat.PrimaryContact() != r.ReplyTo {
 		return row{"action": "drop", "reason": "unavailable"}
 	}
 	out["action"], out["command"], out["to"] = "reply", r.Command, r.ReplyTo
 	if r.Command == "list" || r.Command == "bridge" {
-		out["text"] = z.describe(r)
+		out["text"] = z.describe(r, mode)
 		return out
 	}
 	status := z.targetStatus(r.Thread)
@@ -166,9 +172,9 @@ func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
 	out["retained"] = status.pending - count
 	if z.legacyEvents {
 		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
+	} else if !z.legacyWorkflow && mode != "interrupt-failed" && z.terminal(r.Peer, r.Thread, r.Agent).Live {
+		out["text"] = fmt.Sprintf("%s[%s] 已发中断，清掉了排队的 %d 条", prefix, r.Agent, count)
 	} else {
-		// The local backend has no interrupt transport. Match the negative
-		// result and never claim the worker received an interrupt.
 		out["text"] = fmt.Sprintf("%s[%s] 中断没发出去（%s），清掉了排队的 %d 条", prefix, r.Agent, unreachableText, count)
 	}
 	return out
