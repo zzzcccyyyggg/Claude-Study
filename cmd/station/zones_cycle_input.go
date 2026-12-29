@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+	"wscompute/wxbridge"
+)
+
+// One tick consumes only supplied evidence. A switch is a request for
+// the next sample, never authority to read a chat under a different name.
+type bridgeTickInput struct {
+	ElapsedMS int            `json:"elapsed_ms,omitempty"`
+	Screen    *bridgeView    `json:"screen,omitempty"`
+	Panel     *panelInput    `json:"panel,omitempty"`
+	List      *bridgeList    `json:"list,omitempty"`
+	Unread    []string       `json:"unread,omitempty"`
+	Mentions  []string       `json:"mentions,omitempty"`
+	Failed    []string       `json:"failed,omitempty"`
+	Receipt   *bridgeReceipt `json:"receipt,omitempty"`
+	Window    string         `json:"window,omitempty"`
+	Moved     bool           `json:"moved,omitempty"`
+	Moving    bool           `json:"moving,omitempty"`
+	Fault     string         `json:"fault,omitempty"`
+	FreeMB    *int64         `json:"free_mb,omitempty"`
+}
+type bridgeView struct {
+	Title string           `json:"title"`
+	Group bool             `json:"group,omitempty"`
+	Rows  []wxbridge.Event `json:"rows"`
+}
+type bridgeList struct {
+	PNG   []byte             `json:"png"`
+	Lines []wxbridge.OCRLine `json:"lines"`
+}
+type bridgeReceipt struct {
+	ID       string                `json:"id"`
+	Index    int                   `json:"index"`
+	Evidence wxbridge.ChatEvidence `json:"evidence"`
+}
+
+type bridgeLoop struct {
+	cycle            wxbridge.Cycle
+	visits           wxbridge.Visits
+	house            wxbridge.Housekeeper
+	serial           uint64
+	current, roster  string
+	screen, list     [32]byte
+	snapshot         *wxbridge.ChatSnapshot
+	told             map[string]string
+	retryAt          time.Time
+	blocked, restart bool
+	status           row
+}
+
+func (z *zoneSession) loopEvent(ctx context.Context, q zoneInput) (row, error) {
+	if !reflect.DeepEqual(q, zoneInput{Op: q.Op, Tick: q.Tick}) || z.legacyDelivery {
+		return nil, errNoTurn
+	}
+	if q.Op == "bridge-status" && q.Tick == nil {
+		if z.wechat == nil {
+			return row{"action": "bridge-status", "state": "off", "updated_at": int64(0)}, nil
+		}
+		if z.loop.status != nil {
+			return z.loop.status, nil
+		}
+		return z.loopStatus("starting", time.Time{}), nil
+	}
+	if q.Tick == nil || q.Op != "bridge-tick" || z.wechat == nil {
+		return nil, errNoTurn
+	}
+	return z.bridgeTick(ctx, q.Tick, nil)
+}
+
+type cycleSample struct {
+	frame            *chatFrame
+	who              string
+	digest, list     [32]byte
+	unread, mentions []string
+}
+
+func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
+	var s cycleSample
+	if t == nil || t.ElapsedMS < 0 || t.ElapsedMS > 3600000 || t.Screen != nil && t.Panel != nil ||
+		t.List != nil && (t.Unread != nil || t.Mentions != nil) || t.FreeMB != nil && *t.FreeMB < 0 ||
+		t.Receipt != nil && (t.Receipt.ID == "" || t.Receipt.Index < 0) ||
+		!slices.Contains([]string{"", "ok", "wrong-chat", "no-window", "logged-out", "needs-calibration"}, t.Window) ||
+		!slices.Contains([]string{"", "loop", "snapshot"}, t.Fault) {
+		return s, errNoTurn
+	}
+	id := fmt.Sprintf("loop-%x-%x", z.allocation, z.loop.serial+1)
+	if t.Panel != nil {
+		f, e := decodePanel(id, t.Panel)
+		if e != nil || f.snap == nil {
+			return s, errNoTurn
+		}
+		s.frame = f
+	} else if v := t.Screen; v != nil {
+		if strings.TrimSpace(v.Title) == "" || len(v.Title) > 1024 || len(v.Rows) > 512 {
+			return s, errNoTurn
+		}
+		events := slices.Clone(v.Rows)
+		for i, r := range events {
+			if r.Title != "" || r.ID != "" || r.Side != "L" && r.Side != "R" || len(r.OCR)+len(r.Text)+len(r.Copied)+len(r.Notified) > 128<<10 || len(r.Sender) > 1024 {
+				return s, errNoTurn
+			}
+			events[i].Title = v.Title
+			events[i].ID = fmt.Sprintf("capture-%s-%d", id, i)
+		}
+		s.frame = &chatFrame{id: id, title: v.Title, group: v.Group, events: events}
+	}
+	if f := s.frame; f != nil {
+		s.who = z.wechat.ExactPeer(f.title, f.group)
+		var lines []wxbridge.OCRLine
+		if t.Panel != nil {
+			lines = t.Panel.Lines
+		}
+		s.digest = rowHash(row{"title": f.title, "group": f.group, "view": t.Screen, "lines": lines})
+	}
+	s.unread, s.mentions = t.Unread, t.Mentions
+	if l := t.List; l != nil {
+		img, e := decodeChatPNG(l.PNG)
+		if e != nil {
+			return s, e
+		}
+		names, e := z.wechat.UnreadChats(img, l.Lines)
+		if e != nil {
+			return s, e
+		}
+		for _, name := range names {
+			for _, p := range z.wechat.ChatState() {
+				if name == p.Name {
+					if p.Group {
+						s.mentions = append(s.mentions, name)
+					} else {
+						s.unread = append(s.unread, name)
+					}
+					break
+				}
+			}
+		}
+	}
+	s.list = rowHash(row{"unread": s.unread, "mentions": s.mentions, "list": t.List})
+	return s, nil
+}

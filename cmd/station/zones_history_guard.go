@@ -128,6 +128,44 @@ func sensitiveEvent(q zoneInput) bool {
 		m.Attachment = &a
 		q.Message = &m
 	}
+	if q.Interrupted != nil && q.Interrupted.Tick != nil {
+		if q.Tick != nil {
+			return true
+		}
+		v := *q.Interrupted
+		q.Tick = v.Tick
+		v.Tick = nil
+		q.Interrupted = &v
+	}
+	if q.Tick != nil {
+		tick := *q.Tick
+		if tick.Panel != nil {
+			p := *tick.Panel
+			p.PNG = nil
+			tick.Panel = &p
+		}
+		if tick.List != nil {
+			p := *tick.List
+			p.PNG = nil
+			tick.List = &p
+		}
+		if tick.Screen != nil {
+			f := *tick.Screen
+			f.Rows = append([]wxbridge.Event(nil), f.Rows...)
+			for i, event := range f.Rows {
+				if event.Attachment != nil {
+					a := *event.Attachment
+					if restrictedAttachment(a.Name, a.Data) {
+						return true
+					}
+					a.Data = nil
+					f.Rows[i].Attachment = &a
+				}
+			}
+			tick.Screen = &f
+		}
+		q.Tick = &tick
+	}
 	if q.Interrupted != nil && q.Interrupted.Panel != nil {
 		if q.Panel != nil {
 			return true
@@ -168,7 +206,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
-	if q.Op == "unsent" || q.Op == "delivery-status" {
+	if q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
 		return true
 	}
 	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {

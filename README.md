@@ -71,6 +71,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |
 | [微信投递与中断恢复](docs/DELIVERY.md)、限速、失败原文与分段重启 | `python scripts/delivery.py` |
 | [工作区出件](docs/OUTPUTS.md)、重启、答复提及与多人归属 | `python scripts/outputs.py` |
 | [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |

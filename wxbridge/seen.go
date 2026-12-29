@@ -1,6 +1,9 @@
 package wxbridge
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type bubble struct{ side, text string }
 
@@ -74,10 +77,12 @@ func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, gr
 }
 
 type screenGuard struct {
-	before  func(int) error
-	stop    int
-	stopped bool
-	err     error
+	freshMention bool
+	at           time.Time
+	before       func(int) error
+	stop         int
+	stopped      bool
+	err          error
 }
 
 // ObserveGuarded runs before under the bridge lock for each fresh incoming
@@ -85,15 +90,23 @@ type screenGuard struct {
 // the screen through that bubble but processes only earlier entries.
 // Discard the instance on a callback error.
 func (b *Bridge) ObserveGuarded(now time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, error) {
+	how, items, stopped, _, err := b.ObserveGuardedAt(now, time.Time{}, title, events, group, before, stop)
+	return how, items, stopped, err
+}
+
+// ObserveGuardedAt uses the first change for message arrival. The owner
+// timestamps the durable prewrite and queue handoff at the stable read.
+// On a lost group alignment the second bool reports an unseen @ bubble.
+func (b *Bridge) ObserveGuardedAt(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.selected(title)
 	if p == nil || p.group() != group {
-		return "unknown-peer", nil, false, nil
+		return "unknown-peer", nil, false, false, nil
 	}
-	g := &screenGuard{before: before, stop: stop}
+	g := &screenGuard{at: at, before: before, stop: stop}
 	how, results := b.observe(now, title, events, p, true, g)
-	return how, results, g.stopped, g.err
+	return how, results, g.stopped, g.freshMention, g.err
 }
 
 func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool, guard *screenGuard) (string, []Result) {
@@ -143,6 +156,9 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			if known {
 				continue
 			}
+			if guard != nil && p.group() && strings.ContainsAny(current[i].text, "@＠") {
+				guard.freshMention = true
+			}
 			if !p.group() {
 				if i > 0 && b.mode == "auto" {
 					r := b.result(p, "", "reply").reply(p.name, "会话记录未能对齐，缺少回复时请重新发送。")
@@ -170,7 +186,14 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			}
 		}
 		e.Title = title
-		item := b.handle(now, p, e)
+		arrived := now
+		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {
+			arrived = guard.at
+		}
+		item := b.handle(arrived, p, e)
+		if guard != nil && !guard.at.IsZero() && item.Action == "forward" && item.SeenAt.IsZero() {
+			item.SeenAt = arrived
+		}
 		if guard != nil {
 			item.BubbleIndex = i
 		}

@@ -62,6 +62,12 @@ article .line{border-top:1px solid #eef1f5;padding-top:14px}
 .node.online{border-color:#d6e4fe;background:#f1f6ff}
 #events{border-left:2px solid #c3d7ff;padding-left:28px;margin-top:14px}
 #events:empty{display:none}
+#bridgeStatus{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+#bridgeStatus summary{cursor:pointer;font-weight:550;width:fit-content}
+#bridgeStatus summary:hover{color:var(--blue)}
+#bridgeData{margin:12px 0;background:#f6f8fc;padding:14px 16px;border-radius:7px;overflow-wrap:anywhere}
+#bridgeData p{margin-top:10px}
+#bridgeUpdated{overflow-wrap:anywhere}
 li{padding:3px 0;overflow-wrap:anywhere}
 footer{text-align:center;padding:26px 0 38px}
 dialog{width:min(560px,94vw);padding:0;max-height:90vh;box-shadow:0 18px 58px #12234929;color:inherit}
@@ -96,6 +102,7 @@ article,#trial,#content{padding:16px}
 .tabs button{padding:4px 9px}
 button{padding:6px 10px}
 #trial button{width:100%}
+#bridgeData dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 .log{background:#f5f8fd;border-radius:7px;padding:14px;max-height:220px;overflow:auto;font-size:13px;overflow-wrap:anywhere}

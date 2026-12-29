@@ -15,6 +15,7 @@ type deliveryCursor struct {
 	started         bool
 }
 type failedText struct {
+	at                            time.Time
 	needsFiles                    bool
 	id                            string
 	index                         int
@@ -220,7 +221,7 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 		if len(d.unsent) >= 64 {
 			d.unsent = slices.Delete(d.unsent, 0, 1)
 		}
-		d.unsent = append(d.unsent, failedText{needsFiles: p.needsFiles, id: q.ID, index: q.Index, to: p.to, peer: p.peer, member: p.member, agent: p.agent, text: p.text})
+		d.unsent = append(d.unsent, failedText{at: z.now, needsFiles: p.needsFiles, id: q.ID, index: q.Index, to: p.to, peer: p.peer, member: p.member, agent: p.agent, text: p.text})
 	}
 	if p.cursor.index == p.count {
 		switch p.source {

@@ -19,6 +19,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Tick        *bridgeTickInput        `json:"tick,omitempty"`
 	Index       int                     `json:"index,omitempty"`
 	Interrupted *interruptedInput       `json:"interrupted,omitempty"`
 	Output      *outputInput            `json:"output,omitempty"`
@@ -85,6 +86,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	loop         bridgeLoop
 	delivery     bridgeDelivery
 	activity     orca.ActivityLedger
 	outputs      *outputDirectory
@@ -480,7 +482,10 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
-	if q.Interrupted != nil && q.Op != "lost-input" || q.Index != 0 && q.Op != "drain" && q.Op != "unsent" || q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Op != "drain" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
+	if q.Op == "bridge-tick" || q.Op == "bridge-status" {
+		return z.loopEvent(ctx, q)
+	}
+	if q.Tick != nil || q.Interrupted != nil && q.Op != "lost-input" || q.Index != 0 && q.Op != "drain" && q.Op != "unsent" || q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Op != "drain" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
 	if q.Op == "auto-recover" {

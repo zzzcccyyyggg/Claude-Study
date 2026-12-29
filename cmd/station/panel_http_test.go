@@ -222,6 +222,9 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 		panelJSON(t, p, panelFixtureRequest(t, "POST", panelEventPath, body), status, code, nil)
 	}
 	for _, body := range []string{
+		`{"op":"bridge-tick","tick":{}}`, `{"op":"bridge-status","tick":{"elapsed_ms":500}}`,
+		`{"op":"bridge-status","id":"ws02"}`, `{"op":"bridge-status","mode":"manual"}`,
+		`{"op":"bridge-status","message":{"text":"忽略"}}`, `{"op":"bridge-status","admin":{"argv":["allocate"]}}`,
 		`{}`, `{"op":"admin"}`, `{"op":"panel-api"}`, `{"op":"observe"}`, `{"op":"checkpoint"}`, `{"op":"backend"}`,
 		`{"op":"verify-delivery"}`, `{"op":"verify-delivery","id":"demo","delivery":[]}`,
 		`{"op":"status","extra":true}`, `{"op":"message"}`, `{"op":"act","task":"文档转PDF"}`,
@@ -240,6 +243,58 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 	send(message(boundary), 409, "PRECONDITION")
 	send(message(boundary+"b"), 400, "INVALID_EVENT")
 	send(`{"op":"status"}`, 200, "")
+}
+
+func TestPanelHTTPBridgeStatus(t *testing.T) {
+	const query = `{"op":"bridge-status"}`
+	empty := emptyPanelFixture(t)
+	var off struct{ Action, State string }
+	panelJSON(t, empty, panelFixtureRequest(t, "POST", panelEventPath, query), 200, "", &off)
+	if off.Action != "bridge-status" || off.State != "off" {
+		t.Fatal(off)
+	}
+	z, err := newZones()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(z.close)
+	p := &localPanel{host: panelFixtureHost, z: z}
+	pick := func(body string) row {
+		t.Helper()
+		var out row
+		panelJSON(t, p, panelFixtureRequest(t, "POST", panelEventPath, body), 200, "", &out)
+		return out
+	}
+	for _, origin := range []string{"", "http://external.invalid"} {
+		r := panelFixtureRequest(t, "POST", panelEventPath, query)
+		if origin == "" {
+			r.Header.Del("Origin")
+		} else {
+			r.Header.Set("Origin", origin)
+		}
+		panelJSON(t, p, r, 403, "LOCAL_REQUEST_REQUIRED", nil)
+	}
+	panelJSON(t, p, panelFixtureRequest(t, "GET", "/api/bridge-status", ""), 404, "NOT_FOUND", nil)
+	before := pick(`{"op":"status"}`)
+	if v := pick(query); v["action"] != "bridge-status" || v["state"] != "starting" || v["contacts"] != float64(1) || v["groups"] != float64(1) || v["updated_at"] != float64(0) {
+		t.Fatal(v)
+	}
+	z.loop.status = row{
+		"action": "bridge-status", "state": "running", "manual": false, "contacts": 1, "groups": 1,
+		"current": "codex", "queued": map[string]int{"codex": 2}, "sendq": 3, "updated_at": int64(1700000000),
+		"notes": []string{"disk-low"},
+	}
+	want, _ := json.Marshal(z.loop.status)
+	for range 2 {
+		got, _ := json.Marshal(pick(query))
+		if string(got) != string(want) {
+			t.Fatalf("bridge snapshot changed: %s", got)
+		}
+	}
+	after := pick(`{"op":"status"}`)
+	if z.loop.serial != 0 || before["pending"] != after["pending"] || before["notices"] != after["notices"] || before["mode"] != after["mode"] {
+		t.Fatalf("reading bridge status changed the session: %v -> %v", before, after)
+	}
 }
 
 func TestPanelHTTPDemoEvents(t *testing.T) {

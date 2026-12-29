@@ -13,6 +13,7 @@ python scripts/bootstrap.py
 python scripts/maintenance.py
 python scripts/dispatch.py
 python scripts/outputs.py
+python scripts/cycle.py
 python scripts/delivery.py
 python scripts/panel_examples.py
 python scripts/demo.py
@@ -25,6 +26,7 @@ python scripts/package_source.py
 | [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
+| [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
 | [delivery.py](../scripts/delivery.py) | 46 次交互及 3 次进程重启，覆盖分段位置、等待、失败保留与不确定送达 |
 | [outputs.py](../scripts/outputs.py) | 51 次交互及一次进程重启，含稳定扫描、领取、答复提及和多人歧义 |
 | [dispatch.py](../scripts/dispatch.py) | 98 次交互，含群聊提醒、重复确认、真实自检与两次重启 |
@@ -104,7 +106,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 556 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 580 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
@@ -125,6 +127,9 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[消息调度](DISPATCH.md)|955 / 955|1,302 次合成交互，含取消后的提示、重试时钟和状态文字|
 |[文字比较](UNICODE.md)|21,439 / 21,439|包括按批比较全部 Unicode 标量值、组合、大小写和历史对齐|
 |[准备与拆除](PROVISION.md)|360 / 360|970 项检查，含部分失败、重试与撤权|
+|[微信桥主循环](CYCLE.md)|132 / 132|695 轮，含准备窗口、让出、失联重查、状态和退避|
+|[会话选择](VISITS.md)|206 / 206|294 轮，含私聊回访、首屏、群提及和回切|
+|[存档和磁盘告警](HOUSEKEEPING.md)|215 / 215|471 次检查，涉及 11,371 条合成记录|
 |[投递节奏与故障](DRAIN.md)|131 / 131|356 步，覆盖已发、未确定、错误、暂存丢失和限速|
 |[接收中断](INFLIGHT.md)|416 / 416|摘要、标记、重启提醒、群转主控与过期|
 |[消息耗时](TIMING.md)|564 / 564|早回执、发送起点、整数舍入、桥状态摘要|
@@ -132,7 +137,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[工作区目录轮询](POLLING.md)|283 / 283|初始目录、稳定性检查、退避、重试和去重|
 |[答复提及和主动领取](MENTIONS.md)|210 / 210|文件名边界、换行、编码、优先级与重名歧义|
 |[站点观测](TELEMETRY.md)|718 / 718|帧、版本、传输、在线时间、工作负载和槽位合并|
-| 维护与历史升级 | 74 次交互及旧版升级 | 从 `a1731e2` 保存的状态恢复已选站点和待确认回复，旧任务不重跑。另用 `70f181a` 的旧指令记录和未完成队列验证新调度流程。`64375bd` 的 17 次跨版本交互另核对回执、站点模式、来源引用与两类文件登记。`0f0805b` 的 30 次交互覆盖混合版本的文字比较、通知及编号复用。`fa141a8` 的 49 次交互验证旧 ZIP 单次领取、新目录扫描和回执恢复。`d3b55ed` 的 58 次交互覆盖 `/桥`、普通回执、未确认附件及旧 ZIP 的混合升级 |
+| 维护与历史升级 | 74 次交互及旧版升级 | 从 `a1731e2` 保存的状态恢复已选站点和待确认回复，旧任务不重跑。另用 `70f181a` 的旧指令记录和未完成队列验证新调度流程。`64375bd` 的 17 次跨版本交互另核对回执、站点模式、来源引用与两类文件登记。`0f0805b` 的 30 次交互覆盖混合版本的文字比较、通知及编号复用。`fa141a8` 的 49 次交互验证旧 ZIP 单次领取、新目录扫描和回执恢复。`d3b55ed` 的 58 次交互覆盖 `/桥`、普通回执、未确认附件及旧 ZIP 的混合升级。`4d93309` 的 41 次交互覆盖历史基线、未确认回复、重试次数、失败文字和只读状态 |
 | 主机与通信区依赖 | 183 / 183 | 合成版本、缓存、摘要和补齐规则 |
 | 环境准备与智能体 | 653 / 653 | 状态、故障注入、重试和维护 |
 | 文件通道和用户目录 | 360 / 360 | 列表、授权、通信桥状态及合成目录 |

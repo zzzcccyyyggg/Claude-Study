@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
+	"time"
 	"wscompute/wxbridge"
 )
 
@@ -43,15 +45,42 @@ func (z *zoneSession) panel(id string, p *panelInput) (row, error) {
 	return z.panelPrefix(id, p, nil)
 }
 func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interruptedInput) (row, error) {
+	f, err := decodePanel(id, p)
+	if err != nil {
+		return nil, err
+	}
+	return z.observeFrame(f, nil, time.Time{}, interrupted)
+}
+
+type chatFrame struct {
+	freshMention bool
+	id, title    string
+	group        bool
+	panel        *panelInput
+	events       []wxbridge.Event
+	snap         *wxbridge.ChatSnapshot
+}
+
+func decodeChatPNG(data []byte) (image.Image, error) {
+	invalid := errNoTurn
+	cfg, e := png.DecodeConfig(bytes.NewReader(data))
+	if e != nil || cfg.Width > 8192 || cfg.Height > 8192 || int64(cfg.Width)*int64(cfg.Height) > 8000000 {
+		return nil, invalid
+	}
+	img, e := png.Decode(bytes.NewReader(data))
+	if e != nil {
+		return nil, invalid
+	}
+
+	return img, nil
+}
+
+func decodePanel(id string, p *panelInput) (*chatFrame, error) {
 	invalid := errors.New("无效的聊天区域或文字证据")
 	if p == nil || id == "" || len(id) > 80 || (len(p.Header) == 0) == (p.Title == "") {
 		return nil, invalid
 	}
-	cfg, e := png.DecodeConfig(bytes.NewReader(p.PNG))
-	if e != nil || cfg.Width > 8192 || cfg.Height > 8192 || int64(cfg.Width)*int64(cfg.Height) > 8000000 {
-		return nil, invalid
-	}
-	img, e := png.Decode(bytes.NewReader(p.PNG))
+	img, e := decodeChatPNG(p.PNG)
 	if e != nil {
 		return nil, invalid
 	}
@@ -79,6 +108,17 @@ func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interru
 		events[v.Index].Copied = v.Copied
 		events[v.Index].Notified = v.Notified
 	}
+
+	snap, _ := wxbridge.NewChatSnapshot(img)
+	return &chatFrame{id: id, title: title, group: p.Group, panel: p, events: events, snap: snap}, nil
+}
+
+func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.Time, interrupted *interruptedInput) (row, error) {
+	id, title, events := f.id, f.title, f.events
+	p := f.panel
+	if tick != nil {
+		p = nil
+	}
 	stop := -1
 	var before func(int) error
 	if interrupted != nil {
@@ -104,14 +144,15 @@ func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interru
 			if !ok {
 				return nil
 			}
-			return z.saveInput(&interruptedInput{Mark: mark, ID: events[i].ID, Panel: p, Capture: id, Bubble: i})
+			return z.saveInput(&interruptedInput{Mark: mark, ID: events[i].ID, Panel: p, Tick: tick, Capture: id, Bubble: i})
 		}
 	}
-	aligned, results, stopped, err := z.wechat.ObserveGuarded(z.now, title, events, p.Group, before, stop)
+	aligned, results, stopped, freshMention, err := z.wechat.ObserveGuardedAt(z.now, at, title, events, f.group, before, stop)
 	if err != nil {
 		z.fenced = true
 		return nil, err
 	}
+	f.freshMention = freshMention
 	if interrupted != nil && !stopped {
 		return nil, errRestore
 	}
@@ -122,6 +163,9 @@ func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interru
 		index := i
 		if !z.legacyDelivery {
 			index = r.BubbleIndex
+		}
+		if tick != nil && r.Reason == "not-ready" && r.Reply != "" {
+			z.loop.told[r.Peer] = r.Sender
 		}
 		out = append(out, z.receive(r, fmt.Sprintf("screen-%s-%d", id, index)))
 	}

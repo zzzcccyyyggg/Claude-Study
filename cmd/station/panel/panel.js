@@ -546,6 +546,55 @@ function outputRestriction(status,comm,work){
   if(status.pending!==0||status.notices)return "请先处理待确认的消息。";
   return "";
 }
+const bridgeStates = new Map(Object.entries({
+  starting:"启动中",running:"运行中",paused:"已暂停",off:"已关闭",diag:"诊断中",
+  "no-window":"未找到窗口","logged-out":"已掉线","needs-calibration":"需要校准窗口",
+  "wrong-chat":"未切到目标会话","not-ready":"工作区未连接",crashed:"运行中断"
+}));
+const bridgeNotes = new Map(Object.entries({
+  "send-failed":"消息未发出","send-unsure":"消息送达待核实","send-dropped":"收件人已移除",
+  "lost-alignment":"聊天记录未对齐","handle-error":"消息处理异常","contacts-bad":"名单读取异常",
+  "loop-error":"轮询异常","disk-low":"通讯区可用空间不足",restarted:"处理消息时曾中断"
+}));
+let bridgeRequest=0;
+async function readBridgeStatus(){
+  const panel=$("bridgeStatus"), data=$("bridgeData"), stamp=$("bridgeUpdated"), reload=$("bridgeRefresh");
+  const serial=++bridgeRequest, comm=get(selected.comm);
+  data.replaceChildren();
+  stamp.textContent="";
+  if(!comm||panel.hidden||!panel.open)return;
+  reload.disabled=true;
+  data.textContent="正在读取微信桥状态…";
+  try{
+    const snapshot=await eventCall("bridge-status");
+    if(serial!==bridgeRequest||selected.comm!==comm.id)return;
+    if(snapshot.action!=="bridge-status"||snapshot.contacts==null)throw Error();
+    const queues=Object.entries(snapshot.queued||{}).map(([agent,count])=>
+      agent.replace(/^(\d+)-/,"会话 $1 · ")+" "+count+" 条");
+    const notes=(snapshot.notes||[]).map(code=>bridgeNotes.get(code)||"未识别的问题");
+    const stats=node("dl","");
+    for(const [label,value] of [
+      ["轮询状态",bridgeStates.get(snapshot.state)||"未知"],
+      ["处理模式",snapshot.manual?"人工":"自动"],
+      ["当前智能体",snapshot.current||"未选择"],
+      ["私聊联系人",snapshot.contacts+" 人"],
+      ["群聊",snapshot.groups+" 个"],
+      ["待发回",snapshot.sendq+" 条"]
+    ])stats.append(node("div","",node("dt","",label),node("dd","",value)));
+    data.replaceChildren(stats,
+      node("p","","排队消息 · "+(queues.join("、")||"暂无")),
+      node("p",notes.length?"":"hint","最近问题 · "+(notes.join("、")||"暂无")));
+    stamp.textContent=comm.name+" · "+(snapshot.updated_at
+      ?"上次轮询 "+new Date(snapshot.updated_at*1000).toLocaleString("zh-CN",{hour12:false})
+      :"尚无轮询记录，刷新只读取当前状态");
+  }catch{
+    if(serial===bridgeRequest)data.textContent="暂时无法读取微信桥状态，请刷新重试。";
+  }finally{
+    if(serial===bridgeRequest)reload.disabled=false;
+  }
+}
+$("bridgeStatus").ontoggle=readBridgeStatus;
+$("bridgeRefresh").onclick=readBridgeStatus;
 async function refresh(){
   const [{capacity:c},list,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
@@ -563,6 +612,9 @@ async function refresh(){
   );
   render();
   const comm=get(status.comm), work=get(status.work);
+  $("bridgeStatus").hidden=!comm;
+  if(!comm)$("bridgeStatus").open=false;
+  readBridgeStatus();
   const slot=work?.compute?.stations.find(s=>s.slot===status.slot);
   const ready=slot?.online&&!slot.paused&&!slot.expired;
   const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));

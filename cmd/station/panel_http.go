@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -187,10 +188,12 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var sampleReport = regexp.MustCompile("^report-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 func browserEvent(q zoneInput) bool {
-	if q.Output != nil && q.Op != "workspace-output" {
+	if q.Tick != nil || q.Output != nil && q.Op != "workspace-output" {
 		return false
 	}
 	switch q.Op {
+	case "bridge-status":
+		return reflect.DeepEqual(q, zoneInput{Op: "bridge-status"})
 	case "workspace-output":
 		return q.Output != nil && q.Output.Action == "put" && q.Output.Name == "示例报告.txt" && q.Output.Fault == "" && sampleReport.Match(q.Output.Data)
 	case "status", "use-comm", "stations", "select", "peek", "dispatch-peek", "ack", "advance":

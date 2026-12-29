@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"time"
 	"wscompute/wxbridge"
@@ -9,6 +10,7 @@ import (
 // Direct messages need only a short preview. A screen also needs the
 // original synthetic frame so that its preceding bubbles can be replayed.
 type interruptedInput struct {
+	Tick    *bridgeTickInput      `json:"tick,omitempty"`
 	Mark    wxbridge.InflightMark `json:"mark"`
 	ID      string                `json:"id"`
 	Written time.Time             `json:"written"`
@@ -65,11 +67,20 @@ func (z *zoneSession) lostInput(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) consumeInput(m *interruptedInput) (row, error) {
-	if z.wechat == nil || !z.ingressReady() || m.Written.IsZero() || m.Mark.T != z.now.Unix() {
+	if z.wechat == nil || !z.ingressReady() || m.Written.IsZero() || m.Tick == nil && m.Mark.T != z.now.Unix() {
 		return nil, errRestore
 	}
 	out := row{"action": "input-interrupted", "id": m.ID, "notified": false}
-	if m.Panel != nil {
+	if m.Tick != nil {
+		if m.Panel != nil || m.Capture == "" {
+			return nil, errRestore
+		}
+		prefix, err := z.bridgeTick(context.Background(), m.Tick, m)
+		if err != nil || m.Mark.T != z.now.Unix() || prefix["interrupted"] != true {
+			return nil, errRestore
+		}
+		out["prefix"] = prefix
+	} else if m.Panel != nil {
 		prefix, err := z.panelPrefix(m.Capture, m.Panel, m)
 		if err != nil {
 			return nil, err
