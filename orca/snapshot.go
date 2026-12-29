@@ -82,7 +82,7 @@ func (j *journal) valid() bool {
 		if q.Phase != "queued" && q.Phase != "sending" && q.Phase != "sent" {
 			return false
 		}
-		if q.RetryID != "" && (q.Phase != "sending" || !label(q.RetryID)) {
+		if q.RetryID != "" && (q.Phase != "sending" || !validRetry(q.RetryID)) {
 			return false
 		}
 		if q.Reminder < 0 || q.Reminder > 6 || q.Prompt != "" && !label(q.Prompt) {

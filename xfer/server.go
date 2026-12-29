@@ -1,0 +1,255 @@
+package xfer
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A committed entry owns immutable bytes. During an upload a hidden entry
+// reserves directory space without making unverified bytes available.
+type file struct {
+	bytes    []byte
+	hash     string
+	modified time.Time
+	reserved int
+}
+
+type Server struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	in, out map[string]file
+	serial  uint64
+}
+
+func NewServer(now func() time.Time) *Server {
+	if now == nil {
+		now = time.Now
+	}
+	return &Server{now: now, in: make(map[string]file), out: make(map[string]file)}
+}
+
+// Input is a workspace-side read of a completed upload. It is deliberately
+// absent from Client, whose only permitted download source is out.
+func (s *Server) Input(name string) ([]byte, error) {
+	if !validName(name) {
+		return nil, ErrBadName
+	}
+	s.mu.Lock()
+	f, ok := s.in[name]
+	s.mu.Unlock()
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(f.bytes), nil
+}
+
+// Publish installs or replaces an output on the workspace side. Readers
+// already in flight retain a coherent snapshot of the previous version.
+func (s *Server) Publish(name string, data []byte) error {
+	if !validName(name) {
+		return ErrBadName
+	}
+	if len(data) > MaxFileSize {
+		return ErrTooBig
+	}
+	f := file{bytes: slices.Clone(data), modified: s.now()}
+	f.hash = digest(f.bytes)
+	s.mu.Lock()
+	s.out[name] = f
+	s.mu.Unlock()
+	return nil
+}
+
+type header map[string]any
+
+func (s *Server) list(which string) header {
+	s.mu.Lock()
+	dir := s.in
+	if which == "out" {
+		dir = s.out
+	}
+	items := make([]Item, 0, len(dir))
+	for name, f := range dir {
+		if validName(name) {
+			items = append(items, Item{name, int64(len(f.bytes)), f.modified.UnixNano()})
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	return header{"items": items[:min(ListLimit, len(items))], "truncated": len(items) > ListLimit}
+}
+
+func (s *Server) sweep(arg string) (header, Error) {
+	days, err := strconv.ParseUint(arg, 10, 16)
+	if err != nil || days < 1 || days > 3650 {
+		return nil, ErrBadRequest
+	}
+	now := s.now()
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	tempCutoff := now.Add(-time.Hour)
+	removed := 0
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, f := range s.in {
+		if strings.HasPrefix(name, tempPrefix) && f.modified.Before(tempCutoff) || validName(name) && f.modified.Before(cutoff) {
+			delete(s.in, name)
+			removed++
+		}
+	}
+	return header{"removed": removed}, ""
+}
+
+func existing(name, hash string, f file) (header, Error) {
+	if f.hash != hash {
+		return nil, ErrExistsDifferent
+	}
+	return header{"name": name, "result": "exists-same"}, ""
+}
+
+func (s *Server) reserve(name, hash string, n int) (string, header, Error) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.in[name]; ok {
+		reply, code := existing(name, hash, f)
+		return "", reply, code
+	}
+	used := 0
+	for _, f := range s.in {
+		used += len(f.bytes) + f.reserved
+	}
+	if len(s.in) >= MaxFiles || used+n > MaxDirectorySize {
+		return "", nil, ErrFull
+	}
+	s.serial++
+	ticket := tempPrefix + strconv.FormatUint(s.serial, 16)
+	s.in[ticket] = file{modified: now, reserved: n}
+	return ticket, nil, ""
+}
+
+func (s *Server) put(ctx context.Context, grant func() error, args []string, input io.Reader) (header, Error) {
+	name, code := decodeName(args[0])
+	if code != "" {
+		return nil, code
+	}
+	size, err := strconv.ParseUint(args[1], 10, 64)
+	if err != nil || len(args[1]) > 12 {
+		return nil, ErrBadSize
+	}
+	if size > MaxFileSize {
+		return nil, ErrTooBig
+	}
+	want := args[2]
+	if len(want) != 64 || strings.Trim(want, "0123456789abcdef") != "" {
+		return nil, ErrBadHash
+	}
+	ticket, reply, code := s.reserve(name, want, int(size))
+	if ticket == "" {
+		return reply, code
+	}
+	defer func() {
+		if ticket != "" {
+			s.mu.Lock()
+			delete(s.in, ticket)
+			s.mu.Unlock()
+		}
+	}()
+	data := make([]byte, int(size))
+	h := sha256.New()
+	for offset := 0; offset < len(data); {
+		chunk := data[offset:min(offset+ChunkSize, len(data))]
+		if _, err := io.ReadFull(input, chunk); err != nil {
+			return nil, ErrBadSize
+		}
+		h.Write(chunk)
+		offset += len(chunk)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != want {
+		return nil, ErrBadHash
+	}
+	if ctx.Err() != nil {
+		return nil, ErrTimeout
+	}
+	if grant() != nil {
+		return nil, ErrUnreachable
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, ErrTimeout
+	}
+	if _, ok := s.in[ticket]; !ok {
+		return nil, ErrUnavailable
+	}
+	if f, ok := s.in[name]; ok {
+		return existing(name, want, f)
+	}
+	delete(s.in, ticket)
+	ticket = ""
+	s.in[name] = file{bytes: data, hash: want, modified: now}
+	return header{"name": name, "result": "stored"}, ""
+}
+
+func (s *Server) get(arg string) (header, []byte, Error) {
+	name, code := decodeName(arg)
+	if code != "" {
+		return nil, nil, code
+	}
+	s.mu.Lock()
+	f, ok := s.out[name]
+	s.mu.Unlock()
+	if !ok {
+		return nil, nil, ErrNotFound
+	}
+	if len(f.bytes) > MaxFileSize {
+		return nil, nil, ErrTooBig
+	}
+	return header{"size": len(f.bytes), "sha256": f.hash}, f.bytes, ""
+}
+
+// serve handles one command supplied separately from its raw input.
+// A revoked transport returns no protocol header, matching a failed channel.
+func (s *Server) serve(ctx context.Context, grant func() error, command string, input io.Reader, output io.Writer) {
+	if grant == nil || grant() != nil || ctx.Err() != nil {
+		return
+	}
+	words := parseRequest(command)
+	var reply header
+	var data []byte
+	var code Error
+	if words == nil {
+		code = ErrBadRequest
+	} else {
+		switch words[0] {
+		case "ls":
+			reply = s.list(words[1])
+		case "put":
+			reply, code = s.put(ctx, grant, words[1:], input)
+		case "get":
+			reply, data, code = s.get(words[1])
+		case "sweep":
+			reply, code = s.sweep(words[1])
+		}
+	}
+	if code == ErrUnreachable {
+		return
+	}
+	if code != "" {
+		reply = header{"ok": false, "err": code}
+	} else {
+		reply["ok"] = true
+	}
+	if json.NewEncoder(output).Encode(reply) == nil && len(data) > 0 {
+		_ = writeChunks(output, data)
+	}
+}

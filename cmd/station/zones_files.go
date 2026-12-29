@@ -40,7 +40,7 @@ func (z *zoneSession) checkOutput(t *zoneTurn) {
 // Private file commands require no new agent turn or station job.
 func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	t := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender}
-	if r.ReplyTo != t.peer || t.member != "" || !z.authorized(t) {
+	if r.ReplyTo != t.peer || t.member != "" || !z.authorized(t) || z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 		return row{"action": "drop", "reason": "unavailable"}
 	}
 	z.expireOffers()

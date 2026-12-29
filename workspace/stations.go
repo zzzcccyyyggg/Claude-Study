@@ -23,6 +23,7 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
+	labels    map[int]string
 	mode      string
 	preferred int
 	rows      map[int]Station
@@ -42,6 +43,18 @@ func (s stationSet) current() int {
 
 var stationLabel = regexp.MustCompile(`^[0-9A-Za-z一-鿿][0-9A-Za-z一-鿿 _.-]*$`)
 
+func parseStationLabel(value string) (string, error) {
+	// The raw length limit applies before trimming outside whitespace.
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > 16 {
+		return "", ErrInvalid
+	}
+	value = strings.TrimSpace(value)
+	if value != "" && !stationLabel.MatchString(value) {
+		return "", ErrInvalid
+	}
+	return value, nil
+}
+
 func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	if mode == "" {
 		mode = "single"
@@ -51,13 +64,14 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	}
 	rows := make(map[int]Station, len(stations))
 	for _, r := range stations {
-		if _, dup := rows[r.Slot]; dup || r.Slot < 1 || r.Slot > 3 || utf8.RuneCountInString(r.Label) > 16 {
+		if _, dup := rows[r.Slot]; dup || r.Slot < 1 || r.Slot > 3 {
 			return ErrInvalid
 		}
-		r.Label = strings.TrimSpace(r.Label)
-		if r.Label != "" && !stationLabel.MatchString(r.Label) {
-			return ErrInvalid
+		label, err := parseStationLabel(r.Label)
+		if err != nil {
+			return err
 		}
+		r.Label = label
 		rows[r.Slot] = r.clone()
 	}
 	m.mu.Lock()
@@ -69,7 +83,21 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	if w.Role != Work || w.retired() {
 		return ErrDenied
 	}
-	w.stations = stationSet{mode: mode, preferred: w.stations.preferred, rows: rows}
+	// A slot can keep its label across removal and re-registration. Seed
+	// it from the first inventory row if no saved label was supplied.
+	s := &w.stations
+	if s.labels == nil {
+		s.labels = make(map[int]string)
+	}
+	for n, r := range rows {
+		if label, ok := s.labels[n]; ok {
+			r.Label = label
+			rows[n] = r
+		} else if r.Label != "" {
+			s.labels[n] = r.Label
+		}
+	}
+	s.mode, s.rows = mode, rows
 	return nil
 }
 
@@ -119,6 +147,31 @@ func (m *Manager) selectStation(workID string, slot int) (Station, error) {
 		return Station{}, ErrStation
 	}
 	return r.clone(), nil
+}
+
+// StationInventory reports all registered rows even in single mode. It is
+// presentation data, never an alternative to RouteStation for dispatch.
+func (m *Manager) StationInventory(id string) (string, []Station, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	w := m.records[id]
+	if w == nil {
+		return "", nil, ErrNotFound
+	}
+	if w.Role != Work || w.retired() {
+		return "", nil, ErrDenied
+	}
+	out := make([]Station, 0, len(w.stations.rows))
+	for n := 1; n <= 3; n++ {
+		if s, ok := w.stations.rows[n]; ok {
+			out = append(out, s.clone())
+		}
+	}
+	mode := w.stations.mode
+	if mode == "" {
+		mode = "single"
+	}
+	return mode, out, nil
 }
 
 // SelectStation resolves an explicit slot or the current station at slot 0.

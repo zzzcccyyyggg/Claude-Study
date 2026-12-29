@@ -43,11 +43,20 @@ func requestFields(raw []byte, fields map[string]any) (map[string]bool, error) {
 // CreateJSON uses the deployment-side request spelling and size budget.
 // Empty input has the same meaning as the default work profile.
 func (m *Manager) CreateJSON(raw []byte) (Record, error) {
+	return m.createJSON(raw, true)
+}
+
+// AllocateJSON reserves a record. Provision and Start are separate events.
+func (m *Manager) AllocateJSON(raw []byte) (Record, error) {
+	return m.createJSON(raw, false)
+}
+
+func (m *Manager) createJSON(raw []byte, provision bool) (Record, error) {
 	if len(raw) > 512 {
 		return Record{}, ErrInvalid
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return m.Create(CreateRequest{})
+		return m.create(CreateRequest{}, provision)
 	}
 	var q CreateRequest
 	keys, e := requestFields(raw, map[string]any{
@@ -60,7 +69,7 @@ func (m *Manager) CreateJSON(raw []byte) (Record, error) {
 		q.Role != Comm && (keys["target"] || keys["contact"]) {
 		return Record{}, ErrInvalid
 	}
-	return m.Create(q)
+	return m.create(q, provision)
 }
 
 func (m *Manager) SetContactsJSON(id string, raw []byte) error {

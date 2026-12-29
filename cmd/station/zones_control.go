@@ -150,6 +150,7 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 		if g, ok := groups[t.peer]; ok && g.Agent == t.agent && t.member != g.Self && slices.Contains(g.Members, t.member) {
 			continue
 		}
+		z.backend.Forget(t.session)
 		z.queue.Discard(id)
 		delete(z.turns, id)
 		affected[t.thread] = true

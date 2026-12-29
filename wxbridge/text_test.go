@@ -45,3 +45,65 @@ func TestInlineQuoteClosingMarkNeedsAnAuthor(t *testing.T) {
 		}
 	}
 }
+
+func TestCompatibilityFormsOnlyForComparison(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"编号①②③④", "编号1234"},
+		{"工作ﬂow①", "工作flow1"},
+		{"⓪⑩⑳㉑㉟㊱㊿", "0 10 20 21 35 36 50"},
+		{"ⒶⓑⓏⓩ", "ＡＢzz"},
+		{"ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ Ĳ ĳ", "FF fi fl ffi ffl st st ij ij"},
+	} {
+		if !similar(pair[0], pair[1], 100, false) || !similar(pair[1], pair[0], 100, false) {
+			t.Fatal(pair)
+		}
+	}
+	if similar("❶⓿", "10", 100, false) || similar("表㊿", "表5", 100, false) {
+		t.Fatal("unrelated symbols or partial numbers matched")
+	}
+	b := testBridge(t)
+	for _, test := range []struct{ ocr, copied, notice, want string }{
+		{"编号①②③④", "编号1234", "", "编号1234"},
+		{"工作ﬂow①", "工作flow1", "", "工作flow1"},
+		{"工作flow1", "", "工作ﬂow①", "工作ﬂow①"},
+		{"编号1234", "编号①②③④", "", "编号①②③④"},
+	} {
+		e := Event{Title: "主控", Side: "L", OCR: test.ocr, Copied: test.copied, Notified: test.notice}
+		if r := b.HandleSelected(epoch, e); r.Action != "forward" || r.Body != test.want {
+			t.Fatal(e, r)
+		}
+	}
+}
+
+func TestCompatibilityHistoryPreservesSelectedIdentity(t *testing.T) {
+	b, err := New(Config{
+		Contacts: []Contact{{Name: "工作flow1"}, {Name: "工作flow2"}},
+		Groups:   []Group{{Name: "项目1", Self: "助手", Members: []string{"成员1"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Event{
+		{Title: "工作ﬂow①", Side: "L", Text: "/文件"},
+		{Title: "工作flow1\n工作flow2", Side: "L", Text: "/取 文档.zip"},
+		{Title: "项目①(2)", Sender: "成员1", Side: "L", Text: "@助手 你好"},
+		{Title: "项目1(2)", Sender: "成员①", Side: "L", Text: "@助手 你好"},
+	} {
+		if r := b.HandleSelected(epoch, e); r.Action != "drop" || r.Reason != "unknown-peer" {
+			t.Fatal(e, r)
+		}
+	}
+	if how, _ := b.ObserveSelected(epoch, "工作ﬂow①", nil, false); how != "unknown-peer" {
+		t.Fatal(how)
+	}
+	if how, rows := b.ObserveSelected(epoch, "工作flow1", []Event{direct("编号①②③")}, false); how != "first" || len(rows) != 0 {
+		t.Fatal(how, rows)
+	}
+	after := []Event{direct("编号123"), direct("新")}
+	if how, rows := b.ObserveSelected(epoch, "工作flow1", after, false); how != "overlap" || len(rows) != 1 || rows[0].Body != "新" {
+		t.Fatal(how, rows)
+	}
+	if how, rows := b.ObserveSelected(epoch, "工作flow1", after, false); how != "overlap" || len(rows) != 0 {
+		t.Fatal(how, rows)
+	}
+}

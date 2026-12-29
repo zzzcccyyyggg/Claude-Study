@@ -3,6 +3,7 @@ package orca
 import (
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 // Progress describes the local handoff. RetryID is an opaque receipt for
@@ -24,6 +25,12 @@ func (b *Bridge) Progress(id string) (Progress, bool) {
 	return Progress{q.Phase, q.Reason, q.RetryID, q.Failures, q.Next}, true
 }
 
+// The upstream retry identifier is opaque and bounded in Unicode
+// characters. Applying the byte limit for route labels can lose the
+// only valid receipt for a non-ASCII request.
+func validRetry(id string) bool {
+	return id != "" && utf8.ValidString(id) && utf8.RuneCountInString(id) <= 200
+}
 func transient(reason string) bool {
 	switch reason {
 	case "busy", "unreachable", "blocked", "starting":
@@ -47,7 +54,7 @@ func (b *Bridge) fail(i int, reason, retryID string) error {
 	if q.Phase == "queued" {
 		return ErrNotReady
 	}
-	if retryID != "" && (!label(retryID) || q.Phase == "sent") {
+	if retryID != "" && (!validRetry(retryID) || q.Phase == "sent") {
 		return ErrInvalid
 	}
 	if q.RetryID != "" && retryID != "" && q.RetryID != retryID {
@@ -114,7 +121,7 @@ func (b *Bridge) Observe(id string, o Observation) error {
 	if !b.head(i) || b.data.Queue[i].Phase != "sending" {
 		return ErrNotReady
 	}
-	if o.RequestID != "" && !label(o.RequestID) {
+	if o.RequestID != "" && !validRetry(o.RequestID) {
 		return ErrInvalid
 	}
 	previous := b.data.Queue[i].RetryID

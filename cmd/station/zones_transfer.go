@@ -1,0 +1,96 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"time"
+	"wscompute/orca"
+	"wscompute/workspace"
+	"wscompute/wxbridge"
+	"wscompute/xfer"
+)
+
+// Each turn receives a separate in/out namespace. This allows identical
+// input names across unrelated conversations without exposing other files.
+type turnFiles struct {
+	server *xfer.Server
+	client *xfer.Client
+}
+
+func (z *zoneSession) allowFiles(enable bool) error {
+	if !enable {
+		return z.manager.SetFileLink(z.comm, workspace.Xfer{})
+	}
+	state := workspace.Xfer{Enabled: true}
+	if e := z.manager.SetFileLink(z.comm, state); e != nil {
+		return e
+	}
+	state.Keyed = true
+	return z.manager.SetFileLink(z.comm, state)
+}
+
+func (z *zoneSession) transport(t *zoneTurn) *turnFiles {
+	if t.channel == nil {
+		s := xfer.NewServer(func() time.Time { return z.now })
+		t.channel = &turnFiles{server: s, client: s.Client(func() error {
+			if !z.permitted(t) {
+				return errNoTurn
+			}
+			return z.manager.AuthorizeFiles(z.comm, t.work)
+		})}
+	}
+	return t.channel
+}
+
+func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
+	c := z.transport(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.client.Put(ctx, f.Name, f.Data); err != nil {
+		return err
+	}
+	content, err := c.server.Input(f.Name)
+	if err != nil || !bytes.Equal(content, f.Data) {
+		return errNoTurn
+	}
+	t.inputs = append(t.inputs, labFile{Name: f.Name, Data: content})
+	return nil
+}
+
+func (z *zoneSession) publish(t *zoneTurn, f *labFile) error {
+	c := z.transport(t)
+	if err := c.server.Publish(f.Name, f.Data); err != nil {
+		return err
+	}
+	t.output = &labFile{Name: f.Name}
+	t.digest = digestFile(f.Data)
+	t.fileMeta = orca.FileMeta{Name: f.Name, Size: int64(len(f.Data)), ModifiedNS: z.now.UnixNano()}
+	t.scanner.Scan(z.now, []orca.FileMeta{t.fileMeta})
+	return nil
+}
+
+func (z *zoneSession) download(t *zoneTurn) (bool, error) {
+	c := t.channel
+	if c == nil {
+		return false, errNoTurn
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	items, e := c.client.List(ctx, "out")
+	if e != nil || len(items) != 1 || items[0].Name != t.fileMeta.Name || items[0].Size != t.fileMeta.Size || items[0].MTimeNS != t.fileMeta.ModifiedNS {
+		return false, errNoTurn
+	}
+	if len(t.scanner.Scan(z.now, []orca.FileMeta{t.fileMeta})) == 0 {
+		return false, nil
+	}
+	raw, e := c.client.Get(ctx, t.fileMeta.Name)
+	if e != nil || digestFile(raw) != t.digest {
+		return false, errNoTurn
+	}
+	if fresh, e := t.scanner.Record(z.now, t.fileMeta, raw); e != nil || !fresh {
+		return false, errNoTurn
+	}
+	t.output.Data = raw
+	z.checkOutput(t)
+	return true, nil
+}

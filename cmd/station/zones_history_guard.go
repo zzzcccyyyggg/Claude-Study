@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+	"unicode/utf8"
+
+	"wscompute/orca"
+	"wscompute/station"
+)
+
+var (
+	errHistoryCapacity  = errors.New("会话容量不足，未执行本次操作")
+	errHistorySensitive = errors.New("此输入不能写入持久会话")
+)
+
+// Check the actual serialized fields, including raw nested envelopes and
+// ignored fields. Walk tokens instead of maps so duplicate keys cannot hide
+// an earlier value. Do not log the matched field or its contents.
+func restrictedField(d *json.Decoder, key string, depth int) bool {
+	if depth > 64 {
+		return true
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return true
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		if v != '{' && v != '[' {
+			return true
+		}
+		for d.More() {
+			label := key
+			if v == '{' {
+				k, err := d.Token()
+				if err != nil {
+					return true
+				}
+				var ok bool
+				label, ok = k.(string)
+				if !ok || orca.ScreenSensitive(label) {
+					return true
+				}
+			}
+			if restrictedField(d, label, depth+1) {
+				return true
+			}
+		}
+		_, err = d.Token()
+		return err != nil
+	case string:
+		if orca.ScreenSensitive(v) || key != "" && orca.ScreenSensitive(key+"="+v) {
+			return true
+		}
+		// A message or command argument can itself contain a JSON object.
+		text := strings.TrimSpace(v)
+		if len(text) > 0 && (text[0] == '{' || text[0] == '[') && json.Valid([]byte(text)) {
+			nested := json.NewDecoder(strings.NewReader(text))
+			nested.UseNumber()
+			return restrictedField(nested, "", depth+1)
+		}
+	case json.Number:
+		return orca.ScreenSensitive(key + "=" + v.String())
+	}
+	return false
+}
+
+func restrictedJSON(raw []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	return restrictedField(d, "", 0)
+}
+
+func restrictedContent(data []byte) bool {
+	if len(data) == 0 || !utf8.Valid(data) {
+		return false
+	}
+	return orca.ScreenSensitive(string(data)) || json.Valid(data) && restrictedJSON(data)
+}
+
+func sensitiveEvent(q zoneInput) bool {
+	if q.Backend != nil {
+		v := orca.DecodeEnvelope("read", q.Backend.Envelope)
+		if orca.ScreenSensitive(strings.Join(v.Lines, "\n")) {
+			return true
+		}
+	}
+	// Encoded binary fields are screened as text when applicable. Never
+	// mutate the event owned by the caller when dropping encoded copies.
+	if q.Message != nil && q.Message.Attachment != nil {
+		m, a := *q.Message, *q.Message.Attachment
+		if restrictedContent(a.Data) {
+			return true
+		}
+		a.Data = nil
+		m.Attachment = &a
+		q.Message = &m
+	}
+	if q.Panel != nil {
+		p := *q.Panel
+		p.PNG = nil
+		q.Panel = &p
+	}
+	q.Snapshot = nil
+	raw, err := json.Marshal(q)
+	return err != nil || restrictedJSON(raw)
+}
+
+func sensitiveRecord(rec zoneRecord) bool {
+	if sensitiveEvent(rec.Request) {
+		return true
+	}
+	if rec.Outcome == nil {
+		return false
+	}
+	job := rec.Outcome.Job
+	if job.File != nil {
+		f := *job.File
+		if restrictedContent(f.Data) {
+			return true
+		}
+		f.Data = nil
+		job.File = &f
+	}
+	raw, err := json.Marshal(job)
+	return err != nil || restrictedJSON(raw)
+}
+
+func readOnlyZoneEvent(op string) bool { return op == "status" || op == "zone-status" }
+
+func failedWithoutChanges(q zoneInput, result row) bool {
+	return result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
+}
+
+// Bound a record before changing the queue. The result hash is an array
+// of JSON numbers, so 255 in every position gives the longest encoding.
+func (h *zoneHistory) room(q zoneInput) bool {
+	if h == nil || h.full {
+		return false
+	}
+	rec := zoneRecord{Request: q}
+	for i := range rec.Result {
+		rec.Result[i] = 255
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return false
+	}
+	size, events := len(b)+1, 1
+	if (q.Op == "act" || q.Op == "compute") && q.Task != "" {
+		// A task may return one inline file and a polling trace. Leave
+		// room for both presenting and acknowledging the pending reply.
+		task, _ := json.Marshal(q.Task)
+		size += ((station.InlineBytes+2)/3)*4 + len(task) + (64 << 10) + 1024
+		events += 2
+	}
+	return len(h.Events)+events <= historyCount && h.used+size <= historyLimit-256
+}

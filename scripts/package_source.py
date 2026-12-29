@@ -10,11 +10,15 @@ ROOT = Path(__file__).absolute().parents[1]
 DIST = ROOT / "dist"
 ARCHIVE = "Claude-Study-source.zip"
 CHECKSUM = ARCHIVE + ".sha256"
-GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca".split())
+GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
     "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/zones.py",
     "cmd/station/zones.go", "wxbridge/bridge.go", "orca/bridge.go", "workspace/manager.go",
+    "xfer/client.go", "xfer/server.go", "orca/backend.go", "wxbridge/bubbles.go",
+    "cmd/station/zones_panel.go", "cmd/station/zones_store.go", "scripts/recognize.py",
+    "cmd/station/zones_api.go", "cmd/station/zones_admin.go", "workspace/cli.go", "workspace/panel.go",
+    "docs/PANEL.md", "docs/BACKEND.md", "docs/BUBBLES.md", "docs/CLI.md", "docs/STORE.md", "docs/OCR.md",
     "cmd/compute-gate/main.go", "cmd/pc-agent/main_linux.go",
     "cmd/station/main.go", "cmd/vm-agent/main.go",
 }

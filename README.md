@@ -4,7 +4,7 @@
 
 **[运行完整示例](#运行完整示例) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
-本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信收发使用合成事件，隔离区用内存状态和临时目录模拟，助手决策由测试输入给出。算力站会实际处理测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
+本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在进程内运行，隔离区助手的终端回执来自测试输入。算力站会实际处理测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
 ## 运行完整示例
 
@@ -16,7 +16,12 @@ cd Claude-Study
 python scripts/zones.py
 ```
 
-示例将两个附件和一条说明合并，切到第二台算力站打包，校验断开与恢复后的行为。ZIP 先显示领取提示。群聊无法领取，原私聊发出 `/取 文件名` 后可以取回文件。脚本核对压缩包中每个文件的字节，再单独确认群聊回复。退出时清理临时目录。
+脚本会执行 87 次交互，并在结束时清理测试目录。
+
+1. 用合成截图、识别框和独立的复制文本确认新增说明，把它和两个附件合并。群消息走另一条会话。
+2. 模拟助手发送时连接中断，带原请求编号重试。收到开始信号后，将两个文件送到第二台算力站，实际打包并取回 ZIP。
+3. 从助手终端画面提取答复。重启后确认原私聊能通过 `/取 文件名` 领到结果，核对压缩包里的文件和字节，并验证群聊无法代领。
+4. 回放管理面板请求，切换组件、站点模式与跨区通道，核对停机、改端口和撤销名单后的行为。再次启动进程，检查已确认回复不会重发。
 
 ## 三个区域如何协作
 
@@ -37,11 +42,11 @@ flowchart LR
 
 | 读代码的顺序 | 能看到的行为 | 入口 |
 | --- | --- | --- |
-| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) |
-| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) |
-| 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [联调入口](cmd/station/zones.go) |
+| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) |
+| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) |
+| 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
 | 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
-| 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [领取](cmd/station/zones_files.go) · [检查](wxbridge/outbound.go) |
+| 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [恢复](docs/STORE.md) |
 
 三部分联调使用进程内管道连接网关和站端。独立的跨进程测试覆盖 [compute-gate](cmd/compute-gate/main.go)、[pc-agent](cmd/pc-agent/main_linux.go)、[station](cmd/station/main.go) 和 [vm-agent](cmd/vm-agent/main.go)。两种测试的入口和范围见[验证记录](docs/VALIDATION.md)。
 
@@ -51,6 +56,7 @@ flowchart LR
 | --- | --- |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |
 | 手工逐行输入 JSON 事件 | `go run ./cmd/station -offline-zones` |
+| 在独立测试目录明文保存合成会话，重启时恢复 | `go run ./cmd/station -offline-zones-store ../test-session`，请勿使用真实消息或提交目录 |
 | 单测电脑端的文件传输与打包 | `python scripts/demo.py` |
 | 站端设置请求回放 | `go run ./cmd/station -offline-ui` |
 | 测试、格式与静态检查 | `python scripts/check.py --quick` |

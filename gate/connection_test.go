@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 	"wscompute/proto"
@@ -97,15 +98,17 @@ func TestPolicyRefreshAndRegion(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- g.policyLoop(ctx) }()
 	b.SetDeadline(time.Now().Add(2 * time.Second))
-	for _, want := range []string{"native", "task"} {
+	// Exercise the fail-closed gap explicitly. In particular on Windows,
+	// os.Rename may expose a transient miss instead of a direct transition.
+	for i, want := range [][]string{{"native"}, nil, {"task"}} {
 		m, e := proto.ReadMsg(b)
 		var pol proto.Policy
-		if e != nil || m.T != "policy" || m.Decode(&pol) != nil || pol.Region == nil || len(pol.Allowed) != 1 || pol.Allowed[0] != want {
+		if e != nil || m.T != "policy" || m.Decode(&pol) != nil || pol.Region == nil || pol.Region.Timezone != "Asia/Shanghai" || pol.Region.Locale != "zh_CN.UTF-8" || !slices.Equal(pol.Allowed, want) {
 			t.Fatal(pol, m, e)
 		}
-		if want == "native" {
+		if i < 2 {
 			tmp := filepath.Join(dir, "new")
-			write(tmp, "{\"server\":[\"task\"],\"set\":[\"task\"]}")
+			write(tmp, []string{"{}", `{"server":["task"],"set":["task"]}`}[i])
 			if e = os.Rename(tmp, p); e != nil {
 				t.Fatal(e)
 			}

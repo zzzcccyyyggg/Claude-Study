@@ -42,7 +42,22 @@ func align(previous, current []bubble) (string, int) {
 func (b *Bridge) Observe(now time.Time, title string, events []Event) (string, []Result) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	p := b.selectRoute(title)
+	return b.observe(now, title, events, b.selectRoute(title), false)
+}
+
+// ObserveSelected uses a single exact chat identity for an entire screen.
+// It shares the same baseline and duplicate policy as Observe.
+func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, group bool) (string, []Result) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.selected(title)
+	if p == nil || p.group() != group {
+		return "unknown-peer", nil
+	}
+	return b.observe(now, title, events, p, true)
+}
+
+func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool) (string, []Result) {
 	if p == nil {
 		return "unknown-peer", nil
 	}
@@ -96,6 +111,9 @@ func (b *Bridge) Observe(now time.Time, title string, events []Event) (string, [
 				continue
 			}
 		} else if i < cut {
+			continue
+		}
+		if strict && p.group() && p.members[fold(e.Sender)] != e.Sender {
 			continue
 		}
 		e.Title = title

@@ -1,0 +1,155 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"wscompute/station"
+	"wscompute/wxbridge"
+)
+
+// Only the explicit -offline-zones-store mode persists a transcript.
+// The write before execution is a fence for interrupted fixed jobs: the
+// next process reports an uncertain result instead of submitting it again.
+type savedZones struct {
+	Version  int      `json:"version"`
+	Snapshot []byte   `json:"snapshot"`
+	Pending  string   `json:"pending,omitempty"`
+	Checksum [32]byte `json:"checksum"`
+}
+
+// Bind the execution fence to the exact transcript. The inner checkpoint
+// alone cannot detect a lost or damaged pending ID. This is a corruption
+// check, not authentication of records supplied by somebody else.
+func (p *savedZones) checksum() [32]byte {
+	h := sha256.New()
+	io.WriteString(h, "offline-zones-store-v2\x00")
+	io.WriteString(h, p.Pending)
+	h.Write([]byte{0})
+	h.Write(p.Snapshot)
+	return [32]byte(h.Sum(nil))
+}
+
+func (s *zoneSession) save(store *wxbridge.Store, id string) error {
+	if id != "" && !s.history.room(zoneInput{Op: "interrupted", ID: id}) {
+		return errHistoryCapacity
+	}
+	snap, e := s.history.checkpoint()
+	if e != nil {
+		return e
+	}
+	record := savedZones{Version: 2, Snapshot: snap["snapshot"].([]byte), Pending: id}
+	record.Checksum = record.checksum()
+	return store.Save("session.json", record)
+}
+func (z *zoneSession) interrupted(id string) (row, error) {
+	t := z.turns[id]
+	if !z.authorized(t) {
+		return nil, errRestore
+	}
+	progress, ok := z.queue.Progress(id)
+	if !ok || !z.queue.Ready(id) && !(t.canCompute && progress.Phase == "sent") {
+		return nil, errRestore
+	}
+	if e := z.queue.Complete(id, "上一次任务在保存结果前中断，执行结果未知。请核对后再提交。"); e != nil {
+		return nil, e
+	}
+	t.inputs = nil
+	t.canCompute = false
+	t.channel = nil
+	t.output = nil
+	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+	return row{"action": "interrupted", "id": id}, nil
+}
+
+func loadStored(ctx context.Context, s *wxbridge.Store, newDir bool) (*zoneSession, error) {
+	var prev savedZones
+	raw, err := s.ReadBytes("session.json")
+	if errors.Is(err, os.ErrNotExist) && newDir && s.Created() {
+		z, e := newZones()
+		if e != nil {
+			return nil, e
+		}
+		z.now = z.now.UTC()
+		z.history = &zoneHistory{Version: 1, Epoch: z.now}
+		if e = z.save(s, ""); e != nil {
+			z.close()
+			return nil, e
+		}
+		return z, nil
+	}
+	if err != nil || len(raw) > 6<<20 || station.DecodeStrict(raw, &prev) != nil || prev.Version != 2 || prev.Checksum != prev.checksum() {
+		return nil, errRestore
+	}
+	// Only accept the writer's exact envelope. Unknown, duplicate or
+	// case-aliased fields must not silently alter replay decisions.
+	canonical, err := json.Marshal(prev)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return nil, errRestore
+	}
+	z, err := restoreZones(ctx, prev.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if prev.Pending != "" {
+		out, e := z.interrupted(prev.Pending)
+		if e != nil {
+			z.close()
+			return nil, errRestore
+		}
+		z.history.append(zoneRecord{Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
+		if e = z.save(s, ""); e != nil {
+			z.close()
+			return nil, e
+		}
+	}
+	return z, nil
+}
+
+func runStored(ctx context.Context, r io.Reader, w io.Writer, dir string) error {
+	s, e := wxbridge.OpenStore(dir)
+	if e != nil {
+		return e
+	}
+	defer s.Close()
+	z, e := loadStored(ctx, s, s.Created())
+	if e != nil {
+		return e
+	}
+	defer z.close()
+	z.store = s
+	in := bufio.NewScanner(r)
+	in.Buffer(make([]byte, 4096), 512<<10)
+	out := json.NewEncoder(w)
+	for in.Scan() {
+		var q zoneInput
+		var reply row
+		switch {
+		case station.DecodeStrict(in.Bytes(), &q) != nil || q.Op == "resume" || q.Op == "checkpoint":
+			reply = row{"action": "error", "error": "此输入不能写入持久会话"}
+		default:
+			before := len(z.history.Events)
+			reply, e = z.event(ctx, q)
+			if e != nil {
+				if z.fenced {
+					return e
+				}
+				reply = row{"action": "error", "error": e.Error()}
+			} else if z.fenced || z.history.full || len(z.history.Events) != before {
+				if e = z.save(s, ""); e != nil {
+					return e
+				}
+				z.fenced = false
+			}
+		}
+		if e = out.Encode(reply); e != nil {
+			return e
+		}
+	}
+	return in.Err()
+}

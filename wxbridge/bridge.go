@@ -288,11 +288,19 @@ func (b *Bridge) Handle(now time.Time, e Event) Result {
 func (b *Bridge) HandleSelected(now time.Time, e Event) Result {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	p := b.selectRoute(e.Title)
-	title := strings.TrimSpace(e.Title)
+	p := b.selected(e.Title)
+	if p != nil && p.group() && p.members[fold(e.Sender)] != e.Sender {
+		p = nil
+	}
+	return b.handle(now, p, e)
+}
+
+func (b *Bridge) selected(title string) *route {
+	p := b.selectRoute(title)
+	title = strings.TrimSpace(title)
 	if p != nil && p.group() {
 		match := groupTitle.FindStringSubmatch(title)
-		if match == nil || p.members[fold(e.Sender)] != e.Sender {
+		if match == nil {
 			p = nil
 		} else {
 			title = strings.TrimSpace(match[1])
@@ -301,7 +309,7 @@ func (b *Bridge) HandleSelected(now time.Time, e Event) Result {
 	if p != nil && title != p.name {
 		p = nil
 	}
-	return b.handle(now, p, e)
+	return p
 }
 
 func (b *Bridge) handle(now time.Time, p *route, e Event) Result {

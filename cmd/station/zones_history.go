@@ -42,7 +42,7 @@ func (h *zoneHistory) append(rec zoneRecord) {
 		return
 	}
 	raw, e := json.Marshal(rec)
-	if e != nil || h.used+len(raw)+1 > historyLimit-256 || len(h.Events) >= historyCount {
+	if e != nil || h.used+len(raw)+1 > historyLimit-256 || len(h.Events) >= historyCount || sensitiveRecord(rec) {
 		h.full = true
 		h.Events = nil
 		return
@@ -53,7 +53,7 @@ func (h *zoneHistory) append(rec zoneRecord) {
 
 func (h *zoneHistory) checkpoint() (row, error) {
 	if h.full {
-		return nil, errors.New("会话已超出测试快照容量")
+		return nil, errors.New("会话超过容量或含受限内容，不能导出快照")
 	}
 	data, err := json.Marshal(h)
 	if err != nil || len(data) > historyLimit {
@@ -80,19 +80,25 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.now = h.Epoch
 	z.replaying = true
 	for _, rec := range h.Events {
-		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || rec.Outcome != nil && (rec.Request.Op != "act" || rec.Request.Task == "" || rec.Request.Task != rec.Outcome.Job.Task) {
+		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || rec.Outcome != nil && ((rec.Request.Op != "act" && rec.Request.Op != "compute") || rec.Request.Task == "" || rec.Request.Task != rec.Outcome.Job.Task) {
 			z.close()
 			return nil, errRestore
 		}
 		z.outcome = rec.Outcome
 		result, e := z.step(ctx, rec.Request)
-		if e != nil || z.outcome != nil || rowHash(result) != rec.Result {
+		if e != nil || z.outcome != nil || rowHash(result) != rec.Result || failedWithoutChanges(rec.Request, result) {
 			z.close()
 			return nil, errRestore
 		}
+		// Use the same record budget before and after a process restart.
+		eventBytes, e := json.Marshal(rec)
+		if e != nil || h.used+len(eventBytes)+1 > historyLimit-256 {
+			z.close()
+			return nil, errRestore
+		}
+		h.used += len(eventBytes) + 1
 	}
 	z.replaying = false
-	h.used = len(blob) - 32
 	z.history = &h
 	return z, nil
 }
@@ -103,8 +109,16 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if len(q.Snapshot) > 0 {
 		return nil, errRestore
 	}
+	if z.store != nil {
+		if sensitiveEvent(q) {
+			return nil, errHistorySensitive
+		}
+		if !readOnlyZoneEvent(q.Op) && !z.history.room(q) {
+			return nil, errHistoryCapacity
+		}
+	}
 	result, err := z.step(ctx, q)
-	if z.history != nil && err == nil {
+	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q.Op) {
 		z.history.append(zoneRecord{Request: q, Result: rowHash(result), Outcome: z.outcome})
 	}
 	z.outcome = nil

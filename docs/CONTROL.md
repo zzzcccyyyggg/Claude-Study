@@ -22,4 +22,29 @@
 
 撤权会清除该联系人的待处理请求、待确认回复、待领附件及已暂存的发送副本。重新加入名单也无法领取旧附件。移除一位群成员后，其他成员已排队的消息保留。群附件按群存放，成员被移除时会清除该群尚未领取的附件。Orca 在有限的去重历史内仍识别旧消息编号。
 
+## 从管理面板或参数数组操作
+
+[面板请求](PANEL.md)和 [CLI 参数](CLI.md)指向同一份管理状态。在 `-offline-zones` 中按顺序输入以下合成请求，观察端口变化如何影响配对。
+
+```jsonl
+{"op":"admin","admin":{"argv":["set-port","ws01","6770"]}}
+{"op":"status"}
+{"op":"panel-api","api":{"method":"POST","path":"/api/workspaces/ws02/orcalink","body":{"on":true}}}
+{"op":"status"}
+{"op":"admin","admin":{"argv":["compute","stations","ws01"],"payload":{"mode":"multi","labels":{"2":"离线二号"}}}}
+{"op":"panel-api","api":{"method":"GET","path":"/api/workspaces/ws01/compute"}}
+```
+
+第一次查询的 `linked` 为假，面板成功执行两步后恢复为真。最后一条查询能看到两个站点以及更新后的备注。录入未登记槽位的备注不会自动添加新站。面板写入模式成功后若读不到最新状态，会保留模式并返回缺少实时信息的默认视图。单独读取状态失败时则报告错误。
+
+| 本地支持的管理参数 | 行为 |
+|---|---|
+| `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 统计运行中的两个角色，按编号预留、准备、启动或停止。新分配的记录不会接管既有聊天 |
+| `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、组件和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
+| `wxbridge-mode`、`wxbridge-status` | 操作当前通信区的桥。模式切换用模拟时钟的毫秒值作序号，连续切换需用 `advance` 推进时钟 |
+| `orcalink`、`filelink` | 可以分别关闭、添加及配对。后一条链路只记录模拟就绪状态 |
+| `compute stations`、`compute status` | 更新站点模式及备注，或查看当前选中站。面板查询另含站点列表。没有采集真实负载或版本 |
+
+`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 15 个命令名已接入上述操作。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
+
 这些 JSON 事件是本地复现实验的输入格式。临时停机时保留未完成请求、名单校验失败时回退，以及撤权后清理待发结果，均为离线联调的处理规则。可在仓库根目录运行 `go test -count=1 ./cmd/station ./workspace ./orca -run 'TestZonesControl|TestStationMode|TestDiscard'` 复验。

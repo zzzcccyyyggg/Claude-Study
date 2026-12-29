@@ -2,6 +2,7 @@ package wxbridge
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -150,10 +151,36 @@ func (b *Bridge) selectRoute(label string) *route {
 	return near
 }
 
+// These compatibility expansions are for OCR evidence and history only.
+// Keep them out of fold, which also handles contacts and member names.
+var comparisonForms = func() *strings.Replacer {
+	pairs := []string{
+		"⓪", "0", "ﬀ", "ff", "ﬁ", "fi", "ﬂ", "fl", "ﬃ", "ffi",
+		"ﬄ", "ffl", "ﬅ", "st", "ﬆ", "st", "ĳ", "ij",
+	}
+	for _, block := range []struct {
+		start, end rune
+		value      int
+	}{{'①', '⑳', 1}, {'㉑', '㉟', 21}, {'㊱', '㊿', 36}} {
+		for r := block.start; r <= block.end; r++ {
+			pairs = append(pairs, string(r), strconv.Itoa(block.value+int(r-block.start)))
+		}
+	}
+	// fold has already lowercased both ordinary and circled capitals.
+	for r := 'ⓐ'; r <= 'ⓩ'; r++ {
+		pairs = append(pairs, string(r), string('a'+(r-'ⓐ')))
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
 // Banded edit distance on Unicode characters. Avoid unbounded work on
 // long mismatches. A full match is always accepted, independent of length.
 func similar(left, right string, percent int, short bool) bool {
 	left, right = fold(left), fold(right)
+	if left == right {
+		return true
+	}
+	left, right = comparisonForms.Replace(left), comparisonForms.Replace(right)
 	if left == right {
 		return true
 	}
