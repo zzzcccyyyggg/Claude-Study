@@ -1,0 +1,76 @@
+// Linux directory ownership and peer checks for the local control stream.
+package pcagent
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"syscall"
+	"time"
+)
+
+var localGate = regexp.MustCompile("^/run/(compute|workspace-compute/ws0[1-9])/gate(-[23])?[.]sock$")
+
+func GateUID(name string) (uint32, error) {
+	if !localGate.MatchString(name) {
+		return 0, ErrRefused
+	}
+	st, err := os.Lstat(filepath.Dir(name))
+	if err != nil {
+		return 0, err
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.IsDir() || st.Mode().Perm() != 0750 || sys.Uid == 0 || sys.Uid == uint32(os.Geteuid()) {
+		return 0, ErrRefused
+	}
+	groups, err := os.Getgroups()
+	if err != nil || !(int(sys.Gid) == os.Getegid() || slices.Contains(groups, int(sys.Gid))) {
+		return 0, ErrRefused
+	}
+	return sys.Uid, nil
+}
+func isGate(c *net.UnixConn, uid uint32) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var peer *syscall.Ucred
+	var inner error
+	if err = raw.Control(func(fd uintptr) {
+		peer, inner = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return err
+	}
+	if inner != nil {
+		return inner
+	}
+	if peer == nil || peer.Uid != uid {
+		return ErrRefused
+	}
+	return nil
+}
+func connect(ctx context.Context, name string, uid uint32) (net.Conn, error) {
+	if !localGate.MatchString(name) {
+		return nil, ErrRefused
+	}
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "unix", name)
+	if err != nil {
+		return nil, err
+	}
+	local, ok := c.(*net.UnixConn)
+	if !ok || isGate(local, uid) != nil {
+		c.Close()
+		return nil, ErrRefused
+	}
+	return local, nil
+}
+func Run(ctx context.Context, name string, uid uint32) error {
+	return run(ctx, name, uid, IdleTimeout, connect)
+}
+func RunPersistent(ctx context.Context, name string, uid uint32) error {
+	return run(ctx, name, uid, 0, connect)
+}

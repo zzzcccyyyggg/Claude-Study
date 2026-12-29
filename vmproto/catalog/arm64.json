@@ -1,0 +1,82 @@
+[
+  {
+    "id": "java@17",
+    "version": "17.0.21.1+2",
+    "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_linux_hotspot_17.0.21.1_2.tar.gz",
+    "sha256": "1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58",
+    "format": "tar.gz",
+    "root": "jdk-17.0.21.1+2"
+  },
+  {
+    "id": "java@21",
+    "version": "21.0.13.1+2",
+    "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz",
+    "sha256": "8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1",
+    "format": "tar.gz",
+    "root": "jdk-21.0.13.1+2"
+  },
+  {
+    "id": "node@20",
+    "version": "20.20.2",
+    "url": "https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-arm64.tar.xz",
+    "sha256": "73093db209e4e9e09dd7d15a47aeaab1b74833830df03efa5f942a1122c5fa71",
+    "format": "tar.xz",
+    "root": "node-v20.20.2-linux-arm64"
+  },
+  {
+    "id": "node@22",
+    "version": "22.23.5",
+    "url": "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz",
+    "sha256": "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09",
+    "format": "tar.xz",
+    "root": "node-v22.23.5-linux-arm64"
+  },
+  {
+    "id": "python@3.11",
+    "version": "3.11.18+20261124",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.11.18%2B20261124-aarch64-unknown-linux-gnu-install_only.tar.gz",
+    "sha256": "27ebaf6273019745f29dbaaa318d9e3686cc89dbfe6405c15b4667db40847819",
+    "format": "tar.gz",
+    "root": "python"
+  },
+  {
+    "id": "python@3.12",
+    "version": "3.12.16+20261124",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-unknown-linux-gnu-install_only.tar.gz",
+    "sha256": "2e6b3576f96d5b8861e4c265ea6db3d19eb24027bbd6c22f044544989444b20b",
+    "format": "tar.gz",
+    "root": "python"
+  },
+  {
+    "id": "go@1.26",
+    "version": "1.26.11",
+    "url": "https://go.dev/dl/go1.26.11.linux-arm64.tar.gz",
+    "sha256": "6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e",
+    "format": "tar.gz",
+    "root": "go"
+  },
+  {
+    "id": "go@1.27",
+    "version": "1.27.4",
+    "url": "https://go.dev/dl/go1.27.4.linux-arm64.tar.gz",
+    "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92",
+    "format": "tar.gz",
+    "root": "go"
+  },
+  {
+    "id": "maven@3.9",
+    "version": "3.9.16",
+    "url": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.tar.gz",
+    "sha256": "80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb",
+    "format": "tar.gz",
+    "root": "apache-maven-3.9.16"
+  },
+  {
+    "id": "gradle@8",
+    "version": "8.14.8",
+    "url": "https://services.gradle.org/distributions/gradle-8.14.8-bin.zip",
+    "sha256": "94da89692fc3ca6d2d0ce6bb48548762ea0f1897ba444286f5c7f3759c7af651",
+    "format": "zip",
+    "root": "gradle-8.14.8"
+  }
+]

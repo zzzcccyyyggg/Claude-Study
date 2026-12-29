@@ -1,0 +1,230 @@
+package vmagent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"time"
+	"wscompute/proto"
+	"wscompute/station"
+	"wscompute/vmproto"
+)
+
+type taskRow struct {
+	batch   *scriptBatch
+	info    station.JobInfo
+	request station.TaskRequest
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+type FixedJobs struct {
+	mu             sync.Mutex
+	folder         *FolderService
+	rows           []*taskRow
+	changes        chan struct{}
+	workers        sync.WaitGroup
+	limit, running int
+	closed         bool
+}
+
+func NewFixedJobs(folder *FolderService, limit int) *FixedJobs {
+	if limit == 0 {
+		limit = 4
+	}
+	return &FixedJobs{folder: folder, limit: min(max(1, limit), 16), changes: make(chan struct{}, 1)}
+}
+func (j *FixedJobs) Changes() <-chan struct{} { return j.changes }
+func (j *FixedJobs) notify() {
+	select {
+	case j.changes <- struct{}{}:
+	default:
+	}
+}
+func (j *FixedJobs) Close() {
+	j.mu.Lock()
+	j.closed = true
+	for _, v := range j.rows {
+		j.cancelLocked(v)
+	}
+	j.mu.Unlock()
+	j.workers.Wait()
+}
+func finished(state string) bool { return state == "done" || state == "cancelled" || state == "failed" }
+func (j *FixedJobs) cancelLocked(v *taskRow) {
+	switch v.info.State {
+	case "queued":
+		v.info.State = "cancelled"
+		v.cancel()
+		close(v.done)
+	case "running":
+		v.info.State = "cancelling"
+		v.cancel()
+	default:
+		return
+	}
+	j.notify()
+}
+func (j *FixedJobs) List(active bool) []proto.ActiveJob {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	rows := []proto.ActiveJob{}
+	for i := len(j.rows) - 1; i >= 0; i-- {
+		a := j.rows[i].info
+		if active && a.State != "running" && a.State != "cancelling" {
+			continue
+		}
+		rows = append(rows, proto.ActiveJob{ID: a.ID, Task: a.Task, State: a.State})
+	}
+	return rows
+}
+func (j *FixedJobs) scheduleLocked() {
+	if j.closed {
+		return
+	}
+	for _, r := range j.rows {
+		if j.running >= j.limit {
+			return
+		}
+		if r.info.State != "queued" {
+			continue
+		}
+		if r.batch != nil {
+			if r.batch.running >= r.batch.max {
+				continue
+			}
+			r.batch.running++
+		}
+		j.running++
+		r.info.State = "running"
+		j.workers.Add(1)
+		go j.work(r)
+	}
+}
+func (j *FixedJobs) submit(q station.TaskRequest) (*taskRow, error) {
+	if err := q.Validate(); err != nil {
+		return nil, fileFailure("badrequest", err.Error())
+	}
+	rows, e := j.enqueue([]station.TaskRequest{q}, nil)
+	if e != nil {
+		return nil, e
+	}
+	return rows[0], nil
+}
+func (j *FixedJobs) action(id string, cancel bool) (station.JobInfo, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, r := range j.rows {
+		if r.info.ID == id {
+			if cancel {
+				j.cancelLocked(r)
+			}
+			return r.info, nil
+		}
+	}
+	return station.JobInfo{}, fileFailure("notfound", "找不到这个任务")
+}
+func (j *FixedJobs) Handle(ctx context.Context, m proto.Msg) (proto.Msg, error) {
+	if m.T == "script" {
+		return j.scriptRequest(m)
+	}
+	if m.T == "run" {
+		var q station.TaskRequest
+		if station.DecodeStrict(m.Body, &q) != nil {
+			return folderReply(m.ID, nil, errFolderRequest)
+		}
+		v, e := j.submit(q)
+		if e != nil {
+			return folderReply(m.ID, nil, e)
+		}
+		// Short local operations can complete within one request. Long work always
+		// returns a job number and is independent of the client's connection.
+		select {
+		case <-v.done:
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		j.mu.Lock()
+		info := v.info
+		j.mu.Unlock()
+		return folderReply(m.ID, info, nil)
+	}
+	var a station.TaskAction
+	if m.T != "wait" && m.T != "cancel" || station.DecodeStrict(m.Body, &a) != nil || a.ID == "" || len(a.ID) > 64 {
+		return folderReply(m.ID, nil, errFolderRequest)
+	}
+	info, e := j.action(a.ID, m.T == "cancel")
+	return folderReply(m.ID, info, e)
+}
+func taskError(err error) string {
+	var e *vmproto.Error
+	switch {
+	case errors.As(err, &e):
+		return e.Msg
+	case errors.Is(err, os.ErrNotExist):
+		return "找不到输入文件"
+	default:
+		return "处理失败，请核对输入文件和可用空间"
+	}
+}
+func (j *FixedJobs) work(r *taskRow) {
+	defer j.workers.Done()
+	f := j.folder
+	var out station.TaskResult
+	var err error
+	// Results stay private until the last cancellation check. Never hold the
+	// queue lock while waiting for the file lane or doing expensive decoding.
+	select {
+	case f.lane <- struct{}{}:
+		defer func() { <-f.lane }()
+		f.expire()
+		if r.ctx.Err() == nil {
+			j.mu.Lock()
+			r.info.Step = "处理中"
+			j.mu.Unlock()
+			out, err = f.perform(r.ctx, r.info.ID, r.request)
+		}
+	case <-r.ctx.Done():
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	cancelled := r.ctx.Err() != nil
+	if outFinish := out.Finish(err == nil && !cancelled); err == nil {
+		err = outFinish
+	}
+	r.info.Step = ""
+	switch {
+	case cancelled:
+		r.info.State = "cancelled"
+	case err != nil:
+		r.info.State = "failed"
+		r.info.Message = taskError(err)
+	default:
+		r.info.State = "done"
+		r.info.TaskResult = out
+		if r.request.Task == "自检" {
+			r.info.Message = "离线任务目录读写校验通过"
+		}
+	}
+	r.cancel()
+	close(r.done)
+	j.running--
+	if r.batch != nil {
+		r.batch.running--
+	}
+	j.scheduleLocked()
+	j.notify()
+}
+
+// CancelTier serializes policy removal with scheduling and publication.
+func (j *FixedJobs) CancelTier(tier string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, r := range j.rows {
+		isScript := r.request.Task == "受控程序"
+		if (tier == "script" && isScript) || (tier == "task" && !isScript) {
+			j.cancelLocked(r)
+		}
+	}
+}

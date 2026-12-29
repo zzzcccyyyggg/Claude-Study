@@ -1,0 +1,261 @@
+// Offline station process. The only control channel is the caller's two
+// anonymous pipe pairs. No network transport, resident service or real identity.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+	"wscompute/mux"
+	"wscompute/proto"
+	"wscompute/station"
+	"wscompute/vmagent"
+)
+
+func serve(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink) error {
+	var caps []string
+	if guest != nil {
+		caps = guest.session.Caps
+	}
+	n, err := proto.Handshake(conn, proto.Hello{Role: "station", Min: 1, Max: 1, Caps: caps}, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	if n.Peer.Role != "gate" {
+		return errors.New("unexpected peer")
+	}
+	sess := proto.NewSession(conn, n, 5*time.Second, 40*time.Second)
+	defer sess.Close()
+	jobs := vmagent.NewFixedJobs(folder, 4)
+	defer jobs.Close()
+	var serial sync.Mutex
+	publish := func() error {
+		serial.Lock()
+		defer serial.Unlock()
+		live := jobs.List(true)
+		queued := 0
+		for _, v := range jobs.List(false) {
+			if v.State == "queued" {
+				queued++
+			}
+		}
+		st := proto.StationStatus{Version: "offline-station", Tiers: []string{"task"}, VMState: "off", Queue: queued,
+			UsedMB: (folder.AddedBytes() + (1 << 20) - 1) >> 20, LimitMB: 4096,
+			Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048, Running: live}}
+		if guest != nil {
+			guest.overlay(&st)
+		}
+		m, e := proto.NewMsg("station.status", 0, st)
+		if e != nil {
+			return e
+		}
+		return sess.Send(m)
+	}
+	if err = publish(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	allowed := grants{true, guest != nil}
+	authority := fileAuthority{session: ctx, nativeReady: guest != nil && guest.available()}
+	authority.setPolicy(allowed)
+	files := make(chan folderRequest, 16)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		sess.Close()
+		if guest != nil {
+			guest.session.Close()
+		}
+		wg.Wait()
+	}()
+	if guest != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			notifyGuest := func() error {
+				authority.setNative(guest.available())
+				return publish()
+			}
+			if guest.pump(sess, notifyGuest, func() []proto.ActiveJob { return jobs.List(false) }) != nil {
+				sess.Close()
+			}
+		}()
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-jobs.Changes():
+				if publish() != nil {
+					sess.Close()
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case q := <-files:
+				reply, e := folder.Handle(q.ctx, q.msg)
+				// The updated quota must reach the gate before the commit response.
+				if e != nil || folderChanged(q.msg, reply) && publish() != nil || sess.Send(reply) != nil {
+					sess.Close()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		m, e := sess.Recv()
+		if errors.Is(e, io.EOF) || errors.Is(e, net.ErrClosed) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if m.T == "policy" {
+			if _, err := allowed.apply(m); err != nil {
+				return err
+			}
+			authority.setPolicy(allowed)
+			if !allowed.task {
+				jobs.CancelTier("task")
+			}
+			if guest != nil {
+				if !allowed.native {
+					guest.mu.Lock()
+					guest.cancelLocked()
+					guest.mu.Unlock()
+				}
+				if err := guest.session.Send(m); err != nil {
+					guest.session.Close()
+				}
+			}
+			continue
+		}
+		if !allowed.allows(m) {
+			if e = sendFailure(sess, m.ID, "disabled", "当前策略不允许该操作"); e != nil {
+				return e
+			}
+			continue
+		}
+		var out proto.Msg
+		if guest != nil && allowed.native && !station.UsesFixedQueue(m) && (m.T != "jobs" || guest.available()) {
+			switch m.T {
+			case "vm.files.put", "vm.files.get", "vm.files.cancel":
+				if e = guest.fileRequest(ctx, m, sess, folder, publish, &wg); e != nil {
+					return e
+				}
+				continue
+			case "vm.ensure", "vm.stop", "exec", "exec.read", "sync.project", "toolchain", "vm.desktop.open", "wait", "cancel", "jobs":
+				if e = guest.forward(sess, m); e != nil {
+					return e
+				}
+				continue
+			}
+		}
+		switch m.T {
+		case "ls", "du", "get", "put", "mv", "rm", "fixture.folder":
+			q, ok := authority.request(m)
+			if !ok {
+				if e = sendFailure(sess, m.ID, "disabled", "当前策略不允许该操作"); e != nil {
+					return e
+				}
+				continue
+			}
+			select {
+			case files <- q:
+				continue
+			default:
+				out, e = proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "busy", Msg: "文件请求过多"})
+			}
+		case "jobs":
+			out, e = proto.NewMsg("reply", m.ID, map[string]any{"jobs": jobs.List(false)})
+		case "run", "wait", "cancel":
+			out, e = jobs.Handle(ctx, m)
+		default:
+			out, e = proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "disabled", Msg: "当前只启用固定任务和测试文件夹"})
+		}
+		if e != nil {
+			return e
+		}
+		if e = sess.Send(out); e != nil {
+			return e
+		}
+	}
+}
+func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "-offline-ui" {
+		return operatorSession(context.Background(), os.Stdin, os.Stdout)
+	}
+
+	if (len(os.Args) != 4 && (len(os.Args) != 7 || os.Args[4] != "-guest-handles")) || os.Args[1] != "-offline-stdio" {
+		return errors.New("usage: station -offline-stdio NEW_QA_ROOT PINNED_TOOL_DIR_OR_DASH [-guest-handles IN OUT]")
+	}
+	d, e := vmagent.OpenDiskProjects(os.Args[2])
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	area, e := vmagent.OpenFileArea(d, 4<<30)
+	if e != nil {
+		return e
+	}
+	defer area.Close()
+	f, e := vmagent.OpenFolderService(area)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if os.Args[3] != "-" {
+		if e = f.UseWindowsTools(os.Args[3]); e != nil {
+			return e
+		}
+	}
+	var link *nativeLink
+	if len(os.Args) == 7 {
+		r, e := inheritedPipe(os.Args[5])
+		if e != nil {
+			return e
+		}
+		defer r.Close()
+		w, e := inheritedPipe(os.Args[6])
+		if e != nil {
+			return e
+		}
+		defer w.Close()
+		conn := pipeLink(r, w)
+		defer conn.Close()
+		ms := mux.New(conn, mux.Config{Initiator: true, WriteTimeout: 30 * time.Second})
+		defer ms.Close()
+		control := ms.ControlConn()
+		defer control.Close()
+		link, e = connectNative(control)
+		if e != nil {
+			return e
+		}
+		link.streams = ms
+		defer link.session.Close()
+	}
+	a := pipeLink(os.Stdin, os.Stdout)
+	defer a.Close()
+	return serve(a, f, link)
+}
+func main() {
+	if e := run(); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}

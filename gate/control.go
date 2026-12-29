@@ -1,0 +1,352 @@
+package gate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+	"wscompute/proto"
+)
+
+var workspaceAccount = regexp.MustCompile("^(ws[0-9]{2,3})c$")
+
+func WorkspaceOf(account string) (string, error) {
+	m := workspaceAccount.FindStringSubmatch(account)
+	if m == nil {
+		return "", fmt.Errorf("gate: %q is not a compute account", account)
+	}
+	return m[1], nil
+}
+
+func stationSlot(label string) int {
+	switch label {
+	case "compute-station":
+		return 1
+	case "compute-station-2":
+		return 2
+	case "compute-station-3":
+		return 3
+	}
+	return 0
+}
+
+// Listen only on a new filesystem socket. The replay never unlinks a stale
+// endpoint or changes ownership of a directory on behalf of a caller.
+func listenSock(name string) (*controlListener, error) {
+	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
+		return nil, errors.New("expected an absolute socket path")
+	}
+	if _, err := os.Lstat(name); !os.IsNotExist(err) {
+		return nil, errors.New("socket path already in use")
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: name, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	l.SetUnlinkOnClose(false)
+	info, err := os.Lstat(name)
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	c := &controlListener{UnixListener: l, path: name, inode: info}
+	if err = os.Chmod(name, 0660); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+func (l *controlListener) Close() error {
+	err := l.UnixListener.Close()
+	if now, e := os.Lstat(l.path); e == nil && os.SameFile(now, l.inode) {
+		if e = os.Remove(l.path); e != nil && !os.IsNotExist(e) {
+			return errors.Join(err, e)
+		}
+	}
+	return err
+}
+
+// Traffic records structural metadata for the offline comparison. File contents,
+// command arguments, and job output are deliberately left out.
+type Traffic struct {
+	Request  string `json:"request"`
+	Response string `json:"response"`
+	Op       string `json:"op,omitempty"`
+	Entries  int    `json:"entries,omitempty"`
+	Items    int    `json:"items,omitempty"`
+	Offset   *int64 `json:"offset,omitempty"`
+	Lane     *int   `json:"lane,omitempty"`
+	Bytes    int    `json:"bytes,omitempty"`
+	Final    bool   `json:"final,omitempty"`
+	ID       uint64 `json:"id,omitempty"`
+}
+
+func summarize(m, reply proto.Msg) Traffic {
+	var q struct {
+		Op      string
+		Entries []json.RawMessage
+		Offset  *int64
+	}
+	var out struct{ Items []json.RawMessage }
+	if m.T == "sync.project" || m.T == "exec.read" || m.T == "port" || m.T == "toolchain" {
+		_ = m.Decode(&q)
+		_ = reply.Decode(&out)
+	}
+	return Traffic{Request: m.T, Response: reply.T, Op: q.Op, Entries: len(q.Entries), Items: len(out.Items), Offset: q.Offset, ID: m.ID}
+}
+
+// This local fixture owns the PC side of the stream until EOF. It records
+// actual attachment and disconnection. It never bridges to another network.
+type control struct {
+	replay   *Replay
+	emit     func(Traffic)
+	mu       sync.Mutex
+	attached bool
+	ports    *portEpoch
+	delivery *policyDelivery
+}
+
+func (c *control) openWorkspaceStream(m proto.Msg) (proto.Msg, error) {
+	fail := func(code, reason string) (proto.Msg, error) {
+		return proto.NewMsg("error", m.ID, proto.ErrorBody{Code: code, Msg: reason})
+	}
+	var body map[string]json.RawMessage
+	if m.ID == 0 || m.Decode(&body) != nil || body == nil || len(body) != 0 {
+		return fail("badrequest", "流连接请求无效")
+	}
+	st := c.ready(c.replay.status())
+	if !c.delivery.canStream() || !st.Online || !st.StreamSupported || st.Paused || !slices.Contains(st.Effective, "native") {
+		return fail("disabled", "③、配对或地区设置未就绪")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.attached {
+		return fail("busy", "这套隔离区已有流连接")
+	}
+	c.attached = true
+	return proto.NewMsg("reply", m.ID, struct{}{})
+}
+func (c *control) active() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.attached && (c.delivery == nil || c.ports != nil && c.delivery.canStream())
+}
+
+// The PC reads/writes multiplexed frames only after the stream admission
+// reply. A cancelled stream cannot be revived by a later station.status.
+func (c *control) serveStream(ctx context.Context, conn net.Conn, m proto.Msg) {
+	resp, err := c.openWorkspaceStream(m)
+	if err != nil {
+		return
+	}
+	if resp.T == "reply" {
+		epoch := newPortEpoch(conn)
+		life, cancel := context.WithCancel(ctx)
+		peer := c.replay.peer
+		ws := &workspaceStream{ctx: life, cancel: cancel, active: true}
+		defer func() {
+			epoch.finish()
+			cancel()
+			if peer != nil {
+				peer.mu.Lock()
+				if peer.stream == ws {
+					peer.stream = nil
+				}
+				peer.mu.Unlock()
+			}
+			c.mu.Lock()
+			c.ports = nil
+			c.attached = false
+			c.mu.Unlock()
+		}()
+		if peer != nil {
+			// Recheck while registering under the same lock used by stationLoop.
+			// A pause between the initial status snapshot and here must win.
+			allowed := peer.streamAllowed()
+			peer.mu.Lock()
+			ok := allowed && c.delivery.canStream() && peer.status != nil && !peer.status.Paused && slices.Contains(peer.status.Tiers, "native")
+			if ok {
+				peer.stream = ws
+			}
+			peer.mu.Unlock()
+			if !ok {
+				resp, err = proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "disabled", Msg: "③、配对或地区设置未就绪"})
+				if err != nil {
+					return
+				}
+			}
+		}
+		if resp.T == "reply" {
+			stop := context.AfterFunc(life, func() { conn.Close() })
+			defer stop()
+			c.mu.Lock()
+			c.ports = epoch
+			c.mu.Unlock()
+		}
+	}
+	if c.emit != nil {
+		c.emit(summarize(m, resp))
+	}
+	if proto.WriteMsg(conn, resp) != nil || resp.T != "reply" || conn.SetDeadline(time.Time{}) != nil {
+		return
+	}
+	c.epoch().read()
+}
+
+const pcInFlight = 16
+
+func (c *control) servePc(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer conn.Close()
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	slots := make(chan struct{}, pcInFlight)
+	var writes sync.Mutex
+	respond := func(m, resp proto.Msg, err error) bool {
+		writes.Lock()
+		defer writes.Unlock()
+		if ctx.Err() != nil {
+			return false
+		}
+		if err == nil && c.emit != nil {
+			c.emit(summarize(m, resp))
+		}
+		if err != nil || proto.WriteMsg(conn, resp) != nil {
+			cancel()
+			return false
+		}
+		return true
+	}
+	run := func(m proto.Msg) {
+		defer func() { <-slots }()
+		resp, err := c.replay.dispatch(ctx, m)
+		respond(m, resp, err)
+	}
+	for first := true; ; first = false {
+		if conn.SetDeadline(time.Now().Add(5*time.Minute)) != nil {
+			return
+		}
+		m, err := proto.ReadMsg(conn)
+		if err != nil {
+			return
+		}
+		if !c.replay.window.allow() {
+			resp, err := tooManyRequests(m)
+			if !respond(m, resp, err) || first && (m.T == "stream.pc" || m.T == "stream.station" || m.T == "xfer.pc" || m.T == "xfer.station") {
+				return
+			}
+			continue
+		}
+		if first {
+			switch m.T {
+			case "xfer.pc":
+				c.serveXfer(ctx, conn, m)
+				return
+			case "stream.pc":
+				c.serveStream(ctx, conn, m)
+				return
+			}
+		}
+		// Status is local and never consumes a forwarding slot.
+		if m.T == "status" {
+			resp, err := c.replay.dispatch(ctx, m)
+			if !respond(m, resp, err) {
+				return
+			}
+			continue
+		}
+		select {
+		case slots <- struct{}{}:
+			if longProjectSync(m) || m.T == "vm.files.put" || m.T == "vm.files.get" {
+				run(m)
+				continue
+			}
+			workers.Add(1)
+			go func() { defer workers.Done(); run(m) }()
+		default:
+			resp, err := proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "busy", Msg: "同时在途的请求太多"})
+			if !respond(m, resp, err) {
+				return
+			}
+		}
+	}
+}
+
+func (c *control) acceptLoop(ctx context.Context, l net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { l.Close() })
+	defer stop()
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		workers.Add(1)
+		go func() { defer workers.Done(); c.servePc(ctx, conn) }()
+	}
+}
+
+func (r *Replay) ServeLocal(ctx context.Context, name string, emit func(Traffic)) error {
+	return r.ServeLocalPolicy(ctx, name, "", emit)
+}
+
+// ServeLocalPolicy follows an explicitly supplied fixture. No policy path
+// means that no local deployment files are read or pushed to the station.
+func (r *Replay) ServeLocalPolicy(ctx context.Context, name, policy string, emit func(Traffic)) error {
+	if policy != "" && r.peer == nil {
+		return errors.New("policy requires a local station")
+	}
+	l, err := listenSock(name)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	c := &control{replay: r, emit: emit}
+	r.control = c
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if r.peer != nil {
+		r.peer.controlSocket = l.inode
+		r.peer.cfg.SockPath = name
+		r.peer.cfg.PolicyPath = policy
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-r.peer.sess.Done():
+				cancel()
+			}
+		}()
+		if policy != "" {
+			c.delivery = &policyDelivery{}
+			done := make(chan error, 1)
+			go func() {
+				done <- r.peer.publishPolicy(ctx, c.delivery)
+				cancel()
+			}()
+			listenErr := c.acceptLoop(ctx, l)
+			cancel()
+			err := <-done
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+				return errors.Join(listenErr, err)
+			}
+			return listenErr
+		}
+	}
+	return c.acceptLoop(ctx, l)
+}
