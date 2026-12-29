@@ -10,8 +10,8 @@ import (
 // These are acknowledgments of files already returned once by /get.
 // There is deliberately no second copy of the file or redelivery path.
 type claimReceipt struct {
-	id, peer, name string
-	at             time.Time
+	id, peer, name, fileID string
+	at                     time.Time
 }
 
 func (z *zoneSession) recordFile(peer, name, status string, incoming bool) {
@@ -28,7 +28,7 @@ func (z *zoneSession) registerClaim(peer, name, fileID string) string {
 	if len(z.claims) >= 64 {
 		z.claims = slices.Delete(z.claims, 0, 1)
 	}
-	z.claims = append(z.claims, claimReceipt{id, peer, name, z.now})
+	z.claims = append(z.claims, claimReceipt{id, peer, name, fileID, z.now})
 	z.recordFile(peer, name, "queued", false)
 	return id
 }
@@ -48,6 +48,7 @@ func (z *zoneSession) confirmClaim(q zoneInput) (row, error) {
 		}
 		z.claims = slices.Delete(z.claims, i, i+1)
 		z.recordFile(c.peer, c.name, "sent", false)
+		z.confirmOutput(c.name, c.fileID)
 		z.dispatch.lastOut = z.now
 		return row{"action": "ack", "id": q.ID}, nil
 	}

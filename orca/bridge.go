@@ -331,6 +331,18 @@ func (b *Bridge) Stop(workspace, sender, agent string) int {
 	return dropped
 }
 
+// PendingReply looks up a finished request without changing delivery order.
+func (b *Bridge) PendingReply(requestID string) (Reply, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.data.Outbox {
+		if r.RequestID == requestID {
+			return r, true
+		}
+	}
+	return Reply{}, false
+}
+
 func (b *Bridge) Peek() (Reply, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

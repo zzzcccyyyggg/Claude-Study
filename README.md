@@ -10,6 +10,8 @@
 
 在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。选择「运行算力站自检」或「打包示例文件」。后者会将两份合成附件交给算力站，取回真实 ZIP 并提供下载。微信输入和回执都由本机模拟。
 
+要看隔离区直接生成的文件怎样送回微信，点击「工作区出件」，再从「调度状态」查看 `/文件` 和 `/取`。运行 [多会话示例](docs/OUTPUTS.md) 可验证同时有两人使用时只会收到提醒。
+
 ```sh
 go run ./cmd/station -offline-panel demo
 ```
@@ -69,6 +71,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| [工作区出件](docs/OUTPUTS.md)、重启、答复提及与多人归属 | `python scripts/outputs.py` |
 | [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |
 | 逐项复测[管理面板](docs/PANEL.md)的 47 个请求示例 | `python scripts/panel_examples.py` |
 | 调整[区域](docs/LOCALE.md)、[端口](docs/OPENPORTS.md)和[站点](docs/STATIONS.md)，[更新后恢复待办](docs/MAINTENANCE.md) | `python scripts/maintenance.py` |

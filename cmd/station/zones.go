@@ -19,6 +19,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Output     *outputInput            `json:"output,omitempty"`
 	Yield      *wxbridge.YieldEvent    `json:"yield,omitempty"`
 	Stations   *[]workspace.Station    `json:"stations,omitempty"`
 	Diagnostic *diagRequest            `json:"diagnostic,omitempty"`
@@ -81,6 +82,8 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	activity     orca.ActivityLedger
+	outputs      *outputDirectory
 	allocation   uint32
 	fileJournals map[string]*wxbridge.FileJournal
 	claims       []claimReceipt
@@ -190,6 +193,7 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 				}
 				pending++
 				if r.Command == "stop" && z.queue.Interrupt(id) {
+					z.finishActivity(t, false)
 					delete(z.turns, id)
 				}
 			}
@@ -462,7 +466,7 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
+	if q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
 	if q.Op == "auto-recover" {
@@ -492,6 +496,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	switch q.Op {
+	case "workspace-output":
+		return z.workspaceOutput(ctx, q)
 	case "use-comm", "stations":
 		return z.hostAction(q)
 	case "diagnose", "verify-delivery":
@@ -577,7 +583,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return row{"action": "recovered", "pending": len(z.turns)}, nil
 	case "status":
 		slot, _ := z.manager.SelectStation(z.work, 0)
-		return row{"action": "status", "work": z.work, "comm": z.comm, "mode": z.wechat.Mode(), "linked": z.manager.Authorize(z.comm, z.work) == nil, "files": z.manager.AuthorizeFiles(z.comm, z.work) == nil, "slot": slot.Slot, "pending": len(z.turns)}, nil
+		return row{"action": "status", "work": z.work, "comm": z.comm, "mode": z.wechat.Mode(), "linked": z.manager.Authorize(z.comm, z.work) == nil, "files": z.manager.AuthorizeFiles(z.comm, z.work) == nil, "slot": slot.Slot, "pending": len(z.turns), "notices": len(z.dispatch.notes)}, nil
 	case "mode":
 		if !z.wechat.SetMode(q.Mode, q.Sequence) {
 			return nil, errors.New("无效或过时的模式请求")
@@ -640,6 +646,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		rows := []row{}
 		if z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
 			return row{"action": "flushed", "items": rows}, nil
+		}
+		if z.outputs != nil && z.wechat.Mode() == "auto" && z.ingressReady() {
+			z.pollOutputs(ctx)
 		}
 		for _, r := range z.wechat.FlushPending(z.now, false, q.Mode == "unread") {
 			rows = append(rows, z.accept(r, ""))

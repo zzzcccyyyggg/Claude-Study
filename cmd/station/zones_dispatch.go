@@ -6,12 +6,15 @@ import (
 	"time"
 	"wscompute/orca"
 	"wscompute/workspace"
+	"wscompute/wxbridge"
 )
 
-// Only small control messages are copied here. Final replies and files
-// remain in their original queues. A shared order allows a caller to drain
+// Control messages and independent output receipts share this queue.
+// Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	file                        *wxbridge.FileDecision
+	attachment                  *labFile
 	serial                      uint64
 	id, request, kind, text, to string
 	peer, member, agent, thread string
@@ -62,9 +65,9 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	// A client consuming finals only must not accumulate unbounded notices.
 	// Never evict a currently presented (but unconfirmed) receipt.
 	if len(d.notes) >= 256 {
-		i := 0
-		if d.notes[0].presented {
-			i = 1
+		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" })
+		if i < 0 {
+			return
 		}
 		d.notes = slices.Delete(d.notes, i, i+1)
 	}
@@ -94,6 +97,7 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	d := &z.dispatch
 	t.dispatch.completed = d.next()
+	z.finishActivity(t, answered)
 	// A final result supersedes any undelivered early acknowledgment to
 	// this peer and target. Queue and retry notices retain their order.
 	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
@@ -119,6 +123,9 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 	}
 	if kind == "send" && next.Next == "wait" && (next.Signal == "delivered" || next.Signal == "started") {
 		d.sent = z.now
+		if t.member == "" {
+			z.activity.Start(t.peer, t.thread, z.now)
+		}
 		if !z.legacyEvents && d.lastProblem == "unreachable" {
 			z.progress(t, "reconnected", "又连上工作区了", true)
 		}
@@ -182,8 +189,12 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	var note *dispatchNote
-	if len(d.notes) > 0 {
-		note = &d.notes[0]
+	// A paused file link must not starve later text acknowledgments.
+	index := slices.IndexFunc(d.notes, func(n dispatchNote) bool {
+		return n.kind != "output" || z.manager.AuthorizeFiles(z.comm, z.work) == nil
+	})
+	if index >= 0 {
+		note = &d.notes[index]
 	}
 	if msg, ok := z.queue.Peek(); ok {
 		t := z.turns[msg.RequestID]
@@ -203,19 +214,34 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 	if note.to != note.peer && (note.to != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: note.to})) {
 		return nil, errNoTurn
 	}
+	parts := []string{}
+	if note.text != "" {
+		parts = append(parts, note.text)
+	}
 	if q.Op == "dispatch-peek" {
 		note.presented = true
-		return row{"action": "notice", "kind": note.kind, "to": note.to, "id": note.id, "request": note.request, "parts": []string{note.text}}, nil
+		out := row{"action": "notice", "kind": note.kind, "to": note.to, "id": note.id, "request": note.request, "parts": parts}
+		if note.file != nil {
+			out["file"] = *note.file
+		}
+		if note.attachment != nil {
+			out["attachment"] = &labFile{Name: note.attachment.Name, Data: slices.Clone(note.attachment.Data)}
+		}
+		return out, nil
 	}
 	if !note.presented || note.id != q.ID {
 		return nil, errNoTurn
 	}
 	if q.Op == "verify-delivery" {
-		if res, err := z.confirmParts(q, note.to, []string{note.text}, false); res != nil || err != nil {
+		if res, err := z.confirmParts(q, note.to, parts, note.attachment != nil); res != nil || err != nil {
 			return res, err
 		}
 	}
-	d.notes = slices.Delete(d.notes, 0, 1)
+	if note.attachment != nil {
+		z.recordFile(note.to, note.attachment.Name, "sent", false)
+		z.confirmOutput(note.attachment.Name, note.file.ID)
+	}
+	d.notes = slices.Delete(d.notes, index, index+1)
 	d.lastOut = z.now
 	return row{"action": "ack", "id": q.ID}, nil
 }

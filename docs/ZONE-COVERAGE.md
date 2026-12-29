@@ -33,6 +33,9 @@
 |[助手回执](BACKEND.md)|693 / 693|列举、创建、读取、发送和等待五类合成回执的选定字段|
 |[终端答复提取](SCREEN.md)|439 / 439|已解码文本中的回显、工具记录、正文、敏感标记、人工确认提示与等待决策|
 |[批次、编号和历史](BATCH.md)|444 / 444|合并时机、未读等待、名单淘汰、历史截断和对齐|
+|[活动时段与收件人](ACTIVITY.md)|375 / 375|2,865 次观察，覆盖发送、结束、重叠、重启和撤销|
+|[工作区目录轮询](POLLING.md)|283 / 283|初始目录、稳定性检查、退避、重试和去重|
+|[答复提及和主动领取](MENTIONS.md)|210 / 210|文件名边界、换行、编码、优先级与重名歧义|
 |[文件记录与待领列表](CLAIMS.md)|285 / 285|元数据、保留上限、大小和时间显示|
 |[跨区文件批次与传输恢复](XFER.md)|116 / 116|480 次合成请求，含中断、重试和元数据复查|
 |[端口组迁移](PORTGROUP.md)|380 / 380|分配、保留端口、冲突、部分失败及重试|
@@ -124,7 +127,7 @@
 |`seen`|部分|[历史对齐](../wxbridge/seen.go)，未验证真实滚动、遮挡和长期记录|
 |`inbound`、`fileguard`|部分|[附件接收](../wxbridge/files.go)与[文件检查](../wxbridge/outbound_policy.go)，未对接实际客户端目录|
 |`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
-|`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)支持提示、领取和过期，复杂内容及真实回执待核实|
+|`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。目录使用内存样例，复杂内容及真实客户端回执待核实|
 |`backend`、`orca_client`|部分|[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)与[内存接收端](../xfer/server.go)，未连真实跨区服务|
 |`store`|部分|[专用存储](../wxbridge/store.go)与[恢复](../cmd/station/zones_store.go)，未迁移原目录格式|

@@ -111,6 +111,14 @@ func sensitiveEvent(q zoneInput) bool {
 	}
 	// Encoded binary fields are screened as text when applicable. Never
 	// mutate the event owned by the caller when dropping encoded copies.
+	if q.Output != nil {
+		v := *q.Output
+		if restrictedAttachment(v.Name, v.Data) {
+			return true
+		}
+		v.Data = nil
+		q.Output = &v
+	}
 	if q.Message != nil && q.Message.Attachment != nil {
 		m, a := *q.Message, *q.Message.Attachment
 		if restrictedAttachment(a.Name, a.Data) {
@@ -151,6 +159,9 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
+	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {
+		return true
+	}
 	if q.Op == "admin" && q.Admin != nil && len(q.Admin.Argv) > 0 {
 		switch q.Admin.Argv[0] {
 		case "host-clean":

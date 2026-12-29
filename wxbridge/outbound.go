@@ -52,6 +52,10 @@ func NewOutbound(auto bool) *Outbound {
 	return &Outbound{auto: auto, pending: map[string]staged{}, recent: map[string][]remembered{}}
 }
 
+// VisibleOutputName filters workspace directory entries before ownership
+// notices or a manual selector can expose their names.
+func VisibleOutputName(name string) bool { return safeOutputName(name) && !heldName(name) }
+
 // Check distinguishes automatic discovery, a reply mentioning a file, and
 // an explicit /get. None of the three suppresses name or content checks.
 func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileDecision {
@@ -106,7 +110,7 @@ func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileD
 	o.seq++
 	d.Status, d.ID = "queued", fmt.Sprint("file-", o.seq)
 	o.pending[d.ID] = staged{peer, Attachment{Name: file.Name, Data: bytes.Clone(file.Data)}, now}
-	history := append(o.recent[peer], remembered{stamp, now})
+	history := append(o.recent[peer], remembered{stamp, now.Truncate(time.Second)})
 	if len(history) > 100 {
 		history = history[1:]
 	}
@@ -179,10 +183,10 @@ func (o *Outbound) expire(now time.Time) int {
 	return count
 }
 
-// Get resolves /get arguments over the caller's current snapshots. Exact
+// GetLegacy replays snapshots recorded with Go's simple folding. Exact
 // matching wins, then case-insensitive equality, then a unique substring.
 // Empty or ambiguous selectors return metadata only, in caller order.
-func (o *Outbound) Get(now time.Time, peer, want string, files []Attachment) FileDecision {
+func (o *Outbound) GetLegacy(now time.Time, peer, want string, files []Attachment) FileDecision {
 	d := FileDecision{Status: "drop", Peer: peer, Reason: "not-found"}
 	if !validLabel(peer) {
 		d.Reason, d.Peer = "invalid-peer", ""

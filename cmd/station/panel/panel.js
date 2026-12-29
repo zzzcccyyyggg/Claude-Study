@@ -537,6 +537,15 @@ function render(){
     hint("先创建工作区，再创建与它连接的通讯区。"),button("＋ 创建"+(roles[kind]||"工作区"),()=>create(kind==="all"?"work":kind),"primary")));
 }
 
+function outputRestriction(status,comm,work){
+  if(!status.linked||comm?.state!=="running"||work?.state!=="running"||comm.wxbridge?.state!=="running")
+    return "请启动两个分区和微信桥，并开启会话通道。";
+  if(status.mode!=="auto"||comm.contacts?.length!==1||comm.contacts[0].name!=="主控")
+    return "工作区出件示例需要自动模式，且私聊联系人只有「主控」。";
+  if(!status.files)return "请在通讯区详情中开启文件通道。";
+  if(status.pending!==0||status.notices)return "请先处理待确认的消息。";
+  return "";
+}
 async function refresh(){
   const [{capacity:c},list,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
@@ -576,6 +585,9 @@ async function refresh(){
   $("review").textContent="待处理 "+status.pending+" 条";
   $("run").disabled=!!reason||!!status.pending;
   $("zip").disabled=!!reason||!status.files||!!status.pending;
+  const restriction=outputRestriction(status,comm,work);
+  $("workspaceOutput").disabled=!!restriction;
+  $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
   if(!reason&&status.pending)$("guide").textContent="有未确认的任务，请先查看待处理记录。";
 }
 // Reproduce the local chat confirmation check. The evidence is generated
@@ -610,6 +622,38 @@ function inspectDispatch(){
 $("dispatch").onclick=inspectDispatch;
 
 let download;
+async function exerciseOutput(){
+  const {comm,work}=selected;
+  await refresh();
+  if(selected.comm!==comm||selected.work!==work||$("workspaceOutput").disabled)
+    throw Error("分区或出件条件已变化，请检查当前配置。");
+  const events=$("events"), name="示例报告.txt", data=btoa("report-"+crypto.randomUUID());
+  const log=text=>events.append(node("li","",text));
+  $("notice").hidden=true;
+  events.replaceChildren();
+  if(download)URL.revokeObjectURL(download);
+  $("run").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
+  try{
+    const result=await eventCall("workspace-output",{output:{action:"put",name,data}});
+    if(result.action!=="workspace-output")throw Error("示例报告未进入工作区。");
+    log(get(work).name+" 已生成「"+name+"」。");
+    for(let i=0;i<2;i++){
+      const step=await eventCall("advance",{seconds:10});
+      if(step.action!=="flushed")throw Error("未完成出件轮询。");
+    }
+    log("已模拟两次轮询，间隔 10 秒。");
+    const out=await eventCall("dispatch-peek");
+    if(out.action!=="notice"||out.kind!=="output"||out.to!=="主控"||!out.id?.startsWith("notice-")||
+       out.file?.status!=="queued"||!Array.isArray(out.parts)||out.parts.length!==0||
+       out.attachment?.name!==name||out.attachment.data!==data)
+      throw Error("当前回执与示例报告不匹配，已保留待确认。");
+    await confirmSynthetic(out,"主控");
+    log("已核对报告内容，并模拟确认「主控」收到附件。");
+  }catch(e){
+    log("出件中止。"+e.message);
+  }finally{await refresh()}
+}
+
 async function exercise(zip){
   const events=$("events");
   const log=text=>events.append(node("li","",text));
@@ -620,7 +664,7 @@ async function exercise(zip){
   $("notice").hidden=true;
   events.replaceChildren();
   if(download)URL.revokeObjectURL(download);
-  $("run").disabled=$("zip").disabled=true;
+  $("run").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     await eventCall("advance",{seconds:5});
     let q;
@@ -688,6 +732,7 @@ $("review").onclick=()=>run(async()=>{
 });
 $("run").onclick=()=>run(()=>exercise(false));
 $("zip").onclick=()=>run(()=>exercise(true));
+$("workspaceOutput").onclick=()=>run(exerciseOutput);
 $("create").onclick=()=>create("work");
 $("close").onclick=()=>dialog.close();
 $("storage").onclick=()=>run(async()=>storageView(await request("/api/host/clean")));

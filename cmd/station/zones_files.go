@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"time"
 	"wscompute/wxbridge"
@@ -60,13 +61,24 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	if r.Command == "files" {
 		want = ""
 	}
-	d := z.outbound.Get(z.now, t.peer, want, own)
+	var d wxbridge.FileDecision
+	if z.outputs == nil {
+		d = z.outbound.GetLegacy(z.now, t.peer, want, own)
+	} else {
+		d, available = z.manualOutput(t.peer, want, own, available)
+	}
 	out := row{"action": "reply", "to": t.peer, "command": r.Command, "file": d}
 	if !z.legacyCommands {
 		if r.Command == "files" {
 			out["text"] = z.fileJournals[t.peer].Text(z.now)
+		} else if d.Status == "failed" {
+			out["text"] = "工作区文件暂时不可用，请稍后再取。"
 		} else if want == "" {
 			out["text"] = wxbridge.RecentFiles(z.now, available)
+		} else if z.outputs != nil && d.Reason == "ambiguous" {
+			out["text"] = "有多个文件匹配，请提供完整且唯一的文件名。"
+		} else if z.outputs != nil && d.Reason == "not-found" {
+			out["text"] = "没有找到可领取的文件。"
 		}
 	}
 	if d.Status == "queued" {
@@ -81,4 +93,52 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 		}
 	}
 	return out
+}
+
+// Merge single-use station offers and durable directory entries only after
+// filtering by recipient. Resolve names before downloading any contents.
+func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment, available []wxbridge.OfferInfo) (wxbridge.FileDecision, []wxbridge.OfferInfo) {
+	names, err := z.visibleOutputs(peer)
+	failed := wxbridge.FileDecision{Peer: peer, Status: "failed", Reason: "fetch"}
+	if err != nil {
+		// A listing outage leaves the independent station offer channel
+		// usable by exact name. Don't guess on a partial listing.
+		for _, file := range own {
+			if file.Name == want {
+				return z.outbound.GetLegacy(z.now, peer, want, own), available
+			}
+		}
+		return failed, nil
+	}
+	for _, name := range names {
+		f := z.outputs.entries[name].item
+		available = append(available, wxbridge.OfferInfo{Name: name, Size: int(f.Size), Modified: time.Unix(0, f.MTimeNS)})
+	}
+	for _, file := range own {
+		names = append(names, file.Name)
+	}
+	d := wxbridge.PlanGet(peer, want, names)
+	if d.Status != "candidate" {
+		return d, available
+	}
+	for _, file := range own {
+		if file.Name == d.Name {
+			return z.outbound.Check(z.now, peer, "get", file), available
+		}
+	}
+	e := z.outputs.entries[d.Name]
+	if e == nil {
+		return failed, available
+	}
+	data, err := z.fetchOutput(context.Background(), peer, e)
+	if err != nil {
+		return failed, available
+	}
+	e.owners, e.fixed = z.outputOwners(e), true
+	if z.outputs.poller.Remember(e.meta(), data) != nil {
+		return failed, available
+	}
+	d = z.outbound.Check(z.now, peer, "get", wxbridge.Attachment{Name: d.Name, Data: data})
+	e.state, e.fileID = d.Status, d.ID
+	return d, available
 }

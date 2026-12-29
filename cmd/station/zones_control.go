@@ -136,6 +136,8 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 	}
 	for peer, keep := range keepOwner {
 		if !keep {
+			z.activity.Revoke(peer)
+			z.revokeOutputs(peer)
 			z.outbound.Revoke(peer)
 			delete(z.fileJournals, peer)
 			z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool { return c.peer == peer })
