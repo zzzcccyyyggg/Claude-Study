@@ -1,0 +1,81 @@
+"""Create a reproducible source-only archive and its SHA-256 under dist/."""
+
+import hashlib
+from pathlib import Path
+import stat
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).absolute().parents[1]
+DIST = ROOT / "dist"
+ARCHIVE = "Claude-Study-source.zip"
+CHECKSUM = ARCHIVE + ".sha256"
+GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto".split())
+CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
+REQUIRED = CATALOG | {
+    "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py",
+    "cmd/compute-gate/main.go", "cmd/pc-agent/main_linux.go",
+    "cmd/station/main.go", "cmd/vm-agent/main.go",
+}
+ALLOWED = REQUIRED | {".gitignore", ".gitattributes", "scripts/demo.py"}
+
+
+def sources(directory):
+    for path in directory.iterdir():
+        rel = path.relative_to(ROOT)
+        name = rel.as_posix()
+        info = path.lstat()
+        # Junctions can leave the source tree on Windows even without a symlink.
+        attrs = getattr(info, "st_file_attributes", 0)
+        if stat.S_ISLNK(info.st_mode) or (attrs and attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise SystemExit(f"Refusing link {name}")
+        if name == ".git":
+            continue
+        hidden = any(p.startswith(".") for p in rel.parts)
+        if "\\" in name or ":" in name or (hidden and name not in ALLOWED):
+            raise SystemExit(f"Unexpected path {name}")
+        top = rel.parts[0]
+        if stat.S_ISDIR(info.st_mode):
+            if top in GO_DIRS or top == "docs" or name in {"scripts", "dist"}:
+                yield from sources(path)
+                continue
+        elif stat.S_ISREG(info.st_mode):
+            if top == "dist" and path.name in {ARCHIVE, CHECKSUM}:
+                continue
+            doc = top == "docs" and path.suffix == ".md"
+            go = top in GO_DIRS and path.suffix == ".go" and not name.startswith("vmproto/catalog/")
+            if name in ALLOWED or doc or go:
+                yield name
+                continue
+        raise SystemExit(f"Unexpected entry {name}")
+
+
+def main():
+    names = sorted(sources(ROOT))
+    missing = REQUIRED.difference(names)
+    if missing:
+        raise SystemExit("Missing sources " + ", ".join(sorted(missing)))
+    DIST.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        out = Path(tmp) / ARCHIVE
+        with zipfile.ZipFile(out, "x") as archive:
+            for name in names:
+                # ZipInfo fixes the timestamp to 1980-01-01 and stores raw bytes.
+                entry = zipfile.ZipInfo("Claude-Study/" + name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                archive.writestr(entry, (ROOT / name).read_bytes())
+        digest = hashlib.sha256(out.read_bytes()).hexdigest()
+        sidecar = Path(tmp) / CHECKSUM
+        sidecar.write_bytes(f"{digest}  {ARCHIVE}\n".encode("ascii"))
+        out.replace(DIST / ARCHIVE)
+        sidecar.replace(DIST / CHECKSUM)
+    print(f"{len(names)} files in dist/{ARCHIVE}")
+    print(f"SHA-256 {digest}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except OSError as exc:
+        raise SystemExit(str(exc)) from None
