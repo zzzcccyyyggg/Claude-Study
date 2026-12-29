@@ -135,7 +135,7 @@ func (z *zoneSession) deliveryEvent(q zoneInput) (row, error) {
 		if q.ID != "" || q.Mode != "" {
 			return nil, errNoTurn
 		}
-		return row{"action": "delivery-status", "delay_ms": z.deliveryDelay(), "timing": z.delivery.timing, "problems": slices.Clone(z.delivery.problems), "unsent": len(z.delivery.unsent)}, nil
+		return row{"action": "delivery-status", "delay_ms": z.deliveryDelay(), "timing": z.delivery.timing, "problems": slices.Clone(z.delivery.problems), "unsent": z.unsentCount()}, nil
 	case "unsent":
 		if q.Mode != "" {
 			return nil, errNoTurn
@@ -146,7 +146,7 @@ func (z *zoneSession) deliveryEvent(q zoneInput) (row, error) {
 				return row{"action": "unsent", "id": x.id, "index": x.index, "text": x.text, "to": x.to}, nil
 			}
 		}
-		return nil, errNoTurn
+		return z.archivedUnsent(q)
 	}
 	p, err := z.pendingPart(q.ID)
 	if err != nil || q.Index != p.cursor.index {
@@ -216,12 +216,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 			}
 		}
 	}
+	var saved string
 	if result.KeepText {
-		d := &z.delivery
-		if len(d.unsent) >= 64 {
-			d.unsent = slices.Delete(d.unsent, 0, 1)
-		}
-		d.unsent = append(d.unsent, failedText{at: z.now, needsFiles: p.needsFiles, id: q.ID, index: q.Index, to: p.to, peer: p.peer, member: p.member, agent: p.agent, text: p.text})
+		saved = z.saveFailedPart(p, q)
 	}
 	if p.cursor.index == p.count {
 		switch p.source {
@@ -238,6 +235,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 	}
 	if result.Notice {
 		text := result.NoticeText(p.name)
+		if result.KeepText && !z.legacyArchive {
+			text = archiveNotice(text, saved)
+		}
 		to := p.to
 		if p.member != "" {
 			to = z.wechat.PrimaryContact()

@@ -16,6 +16,9 @@ func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
 	if z.legacyStorage || t.legacySplit {
 		return orca.SplitV5(text, t.agent, t.member)
 	}
+	if t.outboxName != "" {
+		return orca.SplitArchived(text, t.agent, t.member, t.outboxName)
+	}
 	return orca.Split(text, t.agent, t.member)
 }
 

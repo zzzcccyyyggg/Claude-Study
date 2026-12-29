@@ -15,15 +15,24 @@ const ReplyParts = 3
 // Split formats Unicode text for the local outbox. A nonempty speaker is
 // the group display name. The caller retains the full reply on overflow.
 func Split(text, agent, speaker string) ([]string, bool) {
-	return splitReply(text, agent, speaker, false)
+	return splitReply(text, agent, speaker, false, "")
+}
+
+// SplitArchived formats the original final segment only after the caller
+// has saved the complete reply. The supplied name is a logical basename.
+func SplitArchived(text, agent, speaker, name string) ([]string, bool) {
+	if !label(name) || strings.ContainsAny(name, "/\\") {
+		name = ""
+	}
+	return splitReply(text, agent, speaker, false, name)
 }
 
 // SplitV5 reproduces the whitespace handling of previously saved replies.
 func SplitV5(text, agent, speaker string) ([]string, bool) {
-	return splitReply(text, agent, speaker, true)
+	return splitReply(text, agent, speaker, true, "")
 }
 
-func splitReply(text, agent, speaker string, legacy bool) ([]string, bool) {
+func splitReply(text, agent, speaker string, legacy bool, archive string) ([]string, bool) {
 	text = strings.TrimSpace(strings.ToValidUTF8(text, "�"))
 	if !label(agent) {
 		agent = "agent"
@@ -89,6 +98,9 @@ func splitReply(text, agent, speaker string, legacy bool) ([]string, bool) {
 	overflow := len(rest) > 0
 	if overflow {
 		parts[len(parts)-1] = fmt.Sprintf("原回复共 %d 字，当前仅展示开头。", size)
+		if archive != "" {
+			parts[len(parts)-1] = fmt.Sprintf("答复全文 %d 字，太长，上面是开头部分；全文存在通讯区里（outbox/%s）", size, archive)
+		}
 	}
 	for i := range parts {
 		parts[i] = prefix(i+1, len(parts)) + parts[i]

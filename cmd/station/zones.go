@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"time"
 	"wscompute/orca"
@@ -20,6 +21,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Days        int                     `json:"days,omitempty"`
 	Seen        *seenInput              `json:"seen,omitempty"`
 	Calibration *calibrationInput       `json:"calibration,omitempty"`
 	Assistant   *assistantInput         `json:"assistant,omitempty"`
@@ -50,6 +52,9 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	stagedAt                              time.Time
+	outboxName                            string
+	withheld                              bool
 	legacySplit                           bool
 	job                                   *pendingStationJob
 	stationJobID                          string
@@ -72,6 +77,8 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	archiveFault   bool
+	legacyArchive  bool
 	legacyStorage  bool
 	processes      bool
 	jobsLost       bool
@@ -103,6 +110,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	archive        bridgeArchive
 	calibration    *wxbridge.Calibration
 	jobOwners      []stationOwner
 	inbox          *xfer.Server
@@ -390,6 +398,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	out := row{"action": "completed", "work": t.work, "id": q.ID}
 	text := q.Answer
 	if orca.ScreenSensitive(text) {
+		t.withheld = true
 		text = "（答复可能包含敏感信息，已暂缓投递）"
 	}
 	if q.Task != "" {
@@ -549,6 +558,12 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "xfer-sweep" || q.Days != 0 && q.Op != "advance" {
+		if q.Op != "xfer-sweep" || z.legacyArchive {
+			return nil, errNoTurn
+		}
+		return z.xferSweep(ctx, q)
+	}
 	if q.Op == "seen-load" || q.Op == "seen-export" || q.Seen != nil {
 		return z.seenEvent(q)
 	}
@@ -594,6 +609,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	switch q.Op {
+	case "archive-list", "archive-read":
+		return z.archiveEvent(q)
 	case "drain", "unsent", "delivery-status":
 		return z.deliveryEvent(q)
 	case "lost-input":
@@ -753,6 +770,16 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 		return z.terminalCommand(incoming, q.Message.ID, q.Mode), nil
 	case "advance":
+		if q.Days != 0 {
+			if z.legacyArchive || q.Days < 1 || q.Days > 365 || !reflect.DeepEqual(q, zoneInput{Op: "advance", Mode: "offline", Days: q.Days}) {
+				return nil, errNoTurn
+			}
+			// Model an idle interval without inventing intermediate polls.
+			z.now = z.now.Add(time.Duration(q.Days) * 24 * time.Hour)
+			z.manager.ExpireStations(z.now)
+			z.expireOffers()
+			return row{"action": "advanced", "days": q.Days}, nil
+		}
 		if q.Mode != "" && q.Mode != "unread" {
 			return nil, errNoTurn
 		}

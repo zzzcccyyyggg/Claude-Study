@@ -241,6 +241,9 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
+	if q.Op == "archive-list" || q.Op == "archive-read" {
+		return true
+	}
 	if q.Op == "seen-export" || q.Op == "runtime-status" || q.Op == "calibration" || q.Op == "jobs" || q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
 		return true
 	}
@@ -289,6 +292,12 @@ func (z *zoneSession) roomForEvent(q zoneInput) bool {
 		return false
 	}
 	size, events := len(b)+1, 1
+	// A clock change can age a queued attachment past its startup deadline.
+	// Keep one recovery slot across all allocations.
+	if z.reserveStageRecovery(q) {
+		size += 512
+		events++
+	}
 	const observation = 64 << 10
 	const reply = ((station.InlineBytes+2)/3)*4 + observation + 4096
 	reserveResult := func(assistant bool) {
@@ -322,6 +331,28 @@ func (z *zoneSession) roomForEvent(q zoneInput) bool {
 		size += observation + 1024
 	}
 	return len(h.Events)+events <= historyCount && h.used+size <= historyLimit-256
+}
+
+func (z *zoneSession) reserveStageRecovery(q zoneInput) bool {
+	if z.hasStaleStage() {
+		return true
+	}
+	switch q.Op {
+	case "advance", "bridge-tick", "message", "observe":
+		for _, r := range z.routes {
+			for _, n := range r.dispatch.notes {
+				if n.attachment != nil {
+					return true
+				}
+			}
+			for _, t := range r.turns {
+				if t.presented && t.output != nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Manual logs need the same protection while they carry a station receipt.

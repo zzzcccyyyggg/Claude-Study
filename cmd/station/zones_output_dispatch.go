@@ -125,6 +125,9 @@ func (z *zoneSession) outputNote(request string, decision wxbridge.FileDecision,
 	seq := z.dispatch.next()
 	peer := decision.Peer
 	note := dispatchNote{serial: seq, id: fmt.Sprintf("notice-out-%x-%x", z.allocation, seq), request: request, kind: "output", to: peer, peer: peer, text: text, file: &decision, attachment: f}
+	if f != nil {
+		note.stagedAt = z.now
+	}
 	z.dispatch.notes = append(z.dispatch.notes, note)
 	status := decision.Status
 	if decision.Reason == "not-found" {
@@ -151,6 +154,7 @@ func (z *zoneSession) sendOutput(id, peer string, e *outputEntry, data []byte, h
 	case "offered":
 		z.outputNote(id, d, "如需领取文件，请回复 /取 "+name, nil)
 	case "held":
+		z.archiveFileHold(peer, "", "", id, d)
 		z.outputNote(id, d, "文件未通过检查，已暂缓发送。", nil)
 	case "drop":
 		e.state = d.Reason

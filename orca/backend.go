@@ -16,6 +16,8 @@ type terminalBinding struct {
 	owned, retired   map[string]bool
 }
 type Turn struct {
+	unabridged           string
+	withheld             bool
 	receipt              Receipt
 	binding              *terminalBinding
 	mode, phase, handle  string
@@ -25,6 +27,15 @@ type Turn struct {
 	startup              startupWindow
 	idleAt               time.Time
 }
+
+// ConsumeArchiveSource returns a copy only when display formatting removed
+// process annotations. The bool marks a withheld reply with no raw copy.
+func (t *Turn) ConsumeArchiveSource() (string, bool) {
+	text, blocked := t.unabridged, t.withheld
+	t.unabridged, t.withheld = "", false
+	return text, blocked
+}
+
 type Frame struct {
 	Kind     string          `json:"kind"`
 	Mode     string          `json:"mode,omitempty"`
@@ -364,7 +375,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		if !legacy && !t.idleAt.IsZero() {
 			elapsed = t.idleAt.Sub(t.submitted)
 		}
-		text, ready := CollectScreen(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, elapsed)
+		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, elapsed)
 		if !ready {
 			t.notBefore = now.Add(3 * time.Second)
 			next := t.next("wait")
@@ -374,6 +385,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		if e := q.Complete(id, text); e != nil {
 			return Transition{}, e
 		}
+		t.unabridged, t.withheld = original, withheld
 		t.baseline = nil
 		return t.next("completed"), nil
 	}

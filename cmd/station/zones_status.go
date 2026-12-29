@@ -97,6 +97,11 @@ func (z *zoneSession) describe(r wxbridge.Result, mode string) string {
 	}
 	if !z.legacyDelivery {
 		brief := wxbridge.BridgeSummary{State: "running", Current: r.Agent, Queues: queues, Pending: count, LastIn: z.dispatch.lastIn, LastOut: z.dispatch.lastOut, Notes: z.delivery.problems, Timing: z.delivery.timing}
+		if !z.legacyArchive && slices.ContainsFunc(z.archive.records, func(entry archiveRecord) bool {
+			return entry.peer == r.Peer && entry.member == r.Sender && entry.item.Folder == "unsent" && z.archiveAllowed(entry)
+		}) {
+			return brief.Text(z.now)
+		}
 		return strings.ReplaceAll(brief.Text(z.now), "（全文在通讯区 unsent/）", "")
 	}
 	return fmt.Sprintf("微信桥：运行中；当前目标 %s；排队 %s；待发回 %d 条；上次收到 %s，上次发出 %s", r.Agent, strings.Join(lines, "、"), count, z.ago(z.dispatch.lastIn), z.ago(z.dispatch.lastOut))

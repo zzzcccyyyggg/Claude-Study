@@ -48,9 +48,9 @@ function notify(text){
   $("notice").hidden=false;
   noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
 }
-async function request(path,body){
+async function request(path,body,commID){
   const res=await fetch(path,{method:body===undefined?"GET":"POST",
-    headers:{"X-Local-Panel":"1","Content-Type":"application/json"},
+    headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{})},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json();
   if(!res.ok)throw Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。");
@@ -524,6 +524,13 @@ function card(rec){
   if(rec.state!=="destroyed"&&rec.targetValid!==false){
     actions.append(button(active?"停止":"启动",()=>update(()=>change(rec,active?"stop":"start"))));
     actions.append(button(comm?"微信名单":"本地算力站",()=>comm?contacts(rec):stations(rec)));
+    if(comm&&active)actions.append(button(selected.comm===rec.id?"五点校准":"切换并校准",()=>run(async()=>{
+      if(selected.comm!==rec.id){
+        await eventCall("use-comm",{id:rec.id});
+        await refresh();
+      }
+      await calibrateChat(rec);
+    })));
   }
   actions.append(spacer(),button("详情",()=>details(rec)));
   return node("article","",head,stats,node("p","",note),actions);
@@ -823,3 +830,394 @@ $("runtime").onclick=()=>run(runtime);
 $("reload").onclick=()=>run(refresh);
 for(const b of $("filters").children)b.onclick=()=>{kind=b.dataset.kind;render()};
 run(refresh);
+
+// Calibration uses a detached source canvas. Only the preview receives
+// markers. A save sends coordinates alone; observing is a separate action.
+const chatMarks=[
+  ["title","聊天标题"],["msg_tl","消息区左上角"],["msg_br","消息区右下角"],
+  ["input","输入框"],["search","搜索框"]
+];
+const samplePoints=[[285,35],[220,70],[778,489],[550,543],[110,38]];
+
+function chatSample(title,next){
+  const image=node("canvas");
+  image.width=800;
+  image.height=600;
+  const g=image.getContext("2d");
+  function box(x,y,w,h,color){
+    g.fillStyle=color;
+    g.fillRect(x,y,w,h);
+  }
+  function text(value,x,y,max,color="#34455e",size=17){
+    g.fillStyle=color;
+    g.font=size+"px sans-serif";
+    g.fillText(value,x,y,max);
+  }
+  box(0,0,800,600,"#fff");
+  box(0,0,220,600,"#eff2f7");
+  box(14,19,192,36,"#fff");
+  text("搜索",91,43,75,"#667690",16);
+  box(0,70,220,70,"#d7e8ff");
+  text(title,27,111,160);
+  text(title,260,41,130,"#19283a",20);
+  text("合成会话",680,41,90,"#667690",16);
+  box(220,70,558,419,"#e8e8e8");
+  text("在此输入消息",490,550,200,"#65748a");
+  const header=[{x0:260,y0:25,x1:390,y1:45,text:title,score:.99}], lines=[], evidence=[];
+  for(const [index,value] of (next?["已有气泡","/列表"]:["已有气泡"]).entries()){
+    const top=100+index*65;
+    box(272,top,179,41,"#fff");
+    text(value,284,top+26,148);
+    lines.push({x0:284,y0:top+10,x1:433,y1:top+31,text:value,score:.99});
+    evidence.push({index,copied:value});
+  }
+  return {image,ocr:{header,lines,evidence},sample:true};
+}
+
+async function calibrationImage(file){
+  if(file.size<45||file.size>2*1024*1024)throw Error("请选择不超过 2 MiB 的静态 PNG。");
+  const bytes=new Uint8Array(await file.arrayBuffer()), view=new DataView(bytes.buffer);
+  if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+     view.getUint32(8)!==13||view.getUint32(12)!==0x49484452)throw Error("文件头不符合 PNG 格式。");
+  const w=view.getUint32(16), h=view.getUint32(20);
+  if(!w||!h||w>8192||h>8192||w*h>8000000)throw Error("图片每边最多 8192 像素，总计最多 800 万像素。");
+  for(let i=8;i<bytes.length;){
+    if(i+12>bytes.length||i+12+view.getUint32(i)>bytes.length)throw Error("PNG 数据不完整。");
+    if(view.getUint32(i+4)===0x6163544c)throw Error("请选择单帧 PNG，不能使用动画。");
+    i+=12+view.getUint32(i);
+  }
+  const image=node("canvas");
+  const bitmap=await createImageBitmap(new Blob([bytes],{type:"image/png"}))
+    .catch(()=>{throw Error("无法解码这张 PNG。")});
+  try{
+    if(bitmap.width!==w||bitmap.height!==h)throw Error("图片方向或尺寸不一致，请重新导出。");
+    image.width=w;
+    image.height=h;
+    image.getContext("2d").drawImage(bitmap,0,0);
+  }finally{bitmap.close()}
+  return {image,sample:false};
+}
+
+async function calibrationText(file){
+  if(!file.size||file.size>65536)throw Error("文字 JSON 须为非空文件，最大 64 KiB。");
+  let data;
+  try{data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()))}
+  catch{throw Error("无法读取 UTF-8 JSON。")}
+  const keys=(obj,names)=>obj&&typeof obj==="object"&&!Array.isArray(obj)&&
+    Object.keys(obj).every(k=>names.includes(k));
+  const validText=value=>typeof value==="string"&&value.length<=4096;
+  const lines=rows=>Array.isArray(rows)&&rows.length<=512&&rows.every(l=>
+    keys(l,["x0","y0","x1","y1","text","score"])&&validText(l.text)&&
+    [l.x0,l.y0,l.x1,l.y1].every(Number.isInteger)&&l.x0>=0&&l.y0>=0&&l.x1>l.x0&&l.y1>l.y0&&
+    Number.isFinite(l.score)&&l.score>=0&&l.score<=1);
+  const used=new Set();
+  if(!keys(data,["header","lines","group","evidence"])||!lines(data.header)||!data.header.length||
+     !lines(data.lines)||("group" in data&&typeof data.group!=="boolean")||
+     ("evidence" in data&&(!Array.isArray(data.evidence)||data.evidence.length>512)))
+    throw Error("请核对 header 和 lines。可选字段仅限 group 和 evidence。");
+  for(const e of data.evidence||[]){
+    if(!keys(e,["index","copied","notified"])||!Number.isInteger(e.index)||e.index<0||used.has(e.index)||
+       ("copied" in e&&!validText(e.copied))||("notified" in e&&!validText(e.notified)))
+      throw Error("文字证据仅接受不重复的气泡编号和 copied、notified 文本。");
+    used.add(e.index);
+  }
+  return data;
+}
+
+async function calibrateChat(rec){
+  const call=(op,fields={})=>{
+    if(!rec||rec.id!==selected.comm)throw Error("通讯区已变更，请刷新面板。");
+    return request("/lab/event",{op,...fields},rec.id);
+  };
+  let saved=await call("calibration");
+  const sample=next=>chatSample(rec.contacts?.[0]?.name||"主控",next);
+  let frame=sample(false), tracks=[], active=0, timer, cursor, zoom=false;
+  const canvas=node("canvas"), stage=node("div","cal-stage",canvas);
+  const info=node("div","cal-state"), caption=small(""), location=small("");
+  const message=node("p","cal-message"), outcome=node("div","cal-outcome");
+  message.setAttribute("role","status");
+  outcome.setAttribute("role","status");
+  const rows=node("div","cal-steps");
+  const mode=field("取点方式","select","click",[["click","单击 · 模拟停稳"],["hover","悬停 2 秒"]]);
+  const x=field("X","number",""), y=field("Y","number","");
+  const action=(label,work,cls="")=>button(label,()=>run(work),cls);
+  const setPoint=button("确定坐标",()=>pick([x.el.valueAsNumber,y.el.valueAsNumber]));
+  const apply=action("保存校准",save,"primary");
+  const submit=action("提交观察",observe,"primary");
+  const restore=button("用已存点",()=>reset(true)), clear=button("重新取点",()=>reset(false));
+  const undo=button("撤销",()=>{
+    if(busy||!tracks.length)return;
+    tracks.pop();
+    select(tracks.length);
+  });
+  const check=field("已核对合成图和文字内容","checkbox","");
+  check.box.className="line";
+  check.el.onchange=updateSubmit;
+  const textStatus=node("div","cal-text");
+  const evidence=node("pre","cal-json");
+  const preview=node("details","",node("summary","","核对文字及坐标"),evidence);
+  const coord=node("div","cal-xy",x.box,y.box,setPoint);
+  const side=node("div","cal-side",mode.box,rows,coord,line(undo,clear,restore),message,apply);
+  const size=button("原尺寸",()=>{
+    zoom=!zoom;
+    stage.classList.toggle("actual",zoom);
+    size.textContent=zoom?"适应窗口":"原尺寸";
+    draw();
+  });
+  const pic=node("div","cal-pic",stage,line(caption,spacer(),location,size));
+  const controls=node("div","cal-toolbar",fileButton("选择 PNG","image/png,.png",async file=>{
+    if(!frame.sample){frame.ocr=null;review()}
+    load(await calibrationImage(file));
+  }),fileButton("导入文字 JSON","application/json,.json",async file=>{
+    if(frame.sample)throw Error("请先选择与文字对应的合成 PNG。");
+    frame.ocr=null;
+    review();
+    frame.ocr=await calibrationText(file);
+    select(active);
+    review();
+  }),spacer(),button("示例首屏",()=>load(sample(false))),button("示例下一屏",()=>load(sample(true))));
+  const root=node("div","calibration",line(info,spacer(),action("读取布局",async()=>{
+    const current=await call("calibration");
+    if(!root.isConnected)return;
+    saved=current;
+    reset(true);
+  })),hint("仅用合成图。选图只在本页预览，保存只提交坐标。提交观察会把图像和文字送到本机通讯区，可能产生模拟消息。"),
+    controls,node("div","cal-grid",pic,side),
+    node("div","cal-evidence",line(textStatus,spacer(),check.box,submit),preview,outcome));
+  show("微信窗口校准 · "+rec.id,root);
+  function fileButton(label,accept,work){
+    const input=node("input");
+    Object.assign(input,{type:"file",accept,hidden:true});
+    input.setAttribute("aria-label",label);
+    input.onchange=()=>{
+      const file=input.files[0];
+      input.value="";
+      if(file)run(async()=>{
+        stop();
+        try{await work(file)}
+        catch(e){if(root.isConnected)feedback(e.message,true)}
+      });
+    };
+    return node("span","",button(label,()=>{stop();input.click()}),input);
+  }
+  function load(next){
+    if(!root.isConnected)return;
+    const same=frame.image.width===next.image.width&&frame.image.height===next.image.height;
+    frame=next;
+    canvas.width=next.image.width;
+    canvas.height=next.image.height;
+    caption.textContent=(frame.sample?"合成示例":"本地 PNG")+" · "+canvas.width+" × "+canvas.height;
+    location.textContent="";
+    x.el.min=y.el.min=0;
+    x.el.max=canvas.width-1;
+    y.el.max=canvas.height-1;
+    if(!same||!tracks.length)reset(true);
+    else select(active);
+    review();
+  }
+  function review(){
+    check.el.checked=false;
+    check.box.hidden=frame.sample||!frame.ocr;
+    outcome.replaceChildren();
+    preview.open=false;
+    preview.hidden=!frame.ocr;
+    evidence.textContent=frame.ocr?JSON.stringify(frame.ocr,null,2):"";
+    updateSubmit();
+  }
+  function matches(){
+    return saved.calibrated&&saved.window.w===canvas.width&&saved.window.h===canvas.height;
+  }
+  function track(p){
+    // One simulated move, then eight intervals of 250 ms at rest.
+    return [[p[0]===0?1:0,p[1]],...Array(9).fill(p)];
+  }
+  function reset(useSaved){
+    tracks=useSaved&&matches()?chatMarks.map(([key])=>track(saved.points[key])):[];
+    select(tracks.length);
+  }
+  function feedback(text,error=false){
+    message.textContent=text;
+    message.classList.toggle("cal-bad",error);
+  }
+  function stop(){
+    clearInterval(timer);
+    timer=null;
+    cursor=null;
+  }
+  const point=i=>tracks[i]?.at(-1);
+  function issue(){
+    if(tracks.length!==5)return "";
+    const [title,tl,br,input,search]=tracks.map(t=>t.at(-1));
+    if(tl[0]>=br[0]||tl[1]>=br[1])return "请核对消息区左上角和右下角。";
+    if(title[1]>=tl[1]||title[0]<tl[0]-150)return "请把标题放在消息区上方的聊天窗口内。";
+    if(input[1]<=br[1])return "输入框应在消息区下方。";
+    if(search[0]>=tl[0])return "搜索框应在消息区左侧。";
+    return "";
+  }
+  function select(i){
+    stop();
+    active=i;
+    const same=matches();
+    const name=saved.calibrated?"已存布局 "+saved.window.w+" × "+saved.window.h:"尚未校准 · 默认 1000 × 800";
+    info.replaceChildren(node("span","pill"+(same?" running":""),name),
+      small(saved.calibrated&&!same?"尺寸不符，请重新取点":"已取 "+tracks.length+" / 5 点"));
+    if(saved.calibrated){
+      const d=node("details","",node("summary","","已存坐标"),...chatMarks.map(([key,label])=>
+        node("div","",label+" · "+saved.points[key].join(", "))));
+      info.append(d);
+    }
+    rows.replaceChildren();
+    for(const [j,[,label]] of chatMarks.entries()){
+      const p=point(j);
+      const b=button("",()=>select(j),j===i?"active":"");
+      b.disabled=j>tracks.length;
+      b.replaceChildren(node("span",p?"filled":"",String(j+1)),label,spacer(),small(p?p.join(", "):"—"));
+      rows.append(b);
+    }
+    x.el.value=point(i)?.[0]??"";
+    y.el.value=point(i)?.[1]??"";
+    x.el.disabled=y.el.disabled=setPoint.disabled=i===5;
+    undo.disabled=tracks.length===0;
+    restore.disabled=!same;
+    const bad=issue();
+    apply.disabled=tracks.length!==5||!!bad;
+    feedback(bad||(i<5?(mode.el.value==="click"?"单击图中的":"移到图中的")+chatMarks[i][1]+
+      (mode.el.value==="click"?"，或填写坐标。":"，停稳 2 秒。"):"点击步骤可微调坐标。"),!!bad);
+    updateSubmit();
+    draw();
+  }
+  function pick(p,record){
+    if(busy||active===5)return;
+    if(!p.every(Number.isInteger)||p[0]<0||p[0]>=canvas.width||p[1]<0||p[1]>=canvas.height){
+      feedback("坐标须为图片范围内的整数。",true);
+      return;
+    }
+    tracks[active]=record||track(p);
+    select(tracks.length);
+  }
+  function draw(){
+    const g=canvas.getContext("2d");
+    g.clearRect(0,0,canvas.width,canvas.height);
+    g.drawImage(frame.image,0,0);
+    const scale=canvas.width/(canvas.getBoundingClientRect().width||canvas.width);
+    g.lineWidth=2*scale;
+    if(point(2)){
+      const [l,t]=point(1), [r,b]=point(2);
+      g.fillStyle="#1557d60c";
+      g.fillRect(l,t,r-l,b-t);
+      g.strokeStyle="#1557d6";
+      g.setLineDash([6*scale,4*scale]);
+      g.strokeRect(l,t,r-l,b-t);
+      g.setLineDash([]);
+    }
+    for(let i=0;i<5;i++){
+      const p=point(i)||(frame.sample&&i===active?samplePoints[i]:null);
+      if(!p)continue;
+      g.save();
+      g.translate(...p);
+      g.scale(scale,scale);
+      const color=point(i)?"#1557d6":"#a84304";
+      g.lineWidth=2;
+      g.fillStyle=point(i)?color:"#fff";
+      g.strokeStyle=point(i)?"#fff":color;
+      g.beginPath();
+      g.arc(0,0,11,0,Math.PI*2);
+      g.fill();
+      g.stroke();
+      g.fillStyle=point(i)?"#fff":color;
+      g.font="bold 13px sans-serif";
+      g.textAlign="center";
+      g.textBaseline="middle";
+      g.fillText(String(i+1),0,1);
+      g.restore();
+    }
+  }
+  function xy(e){
+    const r=canvas.getBoundingClientRect();
+    return [Math.floor((e.clientX-r.left)*canvas.width/r.width),Math.floor((e.clientY-r.top)*canvas.height/r.height)];
+  }
+  canvas.onclick=e=>{if(mode.el.value==="click")pick(xy(e))};
+  canvas.onpointermove=e=>{
+    cursor=xy(e);
+    location.textContent=cursor.join(", ");
+    if(mode.el.value!=="hover"||timer||active===5||busy)return;
+    const record=[cursor];
+    let movedAt=0;
+    timer=setInterval(()=>{
+      if(!dialog.open||!root.isConnected||document.hidden||busy)return stop();
+      const tick=record.length;
+      const last=record.at(-1);
+      record.push(cursor);
+      if(last[0]!==cursor[0]||last[1]!==cursor[1])movedAt=tick;
+      if(movedAt&&tick-movedAt>=8)return pick(cursor,record);
+      if(tick>=360){
+        feedback("采样已超时。移动鼠标重新开始。",true);
+        return stop();
+      }
+      feedback(movedAt?"保持静止 "+((8-tick+movedAt)/4).toFixed(2)+" 秒":"请移动鼠标到目标点，再停稳。");
+    },250);
+  };
+  canvas.onpointerleave=()=>{
+    location.textContent="";
+    if(timer)select(active);
+  };
+  mode.el.onchange=()=>select(active);
+  function updateSubmit(){
+    let reason="";
+    if(!frame.ocr)reason="请为这张合成图导入文字 JSON。";
+    else if(!matches()||!chatMarks.every(([key],i)=>point(i)?.join()===saved.points[key].join()))
+      reason="先保存与图片匹配的五点布局。";
+    else if(!selected.linked||selected.mode!=="auto"||get(rec.id)?.wxbridge?.state!=="running")
+      reason="请先启用会话通道和微信桥自动模式。";
+    else{
+      const {header,lines}=frame.ocr;
+      const [x,y]=point(0), [l,t]=point(1), [r,b]=point(2);
+      const inside=(rows,x0,y0,x1,y1)=>rows.every(v=>v.x0>=x0&&v.x1<=x1&&v.y0>=y0&&v.y1<=y1);
+      if(!inside(header,Math.max(x-260,0),Math.max(y-20,0),Math.min(x+260,canvas.width),Math.min(y+20,canvas.height)))
+        reason="文字标题框超出标题区域，请调整标题点。";
+      else if(!inside(lines,l,t,r,b))reason="文字框超出消息区，请调整第 2、3 点。";
+    }
+    submit.disabled=!!reason||!frame.sample&&!check.el.checked;
+    textStatus.textContent=reason||"标题 "+frame.ocr.header.length+" 行 · 消息 "+frame.ocr.lines.length+" 行";
+  }
+  async function save(){
+    stop();
+    if(apply.disabled)return;
+    const window={x:0,y:0,w:canvas.width,h:canvas.height};
+    const result=await call("calibrate",{calibration:{window,tracks}});
+    const current=await call("calibration");
+    if(!root.isConnected)return;
+    saved=current;
+    reset(true);
+    if(!matches()||chatMarks.some(([key])=>result.points[key].join()!==saved.points[key].join()))
+      throw Error("布局已变更，请重新读取。");
+    feedback("五点校准已保存并回读。");
+  }
+  async function observe(){
+    stop();
+    if(submit.disabled)return;
+    const png=frame.image.toDataURL("image/png").split(",")[1];
+    if(!png||png.length>Math.ceil(2*1024*1024/3)*4||atob(png).length>2*1024*1024)
+      throw Error("去除元数据后图片超过 2 MiB，请用更简洁的合成图。");
+    const observed=await call("observe",{id:crypto.randomUUID(),panel:{png,...frame.ocr}});
+    if(!root.isConnected)return;
+    const alignment={first:"已建立首屏基线",overlap:"已对齐上次画面",same:"与上次相同",lost:"画面未对齐"};
+    outcome.replaceChildren(node("strong","",(alignment[observed.alignment]||observed.alignment)+
+      " · "+observed.bubbles+" 个气泡 · "+observed.items.length+" 条处理结果"));
+    for(const item of observed.items){
+      const labels={reply:"本地回复",drop:"已忽略",forward:"已转入模拟助手队列",buffer:"已暂存",retry:"待复核"};
+      outcome.append(node("p","",(labels[item.action]||item.action)+" · "+(item.reason||item.text||item.id||"")));
+    }
+    await refresh();
+    updateSubmit();
+  }
+  const observer=new ResizeObserver(draw);
+  observer.observe(canvas);
+  dialog.addEventListener("close",()=>{
+    stop();
+    observer.disconnect();
+    root.remove();
+    canvas.width=canvas.height=0;
+  },{once:true});
+  load(frame);
+}

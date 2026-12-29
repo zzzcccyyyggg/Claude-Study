@@ -55,6 +55,7 @@ func (z *zoneSession) activate(id string) error {
 }
 func (r *zoneRoute) close() {
 	r.closeSlots()
+	r.archive.close()
 	for _, t := range r.turns {
 		t.closeTransfer()
 	}

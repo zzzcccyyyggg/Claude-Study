@@ -12,6 +12,11 @@ import (
 // Reserve at most one record per recovery kind, shared across routes.
 func (z *zoneSession) roomForRecovery(fence string, reserved ...zoneInput) bool {
 	h := z.history
+	if z.hasStaleStage() && !slices.ContainsFunc(reserved, func(q zoneInput) bool {
+		return q.Op == "xfer-sweep" && q.Mode == "recover-staged"
+	}) {
+		reserved = append(reserved, zoneInput{Op: "xfer-sweep", Mode: "recover-staged"})
+	}
 	if fence != "" {
 		reserved = append(reserved, zoneInput{Op: "interrupted", ID: fence})
 	}

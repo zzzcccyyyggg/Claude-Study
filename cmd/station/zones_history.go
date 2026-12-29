@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 6
+const zoneRevision = 7
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 7 adds communication archives and staged output expiry.
 	// Revision 6 adds calibrated observations, terminal startup and disk transfers.
 	// Revision 5 adds terminal observations, lifecycle receipts and background tasks.
 	// Revision 4 stages inbound files before waiting for captions.
@@ -115,6 +116,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyModel = rec.Revision < 3
 		z.legacyInbound = rec.Revision < 4
 		z.legacyStorage = rec.Revision < 6
+		z.legacyArchive = rec.Revision < 7
 		z.legacyWorkflow = rec.Revision < 5
 		z.outcome = rec.Outcome
 		if z.legacyEvents && z.wechat != nil {
@@ -131,7 +133,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		if z.legacyEvents && current != nil {
 			current.SetLegacyComparison(false)
 		}
-		if e != nil || z.outcome != nil || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
+		if e != nil || z.archiveFault || z.outcome != nil || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
 			return nil, errRestore
 		}
@@ -149,6 +151,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyModel = false
 	z.legacyInbound = false
 	z.legacyStorage = false
+	z.legacyArchive = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
@@ -198,7 +201,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errors.New("附件和复制的文字需分别提供，请将说明作为下一条消息")
 	}
 	if q.Op == "checkpoint" && z.history != nil {
-		if z.tracksStationJobs() && !z.roomForRecovery("") {
+		if (z.tracksStationJobs() || z.hasStaleStage()) && !z.roomForRecovery("") {
 			return nil, errHistoryCapacity
 		}
 		return z.history.checkpoint()
@@ -213,6 +216,13 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errHistoryCapacity
 	}
 	result, err := z.step(ctx, q)
+	if z.archiveFault && z.history != nil {
+		// A later replay could write successfully and produce a different
+		// receipt. Preserve the previous durable snapshot instead.
+		z.fenced = z.store != nil
+		z.history.full = true
+		return nil, errors.New("通信区存档写入失败，未覆盖上一次保存的记录")
+	}
 	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
 		z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q, Result: rowHash(result), Outcome: z.outcome})
 	}

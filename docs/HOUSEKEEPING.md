@@ -2,6 +2,8 @@
 
 [Housekeeper](../wxbridge/housekeeping.go) 只接收合成时间、可用空间、联系人和存档元数据。它不会列出实际目录、查询主机磁盘或删除文件。
 
+主循环根据这份清单实际清理[临时存档](ARCHIVES.md)。仅对本次程序生成的记录执行删除，可用 `python scripts/archives.py` 复测。
+
 ## 按时间检查
 
 每个通信区独立使用零值 `wxbridge.Housekeeper`。调用 `Check(now, force, freeMB, contacts, entries)` 取得一次检查结果。首次调用立即检查，之后至少间隔一小时。提前调用时 `Ran` 为假。强制检查会更新下一轮的起算时间，但不能绕过磁盘提醒间隔。

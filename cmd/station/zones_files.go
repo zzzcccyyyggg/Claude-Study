@@ -22,6 +22,7 @@ func (z *zoneSession) expireOffers() {
 func (z *zoneSession) checkOutput(t *zoneTurn) {
 	file := wxbridge.Attachment{Name: t.output.Name, Data: t.output.Data}
 	d := z.outbound.Check(z.now, t.peer, "auto", file)
+	z.archiveFileHold(t.peer, t.member, t.agent, t.id, d)
 	if d.Name != "" && d.Status != "drop" {
 		z.recordFile(t.peer, d.Name, d.Status, false)
 	}
@@ -38,6 +39,7 @@ func (z *zoneSession) checkOutput(t *zoneTurn) {
 		f, ok := z.outbound.Take(z.now, t.peer, d.ID)
 		if ok {
 			t.output = &labFile{Name: f.Name, Data: f.Data}
+			t.stagedAt = z.now
 		}
 	}
 }
@@ -139,6 +141,7 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 		return failed, available
 	}
 	d = z.outbound.Check(z.now, peer, "get", wxbridge.Attachment{Name: d.Name, Data: data})
+	z.archiveFileHold(peer, "", "", d.ID, d)
 	e.state, e.fileID = d.Status, d.ID
 	return d, available
 }

@@ -141,8 +141,13 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body []byte
+	comm := r.Header.Values("X-Local-Comm")
 	if r.Method == "POST" {
-		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		limit := int64(64 << 10)
+		if r.URL.Path == "/lab/event" && len(comm) == 1 && comm[0] != "" {
+			limit = 3 << 20 // one PNG plus its OCR observations
+		}
+		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if e != nil || !json.Valid(raw) {
 			reject(400, "BAD_REQUEST")
 			return
@@ -172,9 +177,17 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var event zoneInput
-	if station.DecodeStrict(body, &event) != nil || !browserEvent(event) {
+	if station.DecodeStrict(body, &event) != nil || len(body) > 64<<10 && event.Op != "observe" || !browserEvent(event) {
 		reject(400, "INVALID_EVENT")
 		return
+	}
+	switch event.Op {
+	case "calibrate", "calibration", "observe":
+		// A different tab can change the active allocation during the upload.
+		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
+			reject(409, "PRECONDITION")
+			return
+		}
 	}
 	data, e := p.z.event(r.Context(), event)
 	if e != nil {
@@ -189,6 +202,28 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var sampleReport = regexp.MustCompile("^report-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 func browserEvent(q zoneInput) bool {
+	switch q.Op {
+	case "calibration":
+		return reflect.DeepEqual(q, zoneInput{Op: q.Op})
+	case "calibrate":
+		return q.Calibration != nil && q.Calibration.Window != nil && len(q.Calibration.Tracks) == 5 &&
+			reflect.DeepEqual(q, zoneInput{Op: q.Op, Calibration: q.Calibration})
+	case "observe":
+		p := q.Panel
+		if q.ID == "" || p == nil || p.Title != "" || len(p.Header) == 0 || len(p.PNG) == 0 || len(p.PNG) > 2<<20 ||
+			!reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Panel: p}) {
+			return false
+		}
+		for _, e := range p.Evidence {
+			if e.Fetch != nil {
+				return false
+			}
+		}
+		return true
+	}
+	if q.Panel != nil || q.Calibration != nil || q.Seen != nil || q.Days != 0 {
+		return false
+	}
 	if q.Op == "assistant" {
 		return q.ID != "" && q.Assistant != nil && reflect.DeepEqual(q, zoneInput{Op: "assistant", ID: q.ID, Assistant: &assistantInput{UseResult: q.Assistant.UseResult}})
 	}

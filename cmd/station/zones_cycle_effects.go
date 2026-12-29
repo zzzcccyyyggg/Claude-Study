@@ -75,6 +75,11 @@ func (z *zoneSession) housekeep(out row, free *int64) {
 	for i, v := range z.delivery.unsent {
 		entries[i] = wxbridge.ArchiveItem{Store: v.peer, Folder: "unsent", Name: fmt.Sprintf("%d.txt", i), Modified: v.at}
 	}
+	// One timer covers both legacy in-memory segments and current archives.
+	legacy := len(entries)
+	for _, r := range z.archive.records {
+		entries = append(entries, r.item)
+	}
 	h := z.loop.house.Check(z.now, false, free, contacts, entries)
 	if !h.Ran {
 		return
@@ -85,6 +90,15 @@ func (z *zoneSession) housekeep(out row, free *int64) {
 	slices.Sort(h.Drop)
 	for i := len(h.Drop) - 1; i >= 0; i-- {
 		index := h.Drop[i]
+		if index >= legacy {
+			item := entries[index]
+			if err := z.archive.disk.Remove(item.Store, item.Folder, item.Name); err != nil {
+				z.archiveFault = true
+				continue
+			}
+			z.archive.records = slices.Delete(z.archive.records, index-legacy, index-legacy+1)
+			continue
+		}
 		z.delivery.unsent = slices.Delete(z.delivery.unsent, index, index+1)
 	}
 	out["housekeeping"] = row{"dropped": len(h.Drop), "low": h.Low, "notices": len(h.Notices)}

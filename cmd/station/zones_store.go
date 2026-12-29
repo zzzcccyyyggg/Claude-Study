@@ -145,7 +145,12 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 	if recovery != nil {
 		z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
 	}
-	if prev.Incoming != nil || prev.Pending != "" || recovery != nil || z.jobsLost {
+	before := len(z.history.Events)
+	if err := z.recoverStaged(ctx); err != nil {
+		z.close()
+		return nil, err
+	}
+	if prev.Incoming != nil || prev.Pending != "" || recovery != nil || z.jobsLost || len(z.history.Events) != before {
 		if err = z.save(s, ""); err != nil {
 			z.close()
 			return nil, err

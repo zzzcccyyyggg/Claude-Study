@@ -45,7 +45,7 @@
 | `window` | 准备窗口时采纳 `ok`、`no-window`、`logged-out`、`needs-calibration`、`wrong-chat`。未传视为正常 |
 | `fault` | `loop` 模拟故障和退避。`snapshot` 表示批次检查时没有可用的图像 |
 | `receipt` | 传已展示的 `id`、从 0 开始的 `index` 和 `evidence`。每轮至多确认一段。仅在确认发出、对象匹配且新增内容全在右侧时更新发送后的历史 |
-| `free_mb` | 本轮提供的剩余容量。省略即未知。[清理与告警](HOUSEKEEPING.md)只处理模拟存档，不读取或删除主机目录 |
+| `free_mb` | 本轮提供的剩余容量。省略即未知。[清理与告警](HOUSEKEEPING.md)只处理本次[通信区临时存档](ARCHIVES.md)，不扫描主机目录 |
 
 ## 状态和故障
 

@@ -12,6 +12,8 @@
 
 自检和打包会让[隔离区助手](docs/ASSISTANT.md)接收任务、从模拟终端读取当前任务的结果并回给原会话。连续点击两次自检可观察会话复用。在「调度状态」点 `/模型` 可查看设置。[模型切换](docs/MODEL.md)和[旧终端处理](docs/RELAUNCH.md)均使用本机测试数据。
 
+在通讯区卡片打开[五点校准](docs/CALIBRATION.md)，按图中橙色编号取点并保存。提交示例首屏，再提交下一屏，观察新增的 `/列表` 消息如何进入当前配属。重复提交同一画面不会重复派发。可以导入自己的合成 PNG 和 OCR 文字 JSON。浏览器不采集桌面。
+
 要看隔离区直接生成的文件怎样送回微信，点击「工作区出件」，再从「调度状态」查看 `/文件` 和 `/取`。运行 [多会话示例](docs/OUTPUTS.md) 可验证同时有两人使用时只会收到提醒。用「调度状态 → /桥」查看上一条回执耗时。[投递和重启](docs/DELIVERY.md)演示发送失败、部分送达与中断恢复。
 
 ```sh
@@ -24,7 +26,7 @@ go run ./cmd/station -offline-panel demo
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。双击 `runtime.cmd` 可直接看 17 步历史恢复与跨进程打包。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。程序未签名，仅供本机离线测试。
+运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。双击 `runtime.cmd` 可直接看 17 步历史恢复与跨进程打包。用 `archives.cmd` 可查回发送失败的答复，核对 31 天后的过期清理。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。程序未签名，仅供本机离线测试。
 
 ## 运行完整示例
 
@@ -82,6 +84,7 @@ flowchart LR
 | [微信查询助手状态与停止排队](docs/TERMINAL.md) | `python scripts/terminal.py` |
 | [两类分区的分阶段启动、失败与重试](docs/LIFECYCLE.md) | `python scripts/lifecycle.py` |
 | [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |
+| [原文存档、失败重试、跨进程恢复和到期清理](docs/ARCHIVES.md) | `python scripts/archives.py` |
 | [微信窗口五点校准和恢复](docs/CALIBRATION.md) | `python scripts/calibration.py` |
 | [助手启动、终端重选及等待](docs/ORCA-START.md) | `python scripts/startup.py` |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |

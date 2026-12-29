@@ -13,6 +13,7 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	stagedAt                    time.Time
 	needsFiles                  bool
 	cursor                      deliveryCursor
 	marks                       wxbridge.TimingMarks
@@ -107,6 +108,9 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	d := &z.dispatch
 	t.dispatch.completed = d.next()
+	if answered {
+		z.archiveReply(t)
+	}
 	z.finishActivity(t, answered)
 	// A final result supersedes any undelivered early acknowledgment to
 	// this peer and target. Queue and retry notices retain their order.
@@ -298,6 +302,7 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 		return true
 	}
 	d.notes = slices.DeleteFunc(d.notes, withdrawn)
+	z.archive.withdraw(withdrawn)
 	z.delivery.unsent = slices.DeleteFunc(z.delivery.unsent, func(f failedText) bool {
 		return withdrawn(dispatchNote{peer: f.peer, agent: f.agent, member: f.member, to: f.to})
 	})
