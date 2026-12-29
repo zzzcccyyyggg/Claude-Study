@@ -56,7 +56,8 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	if m != nil && (s.frame == nil || s.frame.id != m.Capture) {
 		return nil, errRestore
 	}
-	z.now = z.now.Add(time.Duration(t.ElapsedMS) * time.Millisecond)
+	z.elapse(time.Duration(t.ElapsedMS) * time.Millisecond)
+	z.publishPairing()
 	z.manager.ExpireStations(z.now)
 	z.expireOffers()
 	l := &z.loop

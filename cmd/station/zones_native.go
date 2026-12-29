@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	nativeRoot    = ".wxbridge/"
-	nativeControl = "control/contacts.json"
-	nativeInput   = "data/transfer/in/"
+	nativeRoot       = ".wxbridge/"
+	nativeControl    = "control/contacts.json"
+	nativeInput      = "data/transfer/in/"
+	nativeOutputRoot = "data/transfer/out/"
+	nativeStageRoot  = nativeRoot + "xfer/out/"
 )
 
 var errNative = errors.New("通信区目录不完整、包含不支持的状态或不符合本地存储要求")
@@ -78,7 +80,7 @@ func nativeUnique(d *json.Decoder, depth int, exactKeys bool) bool {
 			if !exactKeys {
 				// encoding/json also accepts case variants of tagged fields.
 				field = strings.ToUpper(field)
-				childMap = depth == 0 && (field == "SLOTS" || field == "TASKS" || field == "SHA256")
+				childMap = depth == 0 && (field == "SLOTS" || field == "TASKS" || field == "SHA256" || field == "STAGES")
 			}
 			if e != nil || !ok || keys[field] {
 				return false
@@ -110,6 +112,13 @@ func validateNative(tree wxbridge.BridgeTree) error {
 			}
 			continue
 		}
+		if strings.HasPrefix(key, nativeStageRoot) || strings.HasPrefix(key, nativeOutputRoot) {
+			name := path.Base(key)
+			if !station.ValidSharedName(name) || !wxbridge.VisibleOutputName(name) || restrictedAttachment(name, v) {
+				return errNative
+			}
+			continue
+		}
 		if key == nativeRoot+"pause" && len(v) == 0 {
 			continue
 		}
@@ -128,6 +137,10 @@ func (z *zoneSession) nativeSnapshot() (wxbridge.BridgeTree, error) {
 }
 
 func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error) {
+	return z.routeSnapshot(host, true)
+}
+
+func (z *zoneSession) routeSnapshot(host, includeFiles bool) (wxbridge.BridgeTree, error) {
 	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
 		return nil, errNative
 	}
@@ -195,8 +208,13 @@ func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error
 		}
 	}
 	meta := newNativeIndex(z.now)
-	if e := z.exportNativeQueues(tree, meta); e != nil {
+	if e := z.exportNativeQueues(tree, meta, includeFiles); e != nil {
 		return nil, e
+	}
+	if includeFiles {
+		if e := z.storeNativeFiles(tree, meta); e != nil {
+			return nil, e
+		}
 	}
 	meta.seal(tree)
 	return tree, validateNative(tree)
@@ -290,7 +308,21 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			}
 		}
 	}
-	if e = z.loadNativeQueues(tree, peers, meta, staged); e != nil {
+	user := ""
+	if host {
+		comm, ok := z.manager.Get(z.comm)
+		if !ok {
+			return errNative
+		}
+		user = comm.User
+	}
+	if wxbridge.ValidateNativeStages(tree, user) != nil {
+		return errNative
+	}
+	if e = z.loadNativeQueues(tree, peers, meta, staged, user); e != nil {
+		return e
+	}
+	if e = z.loadNativeFiles(tree, peers, meta); e != nil {
 		return e
 	}
 	for key := range tree {
@@ -298,7 +330,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			return errNative
 		}
 		switch key {
-		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json":
+		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json", nativeRoot + "got.json", nativeRoot + "files.json":
 			if !live[path.Dir(key)] {
 				return errNative
 			}

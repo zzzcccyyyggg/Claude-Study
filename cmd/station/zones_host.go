@@ -90,6 +90,7 @@ func (z *zoneSession) retire(id string, keep bool) (any, error) {
 }
 
 func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, error) {
+	defer z.prunePairs()
 	view := row{"id": id, "state": "destroyed", "homeKept": keep}
 	if z.legacyEvents {
 		if err := z.manager.Destroy(id, keep); err != nil {

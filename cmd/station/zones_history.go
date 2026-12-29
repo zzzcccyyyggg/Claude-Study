@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 8
+const zoneRevision = 9
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,8 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 9 models creation retries and the per-host pairing timer.
+	PairRestart bool `json:"PairRestart,omitempty"`
 	// Revision 8 validates the offline terminal calls before admission.
 	// Revision 7 adds communication archives and staged output expiry.
 	// Revision 6 adds calibrated observations, terminal startup and disk transfers.
@@ -141,6 +143,14 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyStorage = rec.Revision < 6
 		z.legacyArchive = rec.Revision < 7
 		z.legacyHost = rec.Revision < 8
+		z.legacyPair = rec.Revision < 9
+		if rec.PairRestart {
+			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
+				z.close()
+				return nil, errRestore
+			}
+			z.restartPairing()
+		}
 		z.legacyWorkflow = rec.Revision < 5
 		z.outcome = rec.Outcome
 		if z.legacyEvents && z.wechat != nil {
@@ -177,9 +187,11 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyStorage = false
 	z.legacyArchive = false
 	z.legacyHost = false
+	z.legacyPair = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
+	z.pairs.restored = true
 	if e := z.resolveStationSnapshot(); e != nil {
 		z.close()
 		return nil, e
@@ -219,6 +231,15 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	// Reopening a persistent host starts a new panel process. Attach the
+	// boundary to its first committed operation; reads consume no history.
+	if z.pairs.restored && z.store != nil {
+		z.pairs.restored = false
+		if z.hasPairTimers() {
+			z.restartPairing()
+			z.pairs.recordRestart = true
+		}
+	}
 	// Previously an attachment snapshot and a copied string could occupy
 	// the same bubble. Reject ambiguous new inputs before writing a marker,
 	// while restoreZones still replays old receipts through step.
@@ -264,7 +285,8 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errors.New("通信区存档写入失败，未覆盖上一次保存的记录")
 	}
 	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
-		z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q, Result: rowHash(result), Outcome: z.outcome})
+		z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
+		z.pairs.recordRestart = false
 	}
 	z.outcome = nil
 	return result, err

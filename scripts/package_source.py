@@ -13,6 +13,14 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
+    "scripts/staged_files.py", "scripts/offer_files.py", "scripts/pair_retry.py",
+    "docs/STAGED-FILES.md", "docs/PAIR-RETRY.md",
+    "cmd/station/zones_native_files.go", "cmd/station/zones_native_output.go",
+    "cmd/station/zones_native_stage.go", "cmd/station/zones_native_stage_test.go",
+    "cmd/station/zones_pair.go", "cmd/station/zones_pair_test.go",
+    "orca/output_ledger.go", "orca/output_ledger_test.go",
+    "wxbridge/native_outfiles.go", "wxbridge/native_outfiles_test.go",
+    "wxbridge/native_stage.go", "wxbridge/native_stage_test.go", "wxbridge/outbound_sequence.go",
     "scripts/results.py", "gate/local_download.go", "gate/local_download_test.go",
     "scripts/host_files.py", "docs/HOST-FILES.md", "docs/WORKSPACE-STATE.md",
     "docs/NATIVE-CONTROL.md", "docs/NATIVE-STATIONS.md", "cmd/station/panel_route_test.go",

@@ -4,6 +4,7 @@ const dialog = $("dialog"), content = $("content");
 const roles = {work:"工作区", comm:"通讯区"};
 const states = {running:"运行中", stopped:"已停止", destroyed:"已拆除", failed:"失败", allocating:"已预留"};
 const failures = {
+  BUSY:"该分区正在执行操作，请稍后重试。创建通讯区时可能正在等待会话配对。",
   STORE_FAILED:"本地记录写入失败，面板已停止接受操作。请检查存储目录并重启程序。",
   STORE_FULL:"本地会话记录已到容量上限，本次操作未执行。请保留原目录并换用新目录。",
   STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",

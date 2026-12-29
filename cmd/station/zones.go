@@ -21,6 +21,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Pair        *pairFixture            `json:"pair,omitempty"`
 	Days        int                     `json:"days,omitempty"`
 	Seen        *seenInput              `json:"seen,omitempty"`
 	Calibration *calibrationInput       `json:"calibration,omitempty"`
@@ -78,6 +79,8 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	pairs                   pairClock
+	legacyPair              bool
 	legacyHost, workerFault bool
 	archiveFault            bool
 	legacyArchive           bool
@@ -568,6 +571,14 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if !z.legacyPair {
+		// An intake can move time while the bridge mutex is held. Publish
+		// changed readiness after the callback has returned.
+		defer z.publishPairing()
+	}
+	if q.Pair != nil || q.Op == "pair-status" || q.Op == "pair-fixture" {
+		return z.pairEvent(q)
+	}
 	if q.Op == "xfer-sweep" || q.Days != 0 && q.Op != "advance" {
 		if q.Op != "xfer-sweep" || z.legacyArchive {
 			return nil, errNoTurn
@@ -612,6 +623,10 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	if z.wechat == nil {
 		switch q.Op {
 		case "admin", "panel-api", "diagnose", "use-comm", "stations":
+		case "advance":
+			if z.legacyPair || !z.hasPairTimers() {
+				return nil, errNoTurn
+			}
 		case "status":
 			return row{"action": "status", "comm": "", "work": "", "pending": 0, "slot": 0, "linked": false, "files": false, "mode": ""}, nil
 		default:
@@ -647,9 +662,18 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errNoTurn
 		}
 		if q.API != nil {
-			return z.panelAPI(q.API), nil
+			if !z.legacyPair && z.pairBusy(q.API) {
+				return panelFailure(409, "BUSY", 0), nil
+			}
+			result := z.panelAPI(q.API)
+			if q.API.Method == "POST" {
+				z.prunePairs()
+			}
+			return result, nil
 		}
-		return z.admin(q.Admin), nil
+		result := z.admin(q.Admin)
+		z.prunePairs()
+		return result, nil
 	case "interrupted":
 		if !z.replaying {
 			return nil, errNoTurn
@@ -720,14 +744,22 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			return nil, e
 		}
 		z.wechat.SetReady(false)
+		delete(z.pairs.byID, z.comm)
 		return row{"action": "unlinked"}, nil
 	case "link":
+		before, _ := z.manager.Get(z.comm)
 		if e := z.manager.EnableLink(z.comm); e != nil {
 			return nil, e
 		}
 		if e := z.manager.Pair(z.comm); e != nil {
+			// A rejected one-step request has no history record, so it
+			// cannot leave behind a new grant for the next background scan.
+			if !z.legacyPair && before.Link != nil && !before.Link.Enabled {
+				_ = z.manager.DisableLink(z.comm)
+			}
 			return nil, e
 		}
+		z.prunePairs()
 		z.wechat.SetReady(z.ingressReady())
 		return row{"action": "linked"}, nil
 	case "select":
@@ -787,6 +819,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			}
 			// Model an idle interval without inventing intermediate polls.
 			z.now = z.now.Add(time.Duration(q.Days) * 24 * time.Hour)
+			if !z.legacyPair {
+				z.restartPairing()
+			}
 			z.manager.ExpireStations(z.now)
 			z.expireOffers()
 			return row{"action": "advanced", "days": q.Days}, nil
@@ -797,11 +832,12 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if q.Seconds < 1 || q.Seconds > 3600 {
 			return nil, errors.New("时间增量超出范围")
 		}
-		z.now = z.now.Add(time.Duration(q.Seconds) * time.Second)
+		z.elapse(time.Duration(q.Seconds) * time.Second)
+		z.publishPairing()
 		z.manager.ExpireStations(z.now)
 		z.expireOffers()
 		rows := []row{}
-		if z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
+		if z.wechat == nil || z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
 			return row{"action": "flushed", "items": rows}, nil
 		}
 		if z.outputs != nil && z.wechat.Mode() == "auto" && z.ingressReady() {

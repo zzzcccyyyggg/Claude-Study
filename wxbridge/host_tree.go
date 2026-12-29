@@ -20,7 +20,7 @@ var hostLayout = treeLayout{HostStateFile, 8 << 20, 1200, 1600, hostEntry, func(
 	switch {
 	case key == HostHistoryFile:
 		return (4 << 20) + 32
-	case strings.Contains(key, "/data/transfer/in/"):
+	case strings.Contains(key, "/data/transfer/in/"), strings.Contains(key, "/data/transfer/out/"), strings.Contains(key, "/"+nativeStagePrefix):
 		return bridgeTreeLimit
 	case key == HostLimitsFile:
 		return 4096

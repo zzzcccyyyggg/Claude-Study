@@ -37,6 +37,8 @@ type nativeReply struct {
 	Kind   string       `json:"kind,omitempty"`
 	Target string       `json:"target,omitempty"`
 	Times  *nativeTimes `json:"times,omitempty"`
+	Path   string       `json:"path,omitempty"`
+	Media  string       `json:"media,omitempty"`
 }
 
 var nativeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
@@ -48,7 +50,7 @@ func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
 	return &nativeTimes{wxbridge.NativeStamp(m.Seen), wxbridge.NativeStamp(m.Queued), wxbridge.NativeStamp(m.Started), m.Early}
 }
 
-func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex) error {
+func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex, includeFiles bool) error {
 	// Imported IDs are stable but may overlap the new session's counters.
 	// Reserve those first across both queues and all attachment bindings.
 	used := map[string]bool{}
@@ -118,21 +120,37 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	}
 	pending := []envelope{}
 	for _, n := range z.dispatch.notes {
-		if n.needsFiles || n.file != nil || n.attachment != nil || n.cursor.started || n.to != n.peer || n.text == "" {
+		if n.cursor.started || n.to != n.peer {
+			return errNative
+		}
+		if includeFiles && n.attachment != nil {
+			file, err := z.stageReply(tree, meta, peers[n.peer], n, used)
+			if err != nil {
+				return err
+			}
+			pending = append(pending, envelope{n.serial, file})
+			continue
+		}
+		if (n.needsFiles || n.file != nil) && (!includeFiles || n.kind != "output") || n.attachment != nil || n.text == "" {
 			return errNative
 		}
 		id := n.nativeID
 		if id == "" {
 			id = allocate(n.id)
 		}
-		pending = append(pending, envelope{n.serial, nativeReply{id, n.text, n.to, n.kind, n.agent, nativeMarks(n.marks)}})
+		pending = append(pending, envelope{n.serial, nativeReply{ID: id, Text: n.text, To: n.to, Kind: n.kind, Target: n.agent, Times: nativeMarks(n.marks)}})
 	}
 	for _, t := range z.turns {
 		if t.dispatch.completed == 0 {
 			continue
 		}
 		r, ok := z.queue.PendingReply(t.id)
-		if !ok || t.output != nil || t.decision != nil || t.withheld || t.outboxName != "" || t.dispatch.cursor.started {
+		withFile := t.output != nil || t.decision != nil
+		if withFile && (!includeFiles || !t.presented || t.decision == nil || t.member != "" ||
+			(t.decision.Status != "offered" && t.decision.Status != "queued")) {
+			return errNative
+		}
+		if !ok || t.withheld || t.outboxName != "" || t.dispatch.cursor.started {
 			return errNative
 		}
 		parts, truncated := z.splitReply(r.Text, t)
@@ -145,6 +163,18 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 				reply.Times = nativeMarks(t.dispatch.carried)
 			}
 			pending = append(pending, envelope{t.dispatch.completed, reply})
+		}
+		if withFile {
+			if t.decision.Status == "offered" {
+				pending = append(pending, envelope{t.dispatch.completed, nativeReply{ID: allocate(r.ID + "-offer"), Kind: "output", To: t.peer, Text: "如需领取文件，请回复 /取 " + t.decision.Name}})
+			} else {
+				n := dispatchNote{id: r.ID, kind: "output", file: t.decision, attachment: t.output, peer: t.peer, to: t.peer, stagedAt: t.stagedAt}
+				file, err := z.stageReply(tree, meta, peers[t.peer], n, used)
+				if err != nil {
+					return err
+				}
+				pending = append(pending, envelope{t.dispatch.completed, file})
+			}
 		}
 	}
 	slices.SortStableFunc(pending, func(a, b envelope) int { return int(a.serial) - int(b.serial) })
@@ -169,7 +199,7 @@ func nativeList[T any](raw []byte, limit int) ([]T, error) {
 	return items, nil
 }
 
-func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex, staged map[string]string) error {
+func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex, staged map[string]string, user string) error {
 	seenIDs := map[string]bool{}
 	known := map[string]bool{}
 	expected := map[string]bool{}
@@ -290,12 +320,24 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	rec, _ := z.manager.Get(z.comm)
 	for _, item := range replies {
 		if item.To == "" {
+			if item.Kind == "file" && len(peers) != 1 {
+				return errNative
+			}
 			item.To = z.wechat.PrimaryContact()
 		}
 		if !known[item.To] || !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
 			return errNative
 		}
 		seenIDs[item.ID] = true
+		if item.Kind == "file" {
+			if e = z.loadStage(tree, meta, user, item, peers); e != nil {
+				return e
+			}
+			continue
+		}
+		if item.Media != "" || item.Path != "" {
+			return errNative
+		}
 		member, thread := "", ""
 		for _, g := range rec.Groups {
 			if g.Name == item.To {
@@ -324,13 +366,17 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		case "":
 			item.Kind = "notice"
 		case "ack", "notice", "queued", "answer", "waiting", "blocked", "reconnected", "restarted", "warning", "reply", "retry":
+		case "output":
+			if member != "" || item.Target != "" || item.Times != nil {
+				return errNative
+			}
 		default:
 			return errNative
 		}
 		if !z.manager.StoredPeer(z.comm, z.work, item.To, member) {
 			return errNative
 		}
-		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, false)
+		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, item.Kind == "output")
 		n := &z.dispatch.notes[len(z.dispatch.notes)-1]
 		n.nativeID, n.thread = item.ID, thread
 		// An answer can belong to an earlier, now completed request.
@@ -350,6 +396,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			}
 			n.marks.Early = item.Times.Early
 		}
+	}
+	if len(meta.Stages) != 0 {
+		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.
 	// Recover it once as an explanation, never as another submission.

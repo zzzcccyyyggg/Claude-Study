@@ -13,7 +13,7 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
-	nativeID                    string
+	nativeID, nativeFolder      string
 	stagedAt                    time.Time
 	needsFiles                  bool
 	cursor                      deliveryCursor

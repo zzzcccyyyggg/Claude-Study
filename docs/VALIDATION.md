@@ -17,6 +17,9 @@ python scripts/assistant.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/results.py
+python scripts/staged_files.py
+python scripts/offer_files.py
+python scripts/pair_retry.py
 python scripts/terminal.py
 python scripts/jobs.py
 python scripts/runtime.py
@@ -51,6 +54,9 @@ python scripts/package_source.py
 | [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
 | [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |
 | [lifecycle.py](../scripts/lifecycle.py) | 53 次交互、三次重启。核对启停故障与资源保留 |
+| [staged_files.py](../scripts/staged_files.py) | 60 次交互、5 个会话进程。迁移后核对待发文件、同名替换、错区拒绝和摘要冲突 |
+| [offer_files.py](../scripts/offer_files.py) | 66 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
+| [pair_retry.py](../scripts/pair_retry.py) | 40 次交互、4 个会话进程。创建重试、冷启动、定时补配、撤销与编号重用 |
 | [results.py](../scripts/results.py) | 51 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
@@ -134,11 +140,15 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 778 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 805 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
 | [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |
 | [站点目录](NATIVE-STATIONS.md) | 384 / 384 | 登记与发布清单、授权、到期边界以及显式选站 |
+| [创建重试与巡检补配](PAIR-RETRY.md) | 1,666 / 1,666 | 对照原版定时函数的 49 组场景，每组 34 个时点。含占用、五分钟冷却和撤权 |
+| [待发附件与出件记录](STAGED-FILES.md) | 72 / 72 | 原版文件读写对照，核对收件人、摘要、顺序及记录条数 |
+| [附件目录双向互读](STAGED-FILES.md) | 41 次交互、4 次迁移 | 原版读写与复原版互认暂存副本、文件队列和去重记录。两次异常导入均被拒绝 |
+| [完整备份升级](STAGED-FILES.md) | 88 次交互、10 个进程 | 从 `b1f51e6` 恢复待发及已确认的文件，拒绝两份与事件历史冲突的目录 |
 | [安装配置](HOST-FILES.md) | 1,122 / 1,122 | 通信开关、固定任务档位和站点上限的读取、规范输出与再次读取 |
 | [整机目录互读](HOST-FILES.md) | 98 次交互、12 次迁移 | 原版函数核对四类通信配置、非连续编号、停机区与三次二号站自检 |
 | [双页面切换](HOST-FILES.md) | 4 个分区、2 个页面 | 旧请求收到 409，新增任务与新增记录均为 0，重启后选区正确 |
@@ -179,13 +189,13 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[多进程交接](WORKERS.md)|45 次交互，3 次重启|合成私聊和群聊各自恢复，错误目标的回执被拒绝，算力站校验一次|
 |[助手和文件升级](WORKERS.md)|58 次交互，6 个主进程|从 `41158de` 的第 7 版记录继续，旧回合未重复提交，新回合仅提交一次|
 |[面板识别](PANEL-OCR.md)|2 张 PNG，9 行|本机模型、浏览器预览、基线去重和编号复用后的旧页面保护。仅使用合成输入|
-|[存档升级](ARCHIVES.md)|90 次交互、7 个进程|第 6 版到第 8 版。保留 11 条旧记录，失败分段和长文可恢复，撤权后再次重启也不可读取|
-|[跨进程升级](RUNTIME.md)|66 次交互、6 个主进程|第 5 版到第 8 版。保留 7 条旧记录、2 个附件和新校准值，中断任务只提示一次|
+|[存档升级](ARCHIVES.md)|90 次交互、7 个进程|第 6 版到第 9 版。保留 11 条旧记录，失败分段和长文可恢复，撤权后再次重启也不可读取|
+|[跨进程升级](RUNTIME.md)|66 次交互、6 个主进程|第 5 版到第 9 版。保留 7 条旧记录、2 个附件和新校准值，中断任务只提示一次|
 |[助手终端](TERMINAL.md)|80 / 80|544 个事件。核对忙闲、句柄失效、群聊隔离和中断回执|
 |[分区启停](LIFECYCLE.md)|349 / 349 条时间线|1,511 次操作。注入服务启停回执，核对失败后的资源和重试|
 |[单站切换](STATION-JOBS.md)|2,304 / 2,304|对照原客户端选择逻辑。另在本地站端占满四个执行名额，验证拒绝切换|
 |[后台任务重启与撤权](JOBS.md)|9 / 9 个场景|297 个事件、19 次重启。核对跨通信区归属、站点移除、授权撤回及重启后结果|
-|[旧会话升级](JOBS.md)|45 次交互、5 个进程|从 `459a8a1` 读取旧记录，按第 8 版保存后续操作|
+|[旧会话升级](JOBS.md)|45 次交互、5 个进程|从 `459a8a1` 读取旧记录，按第 9 版保存后续操作|
 |[消息调度](DISPATCH.md)|955 / 955|1,302 次合成交互，含取消后的提示、重试时钟和状态文字|
 |[文字比较](UNICODE.md)|21,439 / 21,439|包括按批比较全部 Unicode 标量值、组合、大小写和历史对齐|
 |[准备与拆除](PROVISION.md)|360 / 360|970 项检查，含部分失败、重试与撤权|

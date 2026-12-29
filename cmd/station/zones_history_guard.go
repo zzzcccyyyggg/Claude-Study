@@ -241,7 +241,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
-	if q.Op == "archive-list" || q.Op == "archive-read" {
+	if q.Op == "archive-list" || q.Op == "archive-read" || q.Op == "pair-status" {
 		return true
 	}
 	if q.Op == "seen-export" || q.Op == "runtime-status" || q.Op == "calibration" || q.Op == "jobs" || q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
@@ -286,7 +286,7 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	if h == nil || h.full {
 		return 0, false
 	}
-	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q}
+	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q}
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

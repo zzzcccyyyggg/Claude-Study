@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"time"
@@ -65,6 +66,23 @@ func restoreNativeHost(ctx context.Context, tree wxbridge.BridgeTree, epoch time
 		}
 	}
 	m.ExpireStations(z.now)
+	// Allocation numbers are part of existing receipt IDs. A removed
+	// communication area leaves a gap, which ID order alone cannot restore.
+	if index.Next > 1<<24 {
+		return nil, errHostTree
+	}
+	used := map[uint32]bool{}
+	for id, n := range index.Allocations {
+		if used[n] || n >= index.Next {
+			return nil, errHostTree
+		}
+		r, ok := m.Get(id)
+		if !ok || r.Role != workspace.Comm || r.State == "destroyed" {
+			return nil, errHostTree
+		}
+		used[n] = true
+	}
+	z.serial = index.Next
 	active := index.Active
 	for _, c := range records {
 		if ctx.Err() != nil {
@@ -99,11 +117,24 @@ func restoreNativeHost(ctx context.Context, tree wxbridge.BridgeTree, epoch time
 		if e != nil {
 			return nil, e
 		}
+		next := z.serial
+		n, assigned := index.Allocations[c.ID]
+		if assigned {
+			z.serial = n
+		}
 		if e = z.activate(c.ID); e != nil {
 			return nil, errHostTree
 		}
+		if assigned {
+			z.serial = next
+		}
 		if e = z.loadNativeRoute(&bridgeSeed{Files: route}, true); e != nil {
 			return nil, e
+		}
+		for _, claim := range z.claims {
+			if !assigned || claim.id != fmt.Sprintf("claim-%x-%s", n, claim.fileID) {
+				return nil, errHostTree
+			}
 		}
 		if mode != "" {
 			z.controlMode, z.controlSeq = mode, seq
@@ -130,6 +161,18 @@ func restoreNativeHost(ctx context.Context, tree wxbridge.BridgeTree, epoch time
 	return z, nil
 }
 
+func (z *zoneSession) preFileBackup() bool {
+	if z.history == nil {
+		return false
+	}
+	for _, r := range z.history.Events {
+		if r.Revision >= 9 {
+			return false
+		}
+	}
+	return true
+}
+
 func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSession, error) {
 	m, e := checkHostFiles(tree)
 	if e != nil {
@@ -143,6 +186,11 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 			return nil, e
 		}
 		projected, e := z.hostFiles(true)
+		if (e != nil || !maps.EqualFunc(projected, tree, bytes.Equal)) && z.preFileBackup() {
+			// Earlier projections omitted file ledgers. Compare the old
+			// projection as a whole; never mix fields across the formats.
+			projected, e = z.projectHost(true, false)
+		}
 		if e != nil || !maps.EqualFunc(projected, tree, bytes.Equal) {
 			z.close()
 			return nil, errHostTree

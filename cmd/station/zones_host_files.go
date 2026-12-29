@@ -23,13 +23,15 @@ type hostSeed struct {
 }
 
 type hostManifest struct {
-	Version int               `json:"version"`
-	At      time.Time         `json:"at"`
-	Active  string            `json:"active,omitempty"`
-	Names   map[string]string `json:"names,omitempty"`
-	Replay  []string          `json:"replay_only,omitempty"`
-	History bool              `json:"with_history,omitempty"`
-	Hashes  map[string]string `json:"sha256"`
+	Next        uint32            `json:"next_allocation,omitempty"`
+	Allocations map[string]uint32 `json:"allocations,omitempty"`
+	Version     int               `json:"version"`
+	At          time.Time         `json:"at"`
+	Active      string            `json:"active,omitempty"`
+	Names       map[string]string `json:"names,omitempty"`
+	Replay      []string          `json:"replay_only,omitempty"`
+	History     bool              `json:"with_history,omitempty"`
+	Hashes      map[string]string `json:"sha256"`
 }
 
 func hostTime(at time.Time) bool { return !at.IsZero() && at.Unix() >= 0 && at.Year() < 9999 }
@@ -40,7 +42,7 @@ func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
 		return m, errHostTree
 	}
 	for key, raw := range tree {
-		if key == wxbridge.HostHistoryFile || strings.Contains(key, "/data/transfer/in/") {
+		if key == wxbridge.HostHistoryFile || strings.Contains(key, "/data/transfer/in/") || strings.Contains(key, "/data/transfer/out/") || strings.Contains(key, "/.wxbridge/xfer/out/") {
 			continue
 		}
 		if !utf8.Valid(raw) {
@@ -92,12 +94,20 @@ func hostRouteIndex(id string) string    { return "study/bridges/" + id + ".json
 func hostHome(c workspace.Record) string { return "home/" + c.User + "/" }
 
 func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
+	return z.projectHost(backup, true)
+}
+
+func (z *zoneSession) projectHost(backup, includeFiles bool) (wxbridge.BridgeTree, error) {
 	state, e := z.manager.NativeState()
 	if e != nil {
 		return nil, errHostTree
 	}
 	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.manager.NativeLimits()}
 	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Hashes: map[string]string{}}
+	if includeFiles {
+		index.Next = z.serial
+		index.Allocations = make(map[string]uint32)
+	}
 	if backup {
 		point, e := z.history.checkpoint()
 		if e != nil {
@@ -137,6 +147,9 @@ func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
 			continue
 		}
 		z.zoneRoute = r
+		if includeFiles {
+			index.Allocations[c.ID] = r.allocation
+		}
 		if r.controlMode != "" {
 			data, e := workspace.NativeMode(r.controlMode, r.controlSeq)
 			if e != nil {
@@ -144,12 +157,12 @@ func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
 			}
 			tree[hostControl(c.ID)+"mode.json"] = data
 		}
-		route, e := z.nativeRouteSnapshot(true)
+		route, e := z.routeSnapshot(true, includeFiles)
 		if e != nil {
-			if !backup || !errors.Is(e, errNative) {
+			if !backup || !errors.Is(e, errNative) && !errors.Is(e, errHistoryCapacity) {
 				return nil, errors.Join(errHostReplay, e)
 			}
-			// Some pending deliveries (e.g. files awaiting collection) can only be
+			// Some pending deliveries (e.g. interrupted downloads) can only be
 			// restored from the original transcript; never approximate their status.
 			index.Replay = append(index.Replay, c.ID)
 			continue
@@ -174,7 +187,7 @@ func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
 				key = hostRouteIndex(c.ID)
 			case strings.HasPrefix(name, nativeRoot):
 				key = hostHome(c) + name
-			case strings.HasPrefix(name, nativeInput):
+			case strings.HasPrefix(name, nativeInput), strings.HasPrefix(name, nativeOutputRoot):
 				key = hostHome(target) + name
 			default:
 				return nil, errHostTree
@@ -237,6 +250,9 @@ func takeRouteFiles(c, target workspace.Record, roster []byte, rest wxbridge.Bri
 		}
 		out["snapshot.json"] = raw
 		delete(rest, hostRouteIndex(c.ID))
+	}
+	if e := takeOutputFiles(target, out, rest); e != nil {
+		return nil, e
 	}
 	for name := range names {
 		if !station.ValidSharedName(name) {

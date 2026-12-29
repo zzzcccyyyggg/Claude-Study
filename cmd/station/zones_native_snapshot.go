@@ -12,10 +12,14 @@ import (
 // Original queues refer to files indirectly through a prompt. Preserve the
 // actual binding on our exports. Never parse a prompt as a list of paths.
 type nativeIndex struct {
-	Version int                    `json:"version"`
-	At      time.Time              `json:"at"`
-	Hashes  map[string]string      `json:"sha256"`
-	Tasks   map[string]nativeLinks `json:"tasks,omitempty"`
+	Version  int                           `json:"version"`
+	At       time.Time                     `json:"at"`
+	Hashes   map[string]string             `json:"sha256"`
+	Tasks    map[string]nativeLinks        `json:"tasks,omitempty"`
+	Sequence uint64                        `json:"file_seq,omitempty"`
+	Stages   map[string]nativeStageBinding `json:"stages,omitempty"`
+	Outputs  []nativeOutput                `json:"outputs,omitempty"`
+	Claims   []nativeClaim                 `json:"claims,omitempty"`
 }
 
 type nativeLinks struct {

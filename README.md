@@ -12,6 +12,8 @@
 
 要验证大文件来回传输，运行 `python scripts/results.py`。乙区把文本交给算力站打包，恢复整机备份后再领取 ZIP。原联系人可以解包核对，另一通信区即使有文件权限也不能代领。
 
+要看三部分如何在没有操作历史时继续工作，运行 `python scripts/offer_files.py`。第一次迁移保留待领的算力站成果，第二次迁移保留原会话的确认凭据。可对照[附件目录与回执](docs/STAGED-FILES.md)区分原版字段与本机补充信息。
+
 有 Go 和 Python 时，在仓库根目录运行 `python scripts/workers.py`。用一条私聊附件和一条群聊提问检查三次重启后的结果，包括同一请求是否再次提交、算力站是否重复计算和答复是否进入原会话。详细步骤见[跨进程交接](docs/WORKERS.md)。
 
 ## 打开本机面板
@@ -105,6 +107,9 @@ flowchart LR
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
 | [附件收取、重名处理和打包领取](docs/INBOUND.md)，含三次进程重启 | `python scripts/inbound.py` |
 | [隔离区分块取回 ZIP，恢复后核对领取人和内容](docs/STATION-CHUNKS.md#成果下载) | `python scripts/results.py` |
+| [恢复微信待发文件，核对同名替换与重复投递](docs/STAGED-FILES.md) | `python scripts/staged_files.py` |
+| [两次迁移后确认同一份算力站成果](docs/STAGED-FILES.md) | `python scripts/offer_files.py` |
+| [复查通信区创建重试、巡检补配与撤权](docs/PAIR-RETRY.md) | `python scripts/pair_retry.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |

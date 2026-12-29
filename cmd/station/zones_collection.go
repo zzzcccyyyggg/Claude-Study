@@ -107,6 +107,10 @@ func panelOK(n int, data any) row {
 	return row{"action": "panel-api", "status": 200, "ok": true, "completed": n, "data": data}
 }
 func (z *zoneSession) collection(a *panelRequest) row {
+	return z.createWithPair(a, nil)
+}
+
+func (z *zoneSession) createWithPair(a *panelRequest, fixture *pairFixture) row {
 	m := z.manager
 	if a.Method == "GET" {
 		records := m.List()
@@ -120,7 +124,7 @@ func (z *zoneSession) collection(a *panelRequest) row {
 		return panelFailure(404, "NOT_FOUND", 0)
 	}
 	d, err := workspace.ParsePanelCreate(a.Body)
-	if err != nil {
+	if err != nil || fixture != nil && (!d.AutoPair || d.Request.Role != workspace.Comm) {
 		return panelFailure(400, "BAD_REQUEST", 0)
 	}
 	host, e := m.HostInventory()
@@ -174,11 +178,8 @@ func (z *zoneSession) collection(a *panelRequest) row {
 		}
 		n++
 	}
-	if d.AutoPair && m.EnableLink(id) == nil {
-		n++
-		if m.Pair(id) == nil {
-			n++
-		}
+	if d.AutoPair {
+		n += z.beginPair(id, fixture)
 		if z.comm == id {
 			z.wechat.SetReady(z.ingressReady())
 		}

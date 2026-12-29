@@ -172,14 +172,8 @@ func (o *Outbound) expire(now time.Time) int {
 			count++
 		}
 	}
-	for peer, history := range o.recent {
-		retained := slices.DeleteFunc(history, func(r remembered) bool { return now.Sub(r.at) >= 10*time.Minute })
-		if len(retained) == 0 {
-			delete(o.recent, peer)
-		} else {
-			o.recent[peer] = retained
-		}
-	}
+	// got.json retains the last 100 deliveries per recipient. The ten
+	// minute window affects mention matching only, not the stored ledger.
 	return count
 }
 

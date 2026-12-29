@@ -33,11 +33,15 @@ func treeEntry(dir, leaf string, folder bool) bool {
 		case "data":
 			return leaf == "transfer"
 		case "data/transfer":
-			return leaf == "in"
+			return leaf == "in" || leaf == "out"
 		case ".wxbridge/peers":
 			return peerFolder.MatchString(leaf)
 		case ".wxbridge":
-			return leaf == "peers" || leaf == "queue"
+			return leaf == "peers" || leaf == "queue" || leaf == "xfer"
+		case ".wxbridge/xfer":
+			return leaf == "out"
+		case ".wxbridge/xfer/out":
+			return stageFolder.MatchString(leaf)
 		default:
 			return path.Dir(dir) == ".wxbridge/peers" && leaf == "queue"
 		}
@@ -47,20 +51,23 @@ func treeEntry(dir, leaf string, folder bool) bool {
 		return leaf == "snapshot.json"
 	case "control":
 		return leaf == "contacts.json"
-	case "data/transfer/in":
+	case "data/transfer/in", "data/transfer/out":
 		return !strings.HasPrefix(leaf, ".") && !strings.ContainsAny(leaf, "<>|\"?*")
 	case ".wxbridge":
 		switch leaf {
-		case "config.json", "peers.json", "group-slots.json", "pause", "modeseq.json", "layout.json", "status.json", "sendq.json":
+		case "config.json", "peers.json", "group-slots.json", "pause", "modeseq.json", "layout.json", "status.json", "sendq.json", "sent.json":
 			return true
 		}
+	}
+	if path.Dir(dir) == ".wxbridge/xfer/out" {
+		return stageFolder.MatchString(path.Base(dir)) && nativeSafeName(leaf)
 	}
 	if path.Base(dir) == "queue" {
 		return leaf == "claude.json" || leaf == "codex.json"
 	}
 	if dir == ".wxbridge" || path.Dir(dir) == ".wxbridge/peers" {
 		switch leaf {
-		case "route.json", "bubbles.json", "batch.json", "pending.json", "inflight.json":
+		case "route.json", "bubbles.json", "batch.json", "pending.json", "inflight.json", "got.json", "files.json":
 			return true
 		}
 	}
@@ -85,7 +92,7 @@ type treeLayout struct {
 }
 
 var bridgeLayout = treeLayout{controlFile, bridgeTreeLimit, 200, 256, treeEntry, func(key string) int {
-	if strings.HasPrefix(key, "data/") {
+	if strings.HasPrefix(key, "data/") || strings.HasPrefix(key, nativeStagePrefix) {
 		return bridgeTreeLimit
 	}
 	return 512 << 10
@@ -150,7 +157,7 @@ func (layout treeLayout) read(dir string) (BridgeTree, error) {
 		}
 		return nil
 	}
-	if visit(root, ".") != nil || len(tree[layout.marker]) == 0 || len(tree) > layout.files {
+	if visit(root, ".") != nil || layout.validate(tree) != nil {
 		return nil, ErrStoreUnsafe
 	}
 	return tree, nil
@@ -222,7 +229,7 @@ func (layout treeLayout) validate(tree BridgeTree) error {
 			keys = append(keys, key)
 		}
 	}
-	return nil
+	return validateOutfileTrees(tree, layout.marker == HostStateFile)
 }
 
 func (layout treeLayout) write(dir string, tree BridgeTree) error {
