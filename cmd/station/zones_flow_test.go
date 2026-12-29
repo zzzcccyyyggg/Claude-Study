@@ -374,6 +374,22 @@ func TestZonesFlowJSONLines(t *testing.T) {
 
 func TestZonesFlowRevokedContactCannotManage(t *testing.T) {
 	f := startZoneFlow(t)
+	for i, roster := range []string{
+		`{"contacts":[{"name":"主控","agent":"claude"},{"name":"主机","agent":"claude"}]}`,
+		`{"contacts":[{"name":"主控","agent":"claude"}]}`,
+	} {
+		f.step("roster", zoneInput{Op: "roster", Roster: json.RawMessage(roster)})
+		if i == 0 {
+			f.message("reply", wxbridge.Event{ID: "old", Title: "主机", Side: "L", Text: "/帮助"})
+		}
+	}
+	f.z.offers = []zoneOffer{{work: f.z.work, peer: "主控", file: wxbridge.Attachment{Name: "资料.txt", Data: []byte("hello")}, at: f.z.now}}
+	for _, command := range []string{"/文件", "/取 资料.txt", "/暂停", "/停"} {
+		f.message("drop", wxbridge.Event{ID: "retired-" + command, Title: "主机", Side: "L", Text: command})
+	}
+	if len(f.z.offers) != 1 || f.z.wechat.Mode() != "auto" {
+		t.Fatal("near match consumed another recipient's file or paused the bridge")
+	}
 	id := f.private("forward", "n1", "需要保留的请求")["id"].(string)
 	if e := f.z.manager.SetContacts(f.z.comm, []workspace.Contact{{Name: "替代联系人", Agent: "claude"}}, nil); e != nil {
 		t.Fatal(e)

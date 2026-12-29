@@ -390,7 +390,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			}
 			z.roster = string(raw)
 		}
-		result := z.wechat.Handle(z.now, *q.Message)
+		result := z.wechat.HandleSelected(z.now, *q.Message)
 		prior := []row{}
 		for _, v := range result.Before {
 			prior = append(prior, z.accept(v, ""))
@@ -462,12 +462,17 @@ func runZoneStream(ctx context.Context, r io.Reader, w io.Writer, history bool, 
 		} else {
 			result, e = z.event(ctx, q)
 		}
+		// A failed cold start must never fall through to a fresh roster.
+		fatal := first && history && e != nil
 		first = false
 		if e != nil {
 			result = row{"action": "error", "error": e.Error()}
 		}
 		if e = out.Encode(result); e != nil {
 			return e
+		}
+		if fatal {
+			return errRestore
 		}
 	}
 	return in.Err()

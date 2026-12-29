@@ -282,6 +282,28 @@ func (b *Bridge) Handle(now time.Time, e Event) Result {
 	return b.handle(now, b.selectRoute(e.Title), e)
 }
 
+// HandleSelected is the stricter entry point for a caller that already
+// has a selected chat. OCR suggestions must not authorize a different
+// contact after a removal, even if only one near match remains.
+func (b *Bridge) HandleSelected(now time.Time, e Event) Result {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.selectRoute(e.Title)
+	title := strings.TrimSpace(e.Title)
+	if p != nil && p.group() {
+		match := groupTitle.FindStringSubmatch(title)
+		if match == nil || p.members[fold(e.Sender)] != e.Sender {
+			p = nil
+		} else {
+			title = strings.TrimSpace(match[1])
+		}
+	}
+	if p != nil && title != p.name {
+		p = nil
+	}
+	return b.handle(now, p, e)
+}
+
 func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
 	r := b.result(p, "", "drop")
 	if p == nil {

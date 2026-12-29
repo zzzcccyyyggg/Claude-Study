@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 	"wscompute/wxbridge"
@@ -63,6 +65,14 @@ func TestZoneColdRestart(t *testing.T) {
 }
 
 func TestZoneHistoryLimits(t *testing.T) {
+	for _, bad := range []string{`{"op":"resume","snapshot":"YQ=="}`, `{"op":"resume","snapshot":`, `{"op":"resume","snapshot":"#"}`} {
+		var replies bytes.Buffer
+		piped := bad + "\n" + `{"op":"message","message":{"id":"m","title":"主控","side":"L","text":"检查"}}` + "\n"
+		err := runZoneStream(t.Context(), strings.NewReader(piped), &replies, true)
+		if err != errRestore || strings.Count(replies.String(), "\n") != 1 || !strings.Contains(replies.String(), `"action":"error"`) {
+			t.Fatal("continued after failed cold start", err, replies.String())
+		}
+	}
 	h := &zoneHistory{Version: 1, Epoch: time.Now().UTC()}
 	h.append(zoneRecord{Request: zoneInput{Op: "act", ID: "missing", Task: "自检"}})
 	result, e := h.checkpoint()
