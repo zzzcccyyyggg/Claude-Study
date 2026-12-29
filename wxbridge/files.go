@@ -25,6 +25,7 @@ type Attachment struct {
 type batch struct {
 	seen         time.Time
 	files        []Attachment
+	staged       []bool
 	text         []string
 	agent        string
 	start, until time.Time
@@ -206,6 +207,7 @@ func (b *Bridge) finish(p *route) Result {
 	}
 	r.Body = forAgent(r.Agent, strings.TrimSpace(words))
 	r.Attachments = q.files
+	r.Staged = q.staged
 	r.SeenAt = q.seen
 	return r
 }
@@ -216,6 +218,10 @@ func (b *Bridge) receive(now time.Time, p *route, r Result, in Attachment) Resul
 		r.Reason = reason
 		return r.reply(p.name, "附件未通过格式、大小或名称检查。")
 	}
+	return b.bufferFile(now, p, r, file, false)
+}
+
+func (b *Bridge) bufferFile(now time.Time, p *route, r Result, file Attachment, staged bool) Result {
 	if p.batch.due(now, false) || p.batch != nil && len(p.batch.files) == 5 {
 		r.Before = []Result{b.finish(p)}
 	}
@@ -224,6 +230,7 @@ func (b *Bridge) receive(now time.Time, p *route, r Result, in Attachment) Resul
 	}
 	q := p.batch
 	q.files = append(q.files, file)
+	q.staged = append(q.staged, staged)
 	if until := now.Add(10 * time.Second); until.After(q.until) {
 		q.until = until
 	}

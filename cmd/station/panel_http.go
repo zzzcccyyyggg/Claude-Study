@@ -209,7 +209,7 @@ func browserEvent(q zoneInput) bool {
 	case "verify-delivery":
 		return q.ID != "" && len(q.Delivery) > 0 && len(q.Delivery) <= 16
 	case "message":
-		return q.Mode == "" && q.Message != nil && len(q.Message.Text) <= 4096
+		return q.Mode == "" && q.Message != nil && q.Message.Fetch == nil && len(q.Message.Text) <= 4096
 	case "act":
 		return len(q.Params) == 0 && q.Answer == "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验")
 	}

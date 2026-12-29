@@ -171,13 +171,13 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 	defer z.close()
 	z.store = s
 	in := bufio.NewScanner(r)
-	in.Buffer(make([]byte, 4096), 512<<10)
+	in.Buffer(make([]byte, 4096), historyLimit)
 	out := json.NewEncoder(w)
 	for in.Scan() {
 		var q zoneInput
 		var reply row
 		switch {
-		case station.DecodeStrict(in.Bytes(), &q) != nil || q.Op == "resume" || q.Op == "checkpoint":
+		case station.DecodeStrict(in.Bytes(), &q) != nil || len(in.Bytes()) > 512<<10 && !q.carriesFile() || q.Op == "resume" || q.Op == "checkpoint":
 			reply = row{"action": "error", "error": "此输入不能写入持久会话"}
 		default:
 			before := len(z.history.Events)

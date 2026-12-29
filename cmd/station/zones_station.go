@@ -147,7 +147,7 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 		}
 	}
 	if size > 0 {
-		s.gateway.State.LastXfer = &proto.XferStat{Kind: kind, Bytes: int64(size), Ms: max(1, time.Since(started).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
+		s.gateway.RecordLocalInline(kind, size, started)
 	}
 	return nil
 }
@@ -165,6 +165,15 @@ func (s *localSlot) run(ctx context.Context, kind string, files []labFile, param
 		if e = ctx.Err(); e != nil {
 			return t, e
 		}
+		if len(f.Data) > station.InlineBytes {
+			s.seq++
+			trace, err := s.gateway.PutLocalBlocks(ctx, s.seq, paths[i], f.Data)
+			t.Trace = append(t.Trace, trace...)
+			if err != nil {
+				return t, err
+			}
+			continue
+		}
 		var put proto.PutReply
 		if e = s.call(&t, "put", proto.PutReq{Path: paths[i], Size: int64(len(f.Data)), Sha256: digestFile(f.Data), Data: f.Data}, &put); e != nil {
 			return t, e
@@ -172,6 +181,9 @@ func (s *localSlot) run(ctx context.Context, kind string, files []labFile, param
 		if !put.Done {
 			return t, errors.New("附件没有完整写入")
 		}
+	}
+	if e = ctx.Err(); e != nil {
+		return t, e
 	}
 	var job station.JobInfo
 	if e = s.call(&t, "run", q, &job); e != nil {

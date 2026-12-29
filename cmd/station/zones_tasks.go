@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"wscompute/gate"
 	"wscompute/station"
 )
 
@@ -22,7 +23,7 @@ func zoneTask(kind, dir string, files []labFile, params []string) (station.TaskR
 	paths := []string{}
 	used := map[string]bool{}
 	for _, f := range files {
-		if !station.ValidSharedName(f.Name) || len(f.Data) > station.InlineBytes || used[strings.ToLower(f.Name)] {
+		if !station.ValidSharedName(f.Name) || len(f.Data) > gate.LocalAttachmentLimit || used[strings.ToLower(f.Name)] {
 			return q, nil, nil, errJobArgs
 		}
 		used[strings.ToLower(f.Name)] = true

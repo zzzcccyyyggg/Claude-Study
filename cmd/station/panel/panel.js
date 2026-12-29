@@ -732,7 +732,8 @@ async function exercise(zip){
     if(zip){
       for(const [name,body] of [["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]]){
         const ack=await send({attachment:{name,data:btoa(body)}});
-        requireStep(ack.action==="buffer","附件未进入缓存，请检查文件授权。");
+        requireStep(ack.action==="buffer"&&ack.inbound?.name,"附件未传入隔离区，请检查文件授权。");
+        log("隔离区收到 "+ack.inbound.name+"，等待补充说明。");
       }
       await send({text:"请把这两份材料打包"});
       const flushed=await eventCall("advance",{seconds:4});

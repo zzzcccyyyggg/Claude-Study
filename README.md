@@ -73,6 +73,8 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| [附件收取、重名处理和打包领取](docs/INBOUND.md)，含三次进程重启 | `python scripts/inbound.py` |
+| [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |
 | [微信投递与中断恢复](docs/DELIVERY.md)、限速、失败原文与分段重启 | `python scripts/delivery.py` |

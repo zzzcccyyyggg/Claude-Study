@@ -87,7 +87,7 @@ func (b *Bridge) inflightRoute(m InflightMark) *route {
 // MarkInflight prepares a record before committing a newly observed left
 // bubble. It does not consume an ID, route a request or change a baseline.
 func (b *Bridge) MarkInflight(now time.Time, e Event) (InflightMark, bool) {
-	if e.Side != "L" || !validInflightID(e.ID) || len(e.Sender) > 256 || len(e.Title) > 1024 ||
+	if e.mixedFetch() || e.Side != "L" || !validInflightID(e.ID) || len(e.Sender) > 256 || len(e.Title) > 1024 ||
 		len(e.Text)+len(e.OCR)+len(e.Copied)+len(e.Notified) > 128<<10 ||
 		e.Text != "" && (e.OCR != "" || e.Copied != "" || e.Notified != "" || e.Attachment != nil) {
 		return InflightMark{}, false
@@ -105,7 +105,7 @@ func (b *Bridge) MarkInflight(now time.Time, e Event) (InflightMark, bool) {
 	if m.T < 0 && now.Nanosecond() != 0 {
 		m.T++
 	} // int(wall) truncates toward zero.
-	if e.Attachment == nil && !e.Media && !inflightSensitive(e.Copied) && !inflightSensitive(e.Notified) {
+	if !e.hasFile() && !e.Media && !inflightSensitive(e.Copied) && !inflightSensitive(e.Notified) {
 		text := e.Text
 		if text == "" {
 			text = e.OCR

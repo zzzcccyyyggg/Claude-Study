@@ -76,7 +76,9 @@ func (z *zoneSession) consumeInput(m *interruptedInput) (row, error) {
 			return nil, errRestore
 		}
 		prefix, err := z.bridgeTick(context.Background(), m.Tick, m)
-		if err != nil || m.Mark.T != z.now.Unix() || prefix["interrupted"] != true {
+		// observeFrame validates the complete mark at frame entry. A file
+		// in the prefix can advance the simulated clock before this return.
+		if err != nil || prefix["interrupted"] != true {
 			return nil, errRestore
 		}
 		out["prefix"] = prefix

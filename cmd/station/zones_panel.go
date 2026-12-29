@@ -21,9 +21,10 @@ type panelInput struct {
 	Evidence []panelEvidence    `json:"evidence,omitempty"`
 }
 type panelEvidence struct {
-	Index    int    `json:"index"`
-	Copied   string `json:"copied,omitempty"`
-	Notified string `json:"notified,omitempty"`
+	Fetch    *wxbridge.FetchInput `json:"fetch,omitempty"`
+	Index    int                  `json:"index"`
+	Copied   string               `json:"copied,omitempty"`
+	Notified string               `json:"notified,omitempty"`
 }
 
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
@@ -104,7 +105,11 @@ func decodePanel(id string, p *panelInput) (*chatFrame, error) {
 		if v.Index < 0 || v.Index >= len(items) || used[v.Index] || events[v.Index].Side != "L" {
 			return nil, invalid
 		}
+		if v.Fetch != nil && (v.Copied != "" || v.Notified != "") {
+			return nil, invalid
+		}
 		used[v.Index] = true
+		events[v.Index].Fetch = v.Fetch
 		events[v.Index].Copied = v.Copied
 		events[v.Index].Notified = v.Notified
 	}
@@ -147,6 +152,7 @@ func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.
 			return z.saveInput(&interruptedInput{Mark: mark, ID: events[i].ID, Panel: p, Tick: tick, Capture: id, Bubble: i})
 		}
 	}
+	z.bindIntake()
 	aligned, results, stopped, freshMention, err := z.wechat.ObserveGuardedAt(z.now, at, title, events, f.group, before, stop)
 	if err != nil {
 		z.fenced = true

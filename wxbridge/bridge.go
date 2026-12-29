@@ -50,12 +50,15 @@ type Event struct {
 	Notified   string      `json:"notified,omitempty"`
 	Retried    bool        `json:"retried,omitempty"`
 	Media      bool        `json:"media,omitempty"`
+	Fetch      *FetchInput `json:"fetch,omitempty"`
 	Attachment *Attachment `json:"attachment,omitempty"`
 }
 
 // Only forward contains work for an agent. ReplyTo can differ from Peer
 // when a group needs confirmation by the first private contact.
 type Result struct {
+	Staged       []bool       `json:"-"`
+	Inbound      *Receipt     `json:"inbound,omitempty"`
 	ModelChanged bool         `json:"-"`
 	BubbleIndex  int          `json:"-"`
 	SeenAt       time.Time    `json:"-"`
@@ -104,6 +107,7 @@ type rate struct {
 }
 
 type Bridge struct {
+	intake                   Intake
 	legacyModel              bool
 	mu                       sync.Mutex
 	routes                   []*route
@@ -343,6 +347,9 @@ func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
 }
 
 func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
+	if e.mixedFetch() {
+		return r.drop("mixed-input")
+	}
 	if e.Text != "" {
 		if e.OCR != "" || e.Copied != "" || e.Notified != "" || e.Attachment != nil {
 			return r.drop("mixed-input")
@@ -354,7 +361,7 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 		if r.Sender == "" {
 			return r.drop("not-member")
 		}
-		if e.Attachment != nil || e.Media && e.Copied == "" {
+		if e.hasFile() || e.Media && e.Copied == "" {
 			return r.drop("group-media")
 		}
 		if !strings.ContainsAny(e.OCR, "@＠") {
@@ -372,11 +379,11 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 		// In manual mode only the visible text may resume processing.
 		e.Copied, e.Notified = "", ""
 	}
-	if e.Attachment != nil {
+	if e.hasFile() {
 		if b.mode == "manual" {
 			return r.drop("paused")
 		}
-		return b.receive(now, p, r, *e.Attachment)
+		return b.receiveFile(now, p, r, e)
 	}
 	if e.Media && e.Copied == "" {
 		if b.mode == "manual" {

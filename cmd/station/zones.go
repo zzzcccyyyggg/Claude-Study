@@ -14,6 +14,7 @@ import (
 	"wscompute/station"
 	"wscompute/workspace"
 	"wscompute/wxbridge"
+	"wscompute/xfer"
 )
 
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
@@ -65,7 +66,8 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
-	legacyModel bool
+	legacyInbound bool
+	legacyModel   bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -91,6 +93,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	inbox          *xfer.Server
 	modelsChanged  bool
 	terminalOwners map[string]string
 	fixture        orca.Fixture
@@ -179,6 +182,9 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 		r = z.changeModel(r, true)
 	}
 	out := row{"action": r.Action, "peer": r.Peer, "agent": r.Agent, "thread": r.Thread}
+	if r.Inbound != nil {
+		out["inbound"] = *r.Inbound
+	}
 	if !z.legacyCommands && (r.Action == "command" || r.Action == "reply") {
 		switch r.Command {
 		case "list", "status", "stop", "bridge":
@@ -235,11 +241,11 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	if len(z.turns) >= 64 {
 		return row{"action": "drop", "reason": "queue_full"}
 	}
-	for _, file := range r.Attachments {
-		if len(file.Data) > station.InlineBytes {
+	for i, file := range r.Attachments {
+		if z.legacyInbound && len(file.Data) > station.InlineBytes || len(file.Data) > 20<<20 {
 			return row{"action": "drop", "reason": "inline_limit"}
 		}
-		if z.upload(t, file) != nil {
+		if z.attachInput(t, file, i < len(r.Staged) && r.Staged[i]) != nil {
 			return row{"action": "drop", "reason": "file-transfer"}
 		}
 	}
@@ -680,6 +686,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 				return row{"action": "handle-error", "notified": z.notifyIntake(notice), "refresh": notice.Reset}, nil
 			}
 		}
+		z.bindIntake()
 		incoming := z.wechat.HandleSelected(z.now, *q.Message)
 		if !z.legacyModel && q.Mode == "close-failed" && incoming.ModelChanged {
 			incoming = z.changeModel(incoming, false)
@@ -741,7 +748,9 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		z.tools = tools[0]
 	}
 	in := bufio.NewScanner(r)
-	limit := 512 << 10
+	// A single 20 MiB file plus base64 and event metadata. Checkpoint
+	// streams keep their previous 6 MiB resume bound.
+	limit := 28 << 20
 	if history {
 		limit = 6 << 20
 	}
@@ -762,7 +771,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 				z = restored
 				result = row{"action": "resumed", "pending": len(z.turns)}
 			}
-		} else if len(in.Bytes()) > 512<<10 {
+		} else if len(in.Bytes()) > 512<<10 && !q.carriesFile() {
 			e = errRestore
 		} else {
 			result, e = z.event(ctx, q)

@@ -14,6 +14,8 @@ python scripts/maintenance.py
 python scripts/dispatch.py
 python scripts/outputs.py
 python scripts/assistant.py
+python scripts/inbound.py
+python scripts/chunks.py
 python scripts/cycle.py
 python scripts/delivery.py
 python scripts/panel_examples.py
@@ -27,6 +29,8 @@ python scripts/package_source.py
 | [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
+| [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
+| [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
 | [delivery.py](../scripts/delivery.py) | 46 次交互及 3 次进程重启，覆盖分段位置、等待、失败保留与不确定送达 |
@@ -108,10 +112,16 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 602 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 631 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
+|[分块传输](STATION-CHUNKS.md)|36 次交互、5 个进程|20 MiB 分三块核对完整摘要。超出 1 字节时不上传。另验证 3 次持久化重启|
+|[旧批次升级](INBOUND.md)|32 次交互、6 个进程|从 `5d740f7` 恢复尚未送交的文件，补入两份同名文件，检查重命名、三份解包内容及领取回执|
+|[附件下载](INBOUND.md)|237 / 237|下载轮询、超时、重名候选和失败提示|
+|[入件检查](FILEGUARD.md)|8,960 / 8,960|类型、编码、扩展名、文件名规范化和容量|
+|[图片处理](PICTURE.md)|105 / 105|共同判定项和动画保留。静态图片可能与原版像素或字节不同|
+|[附件与说明的合并](INBOUND.md)|110 / 110 条时间线|685 个事件、141 次转发。逐步比较转发顺序、助手、正文与截止时间|
 |[区域与桌面](LOCALE.md)|687 / 687|语言、时区、屏幕尺寸、字体和回滚|
 |[受管目录与进程](MANAGED.md)|846 / 846|权限记录、进程结果、渲染和残留判断|
 |[开放端口](OPENPORTS.md)|366 / 366|预留、占用、别名、准入和回滚|

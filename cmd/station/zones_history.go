@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 3
+const zoneRevision = 4
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 4 stages inbound files before waiting for captions.
 	// Revision 3 adds model changes and local terminal observations.
 	// Revision 2 adds delivery timings, diagnostics and interrupted intake.
 	// Revision 1 preserves queued notices and target backoff after /停,
@@ -109,6 +110,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
 		z.legacyModel = rec.Revision < 3
+		z.legacyInbound = rec.Revision < 4
 		z.outcome = rec.Outcome
 		if z.legacyEvents && z.wechat != nil {
 			z.wechat.SetLegacyComparison(true)
@@ -140,6 +142,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyEvents = false
 	z.legacyDelivery = false
 	z.legacyModel = false
+	z.legacyInbound = false
 	z.replaying = false
 	z.history = &h
 	return z, nil

@@ -102,6 +102,52 @@ func restrictedAttachment(name string, data []byte) bool {
 	return restrictedContent(data)
 }
 
+// Inspect raw snapshots (including rejected and mixed evidence), then
+// screen only their metadata in the serialized event. Never mutate input.
+func screenFetch(in **wxbridge.FetchInput) bool {
+	if *in == nil {
+		return false
+	}
+	f := **in
+	if len(f.Data) != 0 && restrictedAttachment(f.Name, f.Data) {
+		return true
+	}
+	f.Data = nil
+	*in = &f
+	return false
+}
+
+func screenBubble(e *wxbridge.Event) bool {
+	if screenFetch(&e.Fetch) {
+		return true
+	}
+	if e.Attachment != nil {
+		a := *e.Attachment
+		if restrictedAttachment(a.Name, a.Data) {
+			return true
+		}
+		a.Data = nil
+		e.Attachment = &a
+	}
+	return false
+}
+
+func screenPanel(in **panelInput) bool {
+	if *in == nil {
+		return false
+	}
+	p := **in
+	p.PNG = nil
+	p.Evidence = append([]panelEvidence(nil), p.Evidence...)
+	for i := range p.Evidence {
+		if screenFetch(&p.Evidence[i].Fetch) {
+			return true
+		}
+	}
+	*in = &p
+	return false
+}
+
 func sensitiveEvent(q zoneInput) bool {
 	if q.Backend != nil {
 		v := orca.DecodeEnvelope("read", q.Backend.Envelope)
@@ -119,13 +165,11 @@ func sensitiveEvent(q zoneInput) bool {
 		v.Data = nil
 		q.Output = &v
 	}
-	if q.Message != nil && q.Message.Attachment != nil {
-		m, a := *q.Message, *q.Message.Attachment
-		if restrictedAttachment(a.Name, a.Data) {
+	if q.Message != nil {
+		m := *q.Message
+		if screenBubble(&m) {
 			return true
 		}
-		a.Data = nil
-		m.Attachment = &a
 		q.Message = &m
 	}
 	if q.Interrupted != nil && q.Interrupted.Tick != nil {
@@ -139,10 +183,8 @@ func sensitiveEvent(q zoneInput) bool {
 	}
 	if q.Tick != nil {
 		tick := *q.Tick
-		if tick.Panel != nil {
-			p := *tick.Panel
-			p.PNG = nil
-			tick.Panel = &p
+		if screenPanel(&tick.Panel) {
+			return true
 		}
 		if tick.List != nil {
 			p := *tick.List
@@ -152,14 +194,9 @@ func sensitiveEvent(q zoneInput) bool {
 		if tick.Screen != nil {
 			f := *tick.Screen
 			f.Rows = append([]wxbridge.Event(nil), f.Rows...)
-			for i, event := range f.Rows {
-				if event.Attachment != nil {
-					a := *event.Attachment
-					if restrictedAttachment(a.Name, a.Data) {
-						return true
-					}
-					a.Data = nil
-					f.Rows[i].Attachment = &a
+			for i := range f.Rows {
+				if screenBubble(&f.Rows[i]) {
+					return true
 				}
 			}
 			tick.Screen = &f
@@ -175,10 +212,8 @@ func sensitiveEvent(q zoneInput) bool {
 		v.Panel = nil
 		q.Interrupted = &v
 	}
-	if q.Panel != nil {
-		p := *q.Panel
-		p.PNG = nil
-		q.Panel = &p
+	if screenPanel(&q.Panel) {
+		return true
 	}
 	q.Snapshot = nil
 	raw, err := json.Marshal(q)

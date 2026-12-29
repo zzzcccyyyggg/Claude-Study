@@ -14,6 +14,14 @@ GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto works
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
     "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/zones.py",
+    "proto/pipe_test.go", "proto/connection.go",
+    "scripts/inbound.py", "scripts/chunks.py", "scripts/generate_file_nfc.py",
+    "docs/INBOUND.md", "docs/FILEGUARD.md", "docs/PICTURE.md", "docs/STATION-CHUNKS.md",
+    "wxbridge/receive.go", "wxbridge/receive_test.go", "wxbridge/inbound.go", "wxbridge/inbound_test.go",
+    "wxbridge/fileguard.go", "wxbridge/fileguard_nfc.go", "wxbridge/fileguard_nfc_table.go", "wxbridge/fileguard_test.go",
+    "wxbridge/picture.go", "wxbridge/picture_webp.go", "wxbridge/picture_test.go",
+    "cmd/station/zones_inbound.go", "cmd/station/zones_inbound_test.go", "cmd/station/zones_station_chunks_test.go",
+    "gate/local_folder.go", "gate/local_folder_test.go",
     "scripts/assistant.py", "docs/ASSISTANT.md", "docs/MODEL.md", "docs/RELAUNCH.md",
     "cmd/station/zones_assistant.go", "cmd/station/zones_assistant_test.go", "cmd/station/zones_model.go",
     "orca/fixture.go", "orca/fixture_test.go", "orca/relaunch.go", "orca/relaunch_test.go",

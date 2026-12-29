@@ -53,12 +53,24 @@ func Handshake(c net.Conn, local Hello, timeout time.Duration) (Negotiated, erro
 
 // NewSession starts the two timers visible in proto/session.go. Recv must
 // have one consumer, while Send may be called by multiple goroutines.
+// net.Pipe has no socket send buffer. If both peers receive a ping
+// together, replying synchronously in both readers deadlocks the pipe.
+// Hand responses to the existing heartbeat writer, with one bounded
+// queue per connection. Keep Session's recovered field layout unchanged.
+type pipeHeartbeat struct {
+	net.Conn
+	pongs chan struct{}
+}
+
 func NewSession(c net.Conn, n Negotiated, pingEvery, timeout time.Duration) *Session {
 	if pingEvery <= 0 {
 		pingEvery = 5 * time.Second
 	}
 	if timeout <= 0 {
 		timeout = 20 * time.Second
+	}
+	if addr := c.LocalAddr(); addr != nil && addr.Network() == "pipe" {
+		c = &pipeHeartbeat{Conn: c, pongs: make(chan struct{}, 8)}
 	}
 	s := &Session{c: c, Version: n.Version, Peer: n.Peer, Caps: n.Caps, pingEvery: pingEvery, timeout: timeout, closed: make(chan struct{})}
 	s.lastRecv.Store(time.Now().UnixNano())
@@ -111,6 +123,14 @@ func (s *Session) Recv() (Msg, error) {
 		}
 		switch m.T {
 		case "ping":
+			if p, ok := s.c.(*pipeHeartbeat); ok {
+				select {
+				case p.pongs <- struct{}{}:
+					continue
+				case <-s.closed:
+					return Msg{}, net.ErrClosed
+				}
+			}
 			if err = s.Send(Msg{T: "pong"}); err != nil {
 				return Msg{}, err
 			}
@@ -131,12 +151,21 @@ func (s *Session) ping() error {
 	return s.Send(Msg{T: "ping"})
 }
 func (s *Session) pinger() {
+	var pongs <-chan struct{}
+	if p, ok := s.c.(*pipeHeartbeat); ok {
+		pongs = p.pongs
+	}
 	tick := time.NewTicker(s.pingEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-s.closed:
 			return
+		case <-pongs:
+			if s.Send(Msg{T: "pong"}) != nil {
+				s.Close()
+				return
+			}
 		case <-tick.C:
 			if s.ping() != nil {
 				s.Close()
