@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 	"wscompute/proto"
 	"wscompute/station"
@@ -20,9 +21,12 @@ import (
 // Local operator-side fixture, separate from the guest RPC channel. One
 // request and one reply per line. There is no HTTP listener or real account.
 type operatorRequest struct {
-	Method string          `json:"method"`
-	Path   string          `json:"path"`
-	Body   json.RawMessage `json:"body,omitempty"`
+	Method      string          `json:"method"`
+	Path        string          `json:"path"`
+	Body        json.RawMessage `json:"body,omitempty"`
+	Binary      []byte          `json:"binary,omitempty"`
+	ContentType string          `json:"content_type,omitempty"`
+	Sample      string          `json:"sample,omitempty"`
 }
 type operatorReply struct {
 	Status int               `json:"status"`
@@ -35,6 +39,11 @@ type operatorPanel struct {
 	worker      *vmagent.LocalJobs
 	guest       *vmagent.GuestSession
 	maintenance station.Maintenance
+	viewer      station.Viewer
+	importer    station.VMImporter
+	archive     []byte
+	update      station.UpdatePanel
+	pairing     station.PairPanel
 	closeDisk   func()
 }
 
@@ -52,7 +61,13 @@ func newPanel(now time.Time, worker *vmagent.LocalJobs) *operatorPanel {
 	}
 	m := station.Maintenance{Installed: []station.VMAsset{member("qa-guest")}, Desktop: []station.VMAsset{member("qa-desktop")},
 		Disk: station.VMWorkDisk{ID: "first-disk"}, ImageVersion: "qa-image", QEMUVersion: "qa-hypervisor", DesktopVersion: "qa-desktop"}
-	return &operatorPanel{view: ui, region: profile.Region, worker: worker, maintenance: m}
+	p := &operatorPanel{view: ui, region: profile.Region, worker: worker, maintenance: m, update: station.NewUpdatePanel("1.6.7", "1.6.8")}
+	a, blob, e := station.FixtureVMArchive("qa-guest.zip", m.Installed)
+	if e == nil {
+		p.importer.Archives = []station.VMArchive{a}
+		p.archive = blob
+	}
+	return p
 }
 func (p *operatorPanel) detach() {
 	if p.guest != nil {
@@ -89,7 +104,50 @@ func (p *operatorPanel) reconcile(ctx context.Context, now time.Time, restart bo
 }
 func (p *operatorPanel) call(ctx context.Context, now time.Time, q operatorRequest) (operatorReply, error) {
 	var r station.VMUIReply
-	switch q.Path {
+	route, _, _ := strings.Cut(q.Path, "?")
+	if route != "/api/pair" && route != "/api/vm/import-package" {
+		route = q.Path
+	}
+	switch route {
+	case "pair.complete":
+		// Separate fixture callback. The owner API cannot accept a peer receipt.
+		var event struct {
+			ID string `json:"pairId"`
+			OK *bool  `json:"ok"`
+		}
+		if q.Method != "FIXTURE" || station.DecodeStrict(q.Body, &event) != nil || event.OK == nil {
+			return operatorReply{Status: 400, Body: "无效的测试事件"}, nil
+		}
+		r = p.pairing.Complete(now, p.view, event.ID, *event.OK)
+	case "/api/pair", "/api/vm/import-package":
+		if q.Body != nil && q.Binary != nil || q.Sample != "" && (q.Body != nil || q.Binary != nil) {
+			return operatorReply{Status: 400, Body: "重复提交"}, nil
+		}
+		mime := q.ContentType
+		if mime == "" && q.Body == nil {
+			mime = "application/octet-stream"
+		}
+		if q.Sample != "" {
+			if route != "/api/vm/import-package" || q.Sample != "qa-guest.zip" {
+				return operatorReply{Status: 400, Body: "未知测试包"}, nil
+			}
+			q.Binary = p.archive
+		}
+		if route == "/api/pair" {
+			r = p.pairing.Handle(now, p.view, q.Method, q.Path, mime, q.Binary)
+		} else {
+			r = p.importer.Import(&p.maintenance, q.Method, q.Path, mime, q.Binary)
+		}
+	case "/api/vm/verify":
+		if q.Method == "POST" {
+			r = p.importer.Verify(&p.maintenance, p.view, q.Body)
+		} else {
+			r = p.maintenance.Handle(now, p.view, q.Method, q.Path, q.Body)
+		}
+	case "/api/vm/viewer":
+		r = p.viewer.Handle(now, p.view, &p.maintenance, q.Method, q.Path, "", q.Body)
+	case "/api/update/check", "/api/install-update":
+		r = p.update.Handle(p.view, q.Method, q.Path, q.Body)
 	case "/api/vm/tools", "/api/vm/tools/remove":
 		r = p.guest.HandleToolsUI(ctx, q.Method, q.Path, q.Body)
 	default:
@@ -100,12 +158,17 @@ func (p *operatorPanel) call(ctx context.Context, now time.Time, q operatorReque
 			return operatorReply{}, e
 		}
 	}
-	if r.Status == 200 && q.Method == "POST" {
+	if r.Status == 200 && (q.Method == "POST" || q.Method == "FIXTURE") {
 		if e := p.reconcile(ctx, now, q.Path == "/api/vm/restart"); e != nil {
 			return operatorReply{}, e
 		}
 	}
+	p.viewer.Sync(now, p.view, &p.maintenance)
+	r = p.pairing.Decorate(p.update.Decorate(p.view, q.Path, r))
 	var body any = string(r.Body)
+	if r.Status == 204 {
+		body = nil
+	}
 	if json.Valid(r.Body) && r.Header["Content-Type"] == "application/json" {
 		body = json.RawMessage(r.Body)
 	}
@@ -145,7 +208,14 @@ func (p *operatorPanel) replaceDisk(seed bool) error {
 	return nil
 }
 func operatorSession(ctx context.Context, r io.Reader, w io.Writer) error {
+	return platformSession(ctx, r, w, false)
+}
+func platformSession(ctx context.Context, r io.Reader, w io.Writer, mac bool) error {
 	panel := newPanel(time.Now(), nil)
+	if mac {
+		panel.update.Platform = "darwin"
+		panel.pairing.Mac = true
+	}
 	if e := panel.replaceDisk(true); e != nil {
 		return e
 	}

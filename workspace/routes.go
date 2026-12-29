@@ -1,0 +1,168 @@
+package workspace
+
+import "strings"
+
+// Route is a snapshot of a decision. It is never an authorization token.
+// WorkID is taken only from the allocation, never inferred from chat text.
+type Route struct {
+	CommID string `json:"comm_id"`
+	WorkID string `json:"work_id"`
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// Manager lock must be held throughout both lookup and the operation.
+func (m *Manager) endpoints(id string) (*unit, *unit, error) {
+	c := m.records[id]
+	if c == nil {
+		return nil, nil, ErrNotFound
+	}
+	if c.Role != Comm || c.retired() || !m.features.Comm {
+		return nil, nil, ErrDenied
+	}
+	w := m.records[c.Target]
+	if w == nil || w.Role != Work || w.retired() || w.generation != c.targetGeneration {
+		return nil, nil, ErrDenied
+	}
+	return c, w, nil
+}
+func (m *Manager) EnableLink(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, _, e := m.endpoints(id)
+	if e != nil {
+		return e
+	}
+	c.Link.Enabled = true
+	return nil
+}
+func (m *Manager) DisableLink(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.records[id]
+	if c == nil {
+		return ErrNotFound
+	}
+	if c.Role != Comm {
+		return ErrDenied
+	}
+	*c.Link = Link{}
+	return nil
+}
+func (m *Manager) Pair(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, w, e := m.endpoints(id)
+	if e != nil {
+		return e
+	}
+	if !c.Link.Enabled || !livePair(c, w) {
+		return ErrDenied
+	}
+	c.Link.Paired = true
+	return nil
+}
+func (m *Manager) authorized(id string) (*unit, error) {
+	c, w, e := m.endpoints(id)
+	if e != nil {
+		return nil, e
+	}
+	if !livePair(c, w) || !c.Link.Enabled || !c.Link.Paired {
+		return nil, ErrDenied
+	}
+	return c, nil
+}
+func (m *Manager) Authorize(commID, workID string) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, e := m.authorized(commID)
+	if e != nil {
+		return e
+	}
+	if c.Target != workID {
+		return ErrDenied
+	}
+	return nil
+}
+
+// SetFileLink records synthetic readiness only. The file and conversation
+// grants are independent, but both are tied to the same allocation.
+func (m *Manager) SetFileLink(id string, state Xfer) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !state.Enabled && state.Keyed {
+		return ErrInvalid
+	}
+	if !state.Enabled {
+		c := m.records[id]
+		if c == nil || c.Role != Comm {
+			return ErrDenied
+		}
+		*c.Xfer = Xfer{}
+		return nil
+	}
+	c, w, e := m.endpoints(id)
+	if e != nil {
+		return e
+	}
+	if !w.Components["files"] {
+		return ErrDenied
+	}
+	if state.Keyed && (!c.Xfer.Enabled || !livePair(c, w)) {
+		return ErrDenied
+	}
+	*c.Xfer = state
+	return nil
+}
+
+func (m *Manager) AuthorizeFiles(commID, workID string) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, w, e := m.endpoints(commID)
+	if e != nil {
+		return e
+	}
+	if w.ID != workID || !livePair(c, w) || !c.Xfer.Enabled || !c.Xfer.Keyed || !w.Components["files"] {
+		return ErrDenied
+	}
+	return nil
+}
+func livePair(c, w *unit) bool {
+	return c.State == "running" && w.State == "running" && c.serviceLive && w.serviceLive
+}
+func sameName(a, b string) bool { return strings.ToLower(a) == strings.ToLower(b) }
+
+// Resolve takes a private conversation name with an empty sender or an exact
+// group name with a non-empty member name. No fallback across the two lists.
+func (m *Manager) Resolve(commID, chat, sender string) (Route, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, e := m.authorized(commID)
+	if e != nil {
+		return Route{}, e
+	}
+	if !c.Components["wxbridge"] || !c.Components["desktop"] {
+		return Route{}, ErrDenied
+	}
+	if sender == "" && m.features.Private {
+		for _, person := range c.Contacts {
+			if sameName(chat, person.Name) {
+				return Route{c.ID, c.Target, person.Agent, person.Model, person.Effort}, nil
+			}
+		}
+	}
+	if sender != "" && m.features.Group {
+		for _, g := range c.Groups {
+			if !sameName(chat, g.Name) || sameName(sender, g.Self) {
+				continue
+			}
+			for _, name := range g.Members {
+				if sameName(sender, name) {
+					return Route{c.ID, c.Target, g.Agent, g.Model, g.Effort}, nil
+				}
+			}
+		}
+	}
+	return Route{}, ErrDenied
+}

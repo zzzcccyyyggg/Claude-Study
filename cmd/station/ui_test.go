@@ -27,7 +27,7 @@ func TestOperatorSessionBoundaries(t *testing.T) {
 			t.Fatal(e)
 		}
 		dec := json.NewDecoder(&buf)
-		for i, code := range []int{200, 400, 200, 200, 200, 405, 404, 200} {
+		for i, code := range []int{200, 400, 200, 200, 200, 405, 415, 200} {
 			var reply operatorReply
 			if e := dec.Decode(&reply); e != nil || reply.Status != code {
 				t.Fatal(n, i, reply, e)

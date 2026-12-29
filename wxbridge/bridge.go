@@ -1,0 +1,390 @@
+// Package wxbridge models routing of already selected, synthetic conversations.
+// It has no transport, executable commands, client bindings or filesystem state.
+package wxbridge
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+type Contact struct {
+	Name    string   `json:"name"`
+	Targets []string `json:"targets,omitempty"`
+	Default string   `json:"default,omitempty"`
+	Model   string   `json:"model,omitempty"`
+	Effort  string   `json:"effort,omitempty"`
+}
+type Group struct {
+	Name    string   `json:"name"`
+	Self    string   `json:"self"`
+	Members []string `json:"members"`
+	Target  string   `json:"target"`
+	Model   string   `json:"model,omitempty"`
+	Effort  string   `json:"effort,omitempty"`
+}
+type Config struct {
+	Contacts     []Contact `json:"contacts"`
+	Groups       []Group   `json:"groups,omitempty"`
+	Mode         string    `json:"mode,omitempty"`
+	InlineQuotes bool      `json:"inline_quotes,omitempty"`
+}
+
+// Text is a convenience for a synthetic event with matching copy and OCR.
+// Leave Text empty to exercise the individual evidence channels.
+type Event struct {
+	ID         string      `json:"id,omitempty"`
+	Title      string      `json:"title"`
+	Side       string      `json:"side"`
+	Sender     string      `json:"sender,omitempty"`
+	Text       string      `json:"text,omitempty"`
+	OCR        string      `json:"ocr,omitempty"`
+	Copied     string      `json:"copied,omitempty"`
+	Notified   string      `json:"notified,omitempty"`
+	Retried    bool        `json:"retried,omitempty"`
+	Media      bool        `json:"media,omitempty"`
+	Attachment *Attachment `json:"attachment,omitempty"`
+}
+
+// Only forward contains work for an agent. ReplyTo can differ from Peer
+// when a group needs confirmation by the first private contact.
+type Result struct {
+	Action      string       `json:"action"`
+	Mode        string       `json:"mode"`
+	Peer        string       `json:"peer,omitempty"`
+	Sender      string       `json:"sender,omitempty"`
+	Thread      string       `json:"thread,omitempty"`
+	Agent       string       `json:"agent,omitempty"`
+	Model       string       `json:"model,omitempty"`
+	Effort      string       `json:"effort,omitempty"`
+	Body        string       `json:"body,omitempty"`
+	Reply       string       `json:"reply,omitempty"`
+	ReplyTo     string       `json:"reply_to,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
+	Command     string       `json:"command,omitempty"`
+	Arg         string       `json:"arg,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Before      []Result     `json:"before,omitempty"`
+}
+
+type preference struct{ model, effort string }
+type route struct {
+	name, title, suffix, current, self string
+	targets                            []string
+	members                            map[string]string
+	defaults, prefs                    map[string]preference
+	pending                            *confirmation
+	seen                               []string
+	screen                             []bubble
+	batch                              *batch
+	limits                             map[string]*rate
+}
+
+func (p *route) group() bool                { return p.members != nil }
+func (p *route) thread(agent string) string { return "ext-" + agent + p.suffix }
+
+type confirmation struct {
+	peer                 *route
+	target, text, sender string
+	until                time.Time
+}
+type rate struct {
+	times     []time.Time
+	toldUntil time.Time
+}
+
+type Bridge struct {
+	mu                       sync.Mutex
+	routes                   []*route
+	admin                    *route
+	mode                     string
+	modeSeq                  uint64
+	haveSeq, inline, blocked bool
+	busy                     map[string]bool
+	names                    map[string][32]byte
+	serial                   uint64
+	notices                  map[string]time.Time
+	privateSlots, groupSlots labelSlots
+}
+
+var targetName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$")
+
+func New(cfg Config) (*Bridge, error) {
+	if cfg.Mode == "" {
+		cfg.Mode = "auto"
+	}
+	if cfg.Mode != "auto" && cfg.Mode != "manual" {
+		return nil, errors.New("invalid bridge mode")
+	}
+	b := &Bridge{mode: cfg.Mode, inline: cfg.InlineQuotes, busy: make(map[string]bool), names: make(map[string][32]byte), notices: make(map[string]time.Time)}
+	labels, threads := map[string]bool{}, map[string]bool{}
+	add := func(name, suffix string, targets []string, agent, model, effort string) (*route, error) {
+		title := core(name)
+		if title == "" || !validLabel(name) || labels[title] || groupTitle.MatchString(name) {
+			return nil, errors.New("ambiguous or invalid peer")
+		}
+		labels[title] = true
+		if len(targets) == 0 {
+			targets = []string{"claude", "codex"}
+		}
+		if agent == "" {
+			agent = targets[0]
+		}
+		p := &route{name: name, title: title, suffix: suffix, targets: slices.Clone(targets), prefs: map[string]preference{}, defaults: map[string]preference{}}
+		for _, t := range targets {
+			thread := strings.ToLower(p.thread(t))
+			if !targetName.MatchString(t) || threads[thread] {
+				return nil, errors.New("invalid or overlapping agent threads")
+			}
+			threads[thread] = true
+			if strings.EqualFold(t, agent) {
+				p.current = t
+			}
+		}
+		if p.current == "" || !validModel(p.current, model, effort) {
+			return nil, errors.New("invalid default agent or preferences")
+		}
+		pref := preference{strings.ToLower(model), strings.ToLower(effort)}
+		p.defaults[p.current], p.prefs[p.current] = pref, pref
+		b.routes = append(b.routes, p)
+		return p, nil
+	}
+	for _, c := range cfg.Contacts {
+		suffix := b.privateSlots.assign(c.Name, false)
+		p, err := add(c.Name, suffix, c.Targets, c.Default, c.Model, c.Effort)
+		if err != nil {
+			return nil, err
+		}
+		if b.admin == nil {
+			b.admin = p
+		}
+	}
+	for _, g := range cfg.Groups {
+		agent := g.Target
+		if agent == "" {
+			agent = "claude"
+		}
+		p, err := add(g.Name, b.groupSlots.assign(g.Name, true), []string{agent}, agent, g.Model, g.Effort)
+		if err != nil {
+			return nil, err
+		}
+		if !validLabel(g.Self) || len(g.Members) == 0 {
+			return nil, errors.New("group requires a self name and members")
+		}
+		p.self, p.members, p.limits = g.Self, map[string]string{}, map[string]*rate{}
+		for _, member := range g.Members {
+			key := fold(member)
+			if !validLabel(member) || key == "" || p.members[key] != "" {
+				return nil, errors.New("invalid or repeated group member")
+			}
+			p.members[key] = member
+		}
+	}
+	return b, nil
+}
+
+// NewFromControl reads the contact and group arrays emitted by workspace.ControlJSON.
+// The selected agent is the private chat default. An explicit @ can switch it.
+func NewFromControl(raw []byte) (*Bridge, error) {
+	type entry struct {
+		Name    string   `json:"name"`
+		Agent   string   `json:"agent"`
+		Model   string   `json:"model"`
+		Effort  string   `json:"effort"`
+		Self    string   `json:"self"`
+		Members []string `json:"members"`
+	}
+	var src struct {
+		Contacts []entry `json:"contacts"`
+		Groups   []entry `json:"groups"`
+		Private  *bool   `json:"private"`
+		Group    *bool   `json:"group"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if !utf8.Valid(raw) || d.Decode(&src) != nil || d.Decode(new(any)) != io.EOF || src.Contacts == nil {
+		return nil, errors.New("invalid bridge control data")
+	}
+	if len(src.Contacts) > 5 || len(src.Groups) > 5 {
+		return nil, errors.New("control roster too large")
+	}
+	var cfg Config
+	if src.Private == nil || *src.Private {
+		for _, c := range src.Contacts {
+			cfg.Contacts = append(cfg.Contacts, Contact{Name: c.Name, Default: c.Agent, Model: c.Model, Effort: c.Effort})
+		}
+	}
+	if src.Group == nil || *src.Group {
+		for _, g := range src.Groups {
+			if len(g.Members) > 10 || (g.Agent != "" && g.Agent != "claude" && g.Agent != "codex") {
+				return nil, errors.New("invalid group control data")
+			}
+			cfg.Groups = append(cfg.Groups, Group{Name: g.Name, Target: g.Agent, Self: g.Self, Members: g.Members, Model: g.Model, Effort: g.Effort})
+		}
+	}
+	return New(cfg)
+}
+
+func (b *Bridge) Mode() string { b.mu.Lock(); defer b.mu.Unlock(); return b.mode }
+
+// SetMode rejects a repeated or older administrative event. Chat commands
+// never reset the sequence, so an old control message cannot undo /resume.
+func (b *Bridge) SetMode(mode string, seq uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if (mode != "manual" && mode != "auto") || b.haveSeq && seq <= b.modeSeq {
+		return false
+	}
+	b.mode, b.modeSeq, b.haveSeq = mode, seq, true
+	return true
+}
+func (b *Bridge) SetReady(ready bool) { b.mu.Lock(); defer b.mu.Unlock(); b.blocked = !ready }
+func (b *Bridge) SetBusy(thread string, busy bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, p := range b.routes {
+		for _, target := range p.targets {
+			if p.thread(target) == thread {
+				b.busy[thread] = busy
+				return true
+			}
+		}
+	}
+	return false
+}
+func (b *Bridge) result(p *route, agent, action string) Result {
+	r := Result{Action: action, Mode: b.mode}
+	if p != nil {
+		if agent == "" {
+			agent = p.current
+		}
+		pref := p.prefs[agent]
+		r.Peer, r.Agent, r.Thread, r.Model, r.Effort = p.name, agent, p.thread(agent), pref.model, pref.effort
+	}
+	return r
+}
+func (r Result) drop(reason string) Result { r.Action, r.Reason = "drop", reason; return r }
+func (r Result) reply(to, text string) Result {
+	r.Action, r.ReplyTo, r.Reply = "reply", to, text
+	return r
+}
+
+func (b *Bridge) Handle(now time.Time, e Event) Result {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.handle(now, b.selectRoute(e.Title), e)
+}
+
+func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
+	r := b.result(p, "", "drop")
+	if p == nil {
+		return r.drop("unknown-peer")
+	}
+	if e.Side != "L" {
+		return r.drop("own")
+	}
+	if len(e.ID) > 256 || len(e.Sender) > 1024 || len(e.Text)+len(e.OCR)+len(e.Copied)+len(e.Notified) > 128<<10 ||
+		!utf8.ValidString(e.Text) || !utf8.ValidString(e.OCR) || !utf8.ValidString(e.Copied) || !utf8.ValidString(e.Notified) {
+		return r.drop("invalid-event")
+	}
+	if e.ID != "" && slices.Contains(p.seen, e.ID) {
+		return r.drop("duplicate")
+	}
+	out := b.process(now, p, e, r)
+	if e.ID != "" && out.Action != "retry" {
+		if len(p.seen) == 50 {
+			p.seen = p.seen[1:]
+		}
+		p.seen = append(p.seen, e.ID)
+	}
+	return out
+}
+
+func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
+	if e.Text != "" {
+		if e.OCR != "" || e.Copied != "" || e.Notified != "" || e.Attachment != nil {
+			return r.drop("mixed-input")
+		}
+		e.OCR, e.Copied = e.Text, e.Text
+	}
+	if p.group() {
+		r.Sender = p.members[fold(e.Sender)]
+		if r.Sender == "" {
+			return r.drop("not-member")
+		}
+		if e.Attachment != nil || e.Media && e.Copied == "" {
+			return r.drop("group-media")
+		}
+		if !strings.ContainsAny(e.OCR, "@＠") {
+			return r.drop("no-at")
+		}
+		if b.mode == "manual" {
+			return r.drop("paused")
+		}
+		e.Notified = ""
+	}
+	if b.blocked && b.mode != "manual" {
+		return b.notice(now, r, "not-ready", "工作区尚未连接，请稍后重发。")
+	}
+	if b.mode == "manual" {
+		// In manual mode only the visible text may resume processing.
+		e.Copied, e.Notified = "", ""
+	}
+	if e.Attachment != nil {
+		if b.mode == "manual" {
+			return r.drop("paused")
+		}
+		return b.receive(now, p, r, *e.Attachment)
+	}
+	if e.Media && e.Copied == "" {
+		if b.mode == "manual" {
+			return r.drop("paused")
+		}
+		return r.reply(p.name, "未取得附件内容，请重新发送。")
+	}
+	text, auto, retry := choose(e)
+	if retry {
+		r.Action = "retry"
+		return r
+	}
+	if text == "" {
+		if p.group() || b.mode == "manual" {
+			return r.drop("no-text")
+		}
+		return b.notice(now, r, "no-text", "没有读到文字，请重新发送。")
+	}
+	body, unsupported := clean(text, b.inline && !p.group())
+	if unsupported {
+		if p.group() {
+			return r.drop("group-media")
+		}
+		if b.mode == "manual" {
+			return r.drop("paused")
+		}
+		return r.reply(p.name, "此消息类型无法作为文字处理。")
+	}
+	if body == "" {
+		return r.drop("empty")
+	}
+	if p.group() {
+		return b.groupMessage(now, p, r, body, auto)
+	}
+	return b.privateMessage(now, p, r, body, auto)
+}
+
+func (b *Bridge) notice(now time.Time, r Result, reason, text string) Result {
+	k := reason + "|" + r.Peer
+	if now.Before(b.notices[k]) {
+		return r.drop(reason)
+	}
+	b.notices[k] = now.Add(time.Minute)
+	r.Reason = reason
+	return r.reply(r.Peer, text)
+}

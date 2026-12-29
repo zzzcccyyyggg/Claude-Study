@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"time"
+	"wscompute/station"
+)
+
+// Optional, bounded transcript of synthetic events on stdin/stdout. Keep
+// private. The checksum detects accidental damage, not hostile edits.
+const historyLimit = 4 << 20
+const historyCount = 512
+
+type recordedJob struct {
+	Job    labTask
+	Failed bool
+}
+type zoneRecord struct {
+	Request zoneInput
+	Result  [32]byte
+	Outcome *recordedJob
+}
+type zoneHistory struct {
+	Version int
+	Epoch   time.Time
+	Events  []zoneRecord
+	used    int
+	full    bool
+}
+
+var errRestore = errors.New("恢复记录无效或与当前版本不一致")
+
+func rowHash(v row) [32]byte {
+	b, _ := json.Marshal(v)
+	return sha256.Sum256(b)
+}
+func (h *zoneHistory) append(rec zoneRecord) {
+	if h.full {
+		return
+	}
+	raw, e := json.Marshal(rec)
+	if e != nil || h.used+len(raw)+1 > historyLimit-256 || len(h.Events) >= historyCount {
+		h.full = true
+		h.Events = nil
+		return
+	}
+	h.used += len(raw) + 1
+	h.Events = append(h.Events, rec)
+}
+
+func (h *zoneHistory) checkpoint() (row, error) {
+	if h.full {
+		return nil, errors.New("会话已超出测试快照容量")
+	}
+	data, err := json.Marshal(h)
+	if err != nil || len(data) > historyLimit {
+		return nil, errRestore
+	}
+	sum := sha256.Sum256(data)
+	return row{"action": "checkpoint", "snapshot": append(sum[:], data...)}, nil
+}
+
+// Rebuild from recorded outcomes. Never resubmit work or reopen
+// station directories while restoring a transcript.
+func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
+	if len(blob) <= 32 || len(blob) > historyLimit+32 || [32]byte(blob[:32]) != sha256.Sum256(blob[32:]) {
+		return nil, errRestore
+	}
+	var h zoneHistory
+	if station.DecodeStrict(blob[32:], &h) != nil || h.Version != 1 || h.Epoch.IsZero() || len(h.Events) > historyCount {
+		return nil, errRestore
+	}
+	z, e := newZones()
+	if e != nil {
+		return nil, e
+	}
+	z.now = h.Epoch
+	z.replaying = true
+	for _, rec := range h.Events {
+		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || rec.Outcome != nil && (rec.Request.Op != "act" || rec.Request.Task == "" || rec.Request.Task != rec.Outcome.Job.Task) {
+			z.close()
+			return nil, errRestore
+		}
+		z.outcome = rec.Outcome
+		result, e := z.step(ctx, rec.Request)
+		if e != nil || z.outcome != nil || rowHash(result) != rec.Result {
+			z.close()
+			return nil, errRestore
+		}
+	}
+	z.replaying = false
+	h.used = len(blob) - 32
+	z.history = &h
+	return z, nil
+}
+func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "checkpoint" && z.history != nil {
+		return z.history.checkpoint()
+	}
+	if len(q.Snapshot) > 0 {
+		return nil, errRestore
+	}
+	result, err := z.step(ctx, q)
+	if z.history != nil && err == nil {
+		z.history.append(zoneRecord{Request: q, Result: rowHash(result), Outcome: z.outcome})
+	}
+	z.outcome = nil
+	return result, err
+}

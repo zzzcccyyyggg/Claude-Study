@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = "cmd gate internal mux pcagent proto station vmagent vmproto".split()
+PACKAGES = "cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca".split()
 PORTABLE = ("compute-gate", "station", "vm-agent")
 TARGETS = {
     ("windows", "amd64"): PORTABLE,

@@ -1,0 +1,474 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"wscompute/orca"
+	"wscompute/station"
+	"wscompute/workspace"
+	"wscompute/wxbridge"
+)
+
+// The simulated UI ingress, workspace decisions, and delivery acknowledgements
+// are distinct events. Chat text is never parsed as a station command.
+type zoneInput struct {
+	Snapshot []byte          `json:"snapshot,omitempty"`
+	Params   []string        `json:"params,omitempty"`
+	Zone     string          `json:"zone,omitempty"`
+	Roster   json.RawMessage `json:"roster,omitempty"`
+	Op       string          `json:"op"`
+	Message  *wxbridge.Event `json:"message,omitempty"`
+	Seconds  int             `json:"seconds,omitempty"`
+	Sequence uint64          `json:"seq,omitempty"`
+	Mode     string          `json:"mode,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	Task     string          `json:"task,omitempty"`
+	Answer   string          `json:"answer,omitempty"`
+	Slot     int             `json:"slot,omitempty"`
+}
+type zoneTurn struct {
+	id, work, peer, member, agent, thread string
+	inputs                                []labFile
+	output                                *labFile
+	presented                             bool
+	decision                              *wxbridge.FileDecision
+	scanner                               orca.FileScanner
+	fileMeta                              orca.FileMeta
+}
+type zoneSession struct {
+	history     *zoneHistory
+	replaying   bool
+	outcome     *recordedJob
+	tools       string
+	stationMode string
+	now         time.Time
+	manager     *workspace.Manager
+	comm, work  string
+	wechat      *wxbridge.Bridge
+	roster      string
+	queue       *orca.Bridge
+	outbound    *wxbridge.Outbound
+	offers      []zoneOffer
+	slots       map[int]*localSlot
+	turns       map[string]*zoneTurn
+	seen        uint64
+}
+type row = map[string]any
+
+func newZones() (*zoneSession, error) {
+	m := workspace.New()
+	w, e := m.Create(workspace.CreateRequest{})
+	if e != nil {
+		return nil, e
+	}
+	c, e := m.Create(workspace.CreateRequest{Role: workspace.Comm, Target: w.ID, Contact: "主控"})
+	if e != nil {
+		return nil, e
+	}
+	if e = m.SetContacts(c.ID, []workspace.Contact{{Name: "主控", Agent: "claude"}}, []workspace.Group{{Name: "项目组", Self: "助手", Members: []string{"张三"}, Agent: "codex"}}); e != nil {
+		return nil, e
+	}
+	for _, id := range []string{w.ID, c.ID} {
+		if e = m.Start(id); e != nil {
+			return nil, e
+		}
+	}
+	if e = m.EnableLink(c.ID); e != nil {
+		return nil, e
+	}
+	if e = m.Pair(c.ID); e != nil {
+		return nil, e
+	}
+	if e = m.SetStations(w.ID, "single", []workspace.Station{{Slot: 1, Label: "一号", Online: true}, {Slot: 2, Label: "二号", Online: true}}); e != nil {
+		return nil, e
+	}
+	raw, e := m.ControlJSON(c.ID)
+	if e != nil {
+		return nil, e
+	}
+	wx, e := wxbridge.NewFromControl(raw)
+	if e != nil {
+		return nil, e
+	}
+	z := &zoneSession{now: time.Now(), manager: m, comm: c.ID, work: w.ID, wechat: wx, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}}
+	z.outbound = wxbridge.NewOutbound(true)
+	z.queue = orca.NewWithClock(func() time.Time { return z.now })
+	return z, nil
+}
+func (z *zoneSession) close() {
+	for _, s := range z.slots {
+		s.close()
+	}
+}
+
+var errNoTurn = errors.New("该会话当前不可处理")
+
+func (z *zoneSession) authorized(t *zoneTurn) bool {
+	return z.wechat.Mode() == "auto" && z.permitted(t)
+}
+
+// A batch closed by /pause may wait in the queue. Acting on it or
+// presenting a delivery still requires an active automatic session.
+func (z *zoneSession) permitted(t *zoneTurn) bool {
+	if t == nil {
+		return false
+	}
+	route, e := z.manager.Resolve(z.comm, t.peer, t.member)
+	return e == nil && route.WorkID == t.work && route.CommID == z.comm && t.work == z.work
+}
+func (z *zoneSession) accept(r wxbridge.Result, id string) row {
+	out := row{"action": r.Action, "peer": r.Peer, "agent": r.Agent, "thread": r.Thread}
+	if r.Action == "command" && (r.Command == "get" || r.Command == "files") {
+		return z.fileCommand(r)
+	}
+	if r.Action != "forward" {
+		if r.Reason != "" {
+			out["reason"] = r.Reason
+		}
+		if r.Reply != "" {
+			out["text"] = r.Reply
+			out["to"] = r.ReplyTo
+		}
+		if r.Action == "command" && (r.Command == "status" || r.Command == "stop") {
+			if z.manager.Authorize(z.comm, z.work) != nil {
+				return row{"action": "drop", "reason": "unavailable"}
+			}
+			pending := 0
+			for id, t := range z.turns {
+				if t.thread != r.Thread || t.agent != r.Agent {
+					continue
+				}
+				if _, ok := z.queue.Progress(id); !ok {
+					continue
+				}
+				pending++
+				if r.Command == "stop" && z.queue.Interrupt(id) {
+					delete(z.turns, id)
+				}
+			}
+			z.wechat.SetBusy(r.Thread, z.hasReady(r.Thread))
+			out["pending"] = pending
+			out["action"] = "reply"
+			out["to"] = r.ReplyTo
+			out["text"] = fmt.Sprintf("等待处理的消息有 %d 条。", pending)
+			if r.Command == "stop" {
+				out["text"] = fmt.Sprintf("已取消 %d 条待处理消息。", pending)
+			}
+		}
+		if r.Command != "" {
+			out["command"] = r.Command
+		}
+		return out
+	}
+	t := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender, thread: r.Thread, agent: r.Agent}
+	if !z.permitted(t) {
+		return row{"action": "drop", "reason": "unavailable"}
+	}
+	if len(z.turns) >= 64 {
+		return row{"action": "drop", "reason": "queue_full"}
+	}
+	for _, file := range r.Attachments {
+		if len(file.Data) > station.InlineBytes {
+			return row{"action": "drop", "reason": "inline_limit"}
+		}
+		t.inputs = append(t.inputs, labFile{Name: file.Name, Data: append([]byte{}, file.Data...)})
+	}
+	if id == "" {
+		z.seen++
+		id = fmt.Sprintf("local-batch-%d", z.seen)
+	} else {
+		id = "message-" + id
+	}
+	receipt, e := z.queue.SubmitOnce(id, t.work, t.thread, t.agent, r.Body)
+	if e != nil {
+		return row{"action": "drop", "reason": e.Error()}
+	}
+	if receipt.Duplicate {
+		return row{"action": "duplicate", "id": receipt.ID}
+	}
+	t.id = receipt.ID
+	z.turns[t.id] = t
+	z.wechat.SetBusy(t.thread, true)
+	out["id"] = t.id
+	out["work"] = receipt.Workspace
+	out["comm"] = z.comm
+	out["session"] = receipt.Session
+	out["position"] = receipt.Position
+	out["body"] = receipt.Text
+	out["attachments"] = len(t.inputs)
+	return out
+}
+
+func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
+	t := z.turns[q.ID]
+	if !z.authorized(t) || !z.queue.Ready(q.ID) {
+		return nil, errNoTurn
+	}
+	if len(q.Answer) > 65536 || strings.ContainsRune(q.Answer, 0) {
+		return nil, errNoTurn
+	}
+	if (q.Task == "") == (q.Answer == "") || q.Task == "" && len(q.Params) != 0 {
+		return nil, errors.New("请提供一个工作区答复或一个固定任务")
+	}
+	var slot workspace.Station
+	var s *localSlot
+	var e error
+	if q.Task != "" {
+		slot, e = z.manager.RouteStation(z.comm, t.work, q.Slot)
+		if e != nil {
+			return nil, e
+		}
+		if z.replaying && z.outcome == nil {
+			return nil, errRestore
+		}
+		s = z.slots[slot.Slot]
+		if !z.replaying && s == nil {
+			s, e = openSlotWithTools(z.tools)
+			if e != nil {
+				return nil, errors.New("站端没有就绪")
+			}
+			z.slots[slot.Slot] = s
+		}
+	}
+	if !z.queue.Begin(q.ID) {
+		return nil, errNoTurn
+	}
+	out := row{"action": "completed", "work": t.work, "id": q.ID}
+	text := q.Answer
+	if q.Task != "" {
+		var job labTask
+		var err error
+		if z.replaying {
+			job = z.outcome.Job
+			if z.outcome.Failed {
+				err = errNoTurn
+			}
+			z.outcome = nil
+		} else {
+			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			if z.history != nil {
+				z.outcome = &recordedJob{Job: job, Failed: err != nil}
+			}
+		}
+		out["slot"], out["task"], out["job"], out["requests"] = slot.Slot, job.Task, job.ID, job.Trace
+		if err != nil {
+			text = "算力任务未完成，请检查输入和算力站状态。"
+			out["action"] = "failed"
+		} else {
+			t.output = job.File
+			if t.output != nil {
+				t.fileMeta = orca.FileMeta{Name: t.output.Name, Size: int64(len(t.output.Data)), ModifiedNS: z.now.UnixNano()}
+				t.scanner.Scan(z.now, []orca.FileMeta{t.fileMeta})
+			}
+			text = job.Text
+		}
+	}
+	if e = z.queue.Complete(q.ID, text); e != nil {
+		return nil, e
+	}
+	t.inputs = nil
+	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+	return out, nil
+}
+func (z *zoneSession) hasReady(thread string) bool {
+	for id, t := range z.turns {
+		if t.thread == thread && z.queue.Ready(id) {
+			return true
+		}
+	}
+	return false
+}
+func (z *zoneSession) deliver(q zoneInput) (row, error) {
+	msg, ok := z.queue.Peek()
+	if !ok {
+		return nil, errNoTurn
+	}
+	t := z.turns[msg.RequestID]
+	if !z.authorized(t) || t.agent != msg.Agent || t.work != msg.Workspace || t.thread != msg.Sender {
+		return nil, errNoTurn
+	}
+	if q.Op == "ack" {
+		if !t.presented || q.ID != msg.ID || !z.queue.Ack(msg.ID) {
+			return nil, errNoTurn
+		}
+		delete(z.turns, msg.RequestID)
+		return row{"action": "ack", "id": msg.ID}, nil
+	}
+	parts, truncated := orca.Split(msg.Text, t.agent, t.member)
+	out := row{"action": "outbox", "id": msg.ID, "request": msg.RequestID, "to": t.peer, "parts": parts, "truncated": truncated}
+	if t.output != nil {
+		if !t.presented {
+			if len(t.scanner.Scan(z.now, []orca.FileMeta{t.fileMeta})) == 0 {
+				return row{"action": "waiting", "request": msg.RequestID}, nil
+			}
+			if fresh, e := t.scanner.Record(z.now, t.fileMeta, t.output.Data); e != nil || !fresh {
+				return nil, errNoTurn
+			}
+			z.checkOutput(t)
+		}
+	}
+	if t.decision != nil {
+		out["file"] = *t.decision
+		if t.decision.Status == "offered" {
+			out["parts"] = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+		}
+	}
+	if t.output != nil {
+		out["attachment"] = t.output
+	}
+	t.presented = true
+	return out, nil
+}
+
+func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	switch q.Op {
+	case "roster", "zone-status", "zone-stop", "zone-start", "station-mode":
+		return z.control(q)
+	case "recover":
+		// Only restart the handoff queue. The enclosing process retains
+		// the temporary station, files and recipients.
+		saved, e := z.queue.Snapshot()
+		if e != nil {
+			return nil, e
+		}
+		restored, e := orca.RestoreWithClock(saved, func() time.Time { return z.now })
+		if e != nil {
+			return nil, e
+		}
+		z.queue = restored
+		return row{"action": "recovered", "pending": len(z.turns)}, nil
+	case "status":
+		slot, _ := z.manager.SelectStation(z.work, 0)
+		return row{"action": "status", "work": z.work, "comm": z.comm, "mode": z.wechat.Mode(), "linked": z.manager.Authorize(z.comm, z.work) == nil, "slot": slot.Slot, "pending": len(z.turns)}, nil
+	case "mode":
+		if !z.wechat.SetMode(q.Mode, q.Sequence) {
+			return nil, errors.New("无效或过时的模式请求")
+		}
+		return row{"action": "mode", "mode": z.wechat.Mode()}, nil
+	case "unlink":
+		if e := z.manager.DisableLink(z.comm); e != nil {
+			return nil, e
+		}
+		z.wechat.SetReady(false)
+		return row{"action": "unlinked"}, nil
+	case "link":
+		if e := z.manager.EnableLink(z.comm); e != nil {
+			return nil, e
+		}
+		if e := z.manager.Pair(z.comm); e != nil {
+			return nil, e
+		}
+		z.wechat.SetReady(true)
+		return row{"action": "linked"}, nil
+	case "select":
+		if e := z.manager.UseStation(z.work, q.Slot); e != nil {
+			return nil, e
+		}
+		return row{"action": "selected", "slot": q.Slot}, nil
+	case "message":
+		if q.Message == nil || q.Message.ID == "" || len(q.Message.ID) > 96 || q.Task != "" || q.Answer != "" || len(q.Params) != 0 {
+			return nil, errors.New("无效的消息事件")
+		}
+		if z.manager.Authorize(z.comm, z.work) != nil {
+			return row{"action": "drop", "reason": "unavailable"}, nil
+		}
+		raw, err := z.manager.ControlJSON(z.comm)
+		if err != nil {
+			return nil, errNoTurn
+		}
+		if string(raw) != z.roster {
+			if z.wechat.ReloadControl(raw) != nil {
+				return nil, errNoTurn
+			}
+			z.roster = string(raw)
+		}
+		result := z.wechat.Handle(z.now, *q.Message)
+		prior := []row{}
+		for _, v := range result.Before {
+			prior = append(prior, z.accept(v, ""))
+		}
+		out := z.accept(result, q.Message.ID)
+		if len(prior) > 0 {
+			out["before"] = prior
+		}
+		return out, nil
+	case "advance":
+		if q.Seconds < 1 || q.Seconds > 3600 {
+			return nil, errors.New("时间增量超出范围")
+		}
+		z.now = z.now.Add(time.Duration(q.Seconds) * time.Second)
+		z.expireOffers()
+		rows := []row{}
+		for _, r := range z.wechat.Flush(z.now, false) {
+			rows = append(rows, z.accept(r, ""))
+		}
+		return row{"action": "flushed", "items": rows}, nil
+	case "act":
+		return z.act(ctx, q)
+	case "peek", "ack":
+		return z.deliver(q)
+	default:
+		return nil, errors.New("不支持的离线事件")
+	}
+}
+func runZones(ctx context.Context, r io.Reader, w io.Writer, tools ...string) error {
+	return runZoneStream(ctx, r, w, false, tools...)
+}
+func runZoneStream(ctx context.Context, r io.Reader, w io.Writer, history bool, tools ...string) error {
+	z, e := newZones()
+	if e != nil {
+		return e
+	}
+	defer func() { z.close() }()
+	if history {
+		z.history = &zoneHistory{Version: 1, Epoch: z.now.UTC()}
+		z.now = z.history.Epoch
+	}
+	if len(tools) == 1 {
+		z.tools = tools[0]
+	}
+	in := bufio.NewScanner(r)
+	limit := 512 << 10
+	if history {
+		limit = 6 << 20
+	}
+	in.Buffer(make([]byte, 4096), limit)
+	first := true
+	out := json.NewEncoder(w)
+	for in.Scan() {
+		var q zoneInput
+		var result row
+		if e = station.DecodeStrict(in.Bytes(), &q); e != nil {
+			e = errors.New("输入的事件格式不正确")
+		} else if q.Op == "resume" && history && first {
+			var restored *zoneSession
+			restored, e = restoreZones(ctx, q.Snapshot)
+			if e == nil {
+				restored.tools = z.tools
+				z.close()
+				z = restored
+				result = row{"action": "resumed", "pending": len(z.turns)}
+			}
+		} else if len(in.Bytes()) > 512<<10 {
+			e = errRestore
+		} else {
+			result, e = z.event(ctx, q)
+		}
+		first = false
+		if e != nil {
+			result = row{"action": "error", "error": e.Error()}
+		}
+		if e = out.Encode(result); e != nil {
+			return e
+		}
+	}
+	return in.Err()
+}

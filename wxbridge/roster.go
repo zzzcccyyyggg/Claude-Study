@@ -1,0 +1,114 @@
+package wxbridge
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Contacts and groups have independent stable numbering. Retiring an old
+// label never releases its thread number to a different name.
+type labelSlots struct {
+	ids  map[string]uint64
+	last uint64
+}
+
+func (l *labelSlots) assign(name string, group bool) string {
+	if l.ids == nil {
+		l.ids = make(map[string]uint64)
+	}
+	n, ok := l.ids[name]
+	if !ok {
+		l.last++
+		n = l.last
+		l.ids[name] = n
+	}
+	switch {
+	case group:
+		return fmt.Sprintf("-g%d", n)
+	case n == 1:
+		return ""
+	default:
+		return fmt.Sprintf("-%d", n)
+	}
+}
+func (l *labelSlots) trim(live map[string]*route) {
+	for len(l.ids) > 64 {
+		oldest := ""
+		for name, id := range l.ids {
+			if live[name] == nil && (oldest == "" || id < l.ids[oldest]) {
+				oldest = name
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		delete(l.ids, oldest)
+	}
+}
+
+// ReloadControl replaces the roster without transferring chat history or
+// outstanding confirmations between owners. Invalid input changes nothing.
+// As on a restart, per-session model overrides revert to the saved profile.
+func (b *Bridge) ReloadControl(raw []byte) error {
+	next, err := NewFromControl(raw)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	old := make(map[string]*route)
+	for _, p := range b.routes {
+		old[p.name] = p
+	}
+	live := make(map[string]*route)
+	for _, p := range next.routes {
+		live[p.name] = p
+		if p.group() {
+			p.suffix = b.groupSlots.assign(p.name, true)
+		} else {
+			p.suffix = b.privateSlots.assign(p.name, false)
+		}
+		prev := old[p.name]
+		if prev == nil || prev.group() != p.group() {
+			continue
+		}
+		p.seen, p.screen = prev.seen, prev.screen
+		if _, unchanged := prev.defaults[p.current]; unchanged && slices.Contains(p.targets, prev.current) {
+			p.current = prev.current
+		}
+		if !p.group() && prev.batch != nil && (prev.batch.agent == "" || slices.Contains(p.targets, prev.batch.agent)) {
+			p.batch = prev.batch
+		}
+		for _, t := range p.targets {
+			key := p.thread(t)
+			if b.busy[key] {
+				next.busy[key] = true
+			}
+		}
+	}
+	for _, p := range next.routes {
+		prev := old[p.name]
+		if p.group() || prev == nil || prev.group() || prev.pending == nil {
+			continue
+		}
+		q := *prev.pending
+		source := live[q.peer.name]
+		if source == nil || source.group() != q.peer.group() {
+			continue
+		}
+		if source.group() {
+			if next.admin != p || source.self != q.peer.self || source.members[fold(q.sender)] != q.sender {
+				continue
+			}
+		} else if source != p || !slices.Contains(p.targets, q.target) {
+			continue
+		}
+		q.peer = source
+		p.pending = &q
+	}
+	b.privateSlots.trim(live)
+	b.groupSlots.trim(live)
+	b.routes, b.admin, b.busy = next.routes, next.admin, next.busy
+	b.notices = next.notices
+	return nil
+}

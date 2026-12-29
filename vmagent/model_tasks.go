@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	errModelScale  = fileFailure("format", "模型放大需要 JPG 或 PNG，最多 262144 个输入像素、64 MiB")
-	errModelOCR    = fileFailure("format", "OCR 需要清晰的 JPG 或 PNG 印刷文字图片")
-	errModelSpeech = fileFailure("format", "转录需要含第一条音轨的 MP4、M4A、MP3、FLAC 或 WAV，最长 10 分钟、至多 512 MiB")
+	errEmptyModelText = fileFailure("format", "没有识别到有效的文字")
+	errModelScale     = fileFailure("format", "模型放大需要 JPG 或 PNG，最多 262144 个输入像素、64 MiB")
+	errModelOCR       = fileFailure("format", "OCR 需要清晰的 JPG 或 PNG 印刷文字图片")
+	errModelSpeech    = fileFailure("badaudio", "转录需要含第一条音轨的 MP4、M4A、MP3、FLAC 或 WAV，最长 10 分钟、至多 512 MiB")
 )
 
 // Only the installed tools directory is considered. Never read a model
@@ -89,7 +90,7 @@ func modelText(r io.Reader) ([]byte, error) {
 	}
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	if len(data) == 0 {
-		return nil, fileFailure("format", "没有识别到有效的文字")
+		return nil, errEmptyModelText
 	}
 	return data, nil
 }
@@ -183,7 +184,10 @@ func (w *taskDir) prepareSpeech(ctx context.Context, logical, name string) error
 		}
 		return e
 	}
-	return w.speechWave(ctx)
+	if e := w.speechWave(ctx); e != nil {
+		return e
+	}
+	return w.requireSpeech(ctx)
 }
 
 func (w *taskDir) modelTask(ctx context.Context, id string, q station.TaskRequest) (out station.TaskResult, err error) {
@@ -196,8 +200,10 @@ func (w *taskDir) modelTask(ctx context.Context, id string, q station.TaskReques
 		if e := w.prepareSpeech(ctx, q.Args[0], name); e != nil {
 			return out, e
 		}
-		// No Whisper binary is in the offline executable allowlist.
-		return out, fileFailure("unsupported", "音轨已校验，离线环境未接入 whisper-cli.exe、ggml-small-q5_1.bin")
+		if e := w.runSpeech(ctx, q.Args); e != nil {
+			return out, e
+		}
+		return w.speechResult(ctx, id)
 	case "OCR文字识别", "图片放大":
 		raw, e := w.readSmall(ctx, q.Args[0], 64<<20)
 		if e != nil {

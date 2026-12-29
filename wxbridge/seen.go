@@ -1,0 +1,105 @@
+package wxbridge
+
+import "time"
+
+type bubble struct{ side, text string }
+
+func same(a, b bubble) bool { return a.side == b.side && similar(a.text, b.text, 90, false) }
+
+// align places the previous tail over the current screen. A partially
+// visible first line only contributes if it matches. Ties favor the most
+// recent occurrence to avoid replaying stationary, repeated messages.
+func align(previous, current []bubble) (string, int) {
+	if previous == nil {
+		return "first", len(current)
+	}
+	if len(previous) == 0 {
+		return "empty", 0
+	}
+	hitsBest, cut := 0, -1
+	for end := range current {
+		hits, total := 0, 0
+		for j := 0; j <= end && j < len(previous); j++ {
+			if same(previous[len(previous)-1-j], current[end-j]) {
+				hits++
+				total++
+			} else if end != j {
+				total++
+			}
+		}
+		if hits > 0 && hits >= hitsBest && 5*hits >= 3*total {
+			hitsBest, cut = hits, end+1
+		}
+	}
+	if cut < 0 {
+		return "lost", len(current)
+	}
+	return "overlap", cut
+}
+
+// Observe accepts a synthetic screen in chronological order. The first
+// screen seeds history. Call Handle instead for a single already-new event.
+func (b *Bridge) Observe(now time.Time, title string, events []Event) (string, []Result) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.selectRoute(title)
+	if p == nil {
+		return "unknown-peer", nil
+	}
+	if len(events) > 50 {
+		events = events[len(events)-50:]
+	}
+	current := make([]bubble, len(events))
+	for i, e := range events {
+		text := e.OCR
+		if e.Text != "" {
+			text = e.Text
+		}
+		if len(text) > 128<<10 || (e.Side != "L" && e.Side != "R") {
+			return "invalid", nil
+		}
+		current[i] = bubble{e.Side, text}
+	}
+	previous := p.screen
+	how, cut := align(previous, current)
+	if how == "overlap" {
+		p.screen = append(p.screen, current[cut:]...)
+		if len(p.screen) > 50 {
+			p.screen = p.screen[len(p.screen)-50:]
+		}
+	} else {
+		p.screen = current
+	}
+	var out []Result
+	for i, e := range events {
+		if e.Side != "L" {
+			continue
+		}
+		if how == "lost" {
+			known := false
+			for _, old := range previous {
+				if same(old, current[i]) {
+					known = true
+					break
+				}
+			}
+			if known {
+				continue
+			}
+			if !p.group() {
+				if i > 0 && b.mode == "auto" {
+					r := b.result(p, "", "reply").reply(p.name, "会话记录未能对齐，缺少回复时请重新发送。")
+					r.Reason = "lost-alignment"
+					out = append(out, r)
+					break
+				}
+				continue
+			}
+		} else if i < cut {
+			continue
+		}
+		e.Title = title
+		out = append(out, b.handle(now, p, e))
+	}
+	return how, out
+}

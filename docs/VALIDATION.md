@@ -8,6 +8,7 @@
 
 ```sh
 python scripts/check.py
+python scripts/zones.py
 python scripts/demo.py
 python scripts/package_source.py
 ```
@@ -15,6 +16,7 @@ python scripts/package_source.py
 | 检查 | 预期 |
 | --- | --- |
 | [check.py](../scripts/check.py) | `gofmt -l` 没有待格式化的文件，`go test` 与 `go vet` 成功，并在临时目录构建 11 个目标，最后显示 `Checks passed.` |
+| [zones.py](../scripts/zones.py) | 47 次交互，包括停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |
 
@@ -36,6 +38,18 @@ Windows amd64 构建网关、站端和 VM 代理。Linux amd64 与 arm64 各构�
 ```
 
 核对运行内存在重启后更新。配置保存和实际生效有不同的时点。这里使用合成资源、临时工具记录和模拟配对状态，不会启动真实虚拟机或网页服务。
+
+使用 `-offline-ui-mac` 可以额外回放 macOS 更新安装确认。它仍是同一个可执行程序的模拟模式。下列请求在一个新会话中依次检查更新、查询状态、确认收到的版本、导入合成归档并复核。
+
+```jsonl
+{"method":"POST","path":"/api/update/check","body":{}}
+{"method":"GET","path":"/api/state"}
+{"method":"POST","path":"/api/install-update","body":{"version":"1.6.8"}}
+{"method":"POST","path":"/api/vm/import-package?name=qa-guest.zip","sample":"qa-guest.zip"}
+{"method":"POST","path":"/api/vm/verify","body":{"local_only":true}}
+```
+
+更新签名只对本次生成的合成样本有效。查看器返回空白页面标识。配对仅接受标有 `offline-v1` 的合成记录，预览、提交、确认和过期分支见[配对测试](../station/pair_test.go)。
 
 ### 针对某条路径重复测试
 
@@ -60,18 +74,32 @@ go test -count=1 -tags=stationtools -run 'TestWindowsDocumentTools|TestPDF' ./vm
 
 默认检查不需要这些文件。该组工具已在原验收目录实跑，覆盖 DOCX 和 PDF 的文字、图片说明、合并、倒序与重复页、图片长边限制、超限拒绝和坏文件拒绝。单独测试不会启动四进程联调。
 
+### 可选的模型测试
+
+已有固定工具目录、`super-resolution-10.onnx`、`chi_sim.traineddata` 和语音模型时可额外验证。语音优先校验原版单文件 CLI。本次使用 [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.2) 的 Windows x64 官方发布包。包名、目录和摘要见[加载代码](../vmagent/model_speech.go)，未验证与原版构建的逐字一致性。
+
+```powershell
+$env:WSCOMPUTE_MODEL_TOOLS = $env:WSCOMPUTE_DOC_TOOLS
+go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
+```
+
+以上 Go 测试覆盖放大结果抽样、OCR 和语音模型加载。逐像素对照以及英文合成语句转录来自下方本机验收。
+
 ## 本地样本验收快照
 
 下列统计来自本次复原版本。原始部署、原版客户端、Windows 安装包、虚拟机镜像、测试工具包和反汇编数据库不随仓库分发。独立克隆能复跑本仓库的 Go 测试与标准库演示，无法单靠仓库重放这些私有样本。
 
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
-| Go 回归 | 199 项顶层测试 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 284 项顶层测试 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Linux amd64 客机 | 14 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
+| 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
+| 微信细项对照 | 536 / 543 | 7 个已知差异见[分区覆盖](ZONE-COVERAGE.md) |
 | 上游协议 | 5 项 | 独立核对公开实现的协议测试 |
 | 断网 Linux 客机 | 133 条命令 | 原版 pc 连接复原网关，核对代理、同步、任务及复制路径 |
 | Windows 与 Linux 四进程 | 44 条命令 | 38 条正常返回，6 条预期拒绝或取消，核对权限回收、地区切换、重连和文件往返 |
-| 可选工具 | 43 条命令 | 检查 14 个音视频相关输出和 6 个文档相关输出，含下载后的摘要对照 |
-| 设置回放 | 40 次请求 | 13 条路径成功，兼测状态冲突、参数错误和方法拒绝 |
+| 可选工具 | 49 条命令 | 检查 14 个音视频相关输出、6 个文档和 3 个模型输出，含下载后的摘要对照 |
+| 设置回放 | 57 次交互 | 18 条路径成功，含 2 次额外的合成配对回调，兼测状态冲突、参数错误和方法拒绝 |
 
 四进程环境的外侧和内侧使用两条虚拟串口，Linux 客机不配置网卡。站端和 VM 分开持有各自的目录。文件样本为 537,865 字节，超过初始窗口。放入后从客机核对内容，反转字节再取回，接着测试重名和空文件。7 次开流中 5 次接受、2 次拒绝，拒绝后再次操作成功。两端均观测到非控制流的窗口更新。没有把文件正文写入流量统计。
 

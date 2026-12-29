@@ -197,6 +197,15 @@ func serve(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink) erro
 	}
 }
 func run() error {
+	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones-log" {
+		return runZoneStream(context.Background(), os.Stdin, os.Stdout, true, os.Args[2:]...)
+	}
+	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones" {
+		return runZones(context.Background(), os.Stdin, os.Stdout, os.Args[2:]...)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "-offline-ui-mac" {
+		return platformSession(context.Background(), os.Stdin, os.Stdout, true)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-ui" {
 		return operatorSession(context.Background(), os.Stdin, os.Stdout)
 	}

@@ -1,0 +1,109 @@
+package wxbridge
+
+import (
+	"bytes"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+func safeOutputName(s string) bool {
+	return len(s) > 0 && len(s) <= 200 && utf8.ValidString(s) && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:") && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+func heldName(name string) bool {
+	name = strings.ToLower(name)
+	if strings.HasPrefix(name, "id_") {
+		return true
+	}
+	for _, ending := range []string{".key", ".pem", ".env", ".kdbx", ".p12", ".pfx"} {
+		if strings.HasSuffix(name, ending) {
+			return true
+		}
+	}
+	for _, marker := range []string{"password", "credential", "secret", "passwd", "token"} {
+		if strings.Contains(name, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// These checks are a conservative offline filter. They return a reason
+// only, never a matching substring, and never inspect archive members.
+var sensitiveHeader = regexp.MustCompile("(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY|orca://\\S+|[a-z][a-z0-9+.-]*://[^\\s/@:]+:[^\\s/@]{3,}@)")
+var sensitiveValue = regexp.MustCompile("(^|[^a-zA-Z0-9])(?:sk-[-\\w]{16,}|gh[pours]_[a-zA-Z0-9]{20,}|github_pat_\\w{20,}|xox[abposr]-[-a-zA-Z0-9]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|glpat-[-\\w]{20,}|AIza[-\\w]{35}|eyJ[-\\w]{8,}\\.eyJ[-\\w]{8,}\\.[-\\w]{8,})")
+var secretLabel = regexp.MustCompile("(?i)(?:^|[^a-z0-9])(pass(?:word|wd|phrase)|pwd|token|secret|(?:api|access|private)[_-]?key|client[_-]?secret|密码|口令|令牌|密钥|秘钥)[\"']?\\s*[:=：为是]\\s*[\"'“「]?")
+
+func sensitiveText(data []byte) bool {
+	if sensitiveHeader.Match(data) || sensitiveValue.Match(data) {
+		return true
+	}
+	for len(data) > 0 {
+		index := secretLabel.FindSubmatchIndex(data)
+		if index == nil {
+			return false
+		}
+		label := strings.ToLower(string(data[index[2]:index[3]]))
+		data = data[index[1]:]
+		value := data
+		if i := bytes.IndexFunc(value, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune("\"'”」*", c) }); i >= 0 {
+			value = value[:i]
+		}
+		if len(value) == 0 || bytes.IndexByte([]byte("<[{$"), value[0]) >= 0 || bytes.HasPrefix(value, []byte("...")) || len(value) >= 4 && bytes.EqualFold(value[:4], []byte("xxxx")) {
+			continue
+		}
+		if label[0] >= 128 || label == "pwd" || strings.HasPrefix(label, "pass") {
+			if utf8.RuneCount(value) >= 4 {
+				return true
+			}
+		} else if utf8.RuneCount(value) >= 8 && bytes.IndexFunc(bytes.TrimRight(value, ",;"), func(r rune) bool { return !unicode.IsDigit(r) }) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func checkOutput(f Attachment) (media, reason string, confirm bool) {
+	if len(f.Data) == 0 {
+		return "", "empty", false
+	}
+	if len(f.Data) > 20<<20 {
+		return "", "too-big", false
+	}
+	kind := fileKind(f.Data)
+	if len(f.Data) >= 12 && string(f.Data[:4]) == "RIFF" && string(f.Data[8:12]) == "WEBP" {
+		kind = "webp"
+	}
+	if kind == "" {
+		return "", "type", false
+	}
+	picture := kind == "png" || kind == "jpg" || kind == "gif" || kind == "webp"
+	if picture && len(f.Data) > 10<<20 {
+		return "", "too-big", false
+	}
+	i := strings.LastIndexByte(f.Name, '.')
+	if i <= 0 {
+		return "", "name-ext-mismatch", false
+	}
+	ext := strings.ToLower(f.Name[i+1:])
+	if ext == "jpeg" || ext == "jpe" {
+		ext = "jpg"
+	}
+	if kind == "text" {
+		if !slices.Contains([]string{"log", "json", "md", "csv", "txt"}, ext) {
+			return "", "name-ext-mismatch", false
+		}
+		if sensitiveText(f.Data) {
+			return "", "secret", false
+		}
+	} else if kind != ext {
+		return "", "name-ext-mismatch", false
+	}
+	if picture && kind != "gif" {
+		return "image", "", false
+	}
+	return "file", "", kind == "zip" || kind == "docx" || kind == "xlsx" || kind == "pptx"
+}

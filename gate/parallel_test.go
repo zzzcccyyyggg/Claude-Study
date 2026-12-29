@@ -236,9 +236,17 @@ func TestLivePolicyRevokesStream(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- g.policyLoop(life) }()
 	expect := func(tier string, region bool) {
+		t.Helper()
 		m := mustRead(t, station)
 		var p proto.Policy
-		if m.T != "policy" || m.ID != 0 || m.Decode(&p) != nil || len(p.Allowed) != 1 || p.Allowed[0] != tier || (p.Region != nil) != region {
+		if m.T != "policy" || m.ID != 0 || m.Decode(&p) != nil || (p.Region != nil) != region {
+			t.Fatal(m, p)
+		}
+		if tier == "" {
+			if len(p.Allowed) != 0 || c.replay.status().StreamConnected {
+				t.Fatal("access during policy replacement", p)
+			}
+		} else if len(p.Allowed) != 1 || p.Allowed[0] != tier {
 			t.Fatal(m, p)
 		}
 	}
@@ -254,6 +262,11 @@ func TestLivePolicyRevokesStream(t *testing.T) {
 			write("region.json", `{"timezone":"zone","locale":"zh_CN.UTF-8"}`)
 			expect("native", false)
 		case 1:
+			// Replacing a file is not atomic on all test platforms.
+			// Exercise the deny-all interval explicitly and require the
+			// stream to have closed before the replacement is published.
+			write("policy.json", "{}")
+			expect("", true)
 			write("policy.json", `{"server":["native","task"],"set":["task"]}`)
 			expect("task", true)
 		case 2:
@@ -275,6 +288,8 @@ func TestLivePolicyRevokesStream(t *testing.T) {
 			if v := c.replay.status().Effective; len(v) != 1 || v[0] != "task" {
 				t.Fatal(v)
 			}
+			write("policy.json", "{}")
+			expect("", true)
 			write("policy.json", `{"server":["native"],"set":["native"]}`)
 			expect("native", true)
 		}
