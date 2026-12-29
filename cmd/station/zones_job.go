@@ -203,7 +203,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				}
 				if err != nil {
 					failed = true
-					job = labTask{ID: q.ID, Task: p.task, State: "failed"}
+					job = labTask{ID: q.ID, Task: p.task, State: "failed", ResultTooLarge: job.ResultTooLarge}
 					break
 				}
 				if !slotJobPending(job.State) {
@@ -263,7 +263,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		text = "算力任务已取消。"
 	case failed || job.State != "done":
 		out["action"] = "failed"
-		text = "算力任务未完成，请检查输入和算力站状态。"
+		text = stationFailure(job, out)
 	case job.File != nil && z.publish(t, job.File) != nil:
 		out["action"] = "failed"
 		text = "文件未能发布到当前会话。"
@@ -310,8 +310,19 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 func validBackground(q zoneInput) bool {
 	return q.Task != "" && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task, Slot: q.Slot, Mode: "background", Params: q.Params})
 }
+func stationFailure(job labTask, out row) string {
+	if job.ResultTooLarge {
+		out["reason"] = "result-capacity"
+		return "算力站已完成任务，但本次会话的剩余容量不足，未下载成果。"
+	}
+	return "算力任务未完成，请检查输入和算力站状态。"
+}
+
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if o := rec.Outcome; o != nil && o.Job.ResultTooLarge && (!o.Failed || o.Job.File != nil || q.Op == "cancel" || q.Mode == "background") {
+		return false
+	}
 	if q.Op == "wait" || q.Op == "cancel" {
 		return rec.Revision >= 5 && rec.Outcome != nil && rec.Outcome.Job.ID == q.ID
 	}

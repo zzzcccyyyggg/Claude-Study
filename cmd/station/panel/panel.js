@@ -714,10 +714,14 @@ $("dispatch").onclick=inspectDispatch;
 
 let download;
 async function exerciseOutput(){
-  const {comm,work}=selected;
+  // Refreshing may reveal a newly created pair with the same two IDs.
+  // The click belongs only to the allocation shown before this refresh.
+  const {comm,work,allocation}=selected;
   await refresh();
-  if(selected.comm!==comm||selected.work!==work||$("workspaceOutput").disabled)
-    throw Error("分区或出件条件已变化，请检查当前配置。");
+  if(!allocation||selected.allocation!==allocation||selected.comm!==comm||selected.work!==work)
+    throw Error("通讯区已切换或重新创建，未发送报告。请核对刷新后的通讯区和联系人。");
+  if($("workspaceOutput").disabled)
+    throw Error("出件条件已变化，请检查当前配置。");
   const events=$("events"), name="示例报告.txt", data=btoa("report-"+crypto.randomUUID());
   const log=text=>events.append(node("li","",text));
   $("notice").hidden=true;
@@ -831,7 +835,8 @@ $("review").onclick=()=>run(async()=>{
   await eventCall("advance",{seconds:3});
   let out;
   try{out=await eventCall("dispatch-peek")}
-  catch{
+  catch(e){
+    if(e.message===failures.STALE_ROUTE)throw e;
     show("待处理任务",hint("当前没有可确认的回复。请检查分区授权和运行状态。任务可能仍在等待执行。"));
     return;
   }

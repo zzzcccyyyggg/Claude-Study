@@ -237,8 +237,15 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if z.store != nil && sensitiveEvent(q) {
 		return nil, errHistorySensitive
 	}
-	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || q.Mode == "background" || z.tracksStationJobs()) && !z.roomForEvent(q) {
-		return nil, errHistoryCapacity
+	resultEvent := q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
+	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || resultEvent || q.Mode == "background" || z.tracksStationJobs()) {
+		budget, ok := z.eventBudget(q)
+		if !ok {
+			return nil, errHistoryCapacity
+		}
+		if resultEvent {
+			ctx = context.WithValue(ctx, stationResultBudget{}, budget)
+		}
 	}
 	result, err := z.step(ctx, q)
 	if z.workerFault {

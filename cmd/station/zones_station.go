@@ -112,14 +112,15 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
-	Status *proto.PcStatus        `json:"status,omitempty"`
-	Region *proto.WorkspaceRegion `json:"region,omitempty"`
-	ID     string                 `json:"id"`
-	Task   string                 `json:"task"`
-	State  string                 `json:"state"`
-	Trace  []string               `json:"requests"`
-	Text   string                 `json:"text"`
-	File   *labFile               `json:"file,omitempty"`
+	Status         *proto.PcStatus        `json:"status,omitempty"`
+	Region         *proto.WorkspaceRegion `json:"region,omitempty"`
+	ID             string                 `json:"id"`
+	Task           string                 `json:"task"`
+	State          string                 `json:"state"`
+	Trace          []string               `json:"requests"`
+	Text           string                 `json:"text"`
+	File           *labFile               `json:"file,omitempty"`
+	ResultTooLarge bool                   `json:"result_too_large,omitempty"`
 }
 
 func (s *localSlot) call(t *labTask, kind string, q, v any) error {

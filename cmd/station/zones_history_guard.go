@@ -275,13 +275,16 @@ func failedWithoutChanges(q zoneInput, result row) bool {
 	return q.Op == "verify-delivery" && result["action"] == "unconfirmed" || result["changed"] != true && result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
 }
 
+// A wait gets its own request budget after accounting for other jobs.
+type stationResultBudget struct{}
+
 // Bound the new record before changing the queue. Preserve room for a
 // wait, an optional assistant reply and the final peek/ack on each active
 // station request. Unrelated operations must not consume those slots.
-func (z *zoneSession) roomForEvent(q zoneInput) bool {
+func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	h := z.history
 	if h == nil || h.full {
-		return false
+		return 0, false
 	}
 	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q}
 	for i := range rec.Result {
@@ -289,7 +292,7 @@ func (z *zoneSession) roomForEvent(q zoneInput) bool {
 	}
 	b, err := json.Marshal(rec)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	size, events := len(b)+1, 1
 	// A clock change can age a queued attachment past its startup deadline.
@@ -299,7 +302,8 @@ func (z *zoneSession) roomForEvent(q zoneInput) bool {
 		events++
 	}
 	const observation = 64 << 10
-	const reply = ((station.InlineBytes+2)/3)*4 + observation + 4096
+	const encodedInline = ((station.InlineBytes + 2) / 3) * 4
+	const reply = encodedInline + observation + 4096
 	reserveResult := func(assistant bool) {
 		size += reply
 		events += 2 // peek, ack
@@ -330,7 +334,14 @@ func (z *zoneSession) roomForEvent(q zoneInput) bool {
 	case q.Op == "cancel":
 		size += observation + 1024
 	}
-	return len(h.Events)+events <= historyCount && h.used+size <= historyLimit-256
+	free := historyLimit - 256 - h.used - size
+	if len(h.Events)+events > historyCount || free < 0 {
+		return 0, false
+	}
+	// A foreground task or wait replaces one inline reservation. Larger
+	// files may use only the remaining whole base64 groups, never another
+	// job's reservation or its recovery space.
+	return int64((encodedInline + free) / 4 * 3), true
 }
 
 func (z *zoneSession) reserveStageRecovery(q zoneInput) bool {

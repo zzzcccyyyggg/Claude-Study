@@ -23,7 +23,11 @@ func (r *Replay) RecordLocalInline(kind string, size int, started time.Time) {
 	if r.peer == nil || (kind != "get" && kind != "put") || size <= 0 || size > station.InlineBytes {
 		return
 	}
-	stat := proto.XferStat{Kind: kind, Bytes: int64(size), Ms: max(1, time.Since(started).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
+	r.recordFolderTransfer(kind, int64(size), started)
+}
+
+func (r *Replay) recordFolderTransfer(kind string, size int64, started time.Time) {
+	stat := proto.XferStat{Kind: kind, Bytes: size, Ms: max(1, time.Since(started).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
 	r.peer.mu.Lock()
 	r.peer.lastXfer = &stat
 	r.peer.mu.Unlock()
@@ -70,7 +74,7 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 	// A malformed resume table, cancellation or rejected attachment may
 	// leave an unclaimed grant. Once attached, serveXfer owns its release.
 	if grant.Xfer != "" {
-		defer r.abandonLocalPut(grant.Xfer)
+		defer r.abandonLocalFolder(grant.Xfer, "put")
 	}
 	var put proto.PutReply
 	if response.Decode(&put) != nil {
@@ -89,18 +93,8 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 	if err = ctx.Err(); err != nil {
 		return trace, err
 	}
-	c := r.control
-	if c == nil {
-		c = &control{replay: r}
-	}
-	client, server := net.Pipe()
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		c.servePc(ctx, server)
-	}()
-	stop := context.AfterFunc(ctx, func() { client.Close() })
-	defer func() { stop(); client.Close(); <-stopped }()
+	client, closeLane := r.localFolderLane(ctx)
+	defer closeLane()
 	// A single lane is sufficient for every missing block, including the
 	// commit-only case. Do not expose station transfer identifiers in traces.
 	attach, err := proto.NewMsg("xfer.pc", 0, proto.XferAttach{Xfer: put.Xfer, N: 0})
@@ -129,7 +123,7 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 			}
 		}
 		trace = append(trace, "chunk")
-		reply, e := localFolderExchange(ctx, client, "chunk", header, payload)
+		reply, e := localFolderExchange(ctx, client, "chunk", header, payload, "ok")
 		if e != nil {
 			return trace, e
 		}
@@ -141,17 +135,32 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 		}
 	}
 	trace = append(trace, "commit")
-	reply, err := localFolderExchange(ctx, client, "commit", struct{}{}, nil)
+	reply, err := localFolderExchange(ctx, client, "commit", struct{}{}, nil, "ok")
 	if err == nil && station.DecodeStrict(reply.Body, &struct{}{}) != nil {
 		err = errors.New("提交回执无效")
 	}
 	return trace, err
 }
 
-func (r *Replay) abandonLocalPut(token string) {
+func (r *Replay) localFolderLane(ctx context.Context) (net.Conn, func()) {
+	c := r.control
+	if c == nil {
+		c = &control{replay: r}
+	}
+	client, server := net.Pipe()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		c.servePc(ctx, server)
+	}()
+	stop := context.AfterFunc(ctx, func() { client.Close() })
+	return client, func() { stop(); client.Close(); <-stopped }
+}
+
+func (r *Replay) abandonLocalFolder(token, kind string) {
 	r.transfers.mu.Lock()
 	u := r.transfers.slots[token]
-	abandoned := u != nil && u.folder == "put" && u.joined == 0
+	abandoned := u != nil && u.folder == kind && u.joined == 0
 	if abandoned {
 		delete(r.transfers.slots, token)
 	}
@@ -163,7 +172,7 @@ func (r *Replay) abandonLocalPut(token string) {
 
 // A refusal can arrive before the receiver reads the binary payload. Read
 // concurrently to avoid blocking two writers on the unbuffered pipe.
-func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any, payload []byte) (proto.Msg, error) {
+func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any, payload []byte, expect string) (proto.Msg, error) {
 	if err := ctx.Err(); err != nil {
 		return proto.Msg{}, err
 	}
@@ -187,7 +196,7 @@ func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any,
 		sent <- e
 	}()
 	reply, err := proto.ReadMsg(c)
-	if err != nil || reply.T != "ok" {
+	if err != nil || reply.T != expect {
 		c.Close()
 	}
 	writeErr := <-sent
@@ -197,7 +206,7 @@ func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any,
 	if err != nil {
 		return reply, err
 	}
-	if reply.ID != 0 || reply.T != "ok" {
+	if reply.ID != 0 || reply.T != expect {
 		return reply, localFolderError(reply)
 	}
 	return reply, writeErr

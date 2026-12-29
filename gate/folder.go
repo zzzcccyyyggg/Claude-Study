@@ -52,6 +52,12 @@ func (r *Replay) forwardFolder(ctx context.Context, m proto.Msg) (proto.Msg, err
 		return proto.Msg{}, err
 	}
 	resp, err := r.peer.forwardContext(ctx, out)
+	if m.T == "get" && ctx.Err() != nil {
+		// A sent get may have reserved a file before the reply arrived.
+		// Only the gate's own token is eligible for cleanup.
+		r.releaseFolder(token)
+		return proto.Msg{}, ctx.Err()
+	}
 	if err != nil || resp.T != "reply" {
 		return resp, err
 	}
@@ -60,7 +66,8 @@ func (r *Replay) forwardFolder(ctx context.Context, m proto.Msg) (proto.Msg, err
 		Size         int64
 		Chunk, Conns int
 	}
-	if resp.Decode(&meta) != nil {
+	if resp.Decode(&meta) != nil || m.T == "get" && meta.Size > station.InlineBytes && meta.Xfer == "" {
+		r.releaseFolder(token)
 		return fail("badreply", "传输回复无效")
 	}
 	if meta.Xfer == "" {
@@ -238,10 +245,11 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				refuse(err.Error())
 				return
 			}
-			stat := proto.XferStat{Kind: u.folder, Bytes: u.Size, Ms: max(1, time.Since(u.created).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
-			r.peer.mu.Lock()
-			r.peer.lastXfer = &stat
-			r.peer.mu.Unlock()
+			// A local download is complete only after the receiving end has
+			// checked this reply against all bytes received on the pipe.
+			if m.T != "sum" || ctx.Value(localDownload{}) == nil {
+				r.recordFolderTransfer(u.folder, u.Size, u.created)
+			}
 			_ = send(m, "ok", body)
 			return
 		default:

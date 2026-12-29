@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"wscompute/gate"
 	"wscompute/proto"
 	"wscompute/station"
 )
@@ -207,7 +208,6 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 	if kind == "文件校验" && job.Checksum == nil {
 		return t, errors.New("算力任务缺少校验结果")
 	}
-	var e error
 	switch {
 	case job.Checksum != nil:
 		if kind != "文件校验" || job.Checksum.SHA256 != ref.digest || job.Checksum.Bytes != ref.size || ref.expected != "" && job.Checksum.SHA256 != ref.expected {
@@ -221,21 +221,18 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 		}
 		name := path.Base(job.Output.Path)
 		ext := path.Ext(name)
-		if job.Output.Bytes < 0 || job.Output.Bytes > station.InlineBytes ||
+		if job.Output.Bytes < 0 || job.Output.Bytes > gate.LocalAttachmentLimit ||
 			job.Output.Path != "成果/"+name || !station.ValidSharedName(name) ||
 			ext == "" || !strings.HasSuffix(strings.TrimSuffix(name, ext), "-"+job.ID) ||
 			job.Frame != nil && job.Frame.Path != job.Output.Path {
 			return t, errors.New("成果超出演示下载范围")
 		}
-		var get proto.GetReply
-		if e = s.call(&t, "get", proto.GetReq{Path: job.Output.Path, Max: station.InlineBytes}, &get); e != nil {
-			return t, e
+		data, err := s.fetchOutput(ctx, &t, *job.Output, knownSize)
+		if err != nil {
+			return t, err
 		}
-		if get.Xfer != "" || knownSize && get.Size != job.Output.Bytes || get.Size != int64(len(get.Data)) || get.Sha256 != digestFile(get.Data) {
-			return t, errors.New("成果内容不完整")
-		}
-		t.File = &labFile{Name: path.Base(job.Output.Path), Data: get.Data}
-		t.Text = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", kind, get.Size)
+		t.File = &labFile{Name: name, Data: data}
+		t.Text = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", kind, len(data))
 	case job.CSV != nil:
 		t.Text = fmt.Sprintf("表格共 %d 行，%d 列。", job.CSV.Rows, len(job.CSV.Columns))
 	case job.Stats != nil:
@@ -254,4 +251,30 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 		return t, errors.New("算力任务缺少结果")
 	}
 	return t, nil
+}
+
+// Only an explicit output size authorizes a block transfer. A frame-only
+// receipt still uses a bounded inline request.
+func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.OutputFile, known bool) ([]byte, error) {
+	if file.Bytes > station.InlineBytes {
+		if !known {
+			return nil, errSlotJob
+		}
+		if budget, ok := ctx.Value(stationResultBudget{}).(int64); ok && file.Bytes > budget {
+			t.ResultTooLarge = true
+			return nil, errHistoryCapacity
+		}
+		s.seq++
+		data, trace, err := s.gateway.GetLocalBlocks(ctx, s.seq, file.Path, file.Bytes)
+		t.Trace = append(t.Trace, trace...)
+		return data, err
+	}
+	var get proto.GetReply
+	if err := s.call(t, "get", proto.GetReq{Path: file.Path, Max: station.InlineBytes}, &get); err != nil {
+		return nil, err
+	}
+	if get.Xfer != "" || known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) || get.Sha256 != digestFile(get.Data) {
+		return nil, errors.New("成果内容不完整")
+	}
+	return get.Data, nil
 }

@@ -456,7 +456,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			return z.startStationJob(t, job, viaBackend, out)
 		}
 		if err != nil {
-			text = "算力任务未完成，请检查输入和算力站状态。"
+			text = stationFailure(job, out)
 			out["action"] = "failed"
 		} else {
 			text = job.Text

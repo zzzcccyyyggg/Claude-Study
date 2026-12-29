@@ -77,7 +77,7 @@
 {"op":"advance","seconds":4}
 ```
 
-使用最后一行返回的 `items[0].id` 发出 `act`，例如 `task` 为 `文件校验` 时，输入是同批的 `sample.txt`。附件字节使用 Base64。每批至多五份，图片每份上限 10 MiB，其他附件每份上限 20 MiB。站端输入超过 256 KiB 时走[分块传输](STATION-CHUNKS.md)。单个站端返回文件仍限 256 KiB。用 [fetch](INBOUND.md) 可模拟下载延迟、收件失败和重名改写。
+使用最后一行返回的 `items[0].id` 发出 `act`，例如 `task` 为 `文件校验` 时，输入是同批的 `sample.txt`。附件字节使用 Base64。每批至多五份，图片每份上限 10 MiB，其他附件每份上限 20 MiB。站端输入超过 256 KiB 时走[分块传输](STATION-CHUNKS.md)。已知大小的成果超过 256 KiB 时也能分块取回，最多 20 MiB，保存模式另受 4 MiB 历史容量限制。用 [fetch](INBOUND.md) 可模拟下载延迟、收件失败和重名改写。
 
 普通 `-offline-zones` 的附件事件单行上限为 28 MiB，包含 Base64 和事件字段。保存目录的单行上限为 4 MiB，快照模式为 6 MiB，整个可恢复历史仍需装进 4 MiB。大文件边界使用无历史模式单件发送。无附件事件沿用 512 KiB 限制。
 
