@@ -18,23 +18,25 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
-	API      *panelRequest   `json:"api,omitempty"`
-	Admin    *adminInput     `json:"admin,omitempty"`
-	Panel    *panelInput     `json:"panel,omitempty"`
-	Backend  *orca.Frame     `json:"backend,omitempty"`
-	Snapshot []byte          `json:"snapshot,omitempty"`
-	Params   []string        `json:"params,omitempty"`
-	Zone     string          `json:"zone,omitempty"`
-	Roster   json.RawMessage `json:"roster,omitempty"`
-	Op       string          `json:"op"`
-	Message  *wxbridge.Event `json:"message,omitempty"`
-	Seconds  int             `json:"seconds,omitempty"`
-	Sequence uint64          `json:"seq,omitempty"`
-	Mode     string          `json:"mode,omitempty"`
-	ID       string          `json:"id,omitempty"`
-	Task     string          `json:"task,omitempty"`
-	Answer   string          `json:"answer,omitempty"`
-	Slot     int             `json:"slot,omitempty"`
+	Diagnostic *diagRequest            `json:"diagnostic,omitempty"`
+	Delivery   []wxbridge.ChatEvidence `json:"delivery,omitempty"`
+	API        *panelRequest           `json:"api,omitempty"`
+	Admin      *adminInput             `json:"admin,omitempty"`
+	Panel      *panelInput             `json:"panel,omitempty"`
+	Backend    *orca.Frame             `json:"backend,omitempty"`
+	Snapshot   []byte                  `json:"snapshot,omitempty"`
+	Params     []string                `json:"params,omitempty"`
+	Zone       string                  `json:"zone,omitempty"`
+	Roster     json.RawMessage         `json:"roster,omitempty"`
+	Op         string                  `json:"op"`
+	Message    *wxbridge.Event         `json:"message,omitempty"`
+	Seconds    int                     `json:"seconds,omitempty"`
+	Sequence   uint64                  `json:"seq,omitempty"`
+	Mode       string                  `json:"mode,omitempty"`
+	ID         string                  `json:"id,omitempty"`
+	Task       string                  `json:"task,omitempty"`
+	Answer     string                  `json:"answer,omitempty"`
+	Slot       int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
 	canCompute                            bool
@@ -341,8 +343,19 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	if !z.authorized(t) || t.agent != msg.Agent || t.work != msg.Workspace || t.thread != msg.Sender {
 		return nil, errNoTurn
 	}
-	if q.Op == "ack" {
-		if !t.presented || q.ID != msg.ID || !z.queue.Ack(msg.ID) {
+	if q.Op == "ack" || q.Op == "verify-delivery" {
+		if !t.presented || q.ID != msg.ID {
+			return nil, errNoTurn
+		}
+		if q.Op == "verify-delivery" {
+			if (t.output != nil || t.decision != nil) && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+				return nil, errNoTurn
+			}
+			if result, e := z.confirmDelivery(q, t, msg.Text); result != nil || e != nil {
+				return result, e
+			}
+		}
+		if !z.queue.Ack(msg.ID) {
 			return nil, errNoTurn
 		}
 		delete(z.turns, msg.RequestID)
@@ -379,10 +392,21 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
+	if q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
 	switch q.Op {
+	case "diagnose", "verify-delivery":
+		if q.Message != nil || q.Mode != "" || len(q.Params) > 0 || q.Sequence != 0 || q.Zone != "" || q.Roster != nil || q.Answer != "" || q.Task != "" || q.Slot != 0 || q.Seconds != 0 {
+			return nil, errNoTurn
+		}
+		if q.Op == "diagnose" {
+			if q.ID != "" {
+				return nil, errNoTurn
+			}
+			return diagnose(q.Diagnostic)
+		}
+		return z.deliver(q)
 	case "admin", "panel-api":
 		if q.Op == "admin" && q.Admin == nil || q.Op == "panel-api" && q.API == nil || q.Message != nil || q.ID != "" || q.Mode != "" || len(q.Params) != 0 || q.Sequence != 0 || q.Zone != "" || q.Roster != nil || q.Answer != "" || q.Task != "" || q.Slot != 0 || q.Seconds != 0 {
 			return nil, errNoTurn

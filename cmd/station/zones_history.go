@@ -113,12 +113,12 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		if sensitiveEvent(q) {
 			return nil, errHistorySensitive
 		}
-		if !readOnlyZoneEvent(q.Op) && !z.history.room(q) {
+		if !readOnlyZoneEvent(q) && !z.history.room(q) {
 			return nil, errHistoryCapacity
 		}
 	}
 	result, err := z.step(ctx, q)
-	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q.Op) {
+	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
 		z.history.append(zoneRecord{Request: q, Result: rowHash(result), Outcome: z.outcome})
 	}
 	z.outcome = nil

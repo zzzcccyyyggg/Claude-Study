@@ -214,9 +214,7 @@ func TestLivePolicyRevokesStream(t *testing.T) {
 		if e := os.WriteFile(tmp, []byte(body), 0600); e != nil {
 			t.Fatal(e)
 		}
-		if e := os.Rename(tmp, filepath.Join(dir, filename)); e != nil {
-			t.Fatal(e)
-		}
+		replacePolicyFixture(t, tmp, filepath.Join(dir, filename))
 	}
 	// Compare identity against an expendable file. No live listener is needed.
 	write("sock", "a")

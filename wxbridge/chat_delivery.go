@@ -1,0 +1,217 @@
+package wxbridge
+
+import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+// ChatRow contains only the observation used to align successive chat views.
+type ChatRow struct {
+	Side string `json:"side"`
+	Text string `json:"text"`
+}
+
+// ChatCheck records the next observation in an already simulated sequence.
+// Button means a button was found at the decision point after this check.
+type ChatCheck struct {
+	After   []ChatRow `json:"after"`
+	Changed bool      `json:"changed,omitempty"`
+	Cleared bool      `json:"cleared,omitempty"`
+	Input   string    `json:"input,omitempty"`
+	Button  bool      `json:"button,omitempty"`
+}
+
+type ChatEvidence struct {
+	Title     string      `json:"title"`
+	Before    []ChatRow   `json:"before"`
+	Checks    []ChatCheck `json:"checks"`
+	NotPasted bool        `json:"not_pasted,omitempty"`
+}
+
+type ChatDecision struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+var errChatEvidence = errors.New("invalid chat observation")
+
+func validChatRows(rows []ChatRow) bool {
+	if len(rows) > 50 {
+		return false
+	}
+	budget := 128 << 10
+	for _, r := range rows {
+		if (r.Side != "L" && r.Side != "R") || len(r.Text) > budget || !utf8.ValidString(r.Text) {
+			return false
+		}
+		budget -= len(r.Text)
+	}
+	return true
+}
+
+func chatHistory(rows []ChatRow) []bubble {
+	list := make([]bubble, len(rows))
+	for i, r := range rows {
+		list[i] = bubble{r.Side, r.Text}
+	}
+	return list
+}
+
+func chatComparison(s string) string { return comparisonForms.Replace(fold(s)) }
+
+func inputContents(raw string) string {
+	var out strings.Builder
+	for _, line := range strings.Split(raw, "\n") {
+		word := chatComparison(line)
+		switch word {
+		case "send", "发送", "send(s)", "发送(s)":
+		default:
+			out.WriteString(word)
+		}
+	}
+	return out.String()
+}
+
+func stillTyped(input, text string) bool {
+	left, want := []rune(input), []rune(text)
+	if len(left) == 0 || len(want) == 0 {
+		return false
+	}
+	n := min(len(left), len(want))
+	return similar(input, string(want[:n]), 50, false) || similar(input, string(want[len(want)-n:]), 50, false)
+}
+
+// A new right-side bubble after aligned history counts even if OCR is poor.
+// Without overlap the last row needs a matching suffix or changed media.
+func observedReply(before []bubble, c ChatCheck, text string, media bool) bool {
+	if len(c.After) == 0 {
+		return false
+	}
+	if len(before) > 0 {
+		how, cut := align(before, chatHistory(c.After))
+		if how == "overlap" {
+			for _, r := range c.After[cut:] {
+				if r.Side == "R" {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	last := c.After[len(c.After)-1]
+	if last.Side != "R" {
+		return false
+	}
+	if media {
+		return c.Changed
+	}
+	got := chatComparison(last.Text)
+	if got == "" {
+		return false
+	}
+	want := []rune(text)
+	n := min(utf8.RuneCountInString(got), len(want))
+	return similar(got, string(want[len(want)-n:]), 60, false)
+}
+
+// CheckDelivery classifies one synthetic outgoing text segment or attachment.
+// It never acknowledges a queue entry or attempts delivery. A pending result
+// means the caller supplied only a prefix of the required observations.
+func (b *Bridge) CheckDelivery(peer, text string, media bool, evidence ChatEvidence) (ChatDecision, error) {
+	if !validLabel(peer) || len(text) > 128<<10 || !utf8.ValidString(text) || len(evidence.Title) > 1024 || !utf8.ValidString(evidence.Title) ||
+		len(evidence.Checks) > 3 || !validChatRows(evidence.Before) || evidence.NotPasted && (!media || len(evidence.Checks) > 0) {
+		return ChatDecision{}, errChatEvidence
+	}
+	for _, c := range evidence.Checks {
+		if !validChatRows(c.After) || len(c.Input) > 128<<10 || !utf8.ValidString(c.Input) {
+			return ChatDecision{}, errChatEvidence
+		}
+	}
+	target := chatComparison(text)
+	if !media && target == "" {
+		return ChatDecision{}, errChatEvidence
+	}
+	b.mu.Lock()
+	route := b.selected(evidence.Title)
+	match := route != nil && route.name == peer
+	b.mu.Unlock()
+	if !match {
+		return ChatDecision{"failed", "wrong-chat"}, nil
+	}
+	if evidence.NotPasted {
+		return ChatDecision{"failed", "not-pasted"}, nil
+	}
+	before := chatHistory(evidence.Before)
+	checks := evidence.Checks
+	if media {
+		return checkMedia(before, checks), nil
+	}
+	return checkText(before, checks, target), nil
+}
+
+func checkMedia(before []bubble, checks []ChatCheck) ChatDecision {
+	for i, c := range checks {
+		if c.Changed || c.Cleared {
+			if observedReply(before, c, "", true) {
+				return ChatDecision{"sent", "outgoing"}
+			}
+			if c.Changed && c.Cleared {
+				return ChatDecision{"sent", "cleared-and-changed"}
+			}
+			if c.Cleared {
+				return ChatDecision{"unsure", "cleared"}
+			}
+		}
+		if i == 1 && !c.Button || i == 2 {
+			return ChatDecision{"failed", "not-sent"}
+		}
+	}
+	return ChatDecision{"pending", "more-checks"}
+}
+
+func checkText(before []bubble, checks []ChatCheck, target string) ChatDecision {
+	sent := ChatDecision{"sent", "outgoing"}
+	pending := ChatDecision{"pending", "more-checks"}
+	if len(checks) == 0 {
+		return pending
+	}
+	if observedReply(before, checks[0], target, false) {
+		return sent
+	}
+	if len(checks) < 2 {
+		return pending
+	}
+	if observedReply(before, checks[1], target, false) {
+		return sent
+	}
+	if inputContents(checks[0].Input) == "" {
+		if checks[0].Changed {
+			return ChatDecision{"unsure", "changed"}
+		}
+		if len(checks) < 3 {
+			return pending
+		}
+		if observedReply(before, checks[2], target, false) {
+			return sent
+		}
+		return ChatDecision{"unsure", "no-outgoing"}
+	}
+	left := inputContents(checks[1].Input)
+	if left == "" {
+		return ChatDecision{"unsure", "cleared"}
+	}
+	if checks[1].Button {
+		if len(checks) < 3 {
+			return pending
+		}
+		if observedReply(before, checks[2], target, false) {
+			return sent
+		}
+		left = inputContents(checks[2].Input)
+	}
+	if stillTyped(left, target) {
+		return ChatDecision{"failed", "not-sent"}
+	}
+	return ChatDecision{"unsure", "unmatched-input"}
+}

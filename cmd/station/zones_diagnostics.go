@@ -1,0 +1,92 @@
+package main
+
+import (
+	"wscompute/orca"
+	"wscompute/wxbridge"
+)
+
+type diagRequest struct {
+	Steps         string                  `json:"steps,omitempty"`
+	Width         int                     `json:"width,omitempty"`
+	Lines         []string                `json:"lines,omitempty"`
+	Mention       string                  `json:"mention,omitempty"`
+	Self          string                  `json:"self,omitempty"`
+	Memory        *wxbridge.MemoryFixture `json:"memory,omitempty"`
+	Notifications []wxbridge.NotifyEvent  `json:"notifications,omitempty"`
+	Samples       []string                `json:"samples,omitempty"`
+}
+
+// A read-only check. The result deliberately excludes conversation text,
+// process arguments, notification bodies and titles.
+func diagnose(d *diagRequest) (row, error) {
+	if d == nil {
+		return nil, errNoTurn
+	}
+	out := row{"action": "diagnostic"}
+	if d.Steps != "" {
+		plan, e := wxbridge.DiagnosticSteps(d.Steps)
+		if e != nil {
+			return nil, e
+		}
+		out["plan"] = plan
+	}
+	if d.Width != 0 || d.Lines != nil {
+		if d.Width <= 0 || len(d.Lines) > 512 {
+			return nil, errNoTurn
+		}
+		out["window"] = wxbridge.WindowState(d.Lines, d.Width)
+	}
+	if d.Memory != nil {
+		summary, e := wxbridge.SummarizeMemory(*d.Memory)
+		if e != nil {
+			return nil, e
+		}
+		out["memory"] = summary
+	}
+	if d.Notifications != nil {
+		summary, e := wxbridge.SummarizeNotifications(d.Notifications, d.Samples)
+		if e != nil {
+			return nil, e
+		}
+		out["notifications"] = summary
+	}
+	if d.Self != "" || d.Mention != "" {
+		out["copyForm"] = wxbridge.InspectMention(d.Mention, d.Self)
+		out["shape"] = wxbridge.MentionShape(d.Mention)
+	}
+	if len(out) == 1 {
+		return nil, errNoTurn
+	}
+	return out, nil
+}
+
+// Verify all displayed text segments and, if present, the attachment.
+// A reply may be retired only as a whole. No retries are sent on "unsure".
+func (z *zoneSession) confirmDelivery(q zoneInput, t *zoneTurn, text string) (row, error) {
+	parts, _ := orca.Split(text, t.agent, t.member)
+	if t.decision != nil && t.decision.Status == "offered" {
+		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+	}
+	count := len(parts)
+	if t.output != nil {
+		count++
+	}
+	if len(q.Delivery) != count || count == 0 {
+		return nil, errNoTurn
+	}
+	for i, evidence := range q.Delivery {
+		media := i == len(parts)
+		part := ""
+		if !media {
+			part = parts[i]
+		}
+		state, err := z.wechat.CheckDelivery(t.peer, part, media, evidence)
+		if err != nil {
+			return nil, errNoTurn
+		}
+		if state.Status != "sent" {
+			return row{"action": "unconfirmed", "id": q.ID, "index": i, "state": state}, nil
+		}
+	}
+	return nil, nil
+}

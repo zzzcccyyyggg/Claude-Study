@@ -180,12 +180,28 @@ def exercise(start):
         check(sorted(z.namelist()) == sorted(files), z.namelist())
         check(all(z.read(name) == data for name, data in files.items()), "ZIP data mismatch")
     step("ack", "error", id="not-the-current-receipt")
-    step("ack", "ack", id=delivery["id"])
+    def observed_delivery(item):
+        rows = []
+        title = "项目组(3)" if item["to"] == "项目组" else item["to"]
+        for part in item["parts"]:
+            before = [{"side": "L", "text": "前文"}]
+            after = before + [{"side": "R", "text": part}]
+            rows.append({"title": title, "before": before, "checks": [{"after": after}]})
+        if "attachment" in item:
+            rows.append({"title": title, "checks": [{"changed": True, "cleared": True}]})
+        return rows
+
+    evidence = observed_delivery(delivery)
+    wrong = [dict(evidence[0], title="项目组"), *evidence[1:]]
+    rejected = step("verify-delivery", "unconfirmed", id=delivery["id"], delivery=wrong)
+    check(rejected["state"]["reason"] == "wrong-chat", rejected)
+    check(step("peek", "outbox") == delivery, "Wrong title retired reply")
+    step("verify-delivery", "ack", id=delivery["id"], delivery=evidence)
     print("5. 从助手画面提取答复，过滤工具日志。原私聊通过 /取 领到 ZIP，两个文件已逐字节比对。")
     step("act", "completed", id=group["id"], answer="收到，已按计划完成。")
     reply = step("peek", "outbox")
     check(reply["to"] == "项目组" and "张三" in reply["parts"][0] and "attachment" not in reply, reply)
-    step("ack", "ack", id=reply["id"])
+    step("verify-delivery", "ack", id=reply["id"], delivery=observed_delivery(reply))
     check(step("status", "status")["pending"] == 0, "Incomplete session")
     print("6. 新进程恢复了未确认的回执，已完成任务不能重跑。群回复独立确认。")
     def admin(*args, payload=None):
@@ -196,6 +212,18 @@ def exercise(start):
         check(reply["ok"], reply)
         return reply["data"]
 
+    inventory = admin("host-status")
+    check(inventory["capacity"]["running"] == inventory["capacity"]["sharedRunning"] == 1, inventory)
+    host = admin("host-packages", payload={"version": "22.04"})
+    check(not host["ready"] and host["packagesMissing"], host)
+    comm = admin("comm-packages", payload={})
+    check(not comm["ready"], comm)
+    report = step("diagnose", "diagnostic", diagnostic={
+        "steps": "459", "width": 800, "lines": ["搜索"], "self": "助手", "mention": "@助手\u2005任务",
+        "memory": {"current": {"path": "0::/demo.slice/bridge", "stat": "anon 1073741824"}},
+    })
+    check(report["window"] == "主界面" and report["plan"] == ["calibrate", "probe", "read"]
+          and report["copyForm"]["separator"] == [8197] and report["memory"]["suggestMaxMB"] == 1536, report)
     stations = admin("compute", "stations", "ws01", payload={"mode": "multi", "labels": {"2": "离线二号"}})
     check(stations["labels"]["2"] == "离线二号" and stations["mode"] == "multi", stations)
     admin("set-component", "ws02", "wxbridge", "off")

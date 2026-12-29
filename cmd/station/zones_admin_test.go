@@ -50,7 +50,7 @@ func TestZoneOperatorLifecycle(t *testing.T) {
 	if z.ingressReady() {
 		t.Fatal("stopped work can receive")
 	}
-	if n := call(0, "", "host-status").(row)["capacity"].(map[string]int); n["running"] != 0 || n["sharedRunning"] != 1 {
+	if n := call(0, "", "host-status").(workspace.InventoryReport).Capacity; n.Running != 0 || n.SharedRunning != 1 {
 		t.Fatal(n)
 	}
 	call(0, "", "start", "ws01")

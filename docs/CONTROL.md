@@ -39,12 +39,13 @@
 
 | 本地支持的管理参数 | 行为 |
 |---|---|
-| `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 统计运行中的两个角色，按编号预留、准备、启动或停止。新分配的记录不会接管既有聊天 |
+| `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 读取[合成资源清单与容量](INVENTORY.md)，按编号预留、准备、启动或停止。新分配的记录不会接管既有聊天 |
+| `host-packages`、`comm-packages` | 用 `payload` 提供[合成依赖清单](PACKAGES.md)，返回缺失项与准备状态。只计算计划，不安装软件 |
 | `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、组件和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
 | `wxbridge-mode`、`wxbridge-status` | 操作当前通信区的桥。模式切换用模拟时钟的毫秒值作序号，连续切换需用 `advance` 推进时钟 |
 | `orcalink`、`filelink` | 可以分别关闭、添加及配对。后一条链路只记录模拟就绪状态 |
 | `compute stations`、`compute status` | 更新站点模式及备注，或查看当前选中站。面板查询另含站点列表。没有采集真实负载或版本 |
 
-`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 15 个命令名已接入上述操作。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
+`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 17 个命令名已接入上述操作。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
 
 这些 JSON 事件是本地复现实验的输入格式。临时停机时保留未完成请求、名单校验失败时回退，以及撤权后清理待发结果，均为离线联调的处理规则。可在仓库根目录运行 `go test -count=1 ./cmd/station ./workspace ./orca -run 'TestZonesControl|TestStationMode|TestDiscard'` 复验。

@@ -2,10 +2,13 @@ package gate
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 	"wscompute/proto"
@@ -78,6 +81,23 @@ func TestConcurrentRepliesAndDisconnect(t *testing.T) {
 	}
 }
 
+// On Windows the poller's short-lived read handle can prevent replacing
+// the test input. Only retry that OS error, never a failed protocol check.
+func replacePolicyFixture(t *testing.T, src, dst string) {
+	t.Helper()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		err := os.Rename(src, dst)
+		if err == nil {
+			return
+		}
+		if runtime.GOOS != "windows" || (!errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.Errno(32))) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestPolicyRefreshAndRegion(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "policy.json")
@@ -109,9 +129,7 @@ func TestPolicyRefreshAndRegion(t *testing.T) {
 		if i < 2 {
 			tmp := filepath.Join(dir, "new")
 			write(tmp, []string{"{}", `{"server":["task"],"set":["task"]}`}[i])
-			if e = os.Rename(tmp, p); e != nil {
-				t.Fatal(e)
-			}
+			replacePolicyFixture(t, tmp, p)
 		}
 	}
 	cancel()

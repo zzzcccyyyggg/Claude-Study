@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"wscompute/station"
 	"wscompute/workspace"
 )
 
@@ -56,24 +57,32 @@ func (z *zoneSession) admin(a *adminInput) row {
 func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (any, error) {
 	m := z.manager
 	id := cmd.ID
-	if len(raw) > 0 && cmd.Name != "allocate" && cmd.Name != "set-contacts" && cmd.Name != "set-resources" && !(cmd.Name == "compute" && cmd.Option == "stations") {
+	if len(raw) > 0 && cmd.Name != "host-status" && cmd.Name != "host-packages" && cmd.Name != "comm-packages" && cmd.Name != "allocate" && cmd.Name != "set-contacts" && cmd.Name != "set-resources" && !(cmd.Name == "compute" && cmd.Option == "stations") {
 		return nil, workspace.ErrInvalid
 	}
 	var err error
 	switch cmd.Name {
 	case "host-status":
-		counts := map[string]int{"running": 0, "sharedRunning": 0}
-		for _, r := range m.List() {
-			if r.State != "running" {
-				continue
-			}
-			if r.Role == workspace.Comm {
-				counts["sharedRunning"]++
-			} else {
-				counts["running"]++
-			}
+		if len(raw) == 0 {
+			return m.HostInventory()
 		}
-		return row{"capacity": counts}, nil
+		var snapshot workspace.InventorySnapshot
+		if station.DecodeStrict(raw, &snapshot) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		return workspace.SummarizeInventory(snapshot, m.List())
+	case "host-packages":
+		var fixture workspace.HostPackageRequest
+		if station.DecodeStrict(raw, &fixture) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		return workspace.CheckHostPackages(fixture), nil
+	case "comm-packages":
+		var fixture workspace.CommPackageRequest
+		if station.DecodeStrict(raw, &fixture) != nil {
+			return nil, workspace.ErrInvalid
+		}
+		return workspace.CheckCommPackages(fixture), nil
 	case "allocate":
 		return m.AllocateJSON(raw)
 	case "provision":
