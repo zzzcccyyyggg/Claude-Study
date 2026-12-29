@@ -180,6 +180,12 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	// Previously an attachment snapshot and a copied string could occupy
+	// the same bubble. Reject ambiguous new inputs before writing a marker,
+	// while restoreZones still replays old receipts through step.
+	if q.ambiguousSnapshot() {
+		return nil, errors.New("附件和复制的文字需分别提供，请将说明作为下一条消息")
+	}
 	if q.Op == "checkpoint" && z.history != nil {
 		return z.history.checkpoint()
 	}

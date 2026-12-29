@@ -112,7 +112,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 631 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 632 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |

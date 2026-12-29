@@ -124,3 +124,22 @@ func (q zoneInput) carriesFile() bool {
 	}
 	return false
 }
+
+// An OCR label can describe a file bubble. Copy evidence is either a
+// snapshot or text, and cannot represent both at the same time.
+func (q zoneInput) ambiguousSnapshot() bool {
+	mixed := func(e wxbridge.Event) bool {
+		return e.Attachment != nil && (e.Copied != "" || e.Notified != "")
+	}
+	if q.Message != nil && mixed(*q.Message) {
+		return true
+	}
+	if q.Tick != nil && q.Tick.Screen != nil {
+		for _, e := range q.Tick.Screen.Rows {
+			if mixed(e) {
+				return true
+			}
+		}
+	}
+	return false
+}

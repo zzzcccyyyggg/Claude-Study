@@ -245,3 +245,28 @@ func TestInboundRevokedAfterUpload(t *testing.T) {
 	}
 	f.restart()
 }
+
+func TestInboundAmbiguousCopy(t *testing.T) {
+	f := newInflightFixture(t)
+	e := wxbridge.Event{ID: "snap", Title: "主控", Side: "L", OCR: "file", Attachment: &wxbridge.Attachment{Name: "样本.txt", Data: []byte("example")}}
+	for i := range 2 {
+		v := e
+		if i == 0 {
+			v.Copied = "说明"
+		} else {
+			v.Notified = "说明"
+		}
+		f.reject(zoneInput{Op: "message", Message: &v})
+		v.Title, v.ID = "", ""
+		f.reject(zoneInput{Op: "bridge-tick", Tick: &bridgeTickInput{Screen: &bridgeView{Title: "主控", Rows: []wxbridge.Event{v}}}})
+	}
+	if f.z.inbox != nil || len(f.z.history.Events) != 0 || f.stored().Incoming != nil {
+		t.Fatal("rejection changed intake state")
+	}
+	f.send(zoneInput{Op: "message", Message: &e}, "buffer")
+	f.reopen(true)
+	f.send(dispatchMsg("caption", "说明"), "buffer")
+	if rows := f.inFlush(4); len(rows) != 1 || rows[0]["body"] != "说明 @data/transfer/in/样本.txt" {
+		t.Fatal(rows)
+	}
+}
