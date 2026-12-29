@@ -147,9 +147,9 @@ func (b *Bridge) selectRoute(label string) *route {
 	return near
 }
 
-// These compatibility expansions are for OCR evidence and history only.
-// Keep them out of fold, which also handles contacts and member names.
-var comparisonForms = func() *strings.Replacer {
+// This is the previous comparison vocabulary, required for replaying
+// stored decisions. Neither mode modifies identity matching in fold.
+var legacyForms = func() *strings.Replacer {
 	pairs := []string{
 		"⓪", "0", "ﬀ", "ff", "ﬁ", "fi", "ﬂ", "fl", "ﬃ", "ffi",
 		"ﬄ", "ffl", "ﬅ", "st", "ﬆ", "st", "ĳ", "ij",
@@ -169,14 +169,51 @@ var comparisonForms = func() *strings.Replacer {
 	return strings.NewReplacer(pairs...)
 }()
 
-// Banded edit distance on Unicode characters. Avoid unbounded work on
-// long mismatches. A full match is always accepted, independent of length.
+type comparisonMode bool
+
+const currentComparison comparisonMode = false
+
+// SetLegacyComparison selects the previous OCR rules while replaying
+// existing events. Each bridge has an independent setting.
+func (b *Bridge) SetLegacyComparison(legacy bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.comparison = comparisonMode(legacy)
+}
+
+func (m comparisonMode) text(s string) string {
+	if m {
+		return legacyForms.Replace(fold(s))
+	}
+	return ComparisonText(s)
+}
+
 func similar(left, right string, percent int, short bool) bool {
-	left, right = fold(left), fold(right)
+	return currentComparison.similar(left, right, percent, short)
+}
+
+func (m comparisonMode) similar(left, right string, percent int, short bool) bool {
 	if left == right {
 		return true
 	}
-	left, right = comparisonForms.Replace(left), comparisonForms.Replace(right)
+	left, right = m.text(left), m.text(right)
+	if left == right {
+		return true
+	}
+	if m == currentComparison && short {
+		// decide._close first squashes the evidence, then invokes similarity
+		// (which squashes it again). Its one-edit exception uses the first pass.
+		if closeEnough(ComparisonText(left), ComparisonText(right), percent, false) {
+			return true
+		}
+		return utf8.RuneCountInString(left) <= 8 && utf8.RuneCountInString(right) <= 8 && closeEnough(left, right, percent, true)
+	}
+	return closeEnough(left, right, percent, short)
+}
+
+// Banded edit distance on Unicode characters. Avoid unbounded work on
+// long mismatches. A full match is always accepted, independent of length.
+func closeEnough(left, right string, percent int, short bool) bool {
 	if left == right {
 		return true
 	}
@@ -219,7 +256,7 @@ func similar(left, right string, percent int, short bool) bool {
 	return prev[len(b)] <= limit
 }
 
-func choose(e Event) (text string, auto, retry bool) {
+func (m comparisonMode) choose(e Event) (text string, auto, retry bool) {
 	o, c, n := norm(e.OCR), norm(e.Copied), norm(e.Notified)
 	if e.Text != "" {
 		return o, true, false
@@ -228,14 +265,14 @@ func choose(e Event) (text string, auto, retry bool) {
 		if o == "" {
 			return c, false, false
 		}
-		if similar(emojiCodes.Replace(c), o, 85, true) {
+		if m.similar(emojiCodes.Replace(c), o, 85, true) {
 			return c, true, false
 		}
 		if !e.Retried {
 			return "", false, true
 		}
 	}
-	if n != "" && !strings.HasSuffix(n, "…") && !strings.HasSuffix(n, "...") && !strings.HasSuffix(n, "⋯") && similar(emojiCodes.Replace(n), o, 85, true) {
+	if n != "" && !strings.HasSuffix(n, "…") && !strings.HasSuffix(n, "...") && !strings.HasSuffix(n, "⋯") && m.similar(emojiCodes.Replace(n), o, 85, true) {
 		return n, true, false
 	}
 	return o, false, false

@@ -4,12 +4,28 @@ import "time"
 
 type bubble struct{ side, text string }
 
-func same(a, b bubble) bool { return a.side == b.side && similar(a.text, b.text, 90, false) }
+// A screen is compared at many possible offsets. Compute each comparison
+// key only once per alignment. Retained history still holds the raw text,
+// so switching from a replay to new events cannot reuse a stale key.
+func (m comparisonMode) historyMatch() func(a, b bubble) bool {
+	keys := make(map[string]string)
+	key := func(s string) string {
+		v, ok := keys[s]
+		if !ok {
+			v = m.text(s)
+			keys[s] = v
+		}
+		return v
+	}
+	return func(a, b bubble) bool {
+		return a.side == b.side && (a.text == b.text || closeEnough(key(a.text), key(b.text), 90, false))
+	}
+}
 
 // align places the previous tail over the current screen. A partially
 // visible first line only contributes if it matches. Ties favor the most
 // recent occurrence to avoid replaying stationary, repeated messages.
-func align(previous, current []bubble) (string, int) {
+func align(previous, current []bubble, same func(a, b bubble) bool) (string, int) {
 	if previous == nil {
 		return "first", len(current)
 	}
@@ -73,7 +89,8 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		current[i] = bubble{e.Side, text}
 	}
 	previous := p.screen
-	how, cut := align(previous, current)
+	same := b.comparison.historyMatch()
+	how, cut := align(previous, current, same)
 	// The limit applies to the committed history, not the visible screen.
 	// An earlier line may be the only anchor for a long burst of messages.
 	history := current

@@ -83,6 +83,11 @@ func (r *Replay) Close() {
 		r.peer.sess.Close()
 	}
 }
+
+// LocalStatus reads the latest observations from this in-process station.
+// Status reads do not consume the fixed-task request budget.
+func (r *Replay) LocalStatus() proto.PcStatus { return r.status() }
+
 func (r *Replay) status() proto.PcStatus {
 	snap := r.State
 	if r.control != nil {

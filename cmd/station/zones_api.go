@@ -61,7 +61,7 @@ func (z *zoneSession) preflightPanel(c workspace.Command) row {
 
 func panelStepFailure(name string) bool {
 	switch name {
-	case "rdp-password", "set-egress", "clear-egress", "test-egress", "mihomo",
+	case "provision", "destroy", "rdp-password", "set-egress", "clear-egress", "test-egress", "mihomo",
 		"orca-runtime", "set-open-ports", "link", "pair-offer":
 		return true
 	}
@@ -162,9 +162,11 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 
 func panelStationView(v workspace.ComputeStatus) row {
 	out := row{"id": v.ID, "enabled": v.Enabled, "server": v.Server, "set": v.Set, "station": v.Station, "effective": v.Effective, "paired": v.Paired, "online": v.Online, "paused": v.Paused, "waiting": false, "version": nil, "pendingExpires": nil, "rttMs": nil, "since": nil, "lastOnline": nil, "lastXfer": nil, "mode": v.Mode, "maxStations": v.MaxStations}
+	panelTelemetry(out, v.TelemetryFields, v.Online, v.Waiting, true)
 	list := make([]row, 0, len(v.Stations))
 	for _, s := range v.Stations {
 		list = append(list, row{"slot": s.Slot, "label": s.Label, "paired": s.Paired, "waiting": false, "online": s.Online, "paused": s.Paused, "version": nil, "expires": s.Expires, "expired": s.Expired, "lastOnline": nil, "pendingExpires": nil, "effective": s.Effective})
+		panelTelemetry(list[len(list)-1], s.TelemetryFields, s.Online, s.Waiting, false)
 	}
 	out["stations"] = list
 	return out

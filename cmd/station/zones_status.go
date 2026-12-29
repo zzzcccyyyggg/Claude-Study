@@ -39,6 +39,9 @@ func (z *zoneSession) targetStatus(thread string) dispatchStatus {
 			s.phase, s.since = "发送中", t.dispatch.started
 		}
 	}
+	if stopped, ok := z.dispatch.stopped[thread]; ok && s.pending == 0 {
+		s.phase, s.since = "发送中", stopped.since
+	}
 	return s
 }
 
@@ -117,6 +120,25 @@ func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
 	// Stop can retire queued work only. A submitted or uncertain request
 	// may still return a result and must retain its original receipt.
 	pending := z.queue.Pending()
+	// The previous dispatcher kept the timer on the request. Capturing it
+	// before removal matches the reference per-target worker, including
+	// its phase and notification suppression across an empty queue.
+	if !z.legacyEvents {
+		for _, p := range pending {
+			if p.Workspace != z.work || p.Sender != r.Thread || p.Agent != r.Agent {
+				continue
+			}
+			if timer, ok := z.queue.PendingBackoff(p.ID); ok {
+				if t := z.turns[p.ID]; t != nil {
+					if z.dispatch.stopped == nil {
+						z.dispatch.stopped = make(map[string]dispatchBackoff)
+					}
+					z.dispatch.stopped[r.Thread] = dispatchBackoff{t.dispatch.started, t.dispatch.lastProblem, timer}
+				}
+			}
+			break
+		}
+	}
 	count := z.queue.Stop(z.work, r.Thread, r.Agent)
 	for _, p := range pending {
 		if p.Workspace != z.work || p.Sender != r.Thread || p.Agent != r.Agent {
@@ -126,11 +148,21 @@ func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
 			continue
 		}
 		delete(z.turns, p.ID)
-		z.dispatch.notes = slices.DeleteFunc(z.dispatch.notes, func(n dispatchNote) bool { return n.request == p.ID })
+		// An already queued notice is independent of task cancellation.
+		// Explicit contact revocation still clears both.
+		if z.legacyEvents {
+			z.dispatch.notes = slices.DeleteFunc(z.dispatch.notes, func(n dispatchNote) bool { return n.request == p.ID })
+		}
 	}
 	z.wechat.SetBusy(r.Thread, z.hasReady(r.Thread))
 	out["discarded"] = count
 	out["retained"] = status.pending - count
-	out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
+	if z.legacyEvents {
+		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
+	} else {
+		// The local backend has no interrupt transport. Match the negative
+		// result and never claim the worker received an interrupt.
+		out["text"] = fmt.Sprintf("%s[%s] 中断没发出去（%s），清掉了排队的 %d 条", prefix, r.Agent, unreachableText, count)
+	}
 	return out
 }

@@ -167,6 +167,7 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 // Slot one is the legacy status projection regardless of operator choice.
 // A vacant slot keeps its label, but never inherits the old expiry.
 type ComputeSlot struct {
+	TelemetryFields
 	Slot      int      `json:"slot"`
 	Label     string   `json:"label"`
 	Paired    bool     `json:"paired"`
@@ -178,6 +179,7 @@ type ComputeSlot struct {
 	Effective []string `json:"effective"`
 }
 type ComputeStatus struct {
+	TelemetryFields
 	ID          string        `json:"id"`
 	Enabled     bool          `json:"enabled"`
 	Valid       bool          `json:"valid"`

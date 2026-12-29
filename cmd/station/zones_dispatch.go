@@ -17,7 +17,17 @@ type dispatchNote struct {
 	peer, member, agent, thread string
 	presented                   bool
 }
+
+const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"
+
+type dispatchBackoff struct {
+	since   time.Time
+	problem string
+	timer   orca.TargetBackoff
+}
+
 type dispatchState struct {
+	stopped         map[string]dispatchBackoff
 	sequence        uint64
 	notes           []dispatchNote
 	lastIn, lastOut time.Time
@@ -65,6 +75,15 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 
 func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 	if pos == 1 {
+		if saved, ok := z.dispatch.stopped[t.thread]; ok {
+			delete(z.dispatch.stopped, t.thread)
+			if z.queue.ResumeBackoff(t.id, saved.timer) {
+				t.dispatch.started, t.dispatch.lastProblem = saved.since, saved.problem
+				if p, _ := z.queue.Progress(t.id); z.now.Before(p.Next) {
+					return
+				}
+			}
+		}
 		t.dispatch.early = true
 		z.progress(t, "ack", "已开始处理", false)
 	} else if t.member == "" {
@@ -100,6 +119,9 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 	}
 	if kind == "send" && next.Next == "wait" && (next.Signal == "delivered" || next.Signal == "started") {
 		d.sent = z.now
+		if !z.legacyEvents && d.lastProblem == "unreachable" {
+			z.progress(t, "reconnected", "又连上工作区了", true)
+		}
 		d.lastProblem = ""
 		if !d.early {
 			word := "已送达"
@@ -137,6 +159,16 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 			"starting":    "智能体还在启动，等它起来再发",
 			"unreachable": "暂时连不上工作区里的智能体，连上以后自动继续，不用重发。",
 		}[next.Reason]
+		if !z.legacyEvents {
+			switch next.Reason {
+			case "unreachable":
+				msg = unreachableText + "，这条留着，连上以后自动发，不用重发"
+			case "blocked":
+				msg = "智能体在终端里等确认（权限或信任提示），要你在 Orca 里处理，处理完自动接着发"
+			case "starting":
+				msg = "智能体还在启动，等它起来再发"
+			}
+		}
 		if msg != "" {
 			d.lastProblem = next.Reason
 			z.progress(t, "retry", msg, true)
@@ -215,6 +247,11 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 	for _, g := range next.Groups {
 		for _, t := range z.wechat.DispatchTargets(g.Name) {
 			active[t.Thread] = true
+		}
+	}
+	for thread := range d.stopped {
+		if !active[thread] {
+			delete(d.stopped, thread)
 		}
 	}
 	for thread := range d.lastReply {

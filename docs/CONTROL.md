@@ -39,11 +39,11 @@
 
 | 本地支持的管理参数 | 行为 |
 |---|---|
-| `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 读取[合成资源清单与容量](INVENTORY.md)，按编号预留、准备、启动或停止。新分配的记录不会接管既有聊天 |
+| `host-status`、`status`、`allocate`、`provision`、`start`、`stop` | 读取[合成资源清单与容量](INVENTORY.md)，按编号预留、[准备](PROVISION.md)、启动或停止。新分配的记录不会接管既有聊天 |
 | `host-packages`、`comm-packages` | 用 `payload` 提供[合成依赖清单](PACKAGES.md)，返回缺失项与准备状态。只计算计划，不安装软件 |
 | `fw-compat` | 读取[兼容性报告](HOSTCHECKS.md)。可传入合成链和标记，统计缺项及通道数量，不生成或应用宿主规则 |
 | `setup`、`agent`、`repair-agents` | [环境准备与智能体维护](SETUP.md)。通过 `payload` 注入安装器忙、缺依赖等状态，保留用户主动卸载的选择 |
-| `destroy` | 指定 `--keep-home` 或 `--delete-home`，失效的配属不会因为编号重用而自动恢复 |
+| `destroy` | 指定 `--keep-home` 或 `--delete-home`，[部分失败与重试](PROVISION.md)保留已发生的撤权。编号重用不会自动恢复配属 |
 | `files-list`、`files-info` | [检查文件通道](FILES.md)的工作区、配属和状态 |
 | `set-sshkey`、`clear-sshkey` | 用 1 至 99 的 `fixture` 编号登记或移除[模拟文件授权](../workspace/access_state.go)。清除时省略编号会清空该工作区的模拟操作员授权。无需密钥材料 |
 | `rdp-password` | 只预览桌面就绪状态。可用 `observed` 指定合成结果，不读取或返回实际口令 |

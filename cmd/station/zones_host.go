@@ -65,9 +65,39 @@ func (z *zoneSession) close() {
 	}
 }
 func (z *zoneSession) retire(id string, keep bool) (any, error) {
-	if err := z.manager.Destroy(id, keep); err != nil {
-		return nil, err
+	return z.retireObserved(id, keep, nil)
+}
+
+func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, error) {
+	view := row{"id": id, "state": "destroyed", "homeKept": keep}
+	if z.legacyEvents {
+		if err := z.manager.Destroy(id, keep); err != nil {
+			return nil, err
+		}
+	} else {
+		result, e := z.manager.DestroyObserved(id, keep, raw)
+		if e != nil {
+			if result.ChannelsRetired {
+				for _, r := range z.routes {
+					if r.comm == id || r.work == id {
+						r.close()
+					}
+				}
+				z.dropTelemetry(id, 0)
+			}
+			if result.Changed {
+				z.refreshBindings()
+			}
+			return result, e
+		}
+		if result.Leftovers != nil {
+			view["leftovers"] = result.Leftovers
+		}
+		if result.Deleted {
+			view["deleted"] = true
+		}
 	}
+	z.dropTelemetry(id, 0)
 	z.orcaRuntime.Forget(id)
 	z.cleanup.ForgetAllocation(id)
 	z.egress.Forget(id)
@@ -84,7 +114,7 @@ func (z *zoneSession) retire(id string, keep bool) (any, error) {
 	if !keep {
 		delete(z.names, id)
 	}
-	return row{"id": id, "state": "destroyed", "homeKept": keep}, nil
+	return view, nil
 }
 
 func (z *zoneSession) hostAction(q zoneInput) (row, error) {
@@ -112,6 +142,17 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 	}
 	if e = z.manager.SetStations(q.ID, mode, *q.Stations); e != nil {
 		return nil, e
+	}
+	for _, prev := range old {
+		retained := false
+		for _, v := range *q.Stations {
+			if prev.Slot == v.Slot && prev.Online == v.Online && prev.Paused == v.Paused {
+				retained = true
+			}
+		}
+		if !retained {
+			z.dropTelemetry(q.ID, prev.Slot)
+		}
 	}
 	for _, r := range z.routes {
 		if r.work != q.ID {

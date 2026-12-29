@@ -189,6 +189,32 @@ function resources(rec){
     return change(rec,"resources",next);
   },r.box));
 }
+async function stationReport(rec){
+  const view=await request("/api/workspaces/"+rec.id+"/compute");
+  const stamp=value=>value?value.replace("T"," ").replace("Z"," UTC"):"暂无记录";
+  const lines=[];
+  for(const s of view.stations){
+    const state=s.expired?"已到期":s.waiting?"待确认":!s.paired?"空位":!s.online?"离线":s.paused?"暂停":"在线";
+    const detail=node("div","item",node("strong","",s.slot+" 号站 · "+(s.label||"未命名")),
+      small(s.version||"未报告版本"),node("span","pill "+(s.online?"running":""),state));
+    lines.push(detail);
+    if(s.lastOnline)lines.push(small("上次在线 "+stamp(s.lastOnline)));
+    if(s.pendingExpires)lines.push(small("等待截止 "+stamp(s.pendingExpires)));
+    if(s.expires)lines.push(small("到期 "+stamp(s.expires)));
+  }
+  const summary=[node("h3","","一号站观测")];
+  if(view.since)summary.push(line(small("本次连接"),stamp(view.since)));
+  if(view.rttMs)summary.push(line(small("往返延迟"),view.rttMs+" ms"));
+  const w=view.workload;
+  if(w)summary.push(line(small("作业"),w.running.length+" / "+w.maxJobs,small("CPU 上限"),w.cpuPercent+"%",small("内存"),w.memoryMB+" MiB"));
+  const x=view.lastXfer;
+  if(x)summary.push(line(small(x.kind==="get"?"最近取回":"最近上传"),node("strong","",x.bytes+" 字节"),small(x.ms+" ms")),
+    small(stamp(x.at)));
+  if(summary.length===1)summary.push(hint("还没有一号站的观测。可在三区联调中运行自检或打包。"));
+  show("站点状态 · "+rec.id,hint("本机任务完成后更新观测。派发目标与一号站的观测分开显示。"),
+    ...lines,...summary,line(spacer(),button("返回站点",()=>stations(rec))));
+}
+
 function stations(rec){
   const list=rec.compute?.stations||[];
   const mode=field("选择策略","select",rec.compute?.mode||rec.stationMode||"single",[["single","单算力站"],["multi","多算力站"]]);
@@ -202,7 +228,7 @@ function stations(rec){
   const f=form("保存站点",()=>eventCall("stations",{id:rec.id,mode:mode.el.value,
     stations:checks.filter(c=>c.el.el.checked).map(c=>c.prior||{slot:c.slot,label:"本机 "+c.slot+" 号",online:true})}),
     mode.box,hint("勾选模拟已配对的站点，每台使用独立的临时目录。取消勾选将清空对应的测试目录。"),...checks.map(c=>c.el.box));
-  const nodes=[f];
+  const nodes=[f,line(spacer(),button("查看站点状态",()=>run(()=>stationReport(rec))))];
   if(list.length){
     const on=rec.compute.taskEnabled;
     nodes.push(line(node("strong","","固定任务"),small(on?"允许":"已停用"),spacer(),

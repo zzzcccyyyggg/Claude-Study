@@ -99,6 +99,7 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
+	Status *proto.PcStatus        `json:"status,omitempty"`
 	Region *proto.WorkspaceRegion `json:"region,omitempty"`
 	ID     string                 `json:"id"`
 	Task   string                 `json:"task"`
@@ -115,6 +116,7 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 		return e
 	}
 	t.Trace = append(t.Trace, kind)
+	started := time.Now()
 	r, e := s.gateway.Handle(m)
 	if e != nil {
 		return e
@@ -130,6 +132,22 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 	}
 	if r.T != "reply" || r.Decode(v) != nil {
 		return errors.New("网关回复无效")
+	}
+	// Inline transfers have no finish frame. Measure the actual local
+	// request and response, after checking that the gateway accepted it.
+	size := 0
+	if kind == "put" {
+		if put, ok := v.(*proto.PutReply); ok && put.Done {
+			size = len(q.(proto.PutReq).Data)
+		}
+	}
+	if kind == "get" {
+		if get, ok := v.(*proto.GetReply); ok {
+			size = len(get.Data)
+		}
+	}
+	if size > 0 {
+		s.gateway.State.LastXfer = &proto.XferStat{Kind: kind, Bytes: int64(size), Ms: max(1, time.Since(started).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
 	}
 	return nil
 }

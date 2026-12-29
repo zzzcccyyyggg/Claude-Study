@@ -52,7 +52,7 @@ func DiagnosticSteps(answer string) ([]string, error) {
 }
 
 func WindowState(lines []string, width int) string {
-	text := fold(strings.Join(lines, " "))
+	text := ComparisonText(strings.Join(lines, " "))
 	if width >= 600 && (strings.Contains(text, "search") || strings.Contains(text, "搜索")) {
 		return "主界面"
 	}
@@ -157,7 +157,7 @@ func SummarizeNotifications(input []NotifyEvent, samples []string) (NotifyReport
 	r := NotifyReport{Expected: 6, IDs: []uint32{}, EndMS: 180000}
 	reference := map[string]string{}
 	for _, s := range samples {
-		key := fold(s)
+		key := ComparisonText(s)
 		if _, ok := reference[key]; key != "" && !ok {
 			reference[key] = normNotice(s)
 		}
@@ -183,7 +183,7 @@ func SummarizeNotifications(input []NotifyEvent, samples []string) (NotifyReport
 		if strings.Contains(n.Body, "条]") || strings.Contains(strings.ToLower(n.Body), "messages]") {
 			r.Merged++
 		}
-		if s, ok := reference[fold(n.Body)]; ok && s == normNotice(n.Body) {
+		if s, ok := reference[ComparisonText(n.Body)]; ok && s == normNotice(n.Body) {
 			r.Complete++
 		}
 	}

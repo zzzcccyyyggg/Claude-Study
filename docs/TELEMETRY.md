@@ -1,0 +1,36 @@
+# 算力站运行状态
+
+用 `go run ./cmd/station -offline-zones` 启动预置的合成工作区。逐行输入以下事件可看到一号站的版本和延迟、二号站的离线记录，以及一号站随后断线时保留的传输摘要。
+
+```jsonl
+{"op":"admin","admin":{"argv":["compute","status","ws01"],"payload":{"windowsVersion":"0.39.0","slots":[{"slot":1,"body":{"online":true,"version":"0.38.0","rtt_ms":30,"vm_web_sharing":false,"last_xfer":{"kind":"get","bytes":17,"ms":2,"at":"2023-11-14T22:12:00Z"}}},{"slot":2,"unavailable":true,"seen":{"lastOnline":"2023-11-14T22:00:00Z"}}]}}}
+{"op":"panel-api","api":{"method":"GET","path":"/api/workspaces/ws01/compute"}}
+{"op":"advance","seconds":60}
+{"op":"admin","admin":{"argv":["compute","status","ws01"],"payload":{"slots":[{"slot":1,"unavailable":true}]}}}
+{"op":"panel-api","api":{"method":"GET","path":"/api/workspaces/ws01/compute"}}
+{"op":"admin","admin":{"argv":["compute","status","ws01"],"payload":{}}}
+```
+
+省略 `payload` 读取现有状态。提供新对象会替换这个工作区的观测批次，同槽位未提供 `seen` 时沿用上次的有效历史。`{}` 清空观测，断开某台电脑会移除相应槽位的观测。没有上报的在线槽位不会凭空产生时间戳。
+
+## 合并与时间
+
+- `Manager.ComputeTelemetry` 在 `ComputeStatus` 副本上合并状态。顶层始终对应一号站。`maxStations` 可取 1 至 3，已配对或正在等待的槽位即使超出该范围也保留。选择哪台电脑执行任务仍由[站点配置](STATIONS.md)决定。
+- `pending` 仅存合成的匹配结果 `matched`、截止时间 `expires` 和可选的 `stationDays`。时间使用 UTC 整秒，到达截止时刻即停止等待。面板隐藏过期的等待提示。
+- 读取在线记录时，`lastOnline` 显示查询时刻。`NextTelemetrySeen` 对同一传输每 60 秒才刷新一次历史，传输变化或时钟回拨可立即刷新。仅在接收到新观测时更新历史，查询和推进时钟均不会写入。离线后已配对的槽位可使用有效历史，延迟和负载等实时字段不沿用。
+- `ParseTelemetryFixture` 拒绝重复槽位、未知外层字段、权限字段和同时给出 `body` 与 `unavailable:true`。错误的可选指标各自被忽略。观测不能授予能力、配对、改变限额或撤销真实任务。请只输入合成数据，启用恢复时输入事件会进入本地日志。
+
+## 协议和显示范围
+
+`DecodeTelemetryFrame` 逐帧处理内存中的协议字节。四字节大端长度后是最多 1 MiB 的 JSON 消息。半帧消耗零字节，非法帧返回协议错误，非应答或缺少对象正文的消息消耗一帧并返回空观测。它不打开连接或发起请求。
+
+| 指标 | 接受范围 |
+|---|---|
+| `rtt_ms`、`since` | 1 至 10000000 毫秒，UTC 整秒时间 |
+| `last_xfer` | `put` 或 `get`，正整数字节数和毫秒数，UTC 时间。面板只显示两个数均不超过 2⁵³−1 的记录 |
+| `workload` | 1 至 16 个并发任务、10 至 100 的 CPU 百分比、512 至 1048576 MiB 内存，以及不超过 24 项的 `running` 数组。逐条筛选标识、短任务名和运行或取消中状态 |
+| 版本提示 | 三段非负整数版本。仅显示高于当前版本的候选。Windows 读取 `windowsVersion`，macOS 需同时提供 `macVersion` 和 `macBytes`，大小至少 1 字节且不超过 64 MiB |
+
+优先使用明确上报的 `update_target`。缺少目标时，低于 0.37.7 且上报虚拟机文件支持的版本按 macOS 处理，其余高于 0.6.0 的版本按 Windows 处理。未知目标不提示。这里使用已提取的合成版本和大小，不读取安装包，也不执行更新。
+
+可用 `go test -run 'TestTelemetry|TestZoneTelemetry' ./workspace ./cmd/station` 复核分帧、历史、状态合并、权限隔离、面板字段和恢复。

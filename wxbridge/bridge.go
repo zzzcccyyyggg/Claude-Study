@@ -112,6 +112,7 @@ type Bridge struct {
 	serial                   uint64
 	notices                  map[string]time.Time
 	privateSlots, groupSlots labelSlots
+	comparison               comparisonMode
 }
 
 var targetName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$")
@@ -379,7 +380,7 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 		}
 		return r.reply(p.name, "未取得附件内容，请重新发送。")
 	}
-	text, auto, retry := choose(e)
+	text, auto, retry := b.comparison.choose(e)
 	if retry {
 		r.Action = "retry"
 		return r

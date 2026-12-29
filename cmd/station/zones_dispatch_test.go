@@ -78,6 +78,11 @@ func TestDispatchStopRetainsAcceptedOrUncertain(t *testing.T) {
 		}
 		dispatchFrame(f, id, "wait", "after", `{"ok":true,"result":{"wait":{"satisfied":true,"status":"running"}}}`)
 		dispatchFrame(f, id, "after", "completed", `{"ok":true,"result":{"terminal":{"handle":"term_demo","source":"screen","tail":["› 确认任务","• 结果仍可交付。","─ Worked for 3s","› Ask Codex to do anything","90% context left"]}}}`)
+		queued := f.send(zoneInput{Op: "dispatch-peek"}, "notice")
+		if queued["request"] != tail || queued["kind"] != "queued" {
+			t.Fatal(queued)
+		}
+		f.send(zoneInput{Op: "ack", ID: queued["id"].(string)}, "ack")
 		out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
 		if out["request"] != id || !strings.Contains(fmt.Sprint(out["parts"]), "结果仍可交付") {
 			t.Fatal(out)

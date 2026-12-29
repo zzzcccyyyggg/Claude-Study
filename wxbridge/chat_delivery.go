@@ -58,38 +58,48 @@ func chatHistory(rows []ChatRow) []bubble {
 	return list
 }
 
-func chatComparison(s string) string { return comparisonForms.Replace(fold(s)) }
+func chatComparison(s string) string { return ComparisonText(s) }
 
-func inputContents(raw string) string {
+func (m comparisonMode) inputContents(raw string) string {
 	var out strings.Builder
 	for _, line := range strings.Split(raw, "\n") {
-		word := chatComparison(line)
+		word := m.text(line)
 		switch word {
 		case "send", "发送", "send(s)", "发送(s)":
 		default:
-			out.WriteString(word)
+			if m == currentComparison {
+				// The observed lines are joined before the final lowercase
+				// conversion. A line break need not end a Greek word.
+				out.WriteString(line)
+				out.WriteByte(' ')
+			} else {
+				out.WriteString(word)
+			}
 		}
+	}
+	if m == currentComparison {
+		return m.text(out.String())
 	}
 	return out.String()
 }
 
-func stillTyped(input, text string) bool {
+func (m comparisonMode) stillTyped(input, text string) bool {
 	left, want := []rune(input), []rune(text)
 	if len(left) == 0 || len(want) == 0 {
 		return false
 	}
 	n := min(len(left), len(want))
-	return similar(input, string(want[:n]), 50, false) || similar(input, string(want[len(want)-n:]), 50, false)
+	return m.similar(input, string(want[:n]), 50, false) || m.similar(input, string(want[len(want)-n:]), 50, false)
 }
 
 // A new right-side bubble after aligned history counts even if OCR is poor.
 // Without overlap the last row needs a matching suffix or changed media.
-func observedReply(before []bubble, c ChatCheck, text string, media bool) bool {
+func (m comparisonMode) observedReply(before []bubble, c ChatCheck, text string, media bool) bool {
 	if len(c.After) == 0 {
 		return false
 	}
 	if len(before) > 0 {
-		how, cut := align(before, chatHistory(c.After))
+		how, cut := align(before, chatHistory(c.After), m.historyMatch())
 		if how == "overlap" {
 			for _, r := range c.After[cut:] {
 				if r.Side == "R" {
@@ -106,13 +116,13 @@ func observedReply(before []bubble, c ChatCheck, text string, media bool) bool {
 	if media {
 		return c.Changed
 	}
-	got := chatComparison(last.Text)
+	got := m.text(last.Text)
 	if got == "" {
 		return false
 	}
 	want := []rune(text)
 	n := min(utf8.RuneCountInString(got), len(want))
-	return similar(got, string(want[len(want)-n:]), 60, false)
+	return m.similar(got, string(want[len(want)-n:]), 60, false)
 }
 
 // CheckDelivery classifies one synthetic outgoing text segment or attachment.
@@ -128,14 +138,15 @@ func (b *Bridge) CheckDelivery(peer, text string, media bool, evidence ChatEvide
 			return ChatDecision{}, errChatEvidence
 		}
 	}
-	target := chatComparison(text)
-	if !media && target == "" {
-		return ChatDecision{}, errChatEvidence
-	}
 	b.mu.Lock()
+	mode := b.comparison
 	route := b.selected(evidence.Title)
 	match := route != nil && route.name == peer
 	b.mu.Unlock()
+	target := mode.text(text)
+	if !media && target == "" {
+		return ChatDecision{}, errChatEvidence
+	}
 	if !match {
 		return ChatDecision{"failed", "wrong-chat"}, nil
 	}
@@ -145,15 +156,15 @@ func (b *Bridge) CheckDelivery(peer, text string, media bool, evidence ChatEvide
 	before := chatHistory(evidence.Before)
 	checks := evidence.Checks
 	if media {
-		return checkMedia(before, checks), nil
+		return mode.checkMedia(before, checks), nil
 	}
-	return checkText(before, checks, target), nil
+	return mode.checkText(before, checks, target), nil
 }
 
-func checkMedia(before []bubble, checks []ChatCheck) ChatDecision {
+func (m comparisonMode) checkMedia(before []bubble, checks []ChatCheck) ChatDecision {
 	for i, c := range checks {
 		if c.Changed || c.Cleared {
-			if observedReply(before, c, "", true) {
+			if m.observedReply(before, c, "", true) {
 				return ChatDecision{"sent", "outgoing"}
 			}
 			if c.Changed && c.Cleared {
@@ -170,34 +181,34 @@ func checkMedia(before []bubble, checks []ChatCheck) ChatDecision {
 	return ChatDecision{"pending", "more-checks"}
 }
 
-func checkText(before []bubble, checks []ChatCheck, target string) ChatDecision {
+func (m comparisonMode) checkText(before []bubble, checks []ChatCheck, target string) ChatDecision {
 	sent := ChatDecision{"sent", "outgoing"}
 	pending := ChatDecision{"pending", "more-checks"}
 	if len(checks) == 0 {
 		return pending
 	}
-	if observedReply(before, checks[0], target, false) {
+	if m.observedReply(before, checks[0], target, false) {
 		return sent
 	}
 	if len(checks) < 2 {
 		return pending
 	}
-	if observedReply(before, checks[1], target, false) {
+	if m.observedReply(before, checks[1], target, false) {
 		return sent
 	}
-	if inputContents(checks[0].Input) == "" {
+	if m.inputContents(checks[0].Input) == "" {
 		if checks[0].Changed {
 			return ChatDecision{"unsure", "changed"}
 		}
 		if len(checks) < 3 {
 			return pending
 		}
-		if observedReply(before, checks[2], target, false) {
+		if m.observedReply(before, checks[2], target, false) {
 			return sent
 		}
 		return ChatDecision{"unsure", "no-outgoing"}
 	}
-	left := inputContents(checks[1].Input)
+	left := m.inputContents(checks[1].Input)
 	if left == "" {
 		return ChatDecision{"unsure", "cleared"}
 	}
@@ -205,13 +216,15 @@ func checkText(before []bubble, checks []ChatCheck, target string) ChatDecision 
 		if len(checks) < 3 {
 			return pending
 		}
-		if observedReply(before, checks[2], target, false) {
+		if m.observedReply(before, checks[2], target, false) {
 			return sent
 		}
-		left = inputContents(checks[2].Input)
+		left = m.inputContents(checks[2].Input)
 	}
-	if stillTyped(left, target) {
+	if m.stillTyped(left, target) {
 		return ChatDecision{"failed", "not-sent"}
 	}
 	return ChatDecision{"unsure", "unmatched-input"}
 }
+
+func stillTyped(input, text string) bool { return currentComparison.stillTyped(input, text) }

@@ -39,7 +39,7 @@ routes:
 	}
 	used := h.used
 	for _, q := range reserved {
-		rec := zoneRecord{Dispatch: true, Request: q}
+		rec := zoneRecord{Dispatch: true, Revision: 1, Request: q}
 		for i := range rec.Result {
 			rec.Result[i] = 255
 		}

@@ -120,7 +120,7 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 			z.close()
 			return nil, errRestore
 		}
-		z.history.append(zoneRecord{Dispatch: true, Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
+		z.history.append(zoneRecord{Dispatch: true, Revision: 1, Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
 	}
 	// Resolve the fixed job fence first. A request that reached compute
 	// already has a delivery receipt and must not produce a second warning.
@@ -130,7 +130,7 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 		return nil, err
 	}
 	if recovery != nil {
-		z.history.append(zoneRecord{Dispatch: true, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
+		z.history.append(zoneRecord{Dispatch: true, Revision: 1, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
 	}
 	if prev.Pending != "" || recovery != nil {
 		if err = z.save(s, ""); err != nil {

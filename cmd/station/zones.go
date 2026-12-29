@@ -65,6 +65,7 @@ type zoneSession struct {
 	cleanup     workspace.HostClean
 	catalog     workspace.SourceCatalog
 	egress      workspace.EgressState
+	telemetry   map[string]workspace.TelemetryFixture
 
 	store  *wxbridge.Store
 	fenced bool
@@ -72,6 +73,7 @@ type zoneSession struct {
 	history        *zoneHistory
 	replaying      bool
 	legacyCommands bool
+	legacyEvents   bool
 	outcome        *recordedJob
 	tools          string
 
@@ -345,11 +347,16 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			snapshot := s.gateway.LocalStatus()
+			job.Status = &snapshot
 			received := s.region
 			job.Region = &received
 			if z.history != nil {
 				z.outcome = &recordedJob{Job: job, Failed: err != nil}
 			}
+		}
+		if job.Status != nil {
+			z.captureStation(t.work, slot.Slot, job.Status)
 		}
 		if job.Region != nil {
 			out["region"] = *job.Region

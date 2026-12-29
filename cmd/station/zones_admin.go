@@ -79,6 +79,10 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 			after, _ := z.manager.SetupStatus(cmd.ID)
 			portsChanged := false
 			switch v := data.(type) {
+			case workspace.ProvisionResult:
+				portsChanged = v.Changed
+			case workspace.RetireResult:
+				portsChanged = v.Changed
 			case workspace.PortMigration:
 				portsChanged = v.Changed
 			case workspace.PortChange:
@@ -114,11 +118,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	id := cmd.ID
 	if len(raw) > 0 {
 		switch cmd.Name {
-		case "fw-compat", "rdp-password", "set-sshkey", "clear-sshkey", "mihomo", "set-egress", "clear-egress", "test-egress",
+		case "provision", "destroy", "fw-compat", "rdp-password", "set-sshkey", "clear-sshkey", "mihomo", "set-egress", "clear-egress", "test-egress",
 			"setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
 			// Only operations with typed payloads reach their decoders below.
 		case "compute":
-			if cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
+			if cmd.Option != "status" && cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
 				return nil, workspace.ErrInvalid
 			}
 		default:
@@ -207,7 +211,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	case "allocate":
 		return m.AllocateJSON(raw)
 	case "destroy":
-		return z.retire(id, cmd.Option == "--keep-home")
+		return z.retireObserved(id, cmd.Option == "--keep-home", raw)
 	case "files-list":
 		return m.FilesList(), nil
 	case "files-info":
@@ -226,6 +230,13 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			return m.Setup(id, q)
 		}
 	case "provision":
+		if !z.legacyEvents {
+			result, e := m.ProvisionObserved(id, raw)
+			if result.Changed {
+				z.refreshBindings()
+			}
+			return result, e
+		}
 		err = m.Provision(id)
 	case "status":
 	case "start":
@@ -307,7 +318,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			}
 			return config, e
 		case "status":
-			return m.ComputeStatus(id)
+			return z.stationReport(id, raw)
 		case "set":
 			return m.SetComputeTiers(id, raw)
 		case "renew":
@@ -315,6 +326,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		case "remove":
 			result, e := m.DisconnectStation(id, raw)
 			if e == nil {
+				z.dropTelemetry(id, result.Slot)
 				for _, route := range z.routes {
 					if route.work != id {
 						continue
