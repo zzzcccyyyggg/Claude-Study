@@ -156,6 +156,26 @@ func (m *Manager) Resolve(commID, chat, sender string) (Route, error) {
 	if !c.Components["wxbridge"] || !c.Components["desktop"] {
 		return Route{}, ErrDenied
 	}
+	return m.rosterRoute(c, chat, sender)
+}
+
+// StoredPeer checks the owner of an existing queue on a stopped allocation.
+// It does not authorize an action. Resolve still requires both services live.
+func (m *Manager) StoredPeer(commID, workID, chat, sender string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, w, e := m.endpoints(commID)
+	if e != nil || w.ID != workID || c.Link == nil || !c.Link.Enabled || !c.Link.Paired {
+		return false
+	}
+	if c.State != "running" && c.State != "stopped" || w.State != "running" && w.State != "stopped" {
+		return false
+	}
+	_, e = m.rosterRoute(c, chat, sender)
+	return e == nil
+}
+
+func (m *Manager) rosterRoute(c *unit, chat, sender string) (Route, error) {
 	if sender == "" && m.features.Private {
 		for _, person := range c.Contacts {
 			if sameName(chat, person.Name) {

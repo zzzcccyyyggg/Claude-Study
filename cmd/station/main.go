@@ -233,6 +233,9 @@ func run() error {
 		return stationWorker(tools)
 	}
 	ctx := context.WithValue(context.Background(), stationProcesses{}, true)
+	if len(os.Args) == 4 && (os.Args[1] == "-offline-host-export" || os.Args[1] == "-offline-host-import" || os.Args[1] == "-offline-host-backup") {
+		return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
+	}
 	if len(os.Args) == 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
 		return serveStoredPanel(os.Args[2], os.Args[1] == "-offline-panel-empty-store", nil)
 	}

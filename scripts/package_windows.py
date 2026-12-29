@@ -42,6 +42,13 @@ demo.cmd       打开示例环境。保持窗口开启，复制显示的 127.0.0
 empty.cmd      从空白主机开始。创建工作区，选择一个本地算力站，再创建指向
                该工作区的通讯区。测试打包前，另在通讯区详情中开启文件通道。
 
+同时备份工作区、通讯区与算力站
+先关闭保存面板，在解压目录的命令提示符里运行以下命令。目标目录必须尚不存在。
+station.exe -offline-host-backup "%LOCALAPPDATA%\\Claude-Study-Session" "%LOCALAPPDATA%\\Study-Backup"
+station.exe -offline-host-import "%LOCALAPPDATA%\\Study-Backup" "%LOCALAPPDATA%\\Study-Restored"
+station.exe -offline-panel-store "%LOCALAPPDATA%\\Study-Restored"
+备份包含合成操作历史和附件。在源码包中查阅 docs/HOST-FILES.md 可了解原格式导出及限制。
+
 下面六个示例会分别运行一次，在窗口里逐行打印回执。输入见各自的 .jsonl 文件。
 archives.cmd   算力站自检完成后两次切错对话，在本机查回失败分段，模拟 31 天后清理。
 runtime.cmd    恢复合成气泡记录，核对模拟助手、文件进程和算力站的交接。

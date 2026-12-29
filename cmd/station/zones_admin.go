@@ -312,8 +312,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			}
 			return nil, workspace.ErrDenied
 		}
-		if cmd.Name == "wxbridge-mode" && !r.wechat.SetMode(cmd.Option, uint64(z.now.UnixMilli())) {
-			return nil, workspace.ErrState
+		if cmd.Name == "wxbridge-mode" {
+			if !r.wechat.SetMode(cmd.Option, uint64(z.now.UnixMilli())) {
+				return nil, workspace.ErrState
+			}
+			r.controlMode, r.controlSeq = cmd.Option, z.now.UnixMilli()
 		}
 		rec, _ := m.Get(id)
 		active := rec.Components["desktop"] && rec.Components["wxbridge"] && !r.yield.Blocked() && z.runtimeReady(id, r.work) && m.Authorize(id, r.work) == nil

@@ -12,7 +12,7 @@ func (m *Manager) SetStationMode(workID, mode string) error {
 	if w == nil {
 		return ErrNotFound
 	}
-	if w.Role != Work || w.retired() {
+	if !m.profile.Compute || w.Role != Work || w.retired() {
 		return ErrDenied
 	}
 	w.stations.mode = mode

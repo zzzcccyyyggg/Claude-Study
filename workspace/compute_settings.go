@@ -71,7 +71,7 @@ func (m *Manager) SetComputeTiers(id string, raw []byte) (ComputeSettings, error
 	if e != nil {
 		return ComputeSettings{}, e
 	}
-	if len(tiers) > 0 && (len(tiers) != 1 || tiers[0] != "task") {
+	if !m.profile.Compute || len(tiers) > 0 && (len(tiers) != 1 || tiers[0] != "task") {
 		return ComputeSettings{}, ErrDenied
 	}
 	u.stations.grant = tiers
@@ -98,7 +98,7 @@ func (m *Manager) RenewStation(id string, raw []byte, now time.Time) (Renewal, e
 		return Renewal{}, e
 	}
 	row, ok := u.stations.rows[slot]
-	if !ok {
+	if !ok || !m.profile.Compute {
 		return Renewal{}, ErrDenied
 	}
 	out := Renewal{ID: id, Slot: slot}
@@ -204,7 +204,11 @@ func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
 		return ComputeStatus{}, e
 	}
 	s := u.stations
-	out := ComputeStatus{ID: id, Enabled: true, Valid: true, Server: []string{"task"}, Set: append([]string{}, s.grant...), Station: []string{}, Mode: s.mode, MaxStations: 3}
+	out := ComputeStatus{ID: id, Enabled: m.profile.Compute, Valid: m.profile.ComputeValid, Server: []string{"task"}, Set: append([]string{}, s.grant...), Station: []string{}, Mode: s.mode, MaxStations: m.profile.MaxStations}
+	if !out.Enabled {
+		out.Server = []string{}
+		out.Set = []string{}
+	}
 	if out.Mode == "" {
 		out.Mode = "single"
 	}
@@ -218,7 +222,9 @@ func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
 		if ok && r.Ready() {
 			v.Effective = slices.Clone(out.Set)
 		}
-		out.Stations = append(out.Stations, v)
+		if i <= out.MaxStations || ok {
+			out.Stations = append(out.Stations, v)
+		}
 	}
 	first := out.Stations[0]
 	out.Paired, out.Online, out.Paused, out.Effective = first.Paired, first.Online, first.Paused, slices.Clone(first.Effective)

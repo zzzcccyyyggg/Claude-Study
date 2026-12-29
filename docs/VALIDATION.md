@@ -21,6 +21,7 @@ python scripts/jobs.py
 python scripts/runtime.py
 python scripts/workers.py
 python scripts/bridge_files.py
+python scripts/host_files.py
 python scripts/archives.py
 python scripts/calibration.py
 python scripts/startup.py
@@ -41,6 +42,7 @@ python scripts/package_source.py
 | [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
 | [archives.py](../scripts/archives.py) | 50 次交互、三次重启。核对未删节的原文、投递失败分段、过期和清理 |
 | [workers.py](../scripts/workers.py) | 45 次交互、三次重启。已提交的私聊和群聊分别继续，未投给错误会话 |
+| [host_files.py](../scripts/host_files.py) | 154 次交互、10 个会话进程。四个分区分别恢复原文件和完整历史。核对停机、配属、站点选择、任务与回执 |
 | [bridge_files.py](../scripts/bridge_files.py) | 73 次交互。迁移 27 个文件，移除源目录，恢复确认与附件批次，算力站将两份同名附件打包，仅原会话可以领取 |
 | [runtime.py](../scripts/runtime.py) | 32 次交互、两次重启。核对历史去重、独立算力站进程和收发文件在磁盘上的内容 |
 | [calibration.py](../scripts/calibration.py) | 12 次交互、两次重启，使用合成五点鼠标轨迹和 PNG 核对校准 |
@@ -130,8 +132,14 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 745 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 772 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
+| [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
+| [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |
+| [站点目录](NATIVE-STATIONS.md) | 384 / 384 | 登记与发布清单、授权、到期边界以及显式选站 |
+| [安装配置](HOST-FILES.md) | 1,122 / 1,122 | 通信开关、固定任务档位和站点上限的读取、规范输出与再次读取 |
+| [整机目录互读](HOST-FILES.md) | 98 次交互、12 次迁移 | 原版函数核对四类通信配置、非连续编号、停机区与三次二号站自检 |
+| [双页面切换](HOST-FILES.md) | 4 个分区、2 个页面 | 旧请求收到 409，新增任务与新增记录均为 0，重启后选区正确 |
 | [会话槽号](PEER-SLOTS.md) | 157 / 157 | 在 1,430 次名单变更中核对私聊与群的编号、目录及目标 |
 | [待确认消息和附件批次](PEER-BATCH.md) | 288 / 288 | 核对文件表示、会话归属、到期及重新载入 |
 | [通信区状态文件](BRIDGE-STATUS-FILE.md) | 293 / 293 | 核对离线状态、队列计数、联系人和延迟字段 |

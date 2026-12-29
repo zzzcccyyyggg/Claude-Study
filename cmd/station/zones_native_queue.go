@@ -77,7 +77,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	for _, r := range z.queue.Pending() {
 		t := z.turns[r.ID]
 		state, ok := z.queue.Progress(r.ID)
-		if !ok || !z.permitted(t) || t.job != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
+		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
 			return errNative
 		}
 		marks := t.dispatch.marks
@@ -222,7 +222,13 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 					}
 					delete(meta.Tasks, item.ID)
 				}
-				out := z.accept(r, "")
+				// A stopped allocation can retain its queued text. This path
+				// records the request only. Live actions still use Resolve.
+				if !z.manager.StoredPeer(z.comm, z.work, r.Peer, r.Sender) {
+					return errNative
+				}
+				turn := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender, thread: r.Thread, agent: r.Agent}
+				out := z.recordForward(turn, r, "", row{"action": "forward"})
 				id, ok := out["id"].(string)
 				if !ok || out["action"] != "forward" {
 					return errNative
@@ -321,7 +327,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		default:
 			return errNative
 		}
-		if !z.permitted(&zoneTurn{work: z.work, peer: item.To, member: member}) {
+		if !z.manager.StoredPeer(z.comm, z.work, item.To, member) {
 			return errNative
 		}
 		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, false)

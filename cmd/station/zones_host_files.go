@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"maps"
+	"strings"
+	"time"
+	"unicode/utf8"
+	"wscompute/station"
+	"wscompute/workspace"
+	"wscompute/wxbridge"
+)
+
+var errHostTree = errors.New("主机目录无法恢复，请核对分区、配属、站点和通信区文件")
+var errHostReplay = errors.New("当前会话仍有不能单独迁移的记录，请先完成投递或改用 -offline-host-backup 保存本机历史")
+
+// One snapshot at the head of the host history. Neither subsequent requests
+// nor recovery can reopen the directory where the snapshot originated.
+type hostSeed struct {
+	Files wxbridge.BridgeTree `json:"files"`
+}
+
+type hostManifest struct {
+	Version int               `json:"version"`
+	At      time.Time         `json:"at"`
+	Active  string            `json:"active,omitempty"`
+	Names   map[string]string `json:"names,omitempty"`
+	Replay  []string          `json:"replay_only,omitempty"`
+	History bool              `json:"with_history,omitempty"`
+	Hashes  map[string]string `json:"sha256"`
+}
+
+func hostTime(at time.Time) bool { return !at.IsZero() && at.Unix() >= 0 && at.Year() < 9999 }
+
+func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
+	var m hostManifest
+	if wxbridge.ValidateHostTree(tree) != nil {
+		return m, errHostTree
+	}
+	for key, raw := range tree {
+		if key == wxbridge.HostHistoryFile || strings.Contains(key, "/data/transfer/in/") {
+			continue
+		}
+		if !utf8.Valid(raw) {
+			return m, errHostTree
+		}
+		if strings.HasSuffix(key, ".json") {
+			if !json.Valid(raw) || !nativeUnique(json.NewDecoder(bytes.NewReader(raw)), 0, false) {
+				return m, errHostTree
+			}
+			if restrictedJSON(raw) {
+				return m, errHistorySensitive
+			}
+		} else if restrictedContent(raw) {
+			return m, errHistorySensitive
+		}
+	}
+	index, ok := tree[wxbridge.HostIndexFile]
+	_, history := tree[wxbridge.HostHistoryFile]
+	if !ok {
+		if history {
+			return m, errHostTree
+		}
+		return m, nil
+	}
+	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && len(m.Replay) != 0 || len(m.Hashes) != len(tree)-1 {
+		return m, errHostTree
+	}
+	for k, data := range tree {
+		if k != wxbridge.HostIndexFile && m.Hashes[k] != digestFile(data) {
+			return m, errHostTree
+		}
+	}
+	return m, nil
+}
+
+func stationPaths(w workspace.Record) map[string]string {
+	base := "var/lib/workspace-compute/" + w.ID + "/"
+	return map[string]string{
+		"compute/registry.json": base + "stations.json",
+		"compute/stations.json": "run/workspace-compute/" + w.ID + "/stations.json",
+		"compute/policy.json":   base + "policy.json",
+		"compute/local.json":    "study/stations/" + w.ID + ".json",
+		"pc/station":            "home/" + w.User + "/.local/state/pc/station",
+	}
+}
+
+func hostControl(id string) string       { return "etc/workspace-mgr/wxbridge/" + id + "/" }
+func hostRouteIndex(id string) string    { return "study/bridges/" + id + ".json" }
+func hostHome(c workspace.Record) string { return "home/" + c.User + "/" }
+
+func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
+	state, e := z.manager.NativeState()
+	if e != nil {
+		return nil, errHostTree
+	}
+	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.manager.NativeLimits()}
+	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Hashes: map[string]string{}}
+	if backup {
+		point, e := z.history.checkpoint()
+		if e != nil {
+			return nil, e
+		}
+		tree[wxbridge.HostHistoryFile] = point["snapshot"].([]byte)
+	}
+	old := z.zoneRoute
+	defer func() { z.zoneRoute = old }()
+	for _, c := range z.manager.List() {
+		if c.State == "destroyed" {
+			continue
+		}
+		if c.Role == workspace.Work {
+			files, e := z.manager.NativeStations(c.ID)
+			if e != nil {
+				return nil, errHostTree
+			}
+			keys := stationPaths(c)
+			for k, data := range files {
+				if keys[k] == "" {
+					return nil, errHostTree
+				}
+				tree[keys[k]] = data
+			}
+			continue
+		}
+		files, e := z.manager.NativeControl(c.ID)
+		if e != nil {
+			return nil, errHostTree
+		}
+		for key, data := range files {
+			tree[hostControl(c.ID)+key] = data
+		}
+		r := z.routes[c.ID]
+		if r == nil {
+			continue
+		}
+		z.zoneRoute = r
+		if r.controlMode != "" {
+			data, e := workspace.NativeMode(r.controlMode, r.controlSeq)
+			if e != nil {
+				return nil, errHostTree
+			}
+			tree[hostControl(c.ID)+"mode.json"] = data
+		}
+		route, e := z.nativeRouteSnapshot(true)
+		if e != nil {
+			if !backup || !errors.Is(e, errNative) {
+				return nil, errors.Join(errHostReplay, e)
+			}
+			// Some pending deliveries (e.g. files awaiting collection) can only be
+			// restored from the original transcript; never approximate their status.
+			index.Replay = append(index.Replay, c.ID)
+			continue
+		}
+		target, ok := z.manager.Get(c.Target)
+		if !ok {
+			return nil, errHostTree
+		}
+		meta, e := readNativeIndex(route)
+		if e != nil {
+			return nil, e
+		}
+		delete(route, "snapshot.json")
+		route[nativeControl] = files["contacts.json"]
+		meta.seal(route)
+		for name, v := range route {
+			var key string
+			switch {
+			case name == nativeControl:
+				continue
+			case name == "snapshot.json":
+				key = hostRouteIndex(c.ID)
+			case strings.HasPrefix(name, nativeRoot):
+				key = hostHome(c) + name
+			case strings.HasPrefix(name, nativeInput):
+				key = hostHome(target) + name
+			default:
+				return nil, errHostTree
+			}
+			// Two different communication zones must never point at one shared
+			// path, even when the current bytes happen to match.
+			if _, already := tree[key]; already {
+				return nil, errHostReplay
+			}
+			tree[key] = v
+		}
+	}
+	for key, v := range tree {
+		index.Hashes[key] = digestFile(v)
+	}
+	tree[wxbridge.HostIndexFile] = nativeJSON(index)
+	if _, e := checkHostFiles(tree); e != nil {
+		return nil, e
+	}
+	return tree, nil
+}
+
+// Remove only files for the current allocation from a shallow copy. All
+// leftover files are rejected, including keys from an unrelated account.
+func takeHostPrefix(rest wxbridge.BridgeTree, prefix string) map[string][]byte {
+	out := map[string][]byte{}
+	for k, v := range rest {
+		if strings.HasPrefix(k, prefix) {
+			out[strings.TrimPrefix(k, prefix)] = v
+			delete(rest, k)
+		}
+	}
+	return out
+}
+
+func takeRouteFiles(c, target workspace.Record, roster []byte, rest wxbridge.BridgeTree) (wxbridge.BridgeTree, error) {
+	out := wxbridge.BridgeTree{nativeControl: roster}
+	names := map[string]bool{}
+	for k, b := range takeHostPrefix(rest, hostHome(c)+nativeRoot) {
+		out[nativeRoot+k] = b
+		if k == "batch.json" || strings.HasSuffix(k, "/batch.json") {
+			files, ok := wxbridge.BatchNames(b)
+			if !ok {
+				return nil, errHostTree
+			}
+			for _, name := range files {
+				names[name] = true
+			}
+		}
+	}
+	if raw, ok := rest[hostRouteIndex(c.ID)]; ok {
+		var idx nativeIndex
+		if station.DecodeStrict(raw, &idx) != nil {
+			return nil, errHostTree
+		}
+		for _, binding := range idx.Tasks {
+			for _, name := range binding.Names {
+				names[name] = true
+			}
+		}
+		out["snapshot.json"] = raw
+		delete(rest, hostRouteIndex(c.ID))
+	}
+	for name := range names {
+		if !station.ValidSharedName(name) {
+			return nil, errHostTree
+		}
+		key := hostHome(target) + nativeInput + name
+		v, ok := rest[key]
+		if !ok {
+			return nil, errHostTree
+		}
+		out[nativeInput+name] = v
+		delete(rest, key)
+	}
+	return out, nil
+}

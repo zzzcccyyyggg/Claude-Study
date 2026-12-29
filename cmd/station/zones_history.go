@@ -39,6 +39,7 @@ type zoneRecord struct {
 	Outcome  *recordedJob
 }
 type zoneHistory struct {
+	Host    *hostSeed   `json:"Host,omitempty"`
 	Bridge  *bridgeSeed `json:"Bridge,omitempty"`
 	Empty   bool        `json:"Empty,omitempty"`
 	Version int
@@ -91,7 +92,20 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		return nil, errRestore
 	}
 	var z *zoneSession
-	if h.Empty {
+	if h.Host != nil {
+		if h.Empty || h.Bridge != nil {
+			return nil, errRestore
+		}
+		h.used = len(nativeJSON(h.Host)) + 16
+		if h.used > historyLimit-64*1024 {
+			return nil, errRestore
+		}
+		var e error
+		z, e = restoreNativeHost(ctx, h.Host.Files, h.Epoch)
+		if e != nil {
+			return nil, errRestore
+		}
+	} else if h.Empty {
 		z = newZoneHost(workspace.New())
 	} else {
 		var e error

@@ -23,7 +23,7 @@ const controlFile = "control/contacts.json"
 var peerFolder = regexp.MustCompile(`^g?[1-9][0-9]{0,19}$`)
 
 func treeEntry(dir, leaf string, folder bool) bool {
-	if !utf8.ValidString(leaf) || leaf == "." || leaf == ".." || !filepath.IsLocal(leaf) || strings.ContainsAny(leaf, "/\\:\x00") || len(leaf) > 255 || strings.TrimRight(leaf, " .") != leaf || storeDevice.MatchString(leaf) {
+	if !validTreeLeaf(leaf) {
 		return false
 	}
 	if folder {
@@ -70,13 +70,35 @@ func treeEntry(dir, leaf string, folder bool) bool {
 // ReadBridgeTree rejects unrecognized files, links and duplicate aliases.
 // Only full regular files owned by the operator may supply state.
 func ReadBridgeTree(dir string) (BridgeTree, error) {
+	return bridgeLayout.read(dir)
+}
+
+func validTreeLeaf(leaf string) bool {
+	return utf8.ValidString(leaf) && leaf != "." && leaf != ".." && filepath.IsLocal(leaf) && !strings.ContainsAny(leaf, "/\\:\x00") && len(leaf) <= 255 && strings.TrimRight(leaf, " .") == leaf && !storeDevice.MatchString(leaf)
+}
+
+type treeLayout struct {
+	marker                string
+	total, files, entries int
+	accept                func(dir, leaf string, folder bool) bool
+	limit                 func(string) int
+}
+
+var bridgeLayout = treeLayout{controlFile, bridgeTreeLimit, 200, 256, treeEntry, func(key string) int {
+	if strings.HasPrefix(key, "data/") {
+		return bridgeTreeLimit
+	}
+	return 512 << 10
+}}
+
+func (layout treeLayout) read(dir string) (BridgeTree, error) {
 	root, e := walkStoreDir(dir, false)
 	if e != nil {
 		return nil, ErrStoreUnsafe
 	}
 	defer root.Close()
 	tree := BridgeTree{}
-	left, count := int64(bridgeTreeLimit), 256
+	left, count := int64(layout.total), layout.entries
 	var visit func(*os.Root, string) error
 	visit = func(r *os.Root, rel string) error {
 		d, e := r.Open(".")
@@ -102,7 +124,7 @@ func ReadBridgeTree(dir string) (BridgeTree, error) {
 				}
 			}
 			st, e := r.Lstat(name)
-			if e != nil || storeLink(st) || !treeEntry(rel, name, st.IsDir()) {
+			if e != nil || storeLink(st) || !layout.accept(rel, name, st.IsDir()) {
 				return ErrStoreUnsafe
 			}
 			key := path.Join(rel, name)
@@ -118,10 +140,7 @@ func ReadBridgeTree(dir string) (BridgeTree, error) {
 				}
 				continue
 			}
-			limit := left
-			if !strings.HasPrefix(key, "data/") {
-				limit = min(limit, 512<<10)
-			}
+			limit := min(left, int64(layout.limit(key)))
 			contents, e := (&Store{root: r}).contents(name, limit)
 			if e != nil {
 				return e
@@ -131,7 +150,7 @@ func ReadBridgeTree(dir string) (BridgeTree, error) {
 		}
 		return nil
 	}
-	if visit(root, ".") != nil || len(tree[controlFile]) == 0 {
+	if visit(root, ".") != nil || len(tree[layout.marker]) == 0 || len(tree) > layout.files {
 		return nil, ErrStoreUnsafe
 	}
 	return tree, nil
@@ -170,17 +189,23 @@ func freshBridgeDir(dir string) (*os.Root, error) {
 // WriteNew writes the control file last. Until then this directory cannot
 // be read as a complete transfer. The same filename is never overwritten.
 func (tree BridgeTree) WriteNew(dir string) error {
-	if len(tree[controlFile]) == 0 || len(tree) > 200 {
+	return bridgeLayout.write(dir, tree)
+}
+
+func (layout treeLayout) validate(tree BridgeTree) error {
+	if len(tree[layout.marker]) == 0 || len(tree) > layout.files {
 		return ErrStoreUnsafe
 	}
-	left := bridgeTreeLimit
+	left := layout.total
+	dirs := map[string]bool{}
 	keys := []string{}
 	for key, raw := range tree {
-		if !fs.ValidPath(key) || !treeEntry(path.Dir(key), path.Base(key), false) {
+		if len(key) > 512 || !fs.ValidPath(key) || !layout.accept(path.Dir(key), path.Base(key), false) {
 			return ErrStoreUnsafe
 		}
 		for p := path.Dir(key); p != "."; p = path.Dir(p) {
-			if !treeEntry(path.Dir(p), path.Base(p), true) {
+			dirs[p] = true
+			if !layout.accept(path.Dir(p), path.Base(p), true) {
 				return ErrStoreUnsafe
 			}
 		}
@@ -190,10 +215,23 @@ func (tree BridgeTree) WriteNew(dir string) error {
 			}
 		}
 		left -= len(raw)
-		if left < 0 || !strings.HasPrefix(key, "data/") && len(raw) > 512<<10 {
+		if left < 0 || len(raw) > layout.limit(key) || len(dirs)+len(tree) > layout.entries {
 			return ErrStoreLimit
 		}
-		if key != controlFile {
+		if key != layout.marker {
+			keys = append(keys, key)
+		}
+	}
+	return nil
+}
+
+func (layout treeLayout) write(dir string, tree BridgeTree) error {
+	if e := layout.validate(tree); e != nil {
+		return e
+	}
+	keys := make([]string, 0, len(tree)-1)
+	for key := range tree {
+		if key != layout.marker {
 			keys = append(keys, key)
 		}
 	}
@@ -218,7 +256,7 @@ func (tree BridgeTree) WriteNew(dir string) error {
 		}
 		return storeSyncDir(r)
 	}
-	for _, key := range append(keys, controlFile) {
+	for _, key := range append(keys, layout.marker) {
 		if e = write(key); e != nil {
 			return ErrStoreUnsafe
 		}

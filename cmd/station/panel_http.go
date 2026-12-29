@@ -256,6 +256,18 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !checkSelection(event.Op == "calibration") {
 			return
 		}
+	case "status", "stations", "use-comm":
+		// Host queries and explicit choices never infer the current chat.
+	default:
+		// Another tab can switch the shared host between two async requests.
+		// Check before touching either a queued reply or the simulated clock.
+		tokens := r.Header.Values("X-Local-Allocation")
+		if len(comm) > 0 || len(tokens) > 0 || len(p.z.routes) > 1 || p.z.comm != "" && p.firstAllocation[p.z.comm] != p.z.allocation {
+			if len(comm) != 1 || comm[0] != p.z.comm || allocation == "" || len(tokens) != 1 || tokens[0] != allocation {
+				reject(409, "STALE_ROUTE")
+				return
+			}
+		}
 	}
 	data, ok := p.perform(r.Context(), event, reject)
 	if !ok {

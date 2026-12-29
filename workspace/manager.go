@@ -93,6 +93,7 @@ func (r Record) clone() Record {
 
 type unit struct {
 	Record
+	native      nativeStateInfo
 	serviceLive bool
 	// Bind to an allocation, not just a reusable display number.
 	generation, targetGeneration uint64
@@ -108,6 +109,7 @@ type Manager struct {
 	mu       sync.RWMutex
 	limits   Limits
 	features Features
+	profile  HostProfile
 	records  map[string]*unit
 	sequence uint64
 }
@@ -138,7 +140,7 @@ func NewWithLimits(l Limits) *Manager {
 	l.ReservedPorts = slices.Clone(l.ReservedPorts)
 	l.UnavailableIDs = slices.Clone(l.UnavailableIDs)
 	l.UnavailableUsers = slices.Clone(l.UnavailableUsers)
-	return &Manager{limits: l, features: Features{true, true, true}, records: make(map[string]*unit)}
+	return &Manager{limits: l, features: Features{true, true, true}, profile: HostProfile{CommValid: true, ComputeValid: true, Compute: true, MaxStations: 3}, records: make(map[string]*unit)}
 }
 func (m *Manager) Get(id string) (Record, bool) {
 	m.mu.RLock()

@@ -8,6 +8,7 @@ const failures = {
   STORE_FULL:"本地会话记录已到容量上限，本次操作未执行。请保留原目录并换用新目录。",
   STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",
   STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
+  STALE_ROUTE:"当前选用的通讯区已改变。请刷新面板，核对工作区与联系人后再操作。",
   OCR_INPUT:"请核对识别请求和群聊选项。",
   OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",
   OCR_LAYOUT:"图片与当前窗口不匹配，请检查尺寸和五点布局。",
@@ -68,7 +69,12 @@ async function request(path,body,commID,allocation){
   if(path==="/lab/event"&&body.op==="status")data.allocation=res.headers.get("X-Local-Allocation");
   return data;
 }
-const eventCall = (op,payload={})=>request("/lab/event",{op,...payload});
+function eventCall(op,payload={}){
+  // Bind every step of a workflow to the communication zone on this page.
+  const pinned=selected.comm&&!["status","stations","use-comm"].includes(op);
+  return request("/lab/event",{op,...payload},pinned?selected.comm:undefined,
+    pinned?selected.allocation:undefined);
+}
 const change = (rec,path,body={})=>request("/api/workspaces/"+rec.id+"/"+path,body);
 async function run(work){
   if(busy)return;
@@ -228,9 +234,13 @@ async function stationReport(rec){
 }
 
 function stations(rec){
+  if(rec.computeDisabled){
+    show("本地算力站 · "+rec.id,hint("导入的主机配置未启用算力站。当前分区无法登记站点或运行固定任务。"));
+    return;
+  }
   const list=rec.compute?.stations||[];
   const mode=field("选择策略","select",rec.compute?.mode||rec.stationMode||"single",[["single","单算力站"],["multi","多算力站"]]);
-  const checks=[1,2,3].map(slot=>{
+  const checks=[1,2,3].filter(slot=>slot<=(rec.stationLimit??3)||list.some(v=>v.slot===slot)).map(slot=>{
     const prior=list.find(v=>v.slot===slot);
     const el=field(prior?.label||("本机 "+slot+" 号"),"checkbox","");
     el.el.checked=!!prior;
@@ -647,6 +657,7 @@ async function refresh(){
     status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
     comm.wxbridge?.state!=="running"?"请检查通讯区的桌面和微信桥服务。":
     !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
+    work?.computeDisabled?"当前主机配置未启用算力站。":
     !ready?"请在工作区的「本地算力站」中勾选一台站点。":
     !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
@@ -731,6 +742,7 @@ async function exerciseOutput(){
     log("已核对报告内容，并模拟确认「主控」收到附件。");
   }catch(e){
     log("出件中止。"+e.message);
+    if(e.message===failures.STALE_ROUTE)notify(e.message);
   }finally{await refresh()}
 }
 
@@ -812,6 +824,7 @@ async function exercise(zip){
     }else log("已模拟确认给「"+title+"」的回执。"+out.parts.join(" "));
   }catch(e){
     log("联调中止。"+e.message);
+    if(e.message===failures.STALE_ROUTE)notify(e.message);
   }finally{await refresh()}
 }
 $("review").onclick=()=>run(async()=>{

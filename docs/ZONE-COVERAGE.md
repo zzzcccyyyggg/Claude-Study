@@ -10,6 +10,12 @@
 
 |对照对象|结果|核对了什么|
 |---|---:|---|
+| [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
+| [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |
+| [站点目录](NATIVE-STATIONS.md) | 384 / 384 | 登记与发布清单、授权、到期边界以及显式选站 |
+| [安装配置](HOST-FILES.md) | 1,122 / 1,122 | 通信开关、固定任务档位和站点上限的读取、规范输出与再次读取 |
+| [整机目录互读](HOST-FILES.md) | 98 次交互、12 次迁移 | 原版函数核对四类通信配置、非连续编号、停机区与三次二号站自检 |
+| [双页面切换](HOST-FILES.md) | 4 个分区、2 个页面 | 旧请求收到 409，新增任务与新增记录均为 0，重启后选区正确 |
 | [会话槽号](PEER-SLOTS.md) | 157 / 157 | 在 1,430 次名单变更中核对私聊与群的编号、目录及目标 |
 | [待确认消息和附件批次](PEER-BATCH.md) | 288 / 288 | 核对文件表示、会话归属、到期及重新载入 |
 | [通信区状态文件](BRIDGE-STATUS-FILE.md) | 293 / 293 | 核对离线状态、队列计数、联系人和延迟字段 |
@@ -125,13 +131,13 @@
 |`cli`、`errors`|部分|[离线分派](../cmd/station/zones_admin.go)覆盖 40 个命令名，实际服务错误与退出状态待核实|
 |`runner`|部分|[进程结果](MANAGED.md)和错误分支，仅消费合成输出，不执行宿主命令|
 |`alloc`、`config`、`resources`|部分|[编号与配额](../workspace/manager.go)，缺少宿主资源实时清点|
-|`state`、`role`|部分|[状态和角色](../workspace/lifecycle.go)，缺少系统账户与原状态文件的持久化|
-|`features`、`components`、`wxmode`|部分|[能力和开关](../workspace/routes.go)，真实服务开关待核对|
+|`state`、`role`|部分|[原版状态清单](WORKSPACE-STATE.md)与[控制文件](NATIVE-CONTROL.md)支持合成目录互读。宿主账户、外部出口与系统事务未覆盖|
+|`features`、`components`、`wxmode`|部分|[三项安装选项](HOST-FILES.md)与模式请求按主机恢复。真实服务开关待核对|
 |`lifecycle`、`hoststatus`|部分|[启停与健康判断](../workspace/lifecycle.go)，用合成观测值替代宿主机探测|
 |`provision`、`destroy`|部分|[工作区准备和拆除](PROVISION.md)支持合成错误、撤权、重启和重试。缺真实宿主清理|
 |`orcalink`、`filelink`|部分|[跨区配属](../workspace/routes.go)与独立文件授权，真实身份交接待核对|
 |`setport`、`portgroup`|部分|[端口组迁移](PORTGROUP.md)、保留项、失败恢复与会话撤销，真实服务重启待测|
-|`compute`|部分|[站点策略、续期与断开](STATIONS.md)在本地生效，未验证真实注册、持久化策略与在线状态|
+|`compute`|部分|[站点策略、续期与断开](STATIONS.md)和[站点文件](NATIVE-STATIONS.md)在本地生效。真实登记和在线探测未验证|
 |`computeproto`|部分|[站点请求与取回](../cmd/station/zones_station.go)通过[独立站端进程](RUNTIME.md)联调。[状态帧与槽位](TELEMETRY.md)按本地观测验证，未验证跨机传输|
 |`osinfo`|部分|[版本与架构准入](../workspace/preflight.go)，未做实机探测|
 |`resize`|部分|[资源调整](../workspace/resize.go)与启动容量复核，真实单元文件和重载待做|
@@ -164,7 +170,7 @@
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。临时目录使用合成样例，复杂内容及真实客户端回执待核实|
 |`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)和[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发](ASSISTANT.md)可自动推进。未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)、[磁盘接收端](XFER-DISK.md)及[启动时清理](XFER-SWEEP.md)，未连真实跨区服务|
-|`store`|部分|[专用存储](../wxbridge/store.go)、[通信区存档](ARCHIVES.md)与[恢复](../cmd/station/zones_store.go)，未迁移原目录格式，拦截项只保留原因|
+|`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。部分未送达结果仍依赖本地历史|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|
 |`diag`、`groupdiag`、`mem`、`notify`|部分|[诊断](DIAGNOSTICS.md)覆盖菜单、窗口分类、群提及、通知统计和内存计算，不接入真实通知总线或系统进程。|
 |`filediag`、`filesamples`、`samples`、`yieldlock`|部分|[文件诊断、样本与让出](FILEDIAG.md)用合成气泡、样本和状态转换核对。未连接真实桌面或进程锁。|

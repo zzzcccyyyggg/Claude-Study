@@ -112,6 +112,8 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	controlMode    string
+	controlSeq     int64
 	xferWorker     *xfer.PipeWorker
 	assistantHost  *assistantHost
 	archive        bridgeArchive
@@ -262,6 +264,10 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	if !z.permitted(t) {
 		return row{"action": "drop", "reason": "unavailable"}
 	}
+	return z.recordForward(t, r, id, out)
+}
+
+func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, out row) row {
 	if len(z.turns) >= 64 {
 		return row{"action": "drop", "reason": "queue_full"}
 	}
@@ -707,6 +713,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if !z.wechat.SetMode(q.Mode, q.Sequence) {
 			return nil, errors.New("无效或过时的模式请求")
 		}
+		z.controlMode, z.controlSeq = q.Mode, int64(q.Sequence)
 		return row{"action": "mode", "mode": z.wechat.Mode()}, nil
 	case "unlink":
 		if e := z.manager.DisableLink(z.comm); e != nil {

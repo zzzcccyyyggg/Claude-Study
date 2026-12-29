@@ -86,6 +86,14 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	if w.Role != Work || w.retired() {
 		return ErrDenied
 	}
+	if !m.profile.Compute && len(rows) > 0 {
+		return ErrDenied
+	}
+	for slot := range rows {
+		if _, paired := w.stations.rows[slot]; slot > m.profile.MaxStations && !paired {
+			return ErrDenied
+		}
+	}
 	// A slot can keep its label across removal and re-registration. Seed
 	// it from the first inventory row if no saved label was supplied.
 	s := &w.stations
@@ -126,7 +134,7 @@ func (m *Manager) UseStation(workID string, slot int) error {
 	if w == nil {
 		return ErrNotFound
 	}
-	if w.Role != Work || w.State != "running" || !w.serviceLive {
+	if !m.profile.Compute || w.Role != Work || w.State != "running" || !w.serviceLive {
 		return ErrDenied
 	}
 	s := &w.stations
@@ -150,7 +158,7 @@ func (m *Manager) selectStation(workID string, slot int) (Station, error) {
 	if w == nil {
 		return Station{}, ErrNotFound
 	}
-	if w.Role != Work || w.State != "running" || !w.serviceLive {
+	if !m.profile.Compute || w.Role != Work || w.State != "running" || !w.serviceLive {
 		return Station{}, ErrDenied
 	}
 	s := w.stations

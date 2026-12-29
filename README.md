@@ -8,6 +8,8 @@
 
 ## 先跑一条完整链路
 
+**验证整套项目**可直接运行 `python scripts/host_files.py`。示例使用两个工作区、两个通信区和不同的算力站。先让甲区保留待确认消息、乙区接收附件，再导出、移除源目录并恢复。最终核对站点选择、文件摘要、跨区拒领和重启回执。详见[整机目录与恢复](docs/HOST-FILES.md)。
+
 有 Go 和 Python 时，在仓库根目录运行 `python scripts/workers.py`。用一条私聊附件和一条群聊提问检查三次重启后的结果，包括同一请求是否再次提交、算力站是否重复计算和答复是否进入原会话。详细步骤见[跨进程交接](docs/WORKERS.md)。
 
 ## 打开本机面板
@@ -93,6 +95,7 @@ flowchart LR
 | [两类分区的分阶段启动、失败与重试](docs/LIFECYCLE.md) | `python scripts/lifecycle.py` |
 | [并行私聊和群聊，重启后继续等待原回合](docs/WORKERS.md) | `python scripts/workers.py` |
 | [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
+| [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
 | [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |
 | [原文存档、失败重试、跨进程恢复和到期清理](docs/ARCHIVES.md) | `python scripts/archives.py` |
 | [微信窗口五点校准和恢复](docs/CALIBRATION.md) | `python scripts/calibration.py` |

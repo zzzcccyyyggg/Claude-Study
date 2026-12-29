@@ -75,6 +75,15 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 	}
 	if c.State == "running" || c.State == "stopped" {
 		mode, list, e := z.manager.StationInventory(c.ID)
+		pol, pe := z.manager.ComputeStatus(c.ID)
+		if pe == nil {
+			if !pol.Enabled {
+				item["computeDisabled"] = true
+			}
+			if pol.MaxStations != 3 {
+				item["stationLimit"] = pol.MaxStations
+			}
+		}
 		if e == nil {
 			item["stationMode"] = mode
 		}
@@ -89,7 +98,6 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 					}
 				}
 			}
-			pol, _ := z.manager.ComputeStatus(c.ID)
 			item["compute"] = row{"taskEnabled": len(pol.Set) > 0, "paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
 		}
 	}

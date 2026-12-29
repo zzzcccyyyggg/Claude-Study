@@ -124,7 +124,11 @@ func validateNative(tree wxbridge.BridgeTree) error {
 }
 
 func (z *zoneSession) nativeSnapshot() (wxbridge.BridgeTree, error) {
-	if z.wechat == nil || z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
+	return z.nativeRouteSnapshot(false)
+}
+
+func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error) {
+	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
 		return nil, errNative
 	}
 	b := z.wechat
@@ -199,6 +203,10 @@ func (z *zoneSession) nativeSnapshot() (wxbridge.BridgeTree, error) {
 }
 
 func (z *zoneSession) loadBridgeSeed(seed *bridgeSeed) error {
+	return z.loadNativeRoute(seed, false)
+}
+
+func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	tree := seed.Files
 	if e := validateNative(tree); e != nil {
 		return e
@@ -207,8 +215,12 @@ func (z *zoneSession) loadBridgeSeed(seed *bridgeSeed) error {
 	if e != nil || !meta.At.IsZero() && !z.now.Equal(meta.At) {
 		return errNative
 	}
-	if _, e := z.replaceRoster(tree[nativeControl]); e != nil {
-		return errNative
+	// The host's control directory may expose only an enabled subset of
+	// the roster already restored from state.json.
+	if !host {
+		if _, e := z.replaceRoster(tree[nativeControl]); e != nil {
+			return errNative
+		}
 	}
 	b, e := wxbridge.NewFromControlWithSlots([]byte(z.roster), wxbridge.PeerSlotFiles{Peers: tree[nativeRoot+"peers.json"], Groups: tree[nativeRoot+"group-slots.json"]})
 	if e != nil {
@@ -310,7 +322,7 @@ func (z *zoneSession) loadBridgeSeed(seed *bridgeSeed) error {
 	return nil
 }
 
-func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) error {
+func separateTrees(src, dest string) error {
 	a, e := filepath.Abs(src)
 	if e != nil {
 		return errNative
@@ -322,6 +334,13 @@ func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) erro
 	a, b = strings.ToLower(filepath.Clean(a))+string(os.PathSeparator), strings.ToLower(filepath.Clean(b))+string(os.PathSeparator)
 	if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
 		return errNative
+	}
+	return nil
+}
+
+func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) error {
+	if err := separateTrees(src, dest); err != nil {
+		return err
 	}
 	summary := row{"action": op}
 	switch op {

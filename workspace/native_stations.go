@@ -1,0 +1,196 @@
+package workspace
+
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Relative keys in the interchange bundle. None are host filesystem paths.
+const (
+	stationsRegistry  = "compute/registry.json"
+	stationsPublished = "compute/stations.json"
+	stationsPolicy    = "compute/policy.json"
+	stationsLocal     = "compute/local.json"
+	stationsChoice    = "pc/station"
+)
+
+type nativeStationMeta struct {
+	Label   string `json:"label,omitempty"`
+	Expires string `json:"expires,omitempty"`
+}
+type nativeStationRow struct {
+	Slot    int     `json:"slot"`
+	Label   string  `json:"label"`
+	Expires *string `json:"expires"`
+	Expired bool    `json:"expired"`
+}
+type nativeStationLive struct {
+	Slot   int      `json:"slot"`
+	Online bool     `json:"online"`
+	Paused bool     `json:"paused"`
+	Jobs   []string `json:"jobs,omitempty"`
+}
+
+// A station's display label is the only free text. Accept synthetic labels,
+// not endpoint-like strings or credential fields disguised as a label.
+var stationPrivateLabel = regexp.MustCompile(`(?i)([0-9]+\.){3}[0-9]+|[a-z0-9-]+\.[a-z]{2,}($|[ .])|password|passwd|secret|token|credential|api[ _.-]?key|ssh-|密钥|密码|凭据`)
+
+func nativeStationLabel(s string) bool {
+	value, err := parseStationLabel(s)
+	return err == nil && s == value && !stationPrivateLabel.MatchString(s)
+}
+
+func validStationJobs(jobs []string) bool {
+	if len(jobs) > 256 {
+		return false
+	}
+	for _, v := range jobs {
+		switch v {
+		case "queued", "running", "cancelling", "done", "failed", "cancelled":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// NativeStations takes one coherent copy of the workspace's simulated
+// inventory. It does not need a running station or a running workspace.
+func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	w, e := m.computeUnit(workID)
+	if e != nil {
+		return nil, e
+	}
+	s := w.stations
+	mode := s.mode
+	if mode == "" {
+		mode = "single"
+	}
+	slots := map[int]nativeStationMeta{}
+	published := []nativeStationRow{}
+	local := []nativeStationLive{}
+	for n := 1; n <= 3; n++ {
+		meta := nativeStationMeta{Label: s.labels[n]}
+		if !nativeStationLabel(meta.Label) {
+			return nil, ErrInvalid
+		}
+		var date *string
+		if !s.expiry[n].IsZero() {
+			meta.Expires = s.expiry[n].UTC().Format(time.RFC3339)
+			if _, ok := telemetryTime(meta.Expires); !ok {
+				return nil, ErrInvalid
+			}
+			date = &meta.Expires
+		}
+		if meta.Label != "" || date != nil {
+			slots[n] = meta
+		}
+		if r, ok := s.rows[n]; ok {
+			if !validStationJobs(r.Jobs) {
+				return nil, ErrInvalid
+			}
+			published = append(published, nativeStationRow{n, meta.Label, date, r.Expired})
+			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs})
+		}
+	}
+	docs := map[string]any{
+		stationsRegistry:  map[string]any{"mode": mode, "slots": slots},
+		stationsPublished: map[string]any{"v": 1, "mode": mode, "max": m.profile.MaxStations, "stations": published},
+		stationsLocal:     map[string]any{"v": 1, "stations": local},
+	}
+	// Nil is an untouched inventory. Explicit [] must survive re-pairing.
+	if s.grant != nil {
+		docs[stationsPolicy] = map[string]any{"server": []string{"task"}, "set": s.grant}
+	}
+	files := map[string][]byte{}
+	for key, doc := range docs {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		files[key] = append(raw, '\n')
+	}
+	if s.preferred != 0 {
+		files[stationsChoice] = []byte(strconv.Itoa(s.preferred) + "\n")
+	}
+	return files, nil
+}
+
+// LoadNativeStations replaces the station set only after all supplied
+// documents agree. The caller advances expiry using its own replay clock.
+func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, e := m.computeUnit(workID)
+	if e != nil {
+		return e
+	}
+	found := false
+	for key, raw := range files {
+		switch key {
+		case stationsChoice:
+			if len(raw) > 8 || !utf8.Valid(raw) {
+				return ErrInvalid
+			}
+		case stationsRegistry, stationsPublished, stationsPolicy, stationsLocal:
+			if len(raw) > 32<<10 || !utf8.Valid(raw) || !json.Valid(raw) {
+				return ErrInvalid
+			}
+		default:
+			if strings.HasPrefix(key, "compute/") {
+				return ErrInvalid
+			}
+			continue
+		}
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	s := stationSet{rows: map[int]Station{}, labels: map[int]string{}}
+	registry, hasRegistry := files[stationsRegistry]
+	published, hasPublished := files[stationsPublished]
+	if !hasRegistry && !hasPublished {
+		return ErrInvalid
+	}
+	if hasRegistry && !s.loadStationMeta(registry) {
+		return ErrInvalid
+	}
+	if hasPublished && !s.loadStationRows(published, hasRegistry, m.profile.MaxStations) {
+		return ErrInvalid
+	}
+	if raw, ok := files[stationsLocal]; ok {
+		if !hasPublished || !s.loadStationLive(raw) {
+			return ErrInvalid
+		}
+	}
+	if raw, ok := files[stationsPolicy]; ok {
+		var server, set []string
+		keys, err := requestFields(raw, map[string]any{"server": &server, "set": &set})
+		if err != nil || len(keys) != 2 {
+			return ErrInvalid
+		}
+		if len(server) > 1 || len(server) == 1 && server[0] != "task" || len(set) > 1 || len(set) == 1 && (set[0] != "task" || len(server) == 0) {
+			return ErrDenied
+		}
+		s.grant = set
+	} else if len(s.rows) > 0 {
+		// A published inventory is not itself a task grant.
+		s.grant = []string{}
+	}
+	if raw, ok := files[stationsChoice]; ok {
+		value := strings.TrimSpace(string(raw))
+		if len(value) != 1 || value[0] < '1' || value[0] > '3' {
+			return ErrInvalid
+		}
+		s.preferred = int(value[0] - '0')
+	}
+	w.stations = s
+	return nil
+}
