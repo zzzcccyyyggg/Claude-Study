@@ -162,11 +162,30 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 		if g, ok := groups[t.peer]; ok && g.Agent == t.agent && t.member != g.Self && slices.Contains(g.Members, t.member) {
 			continue
 		}
-		z.backend.Forget(t.session)
+		if z.legacyModel {
+			z.backend.Forget(t.session)
+		}
 		z.queue.Discard(id)
 		delete(z.turns, id)
 		affected[t.thread] = true
 		discarded++
+	}
+	if !z.legacyModel {
+		// An active request by a retained member still owns the shared
+		// terminal. Do not invalidate it when only a queued member leaves.
+		retained := map[string]bool{}
+		for _, t := range z.turns {
+			if _, pending := z.queue.Progress(t.id); pending && (t.synthetic || t.manualBackend) {
+				retained[t.session] = true
+			}
+		}
+		for session, peer := range z.terminalOwners {
+			if !keepOwner[peer] && !retained[session] {
+				z.backend.Relaunch(session, true)
+				z.fixture.Relaunch(session, true)
+				delete(z.terminalOwners, session)
+			}
+		}
 	}
 	for thread := range affected {
 		z.wechat.SetBusy(thread, z.hasReady(thread))

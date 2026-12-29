@@ -118,6 +118,9 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 		return carry
 	})
 	if answered {
+		if !z.legacyModel {
+			z.hintModel(t)
+		}
 		if d.lastReply == nil {
 			d.lastReply = make(map[string]time.Time)
 		}

@@ -31,6 +31,9 @@ func (r *cycleRound) finish(b wxbridge.CycleStep) (row, error) {
 	if b.ExitCode != 0 {
 		l.restart = true
 	}
+	if r.input.Dispatch && b.Result == "running" && z.ingressReady() && z.wechat.Mode() == "auto" && !l.blocked {
+		r.out["assistants"] = z.dispatchHeads()
+	}
 	if b.WriteStatus {
 		l.status = z.loopStatus(b.State, z.now)
 	}
@@ -65,6 +68,9 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	off := !ok || rec.State != "running" || !rec.Components["wxbridge"] || !rec.Components["desktop"] || z.orcaRuntime.Down(z.comm)
 	ready := z.ingressReady()
 	if l.restart || l.told == nil {
+		if l.restart && !z.legacyModel {
+			z.resetModels()
+		}
 		c.Start(z.now)
 		l.restart = false
 		l.roster = z.roster

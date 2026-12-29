@@ -111,6 +111,41 @@ func (b *Bridge) session(r route) string {
 	return ""
 }
 
+// EnsureSession reserves a stable target identity without submitting a
+// request. A replacement terminal stays bound to the same dispatch queue.
+func (b *Bridge) EnsureSession(workspace, sender, agent string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := route{workspace, sender, agent}
+	if !r.valid() {
+		return "", ErrInvalid
+	}
+	if b.data.Blocked[workspace] {
+		return "", ErrUnavailable
+	}
+	return b.ensureSession(r), nil
+}
+func (b *Bridge) ensureSession(r route) string {
+	handle := b.session(r)
+	if handle == "" {
+		for {
+			handle = b.next("session-")
+			used := false
+			for _, entry := range b.data.Sessions {
+				if entry.Session == handle {
+					used = true
+					break
+				}
+			}
+			if !used {
+				break
+			}
+		}
+		b.data.Sessions = append(b.data.Sessions, binding{r, handle})
+	}
+	return handle
+}
+
 // Bind accepts only a unique synthetic handle. It cannot take over another
 // conversation's session or redirect work already accepted on this route.
 func (b *Bridge) Bind(workspace, sender, agent, handle string) error {
@@ -195,23 +230,7 @@ func (b *Bridge) submit(token string, r route, text string) (Receipt, error) {
 	if ahead >= QueueLimit {
 		return Receipt{}, ErrFull
 	}
-	handle := b.session(r)
-	if handle == "" {
-		for {
-			handle = b.next("session-")
-			used := false
-			for _, entry := range b.data.Sessions {
-				if entry.Session == handle {
-					used = true
-					break
-				}
-			}
-			if !used {
-				break
-			}
-		}
-		b.data.Sessions = append(b.data.Sessions, binding{r, handle})
-	}
+	handle := b.ensureSession(r)
 	v := Receipt{ID: b.next("req-"), Workspace: r.Workspace, Sender: r.Sender, Agent: r.Agent, Session: handle, Text: text, Position: ahead + 1}
 	b.data.Queue = append(b.data.Queue, request{Receipt: v, MessageID: token, Phase: "queued"})
 	return v, nil

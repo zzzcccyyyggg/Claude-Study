@@ -13,6 +13,7 @@ import (
 // One tick consumes only supplied evidence. A switch is a request for
 // the next sample, never authority to read a chat under a different name.
 type bridgeTickInput struct {
+	Dispatch  bool           `json:"dispatch,omitempty"`
 	ElapsedMS int            `json:"elapsed_ms,omitempty"`
 	Screen    *bridgeView    `json:"screen,omitempty"`
 	Panel     *panelInput    `json:"panel,omitempty"`

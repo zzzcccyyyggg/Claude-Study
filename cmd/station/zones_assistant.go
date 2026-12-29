@@ -1,0 +1,174 @@
+package main
+
+import (
+	"reflect"
+	"wscompute/orca"
+)
+
+// Assistant observations are always caller-provided data. A fixed task
+// result may be read back only on the request that ran that task.
+type assistantInput struct {
+	orca.AssistantInput
+	UseResult bool `json:"use_result,omitempty"`
+}
+
+func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, error) {
+	next, e := z.backend.Step(z.queue, z.now, t.id, &t.terminal, f)
+	if e != nil {
+		return orca.Transition{}, e
+	}
+	if f.Kind == "open" {
+		if z.terminalOwners == nil {
+			z.terminalOwners = map[string]string{}
+		}
+		z.terminalOwners[t.session] = t.peer
+	}
+	z.backendProgress(t, f.Kind, next)
+	if !t.synthetic || f.Kind == "send" {
+		t.canCompute = f.Kind == "send" && next.Next == "wait"
+	}
+	if t.synthetic && next.Next == "wait" && next.Delay > 0 {
+		t.canCompute = false
+	}
+	if next.Next == "failed" {
+		t.output = nil
+		t.channel = nil
+	}
+	if next.Next == "completed" || next.Next == "failed" {
+		t.inputs = nil
+		t.canCompute = false
+		t.stationAnswer = ""
+		z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+	}
+	return next, nil
+}
+
+func (z *zoneSession) canObserve(t *zoneTurn) bool {
+	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
+}
+
+func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
+	if z.legacyModel || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant}) {
+		return nil, errNoTurn
+	}
+	if q.Op == "assistant-status" && q.Assistant == nil && q.ID == "" {
+		states := []row{}
+		for _, p := range z.queue.Pending() {
+			t := z.turns[p.ID]
+			if !z.canObserve(t) {
+				continue
+			}
+			state := row{"id": p.ID, "thread": p.Sender, "agent": p.Agent, "position": p.Position, "next": "queued", "synthetic": t.synthetic}
+			if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
+				state["next"] = next.Next
+				state["delay"] = next.Delay
+				state["can_compute"] = t.canCompute
+				state["has_result"] = t.stationAnswer != ""
+			}
+			states = append(states, state)
+		}
+		return row{"action": "assistant-status", "items": states}, nil
+	}
+
+	if q.Op != "assistant" || q.Assistant == nil {
+		return nil, errNoTurn
+	}
+	a := *q.Assistant
+	if q.ID == "" {
+		if a != (assistantInput{}) {
+			return nil, errNoTurn
+		}
+		return row{"action": "assistant", "items": z.dispatchHeads()}, nil
+	}
+	for _, p := range z.queue.Pending() {
+		if p.ID != q.ID {
+			continue
+		}
+		t := z.turns[p.ID]
+		if p.Position != 1 || !z.canObserve(t) {
+			return nil, errNoTurn
+		}
+		if a.UseResult {
+			if t.stationAnswer == "" || a.AssistantInput != (orca.AssistantInput{}) {
+				return nil, errNoTurn
+			}
+			a.Answer = t.stationAnswer
+		}
+		if e := a.Validate(); e != nil {
+			return nil, errNoTurn
+		}
+		return z.assist(p, t, a.AssistantInput)
+	}
+	return nil, errNoTurn
+}
+
+// Freeze the queue heads first. A transition on one target must never
+// cause a second request on that same target to be claimed in this round.
+func (z *zoneSession) dispatchHeads() []row {
+	items := []row{}
+	for _, p := range z.queue.Pending() {
+		t := z.turns[p.ID]
+		if p.Position != 1 || !z.queue.Ready(p.ID) || !z.canObserve(t) || t.manualBackend {
+			continue
+		}
+		if out, err := z.assist(p, t, orca.AssistantInput{}); err == nil {
+			items = append(items, out)
+		}
+	}
+	return items
+}
+
+// Run synchronous, local observations up to one externally visible wait.
+// Do not poll in a tight loop or infer a reply from an elapsed timeout.
+func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput) (row, error) {
+	if t.manualBackend || t.session != p.Session || t.thread != p.Sender || t.work != p.Workspace || t.agent != p.Agent {
+		return nil, errNoTurn
+	}
+	need, err := z.backend.Next(z.queue, p.ID, &t.terminal, z.now)
+	if err != nil || need.Delay > 0 {
+		return nil, errNoTurn
+	}
+	steps := []string{}
+	signals := []string{}
+	out := row{"action": "assistant", "id": p.ID, "choice": t.choice, "thread": p.Sender}
+	done := func(next orca.Transition) (row, error) {
+		out["next"], out["steps"], out["signals"] = next.Next, steps, signals
+		if next.Delay > 0 {
+			out["delay"] = next.Delay
+		}
+		if next.Reason != "" {
+			out["reason"] = next.Reason
+		}
+		out["can_compute"], out["has_result"] = t.canCompute, t.stationAnswer != ""
+		return out, nil
+	}
+	for range 12 {
+		frame, e := z.fixture.Frame(z.now, p, need, a)
+		if e != nil {
+			break
+		}
+		next, e := z.backendStep(t, frame)
+		if e != nil {
+			break
+		}
+		t.synthetic = true
+		steps = append(steps, frame.Kind)
+		if frame.Handle != "" {
+			out["handle"] = frame.Handle
+		}
+		if next.Signal != "" {
+			signals = append(signals, next.Signal)
+		}
+		if next.Delay > 0 || next.Next == "failed" || next.Next == "completed" || next.Next == "wait" && (frame.Kind != "send" || a == (orca.AssistantInput{})) {
+			return done(next)
+		}
+		need = next
+	}
+	if len(steps) == 0 {
+		return nil, errNoTurn
+	}
+	// The earlier successful transitions must remain in the transcript even
+	// if a later synthetic screen cannot be read.
+	out["incomplete"] = true
+	return done(need)
+}

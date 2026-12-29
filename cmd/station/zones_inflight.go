@@ -55,7 +55,7 @@ func (z *zoneSession) restoreInput(m *interruptedInput) error {
 	if err != nil {
 		return err
 	}
-	z.history.append(zoneRecord{Dispatch: true, Revision: 2, Request: q, Result: rowHash(out)})
+	z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q, Result: rowHash(out)})
 	return nil
 }
 

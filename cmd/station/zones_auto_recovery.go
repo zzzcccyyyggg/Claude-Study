@@ -18,6 +18,10 @@ func (z *zoneSession) roomForRecovery(fence string, reserved ...zoneInput) bool 
 	}
 routes:
 	for _, r := range z.routes {
+		if r.modelsChanged {
+			reserved = append(reserved, zoneInput{Op: "auto-recover"})
+			break routes
+		}
 		for _, item := range r.queue.Pending() {
 			// Begin may already have claimed this fixed job in memory.
 			// Its durable history still ends immediately before that claim.
@@ -38,7 +42,7 @@ routes:
 	}
 	used := h.used
 	for _, q := range reserved {
-		rec := zoneRecord{Dispatch: true, Revision: 2, Request: q}
+		rec := zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q}
 		for i := range rec.Result {
 			rec.Result[i] = 255
 		}
@@ -71,11 +75,16 @@ func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
 	selected := z.zoneRoute
 	defer func() { z.zoneRoute = selected }()
 	var ids []string
+	reset := 0
 	for _, key := range slices.Sorted(maps.Keys(z.routes)) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		r := z.routes[key]
+		if !z.legacyModel && r.modelsChanged {
+			r.resetModels()
+			reset++
+		}
 		start := len(ids)
 		for _, item := range r.queue.Pending() {
 			p, ok := r.queue.Progress(item.ID)
@@ -98,6 +107,9 @@ func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
 		if _, e := z.step(ctx, zoneInput{Op: "recover"}); e != nil {
 			return nil, e
 		}
+	}
+	if reset > 0 {
+		return row{"action": "auto-recovered", "requests": ids, "reset_models": reset}, nil
 	}
 	if len(ids) == 0 {
 		return nil, nil

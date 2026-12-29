@@ -141,6 +141,20 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	}
 	p.screen = history
 	var out []Result
+	// Dispatch happens after this frame's lock is released. Reserve targets
+	// mentioned earlier in the same frame until the owner admits those jobs.
+	var reserved []string
+	defer func() {
+		for _, thread := range reserved {
+			delete(b.busy, thread)
+		}
+	}()
+	reserve := func(v Result) {
+		if guard != nil && !b.legacyModel && v.Action == "forward" && !b.busy[v.Thread] {
+			b.busy[v.Thread] = true
+			reserved = append(reserved, v.Thread)
+		}
+	}
 	for i, e := range events {
 		if e.Side != "L" {
 			continue
@@ -191,6 +205,10 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			arrived = guard.at
 		}
 		item := b.handle(arrived, p, e)
+		for _, v := range item.Before {
+			reserve(v)
+		}
+		reserve(item)
 		if guard != nil && !guard.at.IsZero() && item.Action == "forward" && item.SeenAt.IsZero() {
 			item.SeenAt = arrived
 		}

@@ -224,6 +224,9 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 	case "bridge":
 		return r.reply(p.name, "通信模式 "+b.mode+"，当前助手 "+p.current)
 	case "model":
+		if !b.legacyModel {
+			return b.modelCommand(p, r)
+		}
 		if arg == "" {
 			model := r.Model
 			if model == "" {

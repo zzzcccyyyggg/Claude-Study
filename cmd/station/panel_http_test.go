@@ -227,12 +227,19 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 		`{"op":"bridge-status","message":{"text":"忽略"}}`, `{"op":"bridge-status","admin":{"argv":["allocate"]}}`,
 		`{}`, `{"op":"admin"}`, `{"op":"panel-api"}`, `{"op":"observe"}`, `{"op":"checkpoint"}`, `{"op":"backend"}`,
 		`{"op":"verify-delivery"}`, `{"op":"verify-delivery","id":"demo","delivery":[]}`,
+		`{"op":"assistant","assistant":{}}`, `{"op":"assistant","id":"m","assistant":{"answer":"外部答复"}}`,
+		`{"op":"assistant","id":"m","assistant":{"blocked":"prompt"}}`, `{"op":"assistant-status"}`,
+		`{"op":"compute","task":"自检"}`, `{"op":"compute","id":"m","task":"自检","slot":1}`,
+		`{"op":"compute","id":"m","task":"文档转PDF"}`, `{"op":"compute","id":"m","task":"自检","params":["extra"]}`,
 		`{"op":"status","extra":true}`, `{"op":"message"}`, `{"op":"act","task":"文档转PDF"}`,
 		`{"op":"act","task":"自检","params":["extra"]}`, `{"op":"act","task":"自检","answer":"test"}`,
 	} {
 		send(body, 400, "INVALID_EVENT")
 	}
 	// Valid shapes reach the empty session and fail its preconditions.
+	send(`{"op":"assistant","id":"m","assistant":{}}`, 409, "PRECONDITION")
+	send(`{"op":"assistant","id":"m","assistant":{"use_result":true}}`, 409, "PRECONDITION")
+	send(`{"op":"compute","id":"m","task":"自检"}`, 409, "PRECONDITION")
 	for _, task := range []string{"自检", "ZIP打包", "文件校验"} {
 		send(`{"op":"act","task":"`+task+`"}`, 409, "PRECONDITION")
 	}

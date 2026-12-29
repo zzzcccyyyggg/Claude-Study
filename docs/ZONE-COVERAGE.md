@@ -33,6 +33,8 @@
 |[助手回执](BACKEND.md)|693 / 693|列举、创建、读取、发送和等待五类合成回执的选定字段|
 |[终端答复提取](SCREEN.md)|439 / 439|已解码文本中的回显、工具记录、正文、敏感标记、人工确认提示与等待决策|
 |[批次、编号和历史](BATCH.md)|444 / 444|合并时机、未读等待、名单淘汰、历史截断和对齐|
+|[模型设置与提示](MODEL.md)|430 / 430|180 个启动参数样例、126 个命令回复、116 个故障提示、8 个解析样例|
+|[终端更换](RELAUNCH.md)|452 / 452|选择、同名旧终端、创建冷却和重查。另验证离线版拒绝复用旧句柄|
 |[微信桥主循环](CYCLE.md)|132 / 132|695 轮，含准备窗口、让出、失联重查、状态和退避|
 |[会话选择](VISITS.md)|206 / 206|294 轮，含私聊回访、首屏、群提及和回切|
 |[存档和磁盘告警](HOUSEKEEPING.md)|215 / 215|471 次检查，涉及 11,371 条合成记录|
@@ -134,7 +136,7 @@
 |`inbound`、`fileguard`|部分|[附件接收](../wxbridge/files.go)与[文件检查](../wxbridge/outbound_policy.go)，未对接实际客户端目录|
 |`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。目录使用内存样例，复杂内容及真实客户端回执待核实|
-|`backend`、`orca_client`|部分|[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，未调用外部助手|
+|`backend`、`orca_client`|部分|[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发](ASSISTANT.md)可自动推进。未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)与[内存接收端](../xfer/server.go)，未连真实跨区服务|
 |`store`|部分|[专用存储](../wxbridge/store.go)与[恢复](../cmd/station/zones_store.go)，未迁移原目录格式|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|

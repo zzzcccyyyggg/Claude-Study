@@ -19,6 +19,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Assistant   *assistantInput         `json:"assistant,omitempty"`
 	Tick        *bridgeTickInput        `json:"tick,omitempty"`
 	Index       int                     `json:"index,omitempty"`
 	Interrupted *interruptedInput       `json:"interrupted,omitempty"`
@@ -46,6 +47,9 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	manualBackend, synthetic              bool
+	choice                                wxbridge.ModelChoice
+	stationAnswer                         string
 	dispatch                              turnDispatch
 	canCompute                            bool
 	channel                               *turnFiles
@@ -61,6 +65,7 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	legacyModel bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -86,26 +91,29 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
-	loop         bridgeLoop
-	delivery     bridgeDelivery
-	activity     orca.ActivityLedger
-	outputs      *outputDirectory
-	allocation   uint32
-	fileJournals map[string]*wxbridge.FileJournal
-	claims       []claimReceipt
-	dispatch     dispatchState
-	stationMode  string
-	yield        wxbridge.YieldLock
-	backend      orca.Backend
-	comm, work   string
-	wechat       *wxbridge.Bridge
-	roster       string
-	queue        *orca.Bridge
-	outbound     *wxbridge.Outbound
-	offers       []zoneOffer
-	slots        map[int]*localSlot
-	turns        map[string]*zoneTurn
-	seen         uint64
+	modelsChanged  bool
+	terminalOwners map[string]string
+	fixture        orca.Fixture
+	loop           bridgeLoop
+	delivery       bridgeDelivery
+	activity       orca.ActivityLedger
+	outputs        *outputDirectory
+	allocation     uint32
+	fileJournals   map[string]*wxbridge.FileJournal
+	claims         []claimReceipt
+	dispatch       dispatchState
+	stationMode    string
+	yield          wxbridge.YieldLock
+	backend        orca.Backend
+	comm, work     string
+	wechat         *wxbridge.Bridge
+	roster         string
+	queue          *orca.Bridge
+	outbound       *wxbridge.Outbound
+	offers         []zoneOffer
+	slots          map[int]*localSlot
+	turns          map[string]*zoneTurn
+	seen           uint64
 }
 type row = map[string]any
 
@@ -167,6 +175,9 @@ func (z *zoneSession) permitted(t *zoneTurn) bool {
 	return e == nil && route.WorkID == t.work && route.CommID == z.comm && t.work == z.work
 }
 func (z *zoneSession) accept(r wxbridge.Result, id string) row {
+	if r.ModelChanged && !z.legacyModel {
+		r = z.changeModel(r, true)
+	}
 	out := row{"action": r.Action, "peer": r.Peer, "agent": r.Agent, "thread": r.Thread}
 	if !z.legacyCommands && (r.Action == "command" || r.Action == "reply") {
 		switch r.Command {
@@ -253,6 +264,7 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 		return row{"action": "duplicate", "id": receipt.ID}
 	}
 	t.id, t.session = receipt.ID, receipt.Session
+	t.choice = wxbridge.ModelChoice{Agent: t.agent, Model: r.Model, Effort: r.Effort}
 	z.turns[t.id] = t
 	if !z.legacyCommands {
 		seen := r.SeenAt
@@ -391,6 +403,9 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	if viaBackend {
 		t.inputs = nil
 		t.canCompute = false
+		if t.synthetic {
+			t.stationAnswer = text
+		}
 		out["result"] = text
 		return out, nil
 	}
@@ -482,6 +497,9 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "assistant" || q.Op == "assistant-status" || q.Assistant != nil {
+		return z.assistantEvent(q)
+	}
 	if q.Op == "bridge-tick" || q.Op == "bridge-status" {
 		return z.loopEvent(ctx, q)
 	}
@@ -549,26 +567,17 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.interrupted(q.ID)
 	case "backend":
 		t := z.turns[q.ID]
-		if q.Backend == nil || !z.authorized(t) || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
+		if q.Backend == nil || !z.authorized(t) || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
 			return nil, errNoTurn
 		}
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 			return nil, errNoTurn
 		}
-		next, e := z.backend.Step(z.queue, z.now, q.ID, &t.terminal, *q.Backend)
+		next, e := z.backendStep(t, *q.Backend)
 		if e != nil {
 			return nil, e
 		}
-		z.backendProgress(t, q.Backend.Kind, next)
-		t.canCompute = q.Backend.Kind == "send" && next.Next == "wait"
-		if next.Next == "failed" {
-			t.output = nil
-			t.channel = nil
-		}
-		if next.Next == "completed" || next.Next == "failed" {
-			t.inputs = nil
-			z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
-		}
+		t.manualBackend = true
 		return row{"action": "backend", "id": q.ID, "state": next}, nil
 	case "file-link", "file-unlink":
 		enable := q.Op == "file-link"
@@ -671,7 +680,11 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 				return row{"action": "handle-error", "notified": z.notifyIntake(notice), "refresh": notice.Reset}, nil
 			}
 		}
-		return z.receive(z.wechat.HandleSelected(z.now, *q.Message), q.Message.ID), nil
+		incoming := z.wechat.HandleSelected(z.now, *q.Message)
+		if !z.legacyModel && q.Mode == "close-failed" && incoming.ModelChanged {
+			incoming = z.changeModel(incoming, false)
+		}
+		return z.receive(incoming, q.Message.ID), nil
 	case "advance":
 		if q.Mode != "" && q.Mode != "unread" {
 			return nil, errNoTurn

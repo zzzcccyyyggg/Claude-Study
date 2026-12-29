@@ -188,7 +188,13 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var sampleReport = regexp.MustCompile("^report-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 func browserEvent(q zoneInput) bool {
-	if q.Tick != nil || q.Output != nil && q.Op != "workspace-output" {
+	if q.Op == "assistant" {
+		return q.ID != "" && q.Assistant != nil && reflect.DeepEqual(q, zoneInput{Op: "assistant", ID: q.ID, Assistant: &assistantInput{UseResult: q.Assistant.UseResult}})
+	}
+	if q.Op == "compute" {
+		return q.ID != "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验") && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task})
+	}
+	if q.Assistant != nil || q.Tick != nil || q.Output != nil && q.Op != "workspace-output" {
 		return false
 	}
 	switch q.Op {

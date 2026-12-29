@@ -10,6 +10,8 @@
 
 在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。选择「运行算力站自检」或「打包示例文件」。后者会将两份合成附件交给算力站，取回真实 ZIP 并提供下载。微信输入和回执都由本机模拟。
 
+自检和打包会让[隔离区助手](docs/ASSISTANT.md)接收任务、从模拟终端读取当前任务的结果并回给原会话。连续点击两次自检可观察会话复用。在「调度状态」点 `/模型` 可查看设置。[模型切换](docs/MODEL.md)和[旧终端处理](docs/RELAUNCH.md)均使用本机测试数据。
+
 要看隔离区直接生成的文件怎样送回微信，点击「工作区出件」，再从「调度状态」查看 `/文件` 和 `/取`。运行 [多会话示例](docs/OUTPUTS.md) 可验证同时有两人使用时只会收到提醒。用「调度状态 → /桥」查看上一条回执耗时。[投递和重启](docs/DELIVERY.md)演示发送失败、部分送达与中断恢复。
 
 ```sh
@@ -71,6 +73,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |
 | [微信投递与中断恢复](docs/DELIVERY.md)、限速、失败原文与分段重启 | `python scripts/delivery.py` |
 | [工作区出件](docs/OUTPUTS.md)、重启、答复提及与多人归属 | `python scripts/outputs.py` |

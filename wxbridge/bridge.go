@@ -56,24 +56,25 @@ type Event struct {
 // Only forward contains work for an agent. ReplyTo can differ from Peer
 // when a group needs confirmation by the first private contact.
 type Result struct {
-	BubbleIndex int          `json:"-"`
-	SeenAt      time.Time    `json:"-"`
-	Action      string       `json:"action"`
-	Mode        string       `json:"mode"`
-	Peer        string       `json:"peer,omitempty"`
-	Sender      string       `json:"sender,omitempty"`
-	Thread      string       `json:"thread,omitempty"`
-	Agent       string       `json:"agent,omitempty"`
-	Model       string       `json:"model,omitempty"`
-	Effort      string       `json:"effort,omitempty"`
-	Body        string       `json:"body,omitempty"`
-	Reply       string       `json:"reply,omitempty"`
-	ReplyTo     string       `json:"reply_to,omitempty"`
-	Reason      string       `json:"reason,omitempty"`
-	Command     string       `json:"command,omitempty"`
-	Arg         string       `json:"arg,omitempty"`
-	Attachments []Attachment `json:"attachments,omitempty"`
-	Before      []Result     `json:"before,omitempty"`
+	ModelChanged bool         `json:"-"`
+	BubbleIndex  int          `json:"-"`
+	SeenAt       time.Time    `json:"-"`
+	Action       string       `json:"action"`
+	Mode         string       `json:"mode"`
+	Peer         string       `json:"peer,omitempty"`
+	Sender       string       `json:"sender,omitempty"`
+	Thread       string       `json:"thread,omitempty"`
+	Agent        string       `json:"agent,omitempty"`
+	Model        string       `json:"model,omitempty"`
+	Effort       string       `json:"effort,omitempty"`
+	Body         string       `json:"body,omitempty"`
+	Reply        string       `json:"reply,omitempty"`
+	ReplyTo      string       `json:"reply_to,omitempty"`
+	Reason       string       `json:"reason,omitempty"`
+	Command      string       `json:"command,omitempty"`
+	Arg          string       `json:"arg,omitempty"`
+	Attachments  []Attachment `json:"attachments,omitempty"`
+	Before       []Result     `json:"before,omitempty"`
 }
 
 type preference struct{ model, effort string }
@@ -103,6 +104,7 @@ type rate struct {
 }
 
 type Bridge struct {
+	legacyModel              bool
 	mu                       sync.Mutex
 	routes                   []*route
 	admin                    *route

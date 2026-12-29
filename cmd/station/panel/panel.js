@@ -676,7 +676,7 @@ function inspectDispatch(){
   }));
   show("微信调度状态",
     hint("以「"+title+"」的身份发送合成查询。仅展示本机记录，未接入真实终端。"),
-    line(query("/列表"),query("/状态"),query("/桥"),...(selected.files?[query("/文件"),query("/取")]:[])),
+    line(query("/列表"),query("/状态"),query("/模型"),query("/桥"),...(selected.files?[query("/文件"),query("/取")]:[])),
     ...(comm.groups?.length?[line(...comm.groups.map(g=>query("/状态 "+g.name)))]:[]),
     result);
 }
@@ -745,8 +745,14 @@ async function exercise(zip){
     requireStep(receipt.action==="notice"&&receipt.kind==="ack"&&receipt.to===title&&receipt.request===q.id,"未匹配到任务的开始回执。");
     await confirmSynthetic(receipt,title);
     log("已核对开始回执 "+receipt.parts.join(" "));
-    const result=await eventCall("act",{id:q.id,task});
+    const started=await eventCall("assistant",{id:q.id,assistant:{}});
+    requireStep(started.next==="wait"&&started.can_compute,"隔离区助手没有确认收到本次任务。");
+    const model=started.choice.model||"默认模型";
+    log("隔离区模拟助手已"+(started.steps.includes("create")?"新建":"复用")+"会话，使用 "+model+"。");
+    const result=await eventCall("compute",{id:q.id,task});
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
+    const finished=await eventCall("assistant",{id:q.id,assistant:{use_result:true}});
+    requireStep(finished.next==="completed"&&finished.handle===started.handle,"助手未取回本次算力结果。");
     if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
     if(result.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+result.requests.join(" → ")+"。");
     await eventCall("advance",{seconds:3});

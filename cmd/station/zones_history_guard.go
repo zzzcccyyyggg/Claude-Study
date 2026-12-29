@@ -206,7 +206,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
-	if q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
+	if q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
 		return true
 	}
 	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {
@@ -243,7 +243,7 @@ func (h *zoneHistory) room(q zoneInput) bool {
 	if h == nil || h.full {
 		return false
 	}
-	rec := zoneRecord{Dispatch: true, Revision: 2, Request: q}
+	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, Request: q}
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

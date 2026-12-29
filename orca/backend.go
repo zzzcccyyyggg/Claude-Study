@@ -10,11 +10,14 @@ import (
 // launches programs, approves prompts, or connects to a live shell.
 type Backend struct{ bindings map[string]*terminalBinding }
 type terminalBinding struct {
-	handle           string
+	handle, mode     string
 	created, lastTry time.Time
+	replace          bool
+	owned, retired   map[string]bool
 }
 type Turn struct {
 	receipt              Receipt
+	binding              *terminalBinding
 	mode, phase, handle  string
 	baseline             []string
 	submitted, notBefore time.Time
@@ -39,6 +42,9 @@ type Transition struct {
 func (b *Backend) Forget(session string) { delete(b.bindings, session) }
 func (t *Turn) next(phase string) Transition {
 	t.phase = phase
+	return t.transition(phase)
+}
+func (t *Turn) transition(phase string) Transition {
 	v := Transition{Next: phase}
 	switch phase {
 	case "before", "idle", "send", "wait", "after", "probe":
@@ -72,6 +78,9 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 	if !terminalID.MatchString(handle) {
 		return Transition{}, ErrInvalid
 	}
+	if t.mode == "own" && (state.retired[handle] || state.replace && t.previous[handle]) {
+		return Transition{}, ErrConflict
+	}
 	for key, other := range b.bindings {
 		if other.handle == handle && key != t.receipt.Session {
 			return Transition{}, ErrConflict
@@ -79,6 +88,13 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 	}
 	t.handle = handle
 	state.handle = handle
+	if t.mode == "own" {
+		if state.owned == nil {
+			state.owned = make(map[string]bool)
+		}
+		state.owned[handle] = true
+		state.replace = false
+	}
 	if created {
 		state.created = now
 	}
@@ -88,7 +104,13 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBinding, items []Terminal, retry string) (Transition, error) {
 	live := map[string]bool{}
 	matches := []string{}
+	replacing := state.replace && t.mode == "own" && t.phase == "list"
 	for _, item := range items {
+		// During replacement a same-title entry seen before creation is
+		// never the new terminal, even if it reconnects on the relist.
+		if replacing && item.Title == t.receipt.Sender && terminalID.MatchString(item.Handle) {
+			state.retire(item.Handle)
+		}
 		if !item.Connected {
 			continue
 		}
@@ -97,7 +119,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 			if strings.Contains(strings.ToLower(item.Title), strings.ToLower(t.receipt.Sender)) {
 				matches = append(matches, item.Handle)
 			}
-		} else if item.Title == t.receipt.Sender && !t.previous[item.Handle] {
+		} else if !replacing && item.Title == t.receipt.Sender && !t.previous[item.Handle] && !state.retired[item.Handle] {
 			matches = append(matches, item.Handle)
 		}
 	}
@@ -113,7 +135,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 		}
 		return t.next("before"), nil
 	}
-	if t.mode == "own" && live[state.handle] {
+	if t.mode == "own" && !state.replace && live[state.handle] && !state.retired[state.handle] {
 		return b.accept(t, state, state.handle, now, false)
 	}
 	if len(matches) == 1 {
@@ -154,6 +176,9 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame) (Tra
 	if r.Position != 1 || t.receipt.ID != "" && t.receipt.ID != id {
 		return Transition{}, ErrNotReady
 	}
+	if t.binding != nil && t.binding != b.bindings[r.Session] {
+		return Transition{}, ErrConflict
+	}
 	if p.Phase == "queued" {
 		if !q.Begin(id) {
 			return Transition{}, ErrNotReady
@@ -168,6 +193,8 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame) (Tra
 		b.bindings[r.Session] = &terminalBinding{}
 	}
 	t.receipt, t.mode = r, mode
+	t.binding = b.bindings[r.Session]
+	t.binding.mode = mode
 	return t.next("list"), nil
 }
 
@@ -182,7 +209,7 @@ func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (T
 		return b.start(q, id, t, p, f)
 	}
 	state := b.bindings[t.receipt.Session]
-	if state == nil || t.receipt.ID != id || f.Kind != t.phase || f.Mode != "" || len(f.Envelope) == 0 {
+	if state == nil || state != t.binding || t.receipt.ID != id || f.Kind != t.phase || f.Mode != "" || len(f.Envelope) == 0 {
 		return Transition{}, ErrConflict
 	}
 	if f.Kind == "send" {
