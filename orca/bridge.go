@@ -81,6 +81,14 @@ func NewWithClock(now func() time.Time) *Bridge {
 	return &Bridge{now: now, data: journal{Schema: 1, Blocked: make(map[string]bool)}}
 }
 
+// NewForAllocation keeps synthetic identifiers separate across restarted
+// allocations. The first queue retains the legacy numbering.
+func NewForAllocation(now func() time.Time, n uint32) *Bridge {
+	b := NewWithClock(now)
+	b.data.Sequence = uint64(n) << 24
+	return b
+}
+
 func label(v string) bool {
 	return v != "" && len(v) <= 256 && strings.TrimSpace(v) == v && utf8.ValidString(v) && strings.IndexFunc(v, unicode.IsControl) < 0
 }

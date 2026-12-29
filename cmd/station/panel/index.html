@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隔离工作区 · Claude-Study</title>
+<link rel="stylesheet" href="/panel.css">
+<script defer src="/panel.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<svg class="brand" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#1557d6"/><path d="m18 7 11 6-11 6-11-6 11-6Zm-11 11 11 6 11-6M7 23l11 6 11-6" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>
+<h1>隔离工作区</h1><span class="label">本机离线</span><div class="spacer"></div>
+<button id="reload" type="button">刷新</button><button class="primary" id="create" type="button">＋ 创建</button>
+</div></header>
+<main class="wrap">
+<section id="summary" aria-label="主机容量"></section>
+<div class="line"><h2>我的工作区</h2><span id="total"></span><div class="spacer"></div>
+<div id="filters" class="tabs"><button data-kind="all" aria-pressed="true">全部</button><button data-kind="work">工作区</button><button data-kind="comm">通讯区</button></div></div>
+<div id="cards" class="grid"></div>
+<section id="trial">
+<div class="line"><h2>三区联调</h2><span class="label">合成消息</span></div>
+<div id="route"></div>
+<div class="line"><p class="hint" id="guide"></p><div class="spacer"></div><button id="review" hidden>待处理</button><button id="zip" disabled>打包示例文件</button><button class="primary" id="run" disabled>运行算力站自检</button></div>
+<ol id="events" aria-live="polite"></ol></section>
+<footer>Claude-Study · 当前进程内的测试环境。退出程序后清空，不连接真实微信或外部助手。</footer>
+</main>
+<dialog id="dialog" aria-labelledby="dlgtitle"><div class="line dialogtop"><h2 id="dlgtitle"></h2><div class="spacer"></div><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
+<div id="notice" role="status" hidden></div>
+<noscript>本地面板需要启用 JavaScript。</noscript>
+</body>
+</html>

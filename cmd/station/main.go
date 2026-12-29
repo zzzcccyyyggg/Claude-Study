@@ -200,6 +200,18 @@ func run() error {
 	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-store" {
 		return runStored(context.Background(), os.Stdin, os.Stdout, os.Args[2])
 	}
+	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-empty-store" {
+		return runStoredHost(context.Background(), os.Stdin, os.Stdout, os.Args[2], true)
+	}
+	if (len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "demo") && os.Args[1] == "-offline-panel" {
+		return servePanel(len(os.Args) == 3)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "-offline-zones-empty" {
+		return streamWithHost(context.Background(), os.Stdin, os.Stdout, false, true)
+	}
+	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones-empty-log" {
+		return streamWithHost(context.Background(), os.Stdin, os.Stdout, true, true, os.Args[2:]...)
+	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones-log" {
 		return runZoneStream(context.Background(), os.Stdin, os.Stdout, true, os.Args[2:]...)
 	}

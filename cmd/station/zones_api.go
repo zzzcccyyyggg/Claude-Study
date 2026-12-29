@@ -44,7 +44,7 @@ func (z *zoneSession) preflightPanel(c workspace.Command) row {
 				return pre
 			}
 		}
-	case "compute":
+	case "compute", "agent", "repair-agents":
 		if rec.Role != workspace.Work {
 			return pre
 		}
@@ -55,6 +55,9 @@ func (z *zoneSession) preflightPanel(c workspace.Command) row {
 // This is synchronous playback. "completed" counts successful commands.
 // No listener, remote client or external process is needed.
 func (z *zoneSession) panelAPI(a *panelRequest) row {
+	if a.Path == "/api/workspaces" {
+		return z.collection(a)
+	}
 	steps, err := workspace.PlanPanel(a.Method, a.Path, a.Body)
 	if err == workspace.ErrNotFound {
 		return panelFailure(404, "NOT_FOUND", 0)
@@ -66,6 +69,12 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 		c, e := workspace.ParseCommand(s.Argv)
 		if e != nil {
 			return panelFailure(400, "BAD_REQUEST", 0)
+		}
+		if c.Name == "destroy" {
+			name, _, err := workspace.PanelRemoval(a.Body)
+			if err != nil || z.names[c.ID] != name {
+				return panelFailure(400, "BAD_REQUEST", 0)
+			}
 		}
 		if failure := z.preflightPanel(c); failure != nil {
 			return failure
@@ -80,6 +89,11 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 			if i == 1 && s.Argv[0] == "compute" && s.Argv[1] == "status" {
 				return row{"action": "panel-api", "ok": true, "status": 200, "completed": i, "data": z.panelCompute(s.Argv[2], nil)}
 			}
+			if r["changed"] == true {
+				v := panelFailure(409, "STEP_FAILED", i)
+				v["changed"] = true
+				return v
+			}
 			switch r["code"] {
 			case 2:
 				return panelFailure(400, "BAD_REQUEST", i)
@@ -92,6 +106,10 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 			}
 		}
 		data = r["data"]
+		if s.Argv[0] == "status" {
+			rec, _ := z.manager.Get(s.Argv[1])
+			data = z.panelItem(rec, z.manager.List())
+		}
 		if s.Argv[0] == "compute" && s.Argv[1] == "status" {
 			current := data.(workspace.Station)
 			data = z.panelCompute(s.Argv[2], &current)

@@ -10,10 +10,11 @@ import (
 	"io"
 	"os"
 	"wscompute/station"
+	"wscompute/workspace"
 	"wscompute/wxbridge"
 )
 
-// Only the explicit -offline-zones-store mode persists a transcript.
+// Only the explicit store modes persist a transcript.
 // The write before execution is a fence for interrupted fixed jobs: the
 // next process reports an uncertain result instead of submitting it again.
 type savedZones struct {
@@ -68,16 +69,25 @@ func (z *zoneSession) interrupted(id string) (row, error) {
 }
 
 func loadStored(ctx context.Context, s *wxbridge.Store, newDir bool) (*zoneSession, error) {
+	return loadStoredHost(ctx, s, newDir, false)
+}
+
+func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) (*zoneSession, error) {
 	var prev savedZones
 	raw, err := s.ReadBytes("session.json")
 	if errors.Is(err, os.ErrNotExist) && newDir && s.Created() {
-		z, e := newZones()
-		if e != nil {
-			return nil, e
+		var z *zoneSession
+		if empty {
+			z = newZoneHost(workspace.New())
+		} else {
+			z, err = newZones()
+			if err != nil {
+				return nil, err
+			}
 		}
 		z.now = z.now.UTC()
-		z.history = &zoneHistory{Version: 1, Epoch: z.now}
-		if e = z.save(s, ""); e != nil {
+		z.history = &zoneHistory{Version: 1, Epoch: z.now, Empty: empty}
+		if e := z.save(s, ""); e != nil {
 			z.close()
 			return nil, e
 		}
@@ -96,6 +106,13 @@ func loadStored(ctx context.Context, s *wxbridge.Store, newDir bool) (*zoneSessi
 	if err != nil {
 		return nil, err
 	}
+	// Check the initial host, even if all of its original allocations
+	// have since been retired. An interrupted job must remain untouched
+	// when a directory is opened with the wrong mode.
+	if z.history.Empty != empty {
+		z.close()
+		return nil, errRestore
+	}
 	if prev.Pending != "" {
 		out, e := z.interrupted(prev.Pending)
 		if e != nil {
@@ -112,12 +129,16 @@ func loadStored(ctx context.Context, s *wxbridge.Store, newDir bool) (*zoneSessi
 }
 
 func runStored(ctx context.Context, r io.Reader, w io.Writer, dir string) error {
+	return runStoredHost(ctx, r, w, dir, false)
+}
+
+func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool) error {
 	s, e := wxbridge.OpenStore(dir)
 	if e != nil {
 		return e
 	}
 	defer s.Close()
-	z, e := loadStored(ctx, s, s.Created())
+	z, e := loadStoredHost(ctx, s, s.Created(), empty)
 	if e != nil {
 		return e
 	}

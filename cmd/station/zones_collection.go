@@ -1,0 +1,163 @@
+package main
+
+import (
+	"encoding/json"
+	"wscompute/workspace"
+)
+
+func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
+	r := z.routes[c.ID]
+	if r == nil || c.State != "running" {
+		return nil
+	}
+	state := "running"
+	switch {
+	case r.yield.Blocked():
+		state = "diag"
+	case !c.Components["wxbridge"]:
+		state = "off"
+	case !c.Components["desktop"]:
+		state = "no-window"
+	case r.wechat.Mode() == "manual":
+		state = "paused"
+	case z.manager.Authorize(c.ID, r.work) != nil:
+		state = "not-ready"
+	}
+	raw, _ := json.Marshal(row{"state": state, "updatedAt": z.now.Unix(), "contacts": len(c.Contacts), "groups": len(c.Groups), "manual": r.wechat.Mode() == "manual"})
+	return raw
+}
+
+func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row {
+	view, _ := z.manager.SetupStatus(c.ID)
+	item := row{"id": c.ID, "user": c.User, "role": c.Role, "state": c.State, "name": nil, "homeKept": c.HomeKept,
+		"port": c.Port, "cpus": c.CPUs, "memoryMB": c.MemoryMB, "components": c.Components,
+		"setupVersion": view.SetupVersion, "setupMissing": view.SetupMissing, "failedStep": view.FailedStep,
+		"target": nil, "contact": nil, "contacts": nil, "groups": nil, "link": nil, "xfer": nil,
+		"linkedFrom": []string{}, "xferFrom": []string{}, "openPorts": []int{}, "openPortNames": row{}}
+	if name, ok := z.names[c.ID]; ok {
+		item["name"] = name
+	}
+	if c.Role == workspace.Comm {
+		item["targetValid"] = z.manager.ValidTarget(c.ID)
+		item["target"], item["contact"], item["contacts"] = c.Target, c.Contact, c.Contacts
+		item["groups"] = append([]workspace.Group{}, c.Groups...)
+		item["link"], item["xfer"] = c.Link, c.Xfer
+		if status := z.manager.PanelBridgeStatus(c.ID, z.bridgeObservation(c), z.now.Unix()); status != nil {
+			item["wxbridge"] = status
+		}
+		return item
+	}
+	linked, files := []string{}, []string{}
+	for _, other := range all {
+		if other.Role != workspace.Comm || other.Target != c.ID || other.State == "destroyed" || !z.manager.ValidTarget(other.ID) {
+			continue
+		}
+		if other.Link.Enabled {
+			linked = append(linked, other.ID)
+		}
+		if other.Xfer.Enabled {
+			files = append(files, other.ID)
+		}
+	}
+	item["linkedFrom"], item["xferFrom"] = linked, files
+	if view.SetupVersion >= 1 {
+		item["agents"], item["agentsBroken"] = view.Agents, view.AgentsBroken
+	}
+	if c.State == "running" || c.State == "stopped" {
+		mode, list, e := z.manager.StationInventory(c.ID)
+		if e == nil {
+			item["stationMode"] = mode
+		}
+		if e == nil && len(list) > 0 {
+			online, paused := 0, 0
+			for i, st := range list {
+				list[i].Jobs = nil
+				if st.Online {
+					online++
+					if st.Paused {
+						paused++
+					}
+				}
+			}
+			item["compute"] = row{"paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
+		}
+	}
+	return item
+}
+func panelOK(n int, data any) row {
+	return row{"action": "panel-api", "status": 200, "ok": true, "completed": n, "data": data}
+}
+func (z *zoneSession) collection(a *panelRequest) row {
+	m := z.manager
+	if a.Method == "GET" {
+		records := m.List()
+		out := make([]row, 0, len(records))
+		for _, rec := range records {
+			out = append(out, z.panelItem(rec, records))
+		}
+		return panelOK(0, out)
+	}
+	if a.Method != "POST" {
+		return panelFailure(404, "NOT_FOUND", 0)
+	}
+	d, err := workspace.ParsePanelCreate(a.Body)
+	if err != nil {
+		return panelFailure(400, "BAD_REQUEST", 0)
+	}
+	host, e := m.HostInventory()
+	if e != nil {
+		return panelFailure(409, "PRECONDITION", 0)
+	}
+	cap := host.Capacity
+	need := d.Request.MemoryMB
+	if need == 0 {
+		need = cap.DefaultMemoryMB
+	}
+	if d.Request.Role == workspace.Comm {
+		if cap.MaxShared != nil && cap.SharedRunning >= *cap.MaxShared || cap.MemAvailableMB != nil && *cap.MemAvailableMB < need*5/6+512 {
+			return panelFailure(409, "PRECONDITION", 0)
+		}
+	} else if cap.MemAllocatableMB != nil && need > *cap.MemAllocatableMB {
+		return panelFailure(409, "PRECONDITION", 0)
+	}
+	rec, e := m.Allocate(d.Request)
+	if e != nil {
+		switch e {
+		case workspace.ErrInvalid:
+			return panelFailure(400, "BAD_REQUEST", 0)
+		case workspace.ErrCapacity:
+			return panelFailure(409, "NO_RESOURCE", 0)
+		default:
+			return panelFailure(409, "PRECONDITION", 0)
+		}
+	}
+	id := rec.ID
+	z.names[id] = d.Name
+	n := 1
+	// A failed preparation preserves the reservation for recovery.
+	for _, cmd := range []string{"provision", "setup", "start"} {
+		r := z.admin(&adminInput{Argv: []string{cmd, id}})
+		if r["ok"] != true {
+			if cmd == "start" && rec.Role == workspace.Work && r["code"] == 4 {
+				break
+			}
+			out := panelFailure(409, "STEP_FAILED", n)
+			out["id"], out["step"] = id, cmd
+			return out
+		}
+		n++
+	}
+	if d.AutoPair && m.EnableLink(id) == nil {
+		n++
+		if m.Pair(id) == nil {
+			n++
+		}
+		if z.comm == id {
+			z.wechat.SetReady(z.ingressReady())
+		}
+	}
+	result, _ := m.Get(id)
+	out := panelOK(n, z.panelItem(result, m.List()))
+	out["status"] = 202
+	return out
+}

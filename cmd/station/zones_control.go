@@ -28,7 +28,11 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 		if err := z.manager.SetStationMode(z.work, q.Mode); err != nil {
 			return nil, err
 		}
-		z.stationMode = q.Mode
+		for _, route := range z.routes {
+			if route.work == z.work {
+				route.stationMode = q.Mode
+			}
+		}
 		slot, _ := z.manager.SelectStation(z.work, 0)
 		return row{"action": "station-mode", "mode": q.Mode, "slot": slot.Slot}, nil
 	}
@@ -63,7 +67,7 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 	}
 	linked := z.manager.Authorize(z.comm, z.work) == nil
 	if q.Op != "zone-status" {
-		z.wechat.SetReady(linked)
+		z.wechat.SetReady(z.ingressReady())
 	}
 	mode := z.stationMode
 	if mode == "" {

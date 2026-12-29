@@ -66,7 +66,24 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 		return nil, ErrNotFound
 	}
 	switch route {
-	case "start", "stop", "provision":
+	case "agents":
+		var action, agent string
+		keys, e := requestFields(body, map[string]any{"agent": &agent, "action": &action})
+		if e != nil || len(keys) != 2 {
+			return nil, ErrInvalid
+		}
+		return panelSteps(nil, []string{"agent", id, action, agent})
+	case "destroy":
+		_, del, e := PanelRemoval(body)
+		if e != nil {
+			return nil, ErrInvalid
+		}
+		flag := "--keep-home"
+		if del {
+			flag = "--delete-home"
+		}
+		return panelSteps(nil, []string{"destroy", id, flag})
+	case "start", "stop", "provision", "setup", "repair-agents":
 		// The corresponding simple operation only uses the route ID.
 		return panelSteps(nil, []string{route, id})
 	case "components":

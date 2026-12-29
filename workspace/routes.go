@@ -27,6 +27,14 @@ func (m *Manager) endpoints(id string) (*unit, *unit, error) {
 	}
 	return c, w, nil
 }
+
+// ValidTarget checks the original allocation identity even while stopped.
+func (m *Manager) ValidTarget(id string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, _, e := m.endpoints(id)
+	return e == nil
+}
 func (m *Manager) EnableLink(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

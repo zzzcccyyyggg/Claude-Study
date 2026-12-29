@@ -27,7 +27,7 @@ func TestZoneOperatorLifecycle(t *testing.T) {
 	}
 	call(2, "", "set-port", "ws11", "bad")
 	call(7, "", "status", "ws08")
-	call(6, "", "agent", "ws01", "check", "all")
+	call(6, "", "orca-runtime", "status")
 	call(2, `{"unknown":true}`, "allocate")
 	call(2, `{"ignored":true}`, "stop", "ws01")
 	if len(z.history.Events) > 0 {

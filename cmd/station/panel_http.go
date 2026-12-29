@@ -1,0 +1,170 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"time"
+	"wscompute/station"
+	"wscompute/workspace"
+)
+
+//go:embed panel/index.html panel/panel.js panel/panel.css
+var panelAssets embed.FS
+
+type localPanel struct {
+	mu   sync.Mutex
+	host string
+	z    *zoneSession
+}
+
+func servePanel(demo bool) error {
+	var z *zoneSession
+	var err error
+	if demo {
+		z, err = newZones()
+		if err != nil {
+			return err
+		}
+	} else {
+		z = newZoneHost(workspace.New())
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		z.close()
+		return err
+	}
+	defer ln.Close()
+	app := &localPanel{host: ln.Addr().String(), z: z}
+	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	stop := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = srv.Shutdown(context.Background())
+		case <-stop:
+		}
+	}()
+	fmt.Println("http://" + app.host + "/")
+	err = srv.Serve(ln)
+	close(stop)
+	_ = srv.Shutdown(context.Background())
+	z.close()
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}
+
+func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	if r.Host != p.host || r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.IsAbs() {
+		http.Error(w, "Invalid request", http.StatusForbidden)
+		return
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	reply := func(code int, msg any) {
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(msg)
+	}
+	reject := func(code int, reason string) { reply(code, row{"error": row{"code": reason}}) }
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		reject(405, "METHOD")
+		return
+	}
+	// A local GET may omit Origin. If present, require a single exact match
+	// for the document, assets, and JSON routes alike.
+	origins := r.Header.Values("Origin")
+	if r.Method == http.MethodPost || len(origins) != 0 {
+		if len(origins) != 1 || origins[0] != "http://"+p.host {
+			reject(403, "LOCAL_REQUEST_REQUIRED")
+			return
+		}
+	}
+	if r.Method == http.MethodGet {
+		path := r.URL.Path
+		if path == "/" {
+			path = "/index.html"
+		}
+		if path == "/index.html" || path == "/panel.css" || path == "/panel.js" {
+			data, e := panelAssets.ReadFile("panel" + path)
+			if e != nil {
+				http.NotFound(w, r)
+				return
+			}
+			types := map[string]string{"/index.html": "text/html", "/panel.css": "text/css", "/panel.js": "text/javascript"}
+			h.Set("Content-Type", types[path]+"; charset=utf-8")
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	if r.Header.Get("X-Local-Panel") != "1" || r.Method == http.MethodPost && r.Header.Get("Content-Type") != "application/json" {
+		reject(403, "LOCAL_REQUEST_REQUIRED")
+		return
+	}
+	var body []byte
+	if r.Method == "POST" {
+		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if e != nil || !json.Valid(raw) {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		body = raw
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		result := p.z.panelAPI(&panelRequest{Method: r.Method, Path: r.URL.Path, Body: body})
+		status := result["status"].(int)
+		if result["ok"] == true {
+			reply(status, result["data"])
+		} else {
+			reject(status, result["code"].(string))
+		}
+		return
+	}
+	if r.Method != "POST" || r.URL.Path != "/lab/event" {
+		reject(404, "NOT_FOUND")
+		return
+	}
+	var event zoneInput
+	if station.DecodeStrict(body, &event) != nil || !browserEvent(event) {
+		reject(400, "INVALID_EVENT")
+		return
+	}
+	data, e := p.z.event(r.Context(), event)
+	if e != nil {
+		reject(409, "PRECONDITION")
+		return
+	}
+	reply(200, data)
+}
+
+// Do not expose the full stdin API to the browser. It gets an isolated
+// desktop, ordinary chat fixtures and three fixed operations on test data.
+func browserEvent(q zoneInput) bool {
+	switch q.Op {
+	case "status", "use-comm", "stations", "select", "peek", "ack", "advance":
+		return true
+	case "message":
+		return q.Message != nil && len(q.Message.Text) <= 4096
+	case "act":
+		return len(q.Params) == 0 && q.Answer == "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验")
+	}
+	return false
+}

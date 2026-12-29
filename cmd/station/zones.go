@@ -18,6 +18,8 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Yield      *wxbridge.YieldEvent    `json:"yield,omitempty"`
+	Stations   *[]workspace.Station    `json:"stations,omitempty"`
 	Diagnostic *diagRequest            `json:"diagnostic,omitempty"`
 	Delivery   []wxbridge.ChatEvidence `json:"delivery,omitempty"`
 	API        *panelRequest           `json:"api,omitempty"`
@@ -53,16 +55,26 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
-	store       *wxbridge.Store
-	fenced      bool
-	backend     orca.Backend
-	history     *zoneHistory
-	replaying   bool
-	outcome     *recordedJob
-	tools       string
+	*zoneRoute
+	routes map[string]*zoneRoute
+	names  map[string]string
+	serial uint32
+
+	store  *wxbridge.Store
+	fenced bool
+
+	history   *zoneHistory
+	replaying bool
+	outcome   *recordedJob
+	tools     string
+
+	now     time.Time
+	manager *workspace.Manager
+}
+type zoneRoute struct {
 	stationMode string
-	now         time.Time
-	manager     *workspace.Manager
+	yield       wxbridge.YieldLock
+	backend     orca.Backend
 	comm, work  string
 	wechat      *wxbridge.Bridge
 	roster      string
@@ -89,6 +101,9 @@ func newZones() (*zoneSession, error) {
 		return nil, e
 	}
 	for _, id := range []string{w.ID, c.ID} {
+		if _, e = m.Setup(id, workspace.SetupInput{}); e != nil {
+			return nil, e
+		}
 		if e = m.Start(id); e != nil {
 			return nil, e
 		}
@@ -102,32 +117,22 @@ func newZones() (*zoneSession, error) {
 	if e = m.SetStations(w.ID, "single", []workspace.Station{{Slot: 1, Label: "一号", Online: true}, {Slot: 2, Label: "二号", Online: true}}); e != nil {
 		return nil, e
 	}
-	raw, e := m.ControlJSON(c.ID)
-	if e != nil {
+	z := newZoneHost(m)
+	z.names[w.ID] = "工作区 1"
+	z.names[c.ID] = "通讯区 1"
+	if e = z.activate(c.ID); e != nil {
 		return nil, e
 	}
-	wx, e := wxbridge.NewFromControl(raw)
-	if e != nil {
+	if e = z.allowFiles(true); e != nil {
 		return nil, e
 	}
-	z := &zoneSession{now: time.Now(), manager: m, comm: c.ID, work: w.ID, wechat: wx, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}}
-	if e := z.allowFiles(true); e != nil {
-		return nil, e
-	}
-	z.outbound = wxbridge.NewOutbound(true)
-	z.queue = orca.NewWithClock(func() time.Time { return z.now })
 	return z, nil
-}
-func (z *zoneSession) close() {
-	for _, s := range z.slots {
-		s.close()
-	}
 }
 
 var errNoTurn = errors.New("该会话当前不可处理")
 
 func (z *zoneSession) authorized(t *zoneTurn) bool {
-	return z.wechat.Mode() == "auto" && z.permitted(t)
+	return !z.yield.Blocked() && z.wechat.Mode() == "auto" && z.permitted(t)
 }
 
 // A batch closed by /pause may wait in the queue. Acting on it or
@@ -392,10 +397,35 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
+	if q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
+	if q.Op == "yield" {
+		if z.wechat == nil || q.Yield == nil || q.Message != nil || q.Task != "" || q.Answer != "" || q.ID != "" || q.Roster != nil || q.Seconds != 0 || len(q.Params) > 0 {
+			return nil, errNoTurn
+		}
+		state, e := z.yield.Step(z.now, *q.Yield)
+		if e != nil {
+			return nil, e
+		}
+		// The bridge also gates pending batches. A route switch may have
+		// refreshed it while held. Recheck the current grants on release,
+		// abandon and timeout without changing the operator's mode.
+		z.wechat.SetReady(z.ingressReady())
+		return row{"action": "yield", "state": state}, nil
+	}
+	if z.wechat == nil {
+		switch q.Op {
+		case "admin", "panel-api", "diagnose", "use-comm", "stations":
+		case "status":
+			return row{"action": "status", "comm": "", "work": "", "pending": 0, "slot": 0, "linked": false, "files": false, "mode": ""}, nil
+		default:
+			return nil, errNoTurn
+		}
+	}
 	switch q.Op {
+	case "use-comm", "stations":
+		return z.hostAction(q)
 	case "diagnose", "verify-delivery":
 		if q.Message != nil || q.Mode != "" || len(q.Params) > 0 || q.Sequence != 0 || q.Zone != "" || q.Roster != nil || q.Answer != "" || q.Task != "" || q.Slot != 0 || q.Seconds != 0 {
 			return nil, errNoTurn
@@ -484,7 +514,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if e := z.manager.Pair(z.comm); e != nil {
 			return nil, e
 		}
-		z.wechat.SetReady(true)
+		z.wechat.SetReady(z.ingressReady())
 		return row{"action": "linked"}, nil
 	case "select":
 		if e := z.manager.UseStation(z.work, q.Slot); e != nil {
@@ -522,6 +552,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		z.now = z.now.Add(time.Duration(q.Seconds) * time.Second)
 		z.expireOffers()
 		rows := []row{}
+		if z.yield.Blocked() {
+			return row{"action": "flushed", "items": rows}, nil
+		}
 		for _, r := range z.wechat.Flush(z.now, false) {
 			rows = append(rows, z.accept(r, ""))
 		}
@@ -538,13 +571,23 @@ func runZones(ctx context.Context, r io.Reader, w io.Writer, tools ...string) er
 	return runZoneStream(ctx, r, w, false, tools...)
 }
 func runZoneStream(ctx context.Context, r io.Reader, w io.Writer, history bool, tools ...string) error {
-	z, e := newZones()
-	if e != nil {
-		return e
+	return streamWithHost(ctx, r, w, history, false, tools...)
+}
+
+func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empty bool, tools ...string) error {
+	var z *zoneSession
+	var e error
+	if empty {
+		z = newZoneHost(workspace.New())
+	} else {
+		z, e = newZones()
+		if e != nil {
+			return e
+		}
 	}
 	defer func() { z.close() }()
 	if history {
-		z.history = &zoneHistory{Version: 1, Epoch: z.now.UTC()}
+		z.history = &zoneHistory{Version: 1, Epoch: z.now.UTC(), Empty: empty}
 		z.now = z.history.Epoch
 	}
 	if len(tools) == 1 {

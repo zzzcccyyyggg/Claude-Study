@@ -98,6 +98,7 @@ type unit struct {
 	generation, targetGeneration uint64
 	history                      []string
 	stations                     stationSet
+	setup                        setupState
 }
 type Manager struct {
 	mu       sync.RWMutex

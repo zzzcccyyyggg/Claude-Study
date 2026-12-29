@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 	"wscompute/station"
+	"wscompute/workspace"
 )
 
 // Optional, bounded transcript of synthetic events on stdin/stdout. Keep
@@ -24,6 +25,7 @@ type zoneRecord struct {
 	Outcome *recordedJob
 }
 type zoneHistory struct {
+	Empty   bool `json:"Empty,omitempty"`
 	Version int
 	Epoch   time.Time
 	Events  []zoneRecord
@@ -73,9 +75,15 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	if station.DecodeStrict(blob[32:], &h) != nil || h.Version != 1 || h.Epoch.IsZero() || len(h.Events) > historyCount {
 		return nil, errRestore
 	}
-	z, e := newZones()
-	if e != nil {
-		return nil, e
+	var z *zoneSession
+	if h.Empty {
+		z = newZoneHost(workspace.New())
+	} else {
+		var e error
+		z, e = newZones()
+		if e != nil {
+			return nil, e
+		}
 	}
 	z.now = h.Epoch
 	z.replaying = true

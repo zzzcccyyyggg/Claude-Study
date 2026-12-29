@@ -132,7 +132,7 @@ func sensitiveRecord(rec zoneRecord) bool {
 func readOnlyZoneEvent(q zoneInput) bool {
 	if q.Op == "admin" && q.Admin != nil && len(q.Admin.Argv) > 0 {
 		switch q.Admin.Argv[0] {
-		case "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
+		case "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
 			return true
 		}
 	}
@@ -140,7 +140,7 @@ func readOnlyZoneEvent(q zoneInput) bool {
 }
 
 func failedWithoutChanges(q zoneInput, result row) bool {
-	return q.Op == "verify-delivery" && result["action"] == "unconfirmed" || result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
+	return q.Op == "verify-delivery" && result["action"] == "unconfirmed" || result["changed"] != true && result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
 }
 
 // Bound a record before changing the queue. The result hash is an array

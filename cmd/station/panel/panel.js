@@ -1,0 +1,410 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const dialog = $("dialog"), content = $("content");
+const roles = {work:"工作区", comm:"通讯区"};
+const states = {running:"运行中", stopped:"已停止", destroyed:"已拆除", failed:"失败", allocating:"已预留"};
+const failures = {
+  BAD_REQUEST:"参数不符合要求，请核对名称和数值。",
+  PRECONDITION:"当前条件不满足，请核对两个分区的状态、内存和可用名额。",
+  NO_RESOURCE:"没有空闲编号、端口或内存。",
+  NOT_FOUND:"没有找到该工作区。", STEP_FAILED:"操作未完成，请刷新后检查工作区。"
+};
+let items = [], selected = {}, kind = "all", busy = false, noticeTimer;
+const get = id => items.find(x => x.id === id);
+const node = (tag, cls, ...children) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...children);
+  return e;
+};
+const small = text => node("small", "", text);
+const spacer = () => node("div", "spacer");
+const line = (...children) => node("div", "line", ...children);
+const hint = text => node("p", "hint", text);
+const button = (text, fn, cls="") => {
+  const el=node("button",cls,text);
+  el.type="button";
+  el.onclick=fn;
+  return el;
+};
+function icon(role){
+  const e=node("span","icon "+role);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  const path=document.createElementNS(svg.namespaceURI,"path");
+  path.setAttribute("d",role==="comm"?
+    "M6 17c-2-1-3-3-3-6 0-5 4-8 9-8 6 0 9 4 9 8s-3 8-9 8c-1 0-2 0-3-.4L5 21l1-4ZM8 11h.2m3.6 0h.2m3.6 0h.2":
+    "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 21h8m-4-4v4");
+  for(const [k,v] of Object.entries({stroke:"currentColor","stroke-width":"1.8","stroke-linecap":"round","stroke-linejoin":"round",fill:"none"})) path.setAttribute(k,v);
+  svg.append(path);
+  e.append(svg);
+  return e;
+}
+function notify(text){
+  clearTimeout(noticeTimer);
+  $("notice").textContent=text;
+  $("notice").hidden=false;
+  noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
+}
+async function request(path,body){
+  const res=await fetch(path,{method:body===undefined?"GET":"POST",
+    headers:{"X-Local-Panel":"1","Content-Type":"application/json"},
+    body:body===undefined?undefined:JSON.stringify(body)});
+  const data=await res.json();
+  if(!res.ok)throw Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。");
+  return data;
+}
+const eventCall = (op,payload={})=>request("/lab/event",{op,...payload});
+const change = (rec,path,body={})=>request("/api/workspaces/"+rec.id+"/"+path,body);
+async function run(work){
+  if(busy)return;
+  busy=true;
+  content.querySelector(".warning")?.remove();
+  try{await work()}
+  catch(e){
+    const msg=e instanceof TypeError?"连接中断，请检查本机程序。":e.message;
+    if(dialog.open)content.prepend(node("p","warning",msg));else notify(msg);
+  }finally{busy=false}
+}
+async function update(work,after){
+  return run(async()=>{
+    await work();
+    dialog.close();
+    await refresh();
+    if(after)after();else notify("已更新");
+  });
+}
+function show(title,...children){
+  $("dlgtitle").textContent=title;
+  content.replaceChildren(...children);
+  if(!dialog.open)dialog.showModal();
+  dialog.scrollTop=0;
+}
+function field(label,type,value,options){
+  const el=document.createElement(type==="select"?"select":type==="textarea"?"textarea":"input");
+  if(el.tagName==="INPUT")el.type=type;
+  if(options)for(const [k,v] of options)el.add(new Option(v,k));
+  el.value=value;
+  return {el,box:node("label","",label,el)};
+}
+function form(label,save,...fields){
+  const submit=node("button","primary",label);
+  const f=node("form","",...fields,line(spacer(),button("取消",()=>dialog.close()),submit));
+  f.onsubmit=e=>{e.preventDefault();update(save)};
+  return f;
+}
+const resourceFields = rec => {
+  const cpu=field("CPU 核数","number",rec?.cpus||2);
+  const mem=field("内存 (MiB)","number",rec?.memoryMB||3072);
+  Object.assign(cpu.el,{min:1,max:8,required:true});
+  Object.assign(mem.el,{min:1024,max:15616,required:true});
+  return {box:node("div","pair",cpu.box,mem.box),read:()=>({cpus:+cpu.el.value,memoryMB:+mem.el.value})};
+};
+
+function create(role){
+  const targets=items.filter(x=>x.role==="work"&&x.state!=="destroyed").map(x=>[x.id,x.name+" · "+x.id]);
+  const type=field("类型","select",role||"work",Object.entries(roles));
+  const name=field("显示名","text","");
+  name.el.required=true;
+  name.el.maxLength=40;
+  name.el.placeholder="中文、英文、数字、空格、下划线或短横线";
+  const target=field("连接到工作区","select",targets[0]?.[0]||"",targets);
+  const contact=field("微信联系人备注名","text","主控");
+  const auto=field("自动配对会话通道","checkbox","");
+  auto.el.checked=true;
+  auto.box.className="line";
+  const resources=resourceFields();
+  const comm=node("div","stack",target.box,contact.box,auto.box,hint("配对后可传递消息。文件通道需在详情里单独开启。"));
+  const f=form("确认创建",async()=>{
+    const q={role:type.el.value,name:name.el.value,...resources.read()};
+    if(q.role==="comm")Object.assign(q,{target:target.el.value,contact:contact.el.value,orcalink:auto.el.checked});
+    const item=await request("/api/workspaces",q);
+    kind="all";
+    $("events").replaceChildren(node("li","",item.id+" 已完成准备，"+states[item.state]));
+  },type.box,name.box,comm,resources.box,hint("在本进程内分配编号和资源。不会安装真实软件。"));
+  type.el.onchange=()=>{
+    const on=type.el.value==="comm";
+    comm.hidden=!on;
+    target.el.required=contact.el.required=on;
+    $("dlgtitle").textContent="创建"+roles[type.el.value];
+    if(on&&!targets.length&&!target.el.options.length)target.el.add(new Option("请先创建工作区",""));
+  };
+  show("",f);
+  type.el.onchange();
+  name.el.focus();
+}
+function remove(rec){
+  const typed=field("输入显示名确认","text","");
+  const del=field("同时放弃目录并释放编号","checkbox","");
+  del.box.className="line";
+  del.el.checked=rec.state==="destroyed";
+  del.el.disabled=del.el.checked;
+  show("拆除"+roles[rec.role],form("确认拆除",()=>{
+    if(typed.el.value!==rec.name)throw Error("显示名不匹配。");
+    return change(rec,"destroy",{name:typed.el.value,deleteHome:del.el.checked});
+  },hint("即将拆除测试记录「"+rec.name+"」。现有配对和待处理消息将被清除。保留目录会占用原编号。"),typed.box,del.box));
+}
+function contacts(rec){
+  const people=field("私聊联系人，每行一个","textarea",(rec.contacts||[]).map(c=>[c.name,c.agent,c.model||"",c.effort||""].join("|")).join("\n"));
+  const groups=field("微信群，每行一个","textarea",rec.groups.map(g=>[g.name,g.self,g.members.join(","),g.agent,g.model||"",g.effort||""].join("|")).join("\n"));
+  const unusual=(rec.contacts||[]).some(c=>Object.values(c).some(v=>/[|\n]/.test(v)))||
+    rec.groups.some(g=>Object.values(g).some(v=>/[|\n]/.test(v))||g.members.some(m=>/[,，]/.test(m)));
+  if(unusual){
+    people.el.value=JSON.stringify(rec.contacts,null,2);
+    groups.el.value=JSON.stringify(rec.groups,null,2);
+    people.el.rows=groups.el.rows=6;
+    show("微信号与群",form("保存名单",()=>change(rec,"contacts",{
+      contacts:JSON.parse(people.el.value),groups:JSON.parse(groups.el.value)
+    }),hint("名称含分隔符，请按 JSON 数组编辑。"),node("label","","私聊联系人",people.el),node("label","","微信群",groups.el)));
+    return;
+  }
+  people.el.rows=groups.el.rows=3;
+  const parse=(v,group)=>v.trim().split("\n").filter(s=>s.trim()).map(s=>{
+    const cols=s.split("|").map(x=>x.trim());
+    if(cols.length>(group?6:4))throw Error("字段过多，请核对分隔符。");
+    const name=cols.shift();
+    const item={name};
+    if(group){
+      item.self=cols.shift();
+      item.members=(cols.shift()||"").split(/[,，]/).map(c=>c.trim());
+    }
+    item.agent=cols.shift()||"claude";
+    if(cols[0])item.model=cols[0];
+    if(cols[1])item.effort=cols[1];
+    return item;
+  });
+  show("微信号与群",form("保存名单",()=>change(rec,"contacts",{contacts:parse(people.el.value,false),groups:parse(groups.el.value,true)}),
+    people.box,hint("备注名 | claude 或 codex | 模型 | 推理强度。后两项可留空。"),
+    groups.box,hint("群名 | 自己的群昵称 | 成员甲,成员乙 | 智能体 | 模型 | 推理强度"),
+    hint("整份替换名单。移除联系人或群成员将取消相应的待交付记录。")));
+}
+function resources(rec){
+  const r=resourceFields(rec);
+  show("调整资源",form("保存",()=>{
+    const next=r.read();
+    if(rec.state==="stopped"&&next.cpus===rec.cpus&&next.memoryMB===rec.memoryMB)
+      throw Error("请先修改核数或内存。");
+    return change(rec,"resources",next);
+  },r.box));
+}
+function stations(rec){
+  const list=rec.compute?.stations||[];
+  const mode=field("选择策略","select",rec.compute?.mode||rec.stationMode||"single",[["single","单算力站"],["multi","多算力站"]]);
+  const checks=[1,2,3].map(slot=>{
+    const prior=list.find(v=>v.slot===slot);
+    const el=field(prior?.label||("本机 "+slot+" 号"),"checkbox","");
+    el.el.checked=!!prior;
+    el.box.className="line";
+    return {slot,prior,el};
+  });
+  const f=form("保存站点",()=>eventCall("stations",{id:rec.id,mode:mode.el.value,
+    stations:checks.filter(c=>c.el.el.checked).map(c=>c.prior||{slot:c.slot,label:"本机 "+c.slot+" 号",online:true})}),
+    mode.box,hint("勾选模拟已配对的站点，每台使用独立的临时目录。取消勾选将清空对应的测试目录。"),...checks.map(c=>c.el.box));
+  const nodes=[f];
+  if(selected.work===rec.id&&list.length){
+    nodes.push(hint("当前选择"),line(...list.map(s=>{
+      const b=button((s.slot===selected.slot?"✓ ":"")+s.label,()=>update(()=>eventCall("select",{slot:s.slot})));
+      b.disabled=s.slot===selected.slot||!s.online;
+      return b;
+    })));
+  }
+  show("本地算力站",...nodes);
+}
+
+function details(rec){
+  const controls=node("div","");
+  const modify=(title,path,body={})=>button(title,()=>update(()=>change(rec,path,body),()=>details(get(rec.id))));
+  const row=(name,...buttons)=>controls.append(node("div","item",node("strong","",name),...buttons));
+  if(rec.state!=="destroyed"&&rec.targetValid===false){
+    controls.append(hint("原工作区已拆除。即使编号相同，也需要拆除并重新创建此通讯区。"));
+  }else if(rec.state!=="destroyed"){
+    if(rec.role==="comm"){
+      row("会话通道",small(rec.link.paired?"已配对":"未配对"),
+        modify(rec.link.enabled?"关闭":"开启","orcalink",{on:!rec.link.enabled}));
+      if(rec.link.enabled&&!rec.link.paired)row("恢复配对",modify("重新配对","orcalink",{on:true}));
+      row("文件通道",small(rec.xfer.keyed?"已就绪":"未就绪"),
+        modify(rec.xfer.enabled?"关闭":"开启","filelink",{on:!rec.xfer.enabled}));
+      if(rec.xfer.enabled&&!rec.xfer.keyed)row("文件授权",modify("重新授权","filelink",{on:true}));
+      const manual=rec.wxbridge?.manual;
+      if(rec.state!=="running")row("微信桥",small("请先启动通讯区"));
+      else row("微信桥",small(manual?"人工模式":"自动模式"),
+        button(manual?"切至自动":"切至人工",()=>update(async()=>{
+          await eventCall("advance",{seconds:1});
+          await change(rec,"wxbridge-mode",{mode:manual?"auto":"manual"});
+        },()=>details(get(rec.id)))));
+      row("微信名单",button("编辑联系人与群",()=>contacts(rec)));
+      if(selected.comm!==rec.id)row("三区联调",button("选用此通讯区",()=>update(async()=>{
+        await eventCall("use-comm",{id:rec.id});
+        $("events").replaceChildren();
+      })));
+    }else{
+      row("本地算力站",button("管理站点",()=>stations(rec)));
+      for(const a of rec.agents||[]){
+        const absent=a.state==="absent";
+        const controls=[modify(absent?"安装":"更新","agents",{agent:a.id,action:absent?"install":"update"})];
+        if(!absent)controls.push(modify("卸载","agents",{agent:a.id,action:"uninstall"}));
+        row(a.id,small(({ok:"就绪",broken:"需修复",absent:"未安装"})[a.state]||a.state),...controls);
+      }
+      if(rec.setupVersion)row("智能体维护",modify("检查","agents",{agent:"all",action:"check"}),modify("修复","repair-agents"));
+    }
+    for(const [k,v] of Object.entries(rec.components)){
+      row(({desktop:"桌面",rdp:"远程桌面入口",files:"文件服务",wxbridge:"微信桥服务"})[k]||k,
+        small(v?"已开启":"已关闭"),modify(v?"关闭":"开启","components",{component:k,on:!v}));
+    }
+    if(rec.state==="stopped"||rec.state==="failed"){
+      row("资源",button("调整配额",()=>resources(rec)));
+      row("环境",modify("重新准备","setup"));
+    }else row("资源",small("停止后可调整配额"));
+  }
+  row("拆除",button(rec.homeKept?"释放编号":"拆除"+roles[rec.role],()=>remove(rec),"danger"));
+  show(rec.name+" · "+rec.id,hint("组件状态与维护结果仅作用于本机测试记录。"),controls);
+}
+function metric(name,value,unit){
+  return node("div","metric",small(name),node("strong","",String(value)," ",small(unit)));
+}
+function card(rec){
+  const comm=rec.role==="comm", active=rec.state==="running";
+  const head=node("div","meta",icon(rec.role),node("div","",node("h3","",rec.name||rec.id),small(rec.id+" · "+roles[rec.role])),
+    spacer(),node("span","pill "+rec.state,states[rec.state]||rec.state));
+  const stats=node("dl","");
+  for(const [k,v] of [["处理器",rec.cpus+" 核"],["内存",rec.memoryMB+" MiB"],["端口",rec.port]])
+    stats.append(node("div","",node("dt","",k),node("dd","",String(v))));
+  let note;
+  if(rec.state==="destroyed")note="目录已保留，编号仍占用。";
+  else if(rec.targetValid===false)note="原工作区已拆除，请重建通讯区。";
+  else if(comm)note="目标 "+rec.target+" · 会话"+(rec.link.paired?"已配对":"未配对")+" · 文件"+(rec.xfer.keyed?"已授权":"未授权");
+  else note="通讯区 "+(rec.linkedFrom.join("、")||"未连接")+" · 本地算力站 "+(rec.compute?.stations?.length||0)+" 台";
+  const actions=line();
+  if(rec.state!=="destroyed"&&rec.targetValid!==false){
+    actions.append(button(active?"停止":"启动",()=>update(()=>change(rec,active?"stop":"start"))));
+    actions.append(button(comm?"微信名单":"本地算力站",()=>comm?contacts(rec):stations(rec)));
+  }
+  actions.append(spacer(),button("详情",()=>details(rec)));
+  return node("article","",head,stats,node("p","",note),actions);
+}
+function render(){
+  const shown=items.filter(x=>kind==="all"||kind===x.role);
+  $("total").textContent=shown.length+" 套";
+  for(const b of $("filters").children)b.setAttribute("aria-pressed",String(kind===b.dataset.kind));
+  $("cards").replaceChildren(...shown.map(card));
+  if(!shown.length)$("cards").append(node("div","empty",icon(kind),node("h3","","还没有"+(roles[kind]||"工作区")),
+    hint("先创建工作区，再创建与它连接的通讯区。"),button("＋ 创建"+(roles[kind]||"工作区"),()=>create(kind==="all"?"work":kind),"primary")));
+}
+
+async function refresh(){
+  const [{capacity:c},list,status]=await Promise.all([
+    request("/api/host"),request("/api/workspaces"),eventCall("status")
+  ]);
+  if(selected.comm&&selected.comm!==status.comm){
+    if(download)URL.revokeObjectURL(download);
+    $("events").replaceChildren();
+  }
+  items=list;
+  selected=status;
+  $("summary").replaceChildren(
+    metric("运行中工作区",c.running,"/ "+(c.maxRunning??"—")),
+    metric("运行中通讯区",c.sharedRunning,"/ "+(c.maxShared??"—")),
+    metric("工作区内存",c.memCommittedMB/1024,"GiB")
+  );
+  render();
+  const comm=get(status.comm), work=get(status.work);
+  const slot=work?.compute?.stations.find(s=>s.slot===status.slot);
+  const ready=slot?.online&&!slot.paused&&!slot.expired;
+  const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));
+  $("route").replaceChildren(
+    step("微信通讯区",comm?.name,comm?.wxbridge?.state==="running"),
+    step("隔离工作区",work?.name,work?.state==="running"),
+    step("算力站",slot?.label||"未登记",ready)
+  );
+  const reason=!comm?"先创建工作区，登记本地算力站，再创建与它配对的通讯区。":
+    !status.linked?"请启动两个分区并在通讯区详情中开启会话通道。":
+    status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
+    comm.wxbridge?.state!=="running"?"请检查通讯区的桌面和微信桥服务。":
+    !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
+    !ready?"请在工作区的「本地算力站」中勾选一台站点。":"";
+  $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
+    (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));
+  $("review").hidden=!status.pending;
+  $("review").textContent="待处理 "+status.pending+" 条";
+  $("run").disabled=!!reason||!!status.pending;
+  $("zip").disabled=!!reason||!status.files||!!status.pending;
+  if(!reason&&status.pending)$("guide").textContent="有未确认的任务，请先查看待处理记录。";
+}
+let download;
+async function exercise(zip){
+  const events=$("events");
+  const log=text=>events.append(node("li","",text));
+  const requireStep=(ok,why)=>{if(!ok)throw Error(why)};
+  const comm=get(selected.comm), title=comm.contacts[0].name;
+  const send=fields=>eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",...fields}});
+  const task=zip?"ZIP打包":"自检";
+  events.replaceChildren();
+  if(download)URL.revokeObjectURL(download);
+  $("run").disabled=$("zip").disabled=true;
+  try{
+    await eventCall("advance",{seconds:5});
+    let q;
+    if(zip){
+      for(const [name,body] of [["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]]){
+        const ack=await send({attachment:{name,data:btoa(body)}});
+        requireStep(ack.action==="buffer","附件未进入缓存，请检查文件授权。");
+      }
+      await send({text:"请把这两份材料打包"});
+      const flushed=await eventCall("advance",{seconds:4});
+      q=flushed.items[0];
+    }else q=await send({text:"请检查电脑状态"});
+    requireStep(q?.action==="forward","消息未转交，请检查联系人和会话状态。");
+    log(comm.name+" 收到「"+title+"」的"+(zip?"两份附件和打包请求。":"自检请求。"));
+    log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
+    const result=await eventCall("act",{id:q.id,task});
+    requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
+    if(result.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+result.requests.join(" → ")+"。");
+    await eventCall("advance",{seconds:3});
+    const out=await eventCall("peek");
+    requireStep(out.action==="outbox"&&out.request===q.id&&out.to===title,"回执与请求不匹配，已保留待确认。");
+    await eventCall("ack",{id:out.id});
+    if(result.action==="failed"){
+      log("任务未完成，已确认失败回执。"+out.parts.join(" "));
+      return;
+    }
+    if(zip){
+      const claim=await send({text:"/取 "+out.file.name});
+      requireStep(claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
+      const bytes=Uint8Array.from(atob(claim.attachment.data),c=>c.charCodeAt(0));
+      const file=node("a","","下载示例 ZIP");
+      download=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+      file.href=download;
+      file.download="Claude-Study-demo.zip";
+      log(node("span","","已模拟确认回执并取回 "+bytes.length+" 字节。",file));
+    }else log("已模拟确认给「"+title+"」的回执。"+out.parts.join(" "));
+  }catch(e){
+    log("联调中止。"+e.message);
+  }finally{await refresh()}
+}
+$("review").onclick=()=>run(async()=>{
+  await eventCall("advance",{seconds:3});
+  let out;
+  try{out=await eventCall("peek")}
+  catch{
+    show("待处理任务",hint("当前没有可确认的回复。请检查分区授权和运行状态。任务可能仍在等待执行。"));
+    return;
+  }
+  if(out.action!=="outbox"){
+    notify("文件尚未就绪，请稍后再试。");
+    return;
+  }
+  show("待确认回执",hint(out.request+" · "+out.to),...out.parts.map(t=>node("p","",t)),
+    line(spacer(),button("暂不确认",()=>dialog.close()),button("模拟确认",()=>update(async()=>{
+      const next=await eventCall("peek");
+      if(next.id!==out.id||next.request!==out.request||next.to!==out.to)throw Error("回执已改变，请重新查看。");
+      await eventCall("ack",{id:out.id});
+    }),"primary")));
+});
+$("run").onclick=()=>run(()=>exercise(false));
+$("zip").onclick=()=>run(()=>exercise(true));
+$("create").onclick=()=>create("work");
+$("close").onclick=()=>dialog.close();
+$("reload").onclick=()=>run(refresh);
+for(const b of $("filters").children)b.onclick=()=>{kind=b.dataset.kind;render()};
+run(refresh);

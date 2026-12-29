@@ -6,14 +6,16 @@ import (
 )
 
 type diagRequest struct {
-	Steps         string                  `json:"steps,omitempty"`
-	Width         int                     `json:"width,omitempty"`
-	Lines         []string                `json:"lines,omitempty"`
-	Mention       string                  `json:"mention,omitempty"`
-	Self          string                  `json:"self,omitempty"`
-	Memory        *wxbridge.MemoryFixture `json:"memory,omitempty"`
-	Notifications []wxbridge.NotifyEvent  `json:"notifications,omitempty"`
-	Samples       []string                `json:"samples,omitempty"`
+	Files         *wxbridge.FileDiagRequest `json:"files,omitempty"`
+	TextSamples   string                    `json:"text_samples,omitempty"`
+	Steps         string                    `json:"steps,omitempty"`
+	Width         int                       `json:"width,omitempty"`
+	Lines         []string                  `json:"lines,omitempty"`
+	Mention       string                    `json:"mention,omitempty"`
+	Self          string                    `json:"self,omitempty"`
+	Memory        *wxbridge.MemoryFixture   `json:"memory,omitempty"`
+	Notifications []wxbridge.NotifyEvent    `json:"notifications,omitempty"`
+	Samples       []string                  `json:"samples,omitempty"`
 }
 
 // A read-only check. The result deliberately excludes conversation text,
@@ -23,6 +25,20 @@ func diagnose(d *diagRequest) (row, error) {
 		return nil, errNoTurn
 	}
 	out := row{"action": "diagnostic"}
+	if d.Files != nil {
+		report, e := wxbridge.DiagnoseFiles(*d.Files)
+		if e != nil {
+			return nil, e
+		}
+		out["files"] = report
+	}
+	if d.TextSamples != "" {
+		ids := d.TextSamples
+		if ids == "all" {
+			ids = ""
+		}
+		out["textSamples"] = wxbridge.TextSamples(ids)
+	}
 	if d.Steps != "" {
 		plan, e := wxbridge.DiagnosticSteps(d.Steps)
 		if e != nil {

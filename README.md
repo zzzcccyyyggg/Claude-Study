@@ -6,6 +6,16 @@
 
 本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在进程内运行，隔离区助手的终端回执来自测试输入。算力站会实际处理测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
+## 打开本机面板
+
+在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。选择「运行算力站自检」或「打包示例文件」。后者会将两份合成附件交给算力站，取回真实 ZIP 并提供下载。微信输入和回执都由本机模拟。
+
+```sh
+go run ./cmd/station -offline-panel demo
+```
+
+省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 20 条接口](docs/PANEL.md)。
+
 ## 运行完整示例
 
 准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。默认示例只用标准库。Linux 可将 `python` 换成 `python3`。
@@ -42,8 +52,8 @@ flowchart LR
 
 | 读代码的顺序 | 能看到的行为 | 入口 |
 | --- | --- | --- |
-| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [依赖](docs/PACKAGES.md) |
-| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) |
+| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
+| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) · [文件诊断](docs/FILEDIAG.md) |
 | 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
 | 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
 | 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [发送核对](docs/CHAT.md) · [恢复](docs/STORE.md) |
@@ -54,7 +64,9 @@ flowchart LR
 
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
+| 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |
+| 从空白主机逐行输入并保存测试状态 | `go run ./cmd/station -offline-zones-empty-store ../empty-session`，详见[存储](docs/STORE.md) |
 | 手工逐行输入 JSON 事件 | `go run ./cmd/station -offline-zones` |
 | 在独立测试目录明文保存合成会话，重启时恢复 | `go run ./cmd/station -offline-zones-store ../test-session`，请勿使用真实消息或提交目录 |
 | 单测电脑端的文件传输与打包 | `python scripts/demo.py` |

@@ -13,7 +13,24 @@
 
 ## 电脑端会话恢复
 
-电脑端通过 `-offline-zones-store PATH` 启用持久会话。为每组测试选择独立的空目录，之后继续传入同一路径。目录中的 `session.json` 包含事件、已记录的固定任务结果及运行中任务编号。每次状态变化会先保存，再把结果交给调用方。仅查询 `status`、`zone-status` 或收到失败的管理请求时，不追加事件。面板操作有部分步骤成功时，即使整组失败也保留记录。
+| 启动参数 | 初始状态 | 恢复方式 |
+| --- | --- | --- |
+| `-offline-zones-empty-store DIR` | 空白主机 | 每次启动传入同一专用目录，自动恢复。 |
+| `-offline-zones-store DIR` | 预置演示工作区和通讯区 | 同上。 |
+| `-offline-zones-empty-log` | 空白主机 | 发送 `checkpoint` 导出快照，下次将 `resume` 作为第一条输入。 |
+| `-offline-zones-log` | 预置演示工作区和通讯区 | 同上。 |
+
+空白主机可先通过 `panel-api` 向 `/api/workspaces` 创建工作区，再创建以它为目标的通讯区。以下三行可逐行输入空白主机模式。
+
+```jsonl
+{"op":"panel-api","api":{"method":"POST","path":"/api/workspaces","body":{"name":"工作甲"}}}
+{"op":"panel-api","api":{"method":"POST","path":"/api/workspaces","body":{"name":"通讯甲","role":"comm","target":"ws01"}}}
+{"op":"status"}
+```
+
+为每组持久会话选择独立的空目录。目录类型取决于创建时的主机类型，即使删除所有工作区也不会改变。两种 `store` 模式互相拒绝加载对方的目录，在处理未完成任务和保存结果之前停止。持久模式不接受 `checkpoint` 或 `resume`。两种 `log` 模式均从显式提供的快照恢复原主机类型，调用方自行保管快照。相关测试见[空白主机恢复](../cmd/station/zones_empty_store_test.go)。
+
+目录中的 `session.json` 包含事件、已记录的固定任务结果及运行中任务编号。每次状态变化会先保存，再把结果交给调用方。只读查询和没有改变状态的失败请求不追加事件。工作区准备失败写入失败状态或面板操作有部分步骤成功时，仍会保留记录。
 
 |中断位置|下次启动的行为|
 |---|---|
