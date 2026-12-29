@@ -181,8 +181,10 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // desktop, ordinary chat fixtures and three fixed operations on test data.
 func browserEvent(q zoneInput) bool {
 	switch q.Op {
-	case "status", "use-comm", "stations", "select", "peek", "ack", "advance":
+	case "status", "use-comm", "stations", "select", "peek", "dispatch-peek", "ack", "advance":
 		return true
+	case "verify-delivery":
+		return q.ID != "" && len(q.Delivery) > 0 && len(q.Delivery) <= 16
 	case "message":
 		return q.Message != nil && len(q.Message.Text) <= 4096
 	case "act":

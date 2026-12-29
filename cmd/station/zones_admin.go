@@ -19,6 +19,13 @@ func adminFailure(code int, step, msg string) row {
 
 var errUnsupported = errors.New("离线管理入口未实现此操作")
 
+func (z *zoneSession) refreshBindings() {
+	for _, r := range z.routes {
+		record, ok := z.manager.Get(r.comm)
+		r.wechat.SetReady(ok && !r.yield.Blocked() && record.Components["desktop"] && record.Components["wxbridge"] && z.runtimeReady(r.comm, r.work) && z.manager.Authorize(r.comm, r.work) == nil)
+	}
+}
+
 func (z *zoneSession) runtimeReady(comm, work string) bool {
 	return !z.orcaRuntime.Down(comm) && !z.orcaRuntime.Down(work)
 }
@@ -52,7 +59,14 @@ func (z *zoneSession) admin(a *adminInput) row {
 		if errors.As(err, &se) {
 			failure := adminFailure(se.Code, se.Step, se.Message)
 			after, _ := z.manager.SetupStatus(cmd.ID)
-			if (setup && !reflect.DeepEqual(before, after)) || z.orcaRuntime.Revision() != rev || z.cleanup.Revision() != cleanRev {
+			portsChanged := false
+			switch v := data.(type) {
+			case workspace.PortMigration:
+				portsChanged = v.Changed
+			case workspace.PortChange:
+				portsChanged = v.Changed
+			}
+			if portsChanged || (setup && !reflect.DeepEqual(before, after)) || z.orcaRuntime.Revision() != rev || z.cleanup.Revision() != cleanRev {
 				failure["changed"] = true
 			}
 			return failure
@@ -82,7 +96,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	id := cmd.ID
 	if len(raw) > 0 {
 		switch cmd.Name {
-		case "setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer":
+		case "setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
 			// Only operations with typed payloads reach their decoders below.
 		case "compute":
 			if cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
@@ -173,8 +187,24 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 	case "stop":
 		err = m.Stop(id)
+	case "port-group":
+		migration, e := m.MigratePortGroup(raw)
+		if migration.Changed {
+			z.refreshBindings()
+		}
+		return migration, e
 	case "set-port":
-		err = m.SetPort(id, cmd.Port)
+		if z.legacyCommands {
+			err = m.SetPort(id, cmd.Port)
+		} else {
+			change, e := m.SetPortObserved(id, cmd.Port, raw)
+			if change.Changed {
+				z.refreshBindings()
+			}
+			if e != nil {
+				return change, e
+			}
+		}
 	case "set-resources":
 		return m.SetResourcesJSON(id, raw)
 	case "set-component":

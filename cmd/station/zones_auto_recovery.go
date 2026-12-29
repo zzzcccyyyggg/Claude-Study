@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
+)
+
+// Do not commit a store image that could not record its own cold start.
+// All routes share one auto-recover event. The independent fixed task
+// fence needs a second slot only while a job is being executed.
+func (z *zoneSession) roomForRecovery(fence string) bool {
+	h := z.history
+	var reserved []zoneInput
+	if fence != "" {
+		reserved = append(reserved, zoneInput{Op: "interrupted", ID: fence})
+	}
+routes:
+	for _, r := range z.routes {
+		for _, item := range r.queue.Pending() {
+			// Begin may already have claimed this fixed job in memory.
+			// Its durable history still ends immediately before that claim.
+			if item.ID == fence {
+				continue
+			}
+			if p, ok := r.queue.Progress(item.ID); ok && p.Phase == "sending" && p.RetryID == "" {
+				reserved = append(reserved, zoneInput{Op: "auto-recover"})
+				break routes
+			}
+		}
+	}
+	if len(reserved) == 0 {
+		return true
+	}
+	if h == nil || h.full || len(h.Events)+len(reserved) > historyCount {
+		return false
+	}
+	used := h.used
+	for _, q := range reserved {
+		rec := zoneRecord{Dispatch: true, Request: q}
+		for i := range rec.Result {
+			rec.Result[i] = 255
+		}
+		b, err := json.Marshal(rec)
+		if err != nil {
+			return false
+		}
+		used += len(b) + 1
+	}
+	return used <= historyLimit-256
+}
+
+// Only a recovery recorded by the durable loader can be replayed. A plain
+// log resume never introduces new transitions.
+func (z *zoneSession) autoRecover(ctx context.Context, q zoneInput) (row, error) {
+	if !z.replaying || !reflect.DeepEqual(q, zoneInput{Op: "auto-recover"}) {
+		return nil, errRestore
+	}
+	out, e := z.recoverUncertain(ctx)
+	if e != nil || out == nil {
+		return nil, errRestore
+	}
+	return out, nil
+}
+
+// A cold start covers inactive routes as well as the selected route. Use
+// queue order within each allocation and keep the selected route unchanged.
+// An opaque retry ID means the handoff can still be reconciled by the owner.
+func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
+	selected := z.zoneRoute
+	defer func() { z.zoneRoute = selected }()
+	var ids []string
+	for _, key := range slices.Sorted(maps.Keys(z.routes)) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		r := z.routes[key]
+		start := len(ids)
+		for _, item := range r.queue.Pending() {
+			p, ok := r.queue.Progress(item.ID)
+			if !ok {
+				return nil, errRestore
+			}
+			if p.Phase != "sending" || p.RetryID != "" {
+				continue
+			}
+			t := r.turns[item.ID]
+			if t == nil || t.work != r.work || t.session != item.Session || t.thread != item.Sender || t.agent != item.Agent {
+				return nil, errRestore
+			}
+			ids = append(ids, item.ID)
+		}
+		if start == len(ids) {
+			continue
+		}
+		z.zoneRoute = r
+		if _, e := z.step(ctx, zoneInput{Op: "recover"}); e != nil {
+			return nil, e
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return row{"action": "auto-recovered", "requests": ids}, nil
+}

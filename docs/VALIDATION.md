@@ -11,6 +11,7 @@ python scripts/check.py
 python scripts/zones.py
 python scripts/bootstrap.py
 python scripts/maintenance.py
+python scripts/dispatch.py
 python scripts/panel_examples.py
 python scripts/demo.py
 python scripts/package_source.py
@@ -22,6 +23,7 @@ python scripts/package_source.py
 | [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 31 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
+| [dispatch.py](../scripts/dispatch.py) | 98 次交互，含群聊提醒、重复确认、真实自检与两次重启 |
 | [maintenance.py](../scripts/maintenance.py) | 74 次交互，模拟更新失败，两次重启后确认旧回复、执行站端自检并核对区域 |
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |
@@ -97,7 +99,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
-| Go 回归 | 446 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 475 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
 | 微信细项对照 | 543 / 543 | 多行标题候选和 GB18030 的四例差异均已解决，详见[分区覆盖](ZONE-COVERAGE.md) |
@@ -107,14 +109,19 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[主机清理](HOSTCLEAN.md)|297 / 297|合成磁盘、缓存、临时目录、日志和保留版本|
 |[Orca 运行时](ORCA-RUNTIME.md)|752 / 752|升级、缓存、锁、恢复失败及重启|
 |[配对与启动入口](ACCESS.md)|328 / 346|18 例本地拒绝条件更严格，未分类差异为 0|
-| 维护与历史升级 | 74 次交互及旧版升级 | 从 `a1731e2` 保存的状态恢复已选站点和待确认回复，旧任务不重跑 |
+|[批次、编号和历史](BATCH.md)|444 / 444|合并时机、未读等待、名单淘汰、历史截断和对齐|
+|[文件记录与待领列表](CLAIMS.md)|285 / 285|元数据、保留上限、大小和时间显示|
+|[跨区文件批次与传输恢复](XFER.md)|116 / 116|480 次合成请求，含中断、重试和元数据复查|
+|[端口组迁移](PORTGROUP.md)|380 / 380|分配、保留端口、冲突、部分失败及重试|
+|[消息调度](DISPATCH.md)|881 / 884|1,248 次合成交互，有 3 处已知差异，详见调度说明|
+| 维护与历史升级 | 74 次交互及旧版升级 | 从 `a1731e2` 保存的状态恢复已选站点和待确认回复，旧任务不重跑。另用 `70f181a` 的旧指令记录和未完成队列验证新调度流程 |
 | 主机与通信区依赖 | 183 / 183 | 合成版本、缓存、摘要和补齐规则 |
 | 环境准备与智能体 | 653 / 653 | 状态、故障注入、重试和维护 |
 | 文件通道和用户目录 | 360 / 360 | 列表、授权、通信桥状态及合成目录 |
 | 文件诊断和样本 | 372 / 372 | 气泡、回执、菜单、选择、样本和快照 |
 | 空白主机联调 | 85 次交互 | [从创建到拆除](BOOTSTRAP.md)，两次重启分别核对待办恢复和确认后不重投 |
 | 预置三区联调 | 93 次交互 | [画面与对话](ZONES.md)、任务、下载和恢复 |
-| 浏览器界面 | 2 种初始状态 | 空白和预置环境各自连续两次自检和两次下载，逐字节核对 ZIP 内两份文件。另查停机、配额回填、切换模式、更改联系人和拆除 |
+| 浏览器界面 | 2 种初始状态 | 空白和预置环境各自连续两次自检和两次下载，逐字节核对 ZIP 内两份文件。另查调度命令、开始回执、领取确认、收发记录、停机、配额回填、切换模式、更改联系人和拆除 |
 | 宿主清单 | 456 / 456 | 角色与容量、内存、占用状态、编号和端口预览 |
 | 会话观察 | 464 / 464 | 选窗、布局、未读及回复前后画面条件 |
 | 微信诊断 | 939 / 939 | 菜单 229、窗口 288、群提及 248、内存 146、通知 28 |

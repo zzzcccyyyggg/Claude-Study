@@ -29,6 +29,11 @@
 |[布局和气泡](BUBBLES.md)|440 / 440|窗口偏移、同行拼接、时间分隔、颜色与缩放、媒体块、群昵称及正文重判|
 |[助手回执](BACKEND.md)|693 / 693|列举、创建、读取、发送和等待五类合成回执的选定字段|
 |[终端答复提取](SCREEN.md)|439 / 439|已解码文本中的回显、工具记录、正文、敏感标记、人工确认提示与等待决策|
+|[批次、编号和历史](BATCH.md)|444 / 444|合并时机、未读等待、名单淘汰、历史截断和对齐|
+|[文件记录与待领列表](CLAIMS.md)|285 / 285|元数据、保留上限、大小和时间显示|
+|[跨区文件批次与传输恢复](XFER.md)|116 / 116|480 次合成请求，含中断、重试和元数据复查|
+|[端口组迁移](PORTGROUP.md)|380 / 380|分配、保留端口、冲突、部分失败及重试|
+|[消息调度](DISPATCH.md)|881 / 884|1,248 次合成交互，有 3 处已知差异，详见调度说明|
 |[跨区文件协议](XFER.md)|290 / 290|请求、文件名、头部解码、上传、取回、列举及过期清理等规则|
 
 [可选 OCR](OCR.md) 单独用 RapidOCR 1.4.4 的 CPU 模型推理。6 张合成中文图、8 个识别区域的 18 行输出与参考坐标处理函数一致，含文字、分数及矩形。这组结果衡量相同模型输出的处理方式。群聊图片里提及后的空格被模型漏读，姓名及正文仍正确分离。整窗、裁剪私聊和群聊均验证了首屏建档、新消息待确认及重复画面不再投递。
@@ -49,7 +54,7 @@
 
 |环节|已验证的离线行为|验证边界|
 |---|---|---|
-|[管理入口测试](../cmd/station/zones_admin_test.go)和[参数解析](../workspace/cli_test.go)|[31 条面板路由](PANEL.md)映射到管理步骤。`admin` 将参数数组交给解析器，31 个命令名有可执行的离线操作，包括资源、名单、配属、组件、站点设置、区域、端口及运行时维护|完整参数表通过校验不代表每种操作都能执行。宿主命令和真实服务未接入|
+|[管理入口测试](../cmd/station/zones_admin_test.go)和[参数解析](../workspace/cli_test.go)|[31 条面板路由](PANEL.md)映射到管理步骤。`admin` 将参数数组交给解析器，32 个命令名有可执行的离线操作，包括资源、名单、配属、组件、站点设置、区域、端口及运行时维护|完整参数表通过校验不代表每种操作都能执行。宿主命令和真实服务未接入|
 |[画面与消息](../cmd/station/zones_panel_test.go)|按布局关联气泡，选中会话必须匹配。OCR 本身不生成独立复制证据|实际聊天身份、桌面交互、剪贴板和图片内容无法由标题证明|
 |[权限与撤权](../cmd/station/zones_control_test.go)|会话和文件权限分开核对。联系人移除后清理对应待办、待发和待领取项，保留其他回合|未验证外部身份、服务端撤销传播和网络连接|
 |[会话与答复](../orca/backend_test.go)|从合成回执判断是否送达、等待、重试或暂停，提取答复并检查敏感内容|真实终端的创建、发送及求助提示由调用者模拟|
@@ -82,7 +87,7 @@
 |`lifecycle`、`hoststatus`|部分|[启停与健康判断](../workspace/lifecycle.go)，用合成观测值替代宿主机探测|
 |`provision`、`destroy`|部分|[创建与移除](../workspace/manager.go)，系统级清理和失败恢复待做|
 |`orcalink`、`filelink`|部分|[跨区配属](../workspace/routes.go)与独立文件授权，真实身份交接待核对|
-|`setport`、`portgroup`|部分|[端口分配](../workspace/manager.go)，整组迁移和失败恢复待做|
+|`setport`、`portgroup`|部分|[端口组迁移](PORTGROUP.md)、保留项、失败恢复与会话撤销，真实服务重启待测|
 |`compute`|部分|[站点策略、续期与断开](STATIONS.md)在本地生效，未验证真实注册、持久化策略与在线状态|
 |`computeproto`|部分|[站点请求与取回](../cmd/station/zones_station.go)，用进程内连接联调|
 |`osinfo`|部分|[版本与架构准入](../workspace/preflight.go)，未做实机探测|
@@ -110,7 +115,7 @@
 |`gate`、`decide`、`sanitize`、`common`|部分|[路由判断](../wxbridge/route.go)和[文字规整](../wxbridge/text.go)，字符兼容范围有限，交付时拒绝歧义|
 |`seen`|部分|[历史对齐](../wxbridge/seen.go)，未验证真实滚动、遮挡和长期记录|
 |`inbound`、`fileguard`|部分|[附件接收](../wxbridge/files.go)与[文件检查](../wxbridge/outbound_policy.go)，未对接实际客户端目录|
-|`dispatch`、`reply`|部分|[队列与回执](../orca/delivery.go)支持重试和确认，未验证实际送达|
+|`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)支持提示、领取和过期，复杂内容及真实回执待核实|
 |`backend`、`orca_client`|部分|[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)与[内存接收端](../xfer/server.go)，未连真实跨区服务|

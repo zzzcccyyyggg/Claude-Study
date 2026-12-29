@@ -20,9 +20,12 @@ type recordedJob struct {
 	Failed bool
 }
 type zoneRecord struct {
-	Request zoneInput
-	Result  [32]byte
-	Outcome *recordedJob
+	// Older snapshots used different stop semantics. Replay their original
+	// receipts without changing how a subsequent live command is handled.
+	Dispatch bool `json:"Dispatch,omitempty"`
+	Request  zoneInput
+	Result   [32]byte
+	Outcome  *recordedJob
 }
 type zoneHistory struct {
 	Empty   bool `json:"Empty,omitempty"`
@@ -92,6 +95,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.close()
 			return nil, errRestore
 		}
+		z.legacyCommands = !rec.Dispatch
 		z.outcome = rec.Outcome
 		result, e := z.step(ctx, rec.Request)
 		if e != nil || z.outcome != nil || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
@@ -106,6 +110,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		}
 		h.used += len(eventBytes) + 1
 	}
+	z.legacyCommands = false
 	z.replaying = false
 	z.history = &h
 	return z, nil
@@ -159,7 +164,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	}
 	result, err := z.step(ctx, q)
 	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
-		z.history.append(zoneRecord{Request: q, Result: rowHash(result), Outcome: z.outcome})
+		z.history.append(zoneRecord{Dispatch: true, Request: q, Result: rowHash(result), Outcome: z.outcome})
 	}
 	z.outcome = nil
 	return result, err

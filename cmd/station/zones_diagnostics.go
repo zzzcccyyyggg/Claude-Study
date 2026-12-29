@@ -83,8 +83,11 @@ func (z *zoneSession) confirmDelivery(q zoneInput, t *zoneTurn, text string) (ro
 	if t.decision != nil && t.decision.Status == "offered" {
 		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
 	}
+	return z.confirmParts(q, t.peer, parts, t.output != nil)
+}
+func (z *zoneSession) confirmParts(q zoneInput, peer string, parts []string, file bool) (row, error) {
 	count := len(parts)
-	if t.output != nil {
+	if file {
 		count++
 	}
 	if len(q.Delivery) != count || count == 0 {
@@ -96,7 +99,7 @@ func (z *zoneSession) confirmDelivery(q zoneInput, t *zoneTurn, text string) (ro
 		if !media {
 			part = parts[i]
 		}
-		state, err := z.wechat.CheckDelivery(t.peer, part, media, evidence)
+		state, err := z.wechat.CheckDelivery(peer, part, media, evidence)
 		if err != nil {
 			return nil, errNoTurn
 		}

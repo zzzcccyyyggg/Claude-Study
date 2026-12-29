@@ -31,11 +31,12 @@ func (l *labelSlots) assign(name string, group bool) string {
 		return fmt.Sprintf("-%d", n)
 	}
 }
-func (l *labelSlots) trim(live map[string]*route) {
+func (l *labelSlots) trim(live map[string]*route, group bool) {
 	for len(l.ids) > 64 {
 		oldest := ""
 		for name, id := range l.ids {
-			if live[name] == nil && (oldest == "" || id < l.ids[oldest]) {
+			p := live[name]
+			if (p == nil || p.group() != group) && (oldest == "" || id < l.ids[oldest]) {
 				oldest = name
 			}
 		}
@@ -106,8 +107,8 @@ func (b *Bridge) ReloadControl(raw []byte) error {
 		q.peer = source
 		p.pending = &q
 	}
-	b.privateSlots.trim(live)
-	b.groupSlots.trim(live)
+	b.privateSlots.trim(live, false)
+	b.groupSlots.trim(live, true)
 	b.routes, b.admin, b.busy = next.routes, next.admin, next.busy
 	b.notices = next.notices
 	return nil

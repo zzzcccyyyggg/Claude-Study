@@ -42,6 +42,7 @@ type zoneInput struct {
 	Slot       int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	dispatch                              turnDispatch
 	canCompute                            bool
 	channel                               *turnFiles
 	digest                                string
@@ -66,27 +67,32 @@ type zoneSession struct {
 	store  *wxbridge.Store
 	fenced bool
 
-	history   *zoneHistory
-	replaying bool
-	outcome   *recordedJob
-	tools     string
+	history        *zoneHistory
+	replaying      bool
+	legacyCommands bool
+	outcome        *recordedJob
+	tools          string
 
 	now     time.Time
 	manager *workspace.Manager
 }
 type zoneRoute struct {
-	stationMode string
-	yield       wxbridge.YieldLock
-	backend     orca.Backend
-	comm, work  string
-	wechat      *wxbridge.Bridge
-	roster      string
-	queue       *orca.Bridge
-	outbound    *wxbridge.Outbound
-	offers      []zoneOffer
-	slots       map[int]*localSlot
-	turns       map[string]*zoneTurn
-	seen        uint64
+	allocation   uint32
+	fileJournals map[string]*wxbridge.FileJournal
+	claims       []claimReceipt
+	dispatch     dispatchState
+	stationMode  string
+	yield        wxbridge.YieldLock
+	backend      orca.Backend
+	comm, work   string
+	wechat       *wxbridge.Bridge
+	roster       string
+	queue        *orca.Bridge
+	outbound     *wxbridge.Outbound
+	offers       []zoneOffer
+	slots        map[int]*localSlot
+	turns        map[string]*zoneTurn
+	seen         uint64
 }
 type row = map[string]any
 
@@ -149,6 +155,12 @@ func (z *zoneSession) permitted(t *zoneTurn) bool {
 }
 func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	out := row{"action": r.Action, "peer": r.Peer, "agent": r.Agent, "thread": r.Thread}
+	if !z.legacyCommands && (r.Action == "command" || r.Action == "reply") {
+		switch r.Command {
+		case "list", "status", "stop", "bridge":
+			return z.dispatchCommand(r, out)
+		}
+	}
 	if r.Action == "command" && (r.Command == "get" || r.Command == "files") {
 		return z.fileCommand(r)
 	}
@@ -213,6 +225,13 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 		id = "message-" + id
 	}
 	receipt, e := z.queue.SubmitOnce(id, t.work, t.thread, t.agent, r.Body)
+	if errors.Is(e, orca.ErrFull) && !z.legacyCommands {
+		text := fmt.Sprintf("[%s] 排队的太多了（%d 条），这条没收，稍后再发", t.agent, orca.QueueLimit)
+		if t.member != "" {
+			text = fmt.Sprintf("%s：排满了（已经有 %d 条在排队），这条没收，等前面的处理完再发", t.member, orca.QueueLimit)
+		}
+		return row{"action": "reply", "reason": "queue_full", "to": t.peer, "text": text}
+	}
 	if e != nil {
 		return row{"action": "drop", "reason": e.Error()}
 	}
@@ -221,6 +240,9 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	}
 	t.id, t.session = receipt.ID, receipt.Session
 	z.turns[t.id] = t
+	if !z.legacyCommands {
+		z.admitted(t, receipt.Position)
+	}
 	z.wechat.SetBusy(t.thread, true)
 	out["id"] = t.id
 	out["work"] = receipt.Workspace
@@ -351,6 +373,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	if e = z.queue.Complete(q.ID, text); e != nil {
 		return nil, e
 	}
+	z.completed(t, true)
 	t.inputs = nil
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return out, nil
@@ -364,6 +387,12 @@ func (z *zoneSession) hasReady(thread string) bool {
 	return false
 }
 func (z *zoneSession) deliver(q zoneInput) (row, error) {
+	if q.Op == "verify-delivery" && strings.HasPrefix(q.ID, "claim-") {
+		return z.confirmClaim(q)
+	}
+	if q.Op == "dispatch-peek" || (q.Op == "ack" || q.Op == "verify-delivery") && strings.HasPrefix(q.ID, "notice-") {
+		return z.dispatchDelivery(q)
+	}
 	msg, ok := z.queue.Peek()
 	if !ok {
 		return nil, errNoTurn
@@ -389,6 +418,10 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 		if !z.queue.Ack(msg.ID) {
 			return nil, errNoTurn
 		}
+		if t.output != nil {
+			z.recordFile(t.peer, t.output.Name, "sent", false)
+		}
+		z.dispatch.lastOut = z.now
 		delete(z.turns, msg.RequestID)
 		return row{"action": "ack", "id": msg.ID}, nil
 	}
@@ -422,6 +455,9 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	if q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
+	}
+	if q.Op == "auto-recover" {
+		return z.autoRecover(ctx, q)
 	}
 	if q.Op == "yield" {
 		if z.wechat == nil || q.Yield == nil || q.Message != nil || q.Task != "" || q.Answer != "" || q.ID != "" || q.Roster != nil || q.Seconds != 0 || len(q.Params) > 0 {
@@ -485,6 +521,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if e != nil {
 			return nil, e
 		}
+		z.backendProgress(t, q.Backend.Kind, next)
 		t.canCompute = q.Backend.Kind == "send" && next.Next == "wait"
 		if next.Next == "failed" {
 			t.output = nil
@@ -514,7 +551,20 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if e != nil {
 			return nil, e
 		}
+		pending := z.queue.Pending()
 		z.queue = restored
+		for _, p := range pending {
+			if _, ok := restored.Progress(p.ID); !ok {
+				if t := z.turns[p.ID]; t != nil {
+					z.completed(t, false)
+					t.channel = nil
+					t.inputs = nil
+					t.output = nil
+					t.canCompute = false
+					z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+				}
+			}
+		}
 		return row{"action": "recovered", "pending": len(z.turns)}, nil
 	case "status":
 		slot, _ := z.manager.SelectStation(z.work, 0)
@@ -569,6 +619,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 		return z.receive(z.wechat.HandleSelected(z.now, *q.Message), q.Message.ID), nil
 	case "advance":
+		if q.Mode != "" && q.Mode != "unread" {
+			return nil, errNoTurn
+		}
 		if q.Seconds < 1 || q.Seconds > 3600 {
 			return nil, errors.New("时间增量超出范围")
 		}
@@ -579,13 +632,13 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
 			return row{"action": "flushed", "items": rows}, nil
 		}
-		for _, r := range z.wechat.Flush(z.now, false) {
+		for _, r := range z.wechat.FlushPending(z.now, false, q.Mode == "unread") {
 			rows = append(rows, z.accept(r, ""))
 		}
 		return row{"action": "flushed", "items": rows}, nil
 	case "act", "compute":
 		return z.act(ctx, q)
-	case "peek", "ack":
+	case "peek", "dispatch-peek", "ack":
 		return z.deliver(q)
 	default:
 		return nil, errors.New("不支持的离线事件")

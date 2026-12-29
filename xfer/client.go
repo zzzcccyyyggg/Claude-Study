@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 )
+
+const clientLimit = 120 * time.Second
 
 type Client struct {
 	server *Server
@@ -78,15 +81,13 @@ func (c *Client) call(ctx context.Context, command string, body []byte, download
 	if c == nil || c.server == nil || c.server.now == nil || c.grant == nil {
 		return nil, nil, ErrNotConfigured
 	}
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, clientLimit)
 	defer cancel()
 
 	// The receiver may reject a duplicate without reading any input.
 	// Independent half-pipes let that reply pass while the sender is blocked.
 	in, send := io.Pipe()
 	receive, out := io.Pipe()
-	stop := context.AfterFunc(ctx, func() { in.Close(); out.Close() })
-	defer stop()
 	var group sync.WaitGroup
 	group.Go(func() {
 		defer send.Close()
@@ -100,13 +101,15 @@ func (c *Client) call(ctx context.Context, command string, body []byte, download
 	obj, data, err := readReply(receive, download)
 	receive.Close()
 	group.Wait()
+	// Recheck access before disclosing names as well as bytes. A callback
+	// may itself cancel the request, so check ctx after the last callback.
+	if err == nil && ctx.Err() == nil && (download || strings.HasPrefix(command, "ls ")) && c.grant() != nil {
+		obj, data, err = nil, nil, ErrUnreachable
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return nil, nil, ErrTimeout
 	}
 	if ctx.Err() != nil {
-		return nil, nil, ErrUnreachable
-	}
-	if err == nil && download && c.grant() != nil {
 		return nil, nil, ErrUnreachable
 	}
 	return obj, data, err
@@ -114,16 +117,29 @@ func (c *Client) call(ctx context.Context, command string, body []byte, download
 
 // List returns the first ListLimit valid entries in name order.
 func (c *Client) List(ctx context.Context, which string) ([]Item, error) {
+	page, err := c.ListPage(ctx, which)
+	return page.Items, err
+}
+
+// Listing exposes the protocol's truncation flag. There is no cursor.
+type Listing struct {
+	Items     []Item `json:"items"`
+	Truncated bool   `json:"truncated"`
+}
+
+// ListPage includes the completeness indicator returned by the receiver.
+func (c *Client) ListPage(ctx context.Context, which string) (Listing, error) {
 	if which != "in" && which != "out" {
-		return nil, ErrBadRequest
+		return Listing{}, ErrBadRequest
 	}
 	obj, _, err := c.call(ctx, "ls "+which, nil, false)
 	if err != nil {
-		return nil, err
+		return Listing{}, err
 	}
 	entries, ok := field[[]json.RawMessage](obj, "items")
-	if !ok {
-		return nil, ErrBadReply
+	truncated, hasFlag := field[bool](obj, "truncated")
+	if !ok || !hasFlag || len(entries) > ListLimit {
+		return Listing{}, ErrBadReply
 	}
 	result := make([]Item, 0, len(entries))
 	for _, entry := range entries {
@@ -138,7 +154,7 @@ func (c *Client) List(ctx context.Context, which string) ([]Item, error) {
 			result = append(result, Item{name, size, mtime})
 		}
 	}
-	return result, nil
+	return Listing{Items: result, Truncated: truncated}, nil
 }
 
 // Put never overwrites an existing input. Retrying the same content

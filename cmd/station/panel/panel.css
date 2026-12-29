@@ -107,3 +107,6 @@ button{padding:6px 10px}
 .bar button{padding:5px 8px}
 #reload{display:none}
 }
+
+.dispatch-result p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
+.dispatch-result:not(:empty){padding:14px 16px;background:#f2f6fc;border-radius:10px}

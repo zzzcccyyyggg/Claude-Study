@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"sort"
@@ -28,6 +29,7 @@ type Server struct {
 	now     func() time.Time
 	in, out map[string]file
 	serial  uint64
+	audit   auditLog
 }
 
 func NewServer(now func() time.Time) *Server {
@@ -88,7 +90,7 @@ func (s *Server) list(which string) header {
 	return header{"items": items[:min(ListLimit, len(items))], "truncated": len(items) > ListLimit}
 }
 
-func (s *Server) sweep(arg string) (header, Error) {
+func (s *Server) sweep(ctx context.Context, arg string) (header, Error) {
 	days, err := strconv.ParseUint(arg, 10, 16)
 	if err != nil || days < 1 || days > 3650 {
 		return nil, ErrBadRequest
@@ -99,6 +101,9 @@ func (s *Server) sweep(arg string) (header, Error) {
 	removed := 0
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, ErrTimeout
+	}
 	for name, f := range s.in {
 		if strings.HasPrefix(name, tempPrefix) && f.modified.Before(tempCutoff) || validName(name) && f.modified.Before(cutoff) {
 			delete(s.in, name)
@@ -121,6 +126,11 @@ func (s *Server) reserve(name, hash string, n int) (string, header, Error) {
 	defer s.mu.Unlock()
 	if f, ok := s.in[name]; ok {
 		reply, code := existing(name, hash, f)
+		if code == ErrExistsDifferent {
+			// This is a normal rejection before reading the body. Keep
+			// it distinct from a collision while committing the upload.
+			reply = header{"err": code}
+		}
 		return "", reply, code
 	}
 	used := 0
@@ -149,7 +159,7 @@ func (s *Server) put(ctx context.Context, grant func() error, args []string, inp
 		return nil, ErrTooBig
 	}
 	want := args[2]
-	if len(want) != 64 || strings.Trim(want, "0123456789abcdef") != "" {
+	if !validDigest(want) {
 		return nil, ErrBadHash
 	}
 	ticket, reply, code := s.reserve(name, want, int(size))
@@ -166,8 +176,17 @@ func (s *Server) put(ctx context.Context, grant func() error, args []string, inp
 	data := make([]byte, int(size))
 	h := sha256.New()
 	for offset := 0; offset < len(data); {
+		if ctx.Err() != nil {
+			return nil, ErrTimeout
+		}
 		chunk := data[offset:min(offset+ChunkSize, len(data))]
 		if _, err := io.ReadFull(input, chunk); err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTimeout) {
+				return nil, ErrTimeout
+			}
+			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil, ErrUnavailable
+			}
 			return nil, ErrBadSize
 		}
 		h.Write(chunk)
@@ -220,25 +239,47 @@ func (s *Server) get(arg string) (header, []byte, Error) {
 // serve handles one command supplied separately from its raw input.
 // A revoked transport returns no protocol header, matching a failed channel.
 func (s *Server) serve(ctx context.Context, grant func() error, command string, input io.Reader, output io.Writer) {
-	if grant == nil || grant() != nil || ctx.Err() != nil {
+	if grant == nil || ctx.Err() != nil {
 		return
 	}
+	if grant() != nil || ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, serverLimit)
+	defer cancel()
+	// Either direction can stall. The earlier of the client and receiver
+	// deadlines releases both pipes, including an unread download body.
+	stop := context.AfterFunc(ctx, func() {
+		if pipe, ok := input.(*io.PipeReader); ok {
+			pipe.CloseWithError(ErrTimeout)
+		}
+		if pipe, ok := output.(*io.PipeWriter); ok {
+			pipe.CloseWithError(ErrTimeout)
+		}
+	})
+	defer stop()
 	words := parseRequest(command)
 	var reply header
 	var data []byte
 	var code Error
+	verb, size := "?", 0
 	if words == nil {
 		code = ErrBadRequest
 	} else {
-		switch words[0] {
+		verb = words[0]
+		switch verb {
 		case "ls":
 			reply = s.list(words[1])
 		case "put":
 			reply, code = s.put(ctx, grant, words[1:], input)
+			if reply != nil {
+				size, _ = strconv.Atoi(words[2])
+			}
 		case "get":
 			reply, data, code = s.get(words[1])
+			size = len(data)
 		case "sweep":
-			reply, code = s.sweep(words[1])
+			reply, code = s.sweep(ctx, words[1])
 		}
 	}
 	if code == ErrUnreachable {
@@ -249,7 +290,10 @@ func (s *Server) serve(ctx context.Context, grant func() error, command string, 
 	} else {
 		reply["ok"] = true
 	}
-	if json.NewEncoder(output).Encode(reply) == nil && len(data) > 0 {
-		_ = writeChunks(output, data)
+	if json.NewEncoder(output).Encode(reply) != nil || writeChunks(output, data) != nil {
+		// The receiver may have committed a put before the return pipe
+		// failed. A retry with identical bytes will see exists-same.
+		return
 	}
+	s.record(verb, code, size)
 }

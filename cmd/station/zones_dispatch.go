@@ -1,0 +1,225 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"time"
+	"wscompute/orca"
+	"wscompute/workspace"
+)
+
+// Only small control messages are copied here. Final replies and files
+// remain in their original queues. A shared order allows a caller to drain
+// both streams without changing the older, final-replies-only peek operation.
+type dispatchNote struct {
+	serial                      uint64
+	id, request, kind, text, to string
+	peer, member, agent, thread string
+	presented                   bool
+}
+type dispatchState struct {
+	sequence        uint64
+	notes           []dispatchNote
+	lastIn, lastOut time.Time
+	lastReply       map[string]time.Time
+}
+type turnDispatch struct {
+	early         bool
+	started, sent time.Time
+	lastProblem   string
+	completed     uint64
+}
+
+func (d *dispatchState) next() uint64 {
+	d.sequence++
+	return d.sequence
+}
+
+func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
+	d := &z.dispatch
+	to := t.peer
+	if t.member == "" {
+		text = "[" + t.agent + "] " + text
+	} else if admin {
+		to = z.wechat.PrimaryContact()
+		if to == "" {
+			return
+		}
+		text = "[群「" + t.peer + "」的 " + t.agent + "] " + text
+	} else {
+		text = t.member + "：" + text
+	}
+	// A client consuming finals only must not accumulate unbounded notices.
+	// Never evict a currently presented (but unconfirmed) receipt.
+	if len(d.notes) >= 256 {
+		i := 0
+		if d.notes[0].presented {
+			i = 1
+		}
+		d.notes = slices.Delete(d.notes, i, i+1)
+	}
+	seq := d.next()
+	d.notes = append(d.notes, dispatchNote{serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind,
+		text: text, to: to, peer: t.peer, member: t.member, agent: t.agent, thread: t.thread})
+}
+
+func (z *zoneSession) admitted(t *zoneTurn, pos int) {
+	if pos == 1 {
+		t.dispatch.early = true
+		z.progress(t, "ack", "已开始处理", false)
+	} else if t.member == "" {
+		z.progress(t, "queued", fmt.Sprintf("排队中，前面还有 %d 条", pos-1), false)
+	}
+}
+
+func (z *zoneSession) completed(t *zoneTurn, answered bool) {
+	d := &z.dispatch
+	t.dispatch.completed = d.next()
+	// A final result supersedes any undelivered early acknowledgment to
+	// this peer and target. Queue and retry notices retain their order.
+	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
+		return n.kind == "ack" && n.to == t.peer && n.agent == t.agent
+	})
+	if answered {
+		if d.lastReply == nil {
+			d.lastReply = make(map[string]time.Time)
+		}
+		d.lastReply[t.thread] = z.now
+	}
+}
+
+func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transition) {
+	d := &t.dispatch
+	switch next.Next {
+	case "completed", "failed":
+		z.completed(t, next.Next == "completed")
+		return
+	}
+	if kind == "open" && d.started.IsZero() {
+		d.started = z.now
+	}
+	if kind == "send" && next.Next == "wait" && (next.Signal == "delivered" || next.Signal == "started") {
+		d.sent = z.now
+		d.lastProblem = ""
+		if !d.early {
+			word := "已送达"
+			if next.Signal == "started" {
+				word = "已开始处理"
+			}
+			z.progress(t, "ack", word, false)
+		}
+		return
+	}
+	switch next.Signal {
+	case "waiting":
+		z.progress(t, "waiting", fmt.Sprintf("还在处理（已 %d 分钟）", int(z.now.Sub(d.sent)/time.Minute)), true)
+	case "blocked":
+		// The reason is an untrusted observation. Only print known labels.
+		why := map[string]string{
+			"agent-approval-prompt":     "在问要不要批准执行命令或改文件",
+			"agent-interactive-prompt":  "在等你在终端里选一个选项",
+			"agent-trust-workspace":     "在问要不要信任这个目录",
+			"agent-update-prompt":       "在问要不要更新版本",
+			"agent-cwd-prompt":          "在问要不要换工作目录",
+			"agent-hooks-review-prompt": "在等你审一下 hooks",
+		}[next.Reason]
+		if why == "" {
+			why = "在等人确认"
+		}
+		z.progress(t, "blocked", "智能体停住了："+why+"。请在 Orca 里核对，处理完后继续等待答复。", true)
+	default:
+		if next.Delay <= 0 || next.Reason == "" || next.Reason == d.lastProblem {
+			return
+		}
+		msg := map[string]string{
+			"busy":        "智能体正忙，等它空下来再发",
+			"blocked":     "智能体在终端里等确认，请在 Orca 里处理。",
+			"starting":    "智能体还在启动，等它起来再发",
+			"unreachable": "暂时连不上工作区里的智能体，连上以后自动继续，不用重发。",
+		}[next.Reason]
+		if msg != "" {
+			d.lastProblem = next.Reason
+			z.progress(t, "retry", msg, true)
+		}
+	}
+}
+
+func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
+	d := &z.dispatch
+	if q.Op == "dispatch-peek" && (q.ID != "" || q.Message != nil || q.Task != "" || q.Answer != "" || q.Mode != "" || q.Roster != nil || q.Sequence != 0 || q.Zone != "" || len(q.Params) != 0 || q.Slot != 0 || q.Seconds != 0) {
+		return nil, errNoTurn
+	}
+	var note *dispatchNote
+	if len(d.notes) > 0 {
+		note = &d.notes[0]
+	}
+	if msg, ok := z.queue.Peek(); ok {
+		t := z.turns[msg.RequestID]
+		if t == nil {
+			return nil, errNoTurn
+		}
+		if note == nil || t.dispatch.completed < note.serial {
+			if q.Op != "dispatch-peek" {
+				return nil, errNoTurn
+			}
+			return z.deliver(zoneInput{Op: "peek"})
+		}
+	}
+	if note == nil || !z.authorized(&zoneTurn{work: z.work, peer: note.peer, member: note.member}) {
+		return nil, errNoTurn
+	}
+	if note.to != note.peer && (note.to != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: note.to})) {
+		return nil, errNoTurn
+	}
+	if q.Op == "dispatch-peek" {
+		note.presented = true
+		return row{"action": "notice", "kind": note.kind, "to": note.to, "id": note.id, "request": note.request, "parts": []string{note.text}}, nil
+	}
+	if !note.presented || note.id != q.ID {
+		return nil, errNoTurn
+	}
+	if q.Op == "verify-delivery" {
+		if res, err := z.confirmParts(q, note.to, []string{note.text}, false); res != nil || err != nil {
+			return res, err
+		}
+	}
+	d.notes = slices.Delete(d.notes, 0, 1)
+	d.lastOut = z.now
+	return row{"action": "ack", "id": q.ID}, nil
+}
+
+// A change of primary recipient never transfers previously queued group
+// notices to the new primary contact.
+func (z *zoneSession) revokeProgress(old, next workspace.Record) {
+	d := &z.dispatch
+	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
+		if n.to != n.peer && z.wechat.PrimaryContact() != n.to {
+			return true
+		}
+		if n.member == "" {
+			return !slices.ContainsFunc(next.Contacts, func(c workspace.Contact) bool { return c.Name == n.peer })
+		}
+		for _, g := range next.Groups {
+			if g.Name == n.peer && g.Agent == n.agent && g.Self != n.member && slices.Contains(g.Members, n.member) {
+				return !slices.ContainsFunc(old.Groups, func(o workspace.Group) bool { return o.Name == g.Name && o.Self == g.Self && o.Agent == g.Agent })
+			}
+		}
+		return true
+	})
+	active := map[string]bool{}
+	for _, peer := range next.Contacts {
+		for _, t := range z.wechat.DispatchTargets(peer.Name) {
+			active[t.Thread] = true
+		}
+	}
+	for _, g := range next.Groups {
+		for _, t := range z.wechat.DispatchTargets(g.Name) {
+			active[t.Thread] = true
+		}
+	}
+	for thread := range d.lastReply {
+		if !active[thread] {
+			delete(d.lastReply, thread)
+		}
+	}
+}

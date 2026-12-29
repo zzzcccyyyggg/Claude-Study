@@ -61,9 +61,6 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	if p == nil {
 		return "unknown-peer", nil
 	}
-	if len(events) > 50 {
-		events = events[len(events)-50:]
-	}
 	current := make([]bubble, len(events))
 	for i, e := range events {
 		text := e.OCR
@@ -77,14 +74,16 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	}
 	previous := p.screen
 	how, cut := align(previous, current)
+	// The limit applies to the committed history, not the visible screen.
+	// An earlier line may be the only anchor for a long burst of messages.
+	history := current
 	if how == "overlap" {
-		p.screen = append(p.screen, current[cut:]...)
-		if len(p.screen) > 50 {
-			p.screen = p.screen[len(p.screen)-50:]
-		}
-	} else {
-		p.screen = current
+		history = append(previous, current[cut:]...)
 	}
+	if len(history) > 50 {
+		history = append([]bubble(nil), history[len(history)-50:]...)
+	}
+	p.screen = history
 	var out []Result
 	for i, e := range events {
 		if e.Side != "L" {

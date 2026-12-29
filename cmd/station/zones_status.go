@@ -1,0 +1,136 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"wscompute/wxbridge"
+)
+
+// Timings use the shared synthetic clock. Neither status nor listing
+// includes terminal text, file names, retry handles or request bodies.
+type dispatchStatus struct {
+	phase   string
+	since   time.Time
+	pending int
+}
+
+func (z *zoneSession) targetStatus(thread string) dispatchStatus {
+	s := dispatchStatus{phase: "空闲"}
+	for _, r := range z.queue.Pending() {
+		if r.Sender != thread || r.Workspace != z.work {
+			continue
+		}
+		s.pending++
+		t := z.turns[r.ID]
+		if t == nil || s.pending > 1 {
+			continue
+		}
+		p, _ := z.queue.Progress(r.ID)
+		switch p.Phase {
+		case "sent":
+			s.phase, s.since = "等答复", t.dispatch.sent
+		case "queued":
+			if p.Reason != "" && !t.dispatch.started.IsZero() {
+				s.phase, s.since = "发送中", t.dispatch.started
+			}
+		case "sending":
+			s.phase, s.since = "发送中", t.dispatch.started
+		}
+	}
+	return s
+}
+
+func (z *zoneSession) ago(at time.Time) string {
+	if at.IsZero() {
+		return "还没有"
+	}
+	return fmt.Sprintf("%d 分钟前", int(z.now.Sub(at)/time.Minute))
+}
+
+func (z *zoneSession) describe(r wxbridge.Result) string {
+	var lines []string
+	view, err := z.manager.SetupStatus(z.work)
+	for _, t := range z.wechat.DispatchTargets(r.Peer) {
+		status := z.targetStatus(t.Thread)
+		if r.Command == "bridge" {
+			lines = append(lines, fmt.Sprintf("%s %d", t.Agent, status.pending))
+			continue
+		}
+		// No external probe: report only what this session and the synthetic
+		// installer establish. Installed by itself does not prove an idle terminal.
+		state := "不知道（后端不可用）"
+		if err == nil {
+			for _, a := range view.Agents {
+				if a.ID == t.Agent && a.State != "ok" {
+					state = "未运行"
+				}
+			}
+		}
+		if status.phase != "空闲" {
+			state = "忙"
+		} else if !z.dispatch.lastReply[t.Thread].IsZero() && state != "未运行" {
+			state = "空闲"
+		}
+		mark := " "
+		if t.Agent == r.Agent {
+			mark = "*"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s：%s，队列 %d 条", mark, t.Agent, state, status.pending))
+	}
+	if r.Command == "list" {
+		return strings.Join(lines, "\n")
+	}
+	count := len(z.dispatch.notes)
+	for id := range z.turns {
+		if _, ok := z.queue.Progress(id); !ok {
+			count++
+		}
+	}
+	return fmt.Sprintf("微信桥：运行中；当前目标 %s；排队 %s；待发回 %d 条；上次收到 %s，上次发出 %s", r.Agent, strings.Join(lines, "、"), count, z.ago(z.dispatch.lastIn), z.ago(z.dispatch.lastOut))
+}
+
+func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
+	if !z.ingressReady() || r.ReplyTo == "" || r.Peer != r.ReplyTo && z.wechat.PrimaryContact() != r.ReplyTo {
+		return row{"action": "drop", "reason": "unavailable"}
+	}
+	out["action"], out["command"], out["to"] = "reply", r.Command, r.ReplyTo
+	if r.Command == "list" || r.Command == "bridge" {
+		out["text"] = z.describe(r)
+		return out
+	}
+	status := z.targetStatus(r.Thread)
+	out["pending"] = status.pending
+	prefix := ""
+	if r.Peer != r.ReplyTo {
+		prefix = "群「" + r.Peer + "」："
+	}
+	if r.Command == "status" {
+		phase := status.phase
+		if !status.since.IsZero() {
+			phase += fmt.Sprintf("（%d 分钟）", int(z.now.Sub(status.since)/time.Minute))
+		}
+		out["text"] = fmt.Sprintf("%s[%s] %s；队列 %d 条；上次答复：%s", prefix, r.Agent, phase, status.pending, z.ago(z.dispatch.lastReply[r.Thread]))
+		return out
+	}
+	// Stop can retire queued work only. A submitted or uncertain request
+	// may still return a result and must retain its original receipt.
+	pending := z.queue.Pending()
+	count := z.queue.Stop(z.work, r.Thread, r.Agent)
+	for _, p := range pending {
+		if p.Workspace != z.work || p.Sender != r.Thread || p.Agent != r.Agent {
+			continue
+		}
+		if _, ok := z.queue.Progress(p.ID); ok {
+			continue
+		}
+		delete(z.turns, p.ID)
+		z.dispatch.notes = slices.DeleteFunc(z.dispatch.notes, func(n dispatchNote) bool { return n.request == p.ID })
+	}
+	z.wechat.SetBusy(r.Thread, z.hasReady(r.Thread))
+	out["discarded"] = count
+	out["retained"] = status.pending - count
+	out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
+	return out
+}

@@ -177,7 +177,7 @@ func (h *zoneHistory) room(q zoneInput) bool {
 	if h == nil || h.full {
 		return false
 	}
-	rec := zoneRecord{Request: q}
+	rec := zoneRecord{Dispatch: true, Request: q}
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

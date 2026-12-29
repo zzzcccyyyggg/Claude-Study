@@ -449,12 +449,44 @@ async function refresh(){
     !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));
+  $("dispatch").disabled=!status.linked||comm?.wxbridge?.state!=="running"||!comm.contacts?.length;
   $("review").hidden=!status.pending;
   $("review").textContent="待处理 "+status.pending+" 条";
   $("run").disabled=!!reason||!!status.pending;
   $("zip").disabled=!!reason||!status.files||!!status.pending;
   if(!reason&&status.pending)$("guide").textContent="有未确认的任务，请先查看待处理记录。";
 }
+// Reproduce the local chat confirmation check. The evidence is generated
+// from this single demo recipient; nothing touches a real chat window.
+async function confirmSynthetic(out,title){
+  const delivery=out.parts.map(text=>{
+    const before=[{side:"L",text:"前文"}];
+    return {title,before,checks:[{after:[...before,{side:"R",text}]}]};
+  });
+  if(out.attachment)delivery.push({title,checks:[{changed:true,cleared:true}]});
+  const reply=await eventCall("verify-delivery",{id:out.id,delivery});
+  if(reply.action!=="ack")throw Error("未能核对模拟送达画面，回执仍保留。");
+}
+
+function inspectDispatch(){
+  const comm=get(selected.comm);
+  if(!comm?.contacts?.length)return;
+  const title=comm.contacts[0].name;
+  const result=node("div","dispatch-result");
+  result.setAttribute("aria-live","polite");
+  const query=command=>button(command,()=>run(async()=>{
+    const r=await eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",text:command}});
+    if(r.action!=="reply"||r.to!==title)throw Error("未收到当前主控的查询结果。");
+    result.replaceChildren(small(command+" · "+title),node("p","",r.text));
+  }));
+  show("微信调度状态",
+    hint("以「"+title+"」的身份发送合成查询。仅展示本机记录，未接入真实终端。"),
+    line(query("/列表"),query("/状态"),query("/桥"),...(selected.files?[query("/文件"),query("/取")]:[])),
+    ...(comm.groups?.length?[line(...comm.groups.map(g=>query("/状态 "+g.name)))]:[]),
+    result);
+}
+$("dispatch").onclick=inspectDispatch;
+
 let download;
 async function exercise(zip){
   const events=$("events");
@@ -482,14 +514,18 @@ async function exercise(zip){
     requireStep(q?.action==="forward","消息未转交，请检查联系人和会话状态。");
     log(comm.name+" 收到「"+title+"」的"+(zip?"两份附件和打包请求。":"自检请求。"));
     log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
+    const receipt=await eventCall("dispatch-peek");
+    requireStep(receipt.action==="notice"&&receipt.kind==="ack"&&receipt.to===title&&receipt.request===q.id,"未匹配到任务的开始回执。");
+    await confirmSynthetic(receipt,title);
+    log("已核对开始回执 "+receipt.parts.join(" "));
     const result=await eventCall("act",{id:q.id,task});
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
     if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
     if(result.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+result.requests.join(" → ")+"。");
     await eventCall("advance",{seconds:3});
-    const out=await eventCall("peek");
+    const out=await eventCall("dispatch-peek");
     requireStep(out.action==="outbox"&&out.request===q.id&&out.to===title,"回执与请求不匹配，已保留待确认。");
-    await eventCall("ack",{id:out.id});
+    await confirmSynthetic(out,title);
     if(result.action==="failed"){
       log("任务未完成，已确认失败回执。"+out.parts.join(" "));
       return;
@@ -497,6 +533,7 @@ async function exercise(zip){
     if(zip){
       const claim=await send({text:"/取 "+out.file.name});
       requireStep(claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
+      await confirmSynthetic({id:claim.receipt,parts:[],attachment:claim.attachment},title);
       const bytes=Uint8Array.from(atob(claim.attachment.data),c=>c.charCodeAt(0));
       const file=node("a","","下载示例 ZIP");
       download=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));

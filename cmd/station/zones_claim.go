@@ -1,0 +1,55 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"time"
+	"wscompute/wxbridge"
+)
+
+// These are acknowledgments of files already returned once by /get.
+// There is deliberately no second copy of the file or redelivery path.
+type claimReceipt struct {
+	id, peer, name string
+	at             time.Time
+}
+
+func (z *zoneSession) recordFile(peer, name, status string, incoming bool) {
+	if z.fileJournals == nil {
+		z.fileJournals = map[string]*wxbridge.FileJournal{}
+	}
+	if z.fileJournals[peer] == nil {
+		z.fileJournals[peer] = new(wxbridge.FileJournal)
+	}
+	z.fileJournals[peer].Record(z.now, incoming, name, status)
+}
+func (z *zoneSession) registerClaim(peer, name, fileID string) string {
+	id := fmt.Sprintf("claim-%x-%s", z.allocation, fileID)
+	if len(z.claims) >= 64 {
+		z.claims = slices.Delete(z.claims, 0, 1)
+	}
+	z.claims = append(z.claims, claimReceipt{id, peer, name, z.now})
+	z.recordFile(peer, name, "queued", false)
+	return id
+}
+func (z *zoneSession) confirmClaim(q zoneInput) (row, error) {
+	if q.Op != "verify-delivery" || len(q.Delivery) != 1 {
+		return nil, errNoTurn
+	}
+	for i, c := range z.claims {
+		if c.id != q.ID || z.now.Sub(c.at) >= 24*time.Hour {
+			continue
+		}
+		if !z.authorized(&zoneTurn{work: z.work, peer: c.peer}) || z.manager.AuthorizeFiles(z.comm, z.work) != nil {
+			return nil, errNoTurn
+		}
+		if result, err := z.confirmParts(q, c.peer, nil, true); result != nil || err != nil {
+			return result, err
+		}
+		z.claims = slices.Delete(z.claims, i, i+1)
+		z.recordFile(c.peer, c.name, "sent", false)
+		z.dispatch.lastOut = z.now
+		return row{"action": "ack", "id": q.ID}, nil
+	}
+	return nil, errNoTurn
+}

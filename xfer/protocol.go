@@ -63,6 +63,10 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func validDigest(sum string) bool {
+	return len(sum) == sha256.Size*2 && strings.Trim(sum, "0123456789abcdef") == ""
+}
+
 func writeChunks(w io.Writer, data []byte) error {
 	for len(data) > 0 {
 		n := min(len(data), ChunkSize)

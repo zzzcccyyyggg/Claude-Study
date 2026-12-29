@@ -14,7 +14,7 @@
 go run ./cmd/station -offline-panel demo
 ```
 
-省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 31 条接口](docs/PANEL.md)。
+省略 `demo` 可从空白主机开始。先创建工作区，在「本地算力站」勾选一个站点，再创建连接到该工作区的通讯区。消息默认配对，打包还需在通讯区详情单独开启文件通道。点击「调度状态」可核对排队情况、群聊状态和[附件收发记录](docs/CLAIMS.md)。按 Ctrl+C 停止，网页的测试记录随进程退出清空。详见[面板操作和 31 条接口](docs/PANEL.md)。
 
 ## 运行完整示例
 
@@ -67,6 +67,7 @@ flowchart LR
 | 目的 | 仓库根目录下的命令 |
 | --- | --- |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
+| [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |
 | 逐项复测[管理面板](docs/PANEL.md)的 31 个请求示例 | `python scripts/panel_examples.py` |
 | 调整[区域](docs/LOCALE.md)、[端口](docs/OPENPORTS.md)和[站点](docs/STATIONS.md)，[更新后恢复待办](docs/MAINTENANCE.md) | `python scripts/maintenance.py` |
 | 完整的离线消息与文件往返 | `python scripts/zones.py` |

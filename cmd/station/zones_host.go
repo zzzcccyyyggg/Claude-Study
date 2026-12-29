@@ -36,7 +36,8 @@ func (z *zoneSession) routeFor(id string) (*zoneRoute, error) {
 	}
 	mode, _, _ := z.manager.StationInventory(c.Target)
 	r := &zoneRoute{
-		comm: id, work: c.Target, wechat: w, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}, stationMode: mode,
+		allocation: z.serial,
+		comm:       id, work: c.Target, wechat: w, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}, stationMode: mode,
 		outbound: wxbridge.NewOutbound(true), queue: orca.NewForAllocation(func() time.Time { return z.now }, z.serial),
 	}
 	z.serial++

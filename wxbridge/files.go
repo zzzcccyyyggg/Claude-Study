@@ -192,14 +192,14 @@ func (b *Bridge) prepare(now time.Time, in Attachment) (Attachment, string) {
 	return Attachment{}, "name-taken"
 }
 
-func (q *batch) due(now time.Time) bool {
-	return q != nil && (now.After(q.until) || now.Sub(q.start) >= time.Minute)
+func (q *batch) due(now time.Time, hold bool) bool {
+	return q != nil && (now.Sub(q.start) >= time.Minute || !hold && now.After(q.until))
 }
 func (b *Bridge) finish(p *route) Result {
 	q := p.batch
 	p.batch = nil
 	r := b.result(p, q.agent, "forward")
-	words := strings.Join(q.text, "\n")
+	words := strings.TrimSpace(strings.Join(q.text, "\n"))
 	for _, a := range q.files {
 		words += " @data/transfer/in/" + a.Name
 	}
@@ -214,7 +214,7 @@ func (b *Bridge) receive(now time.Time, p *route, r Result, in Attachment) Resul
 		r.Reason = reason
 		return r.reply(p.name, "附件未通过格式、大小或名称检查。")
 	}
-	if p.batch.due(now) || p.batch != nil && len(p.batch.files) == 5 {
+	if p.batch.due(now, false) || p.batch != nil && len(p.batch.files) == 5 {
 		r.Before = []Result{b.finish(p)}
 	}
 	if p.batch == nil {
@@ -230,7 +230,7 @@ func (b *Bridge) receive(now time.Time, p *route, r Result, in Attachment) Resul
 }
 
 func (b *Bridge) deliver(now time.Time, p *route, r Result, text string) Result {
-	if p.batch.due(now) {
+	if p.batch.due(now, false) {
 		r.Before = []Result{b.finish(p)}
 	}
 	if q := p.batch; q != nil {
@@ -249,17 +249,23 @@ func (b *Bridge) deliver(now time.Time, p *route, r Result, text string) Result 
 // Flush returns finished batches in configured contact order. Nothing is
 // dispatched in manual mode or when the synthetic workspace is unavailable.
 func (b *Bridge) Flush(now time.Time, force bool) []Result {
+	return b.FlushPending(now, force, false)
+}
+
+// FlushPending defers the ordinary deadline while a changed screen is
+// waiting to be read. A forced flush or the one-minute limit still wins.
+func (b *Bridge) FlushPending(now time.Time, force, hold bool) []Result {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.flush(now, force)
+	return b.flush(now, force, hold)
 }
-func (b *Bridge) flush(now time.Time, force bool) []Result {
+func (b *Bridge) flush(now time.Time, force, hold bool) []Result {
 	if b.mode == "manual" || b.blocked {
 		return nil
 	}
 	var out []Result
 	for _, p := range b.routes {
-		if p.batch != nil && (force || p.batch.due(now)) {
+		if q := p.batch; q != nil && (force || q.due(now, hold)) {
 			out = append(out, b.finish(p))
 		}
 	}

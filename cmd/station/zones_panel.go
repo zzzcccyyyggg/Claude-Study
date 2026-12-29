@@ -25,6 +25,9 @@ type panelEvidence struct {
 }
 
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
+	if r.Action != "drop" {
+		z.dispatch.lastIn = z.now
+	}
 	prior := []row{}
 	for _, v := range r.Before {
 		prior = append(prior, z.accept(v, ""))

@@ -223,6 +223,7 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{}`, `{"op":"admin"}`, `{"op":"panel-api"}`, `{"op":"observe"}`, `{"op":"checkpoint"}`, `{"op":"backend"}`,
+		`{"op":"verify-delivery"}`, `{"op":"verify-delivery","id":"demo","delivery":[]}`,
 		`{"op":"status","extra":true}`, `{"op":"message"}`, `{"op":"act","task":"文档转PDF"}`,
 		`{"op":"act","task":"自检","params":["extra"]}`, `{"op":"act","task":"自检","answer":"test"}`,
 	} {
@@ -254,6 +255,7 @@ func TestPanelHTTPDemoEvents(t *testing.T) {
 		{`{"op":"select","slot":2}`, "selected"},
 		{`{"op":"advance","seconds":1}`, "flushed"},
 		{`{"op":"message","message":{"id":"m1","title":"主控","side":"L","text":"请检查状态"}}`, "forward"},
+		{`{"op":"dispatch-peek"}`, "notice"},
 		{`{"op":"status"}`, "status"},
 	} {
 		var result struct {
@@ -265,7 +267,7 @@ func TestPanelHTTPDemoEvents(t *testing.T) {
 			t.Fatalf("expected %s, got %+v", tc.action, result)
 		}
 	}
-	// An unanswered message has nothing available for presentation or ack.
+	// The early notice is separate from a final answer.
 	for _, body := range []string{`{"op":"peek"}`, `{"op":"ack","id":"missing"}`} {
 		panelJSON(t, p, panelFixtureRequest(t, "POST", panelEventPath, body), 409, "PRECONDITION", nil)
 	}

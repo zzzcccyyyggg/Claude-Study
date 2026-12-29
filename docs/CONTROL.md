@@ -44,6 +44,7 @@
 | `setup`、`agent`、`repair-agents` | [环境准备与智能体维护](SETUP.md)。通过 `payload` 注入安装器忙、缺依赖等状态，保留用户主动卸载的选择 |
 | `destroy` | 指定 `--keep-home` 或 `--delete-home`，失效的配属不会因为编号重用而自动恢复 |
 | `files-list`、`files-info` | [检查文件通道](FILES.md)的工作区、配属和状态 |
+| `port-group` | [批量切换端口组](PORTGROUP.md)，已完成的调整和故障位置可从本地会话恢复 |
 | `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、组件和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
 | `wxbridge-mode`、`wxbridge-status` | 操作当前通信区的桥。模式切换用模拟时钟的毫秒值作序号，连续切换需用 `advance` 推进时钟 |
 | `orcalink`、`filelink` | 可以分别关闭、添加及配对。后一条链路只记录模拟就绪状态 |
@@ -54,7 +55,7 @@
 | `set-open-ports`、`open-ports-list` | 校验、保存和查看[模拟开放端口](OPENPORTS.md) |
 | `host-clean scan/run/auto` | 预览和清理[内存中的模拟磁盘条目](HOSTCLEAN.md) |
 
-`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 31 个命令名已接入上述操作。尚未接入 `fw-compat`、`port-group`、`rdp-password`、`set-egress`、`clear-egress`、`test-egress`、`set-sshkey`、`clear-sshkey` 和 `mihomo`。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
+`admin` 收到参数错误时返回固定错误码和步骤。40 个子命令都做语法检查，其中 32 个命令名已接入上述操作。尚未接入 `fw-compat`、`rdp-password`、`set-egress`、`clear-egress`、`test-egress`、`set-sshkey`、`clear-sshkey` 和 `mihomo`。未实现的操作返回 6。不会把任何参数作为外部程序执行。用[管理操作测试](../cmd/station/zones_admin_test.go)和[面板执行测试](../cmd/station/zones_api_test.go)查看失败分支。
 
 在已准备的演示环境中可以依次测试下面的动作。需要从零开始时，见[空白主机示例](BOOTSTRAP.md)。
 

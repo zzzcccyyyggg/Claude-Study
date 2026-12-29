@@ -98,6 +98,7 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	}
 	z.roster = string(raw)
 	next, _ := z.manager.Get(z.comm)
+	z.revokeProgress(prev, next)
 	discarded, files := z.discardWithdrawn(prev, next)
 	return row{"action": "roster", "contacts": len(next.Contacts), "groups": len(next.Groups), "discarded": discarded, "removed_files": files}, nil
 }
@@ -136,6 +137,8 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 	for peer, keep := range keepOwner {
 		if !keep {
 			z.outbound.Revoke(peer)
+			delete(z.fileJournals, peer)
+			z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool { return c.peer == peer })
 		}
 	}
 	before := len(z.offers)

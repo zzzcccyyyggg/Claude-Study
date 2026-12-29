@@ -37,7 +37,7 @@ func (p *savedZones) checksum() [32]byte {
 }
 
 func (s *zoneSession) save(store *wxbridge.Store, id string) error {
-	if id != "" && !s.history.room(zoneInput{Op: "interrupted", ID: id}) {
+	if !s.roomForRecovery(id) {
 		return errHistoryCapacity
 	}
 	snap, e := s.history.checkpoint()
@@ -60,6 +60,7 @@ func (z *zoneSession) interrupted(id string) (row, error) {
 	if e := z.queue.Complete(id, "上一次任务在保存结果前中断，执行结果未知。请核对后再提交。"); e != nil {
 		return nil, e
 	}
+	z.completed(t, false)
 	t.inputs = nil
 	t.canCompute = false
 	t.channel = nil
@@ -119,10 +120,22 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 			z.close()
 			return nil, errRestore
 		}
-		z.history.append(zoneRecord{Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
-		if e = z.save(s, ""); e != nil {
+		z.history.append(zoneRecord{Dispatch: true, Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
+	}
+	// Resolve the fixed job fence first. A request that reached compute
+	// already has a delivery receipt and must not produce a second warning.
+	recovery, err := z.recoverUncertain(ctx)
+	if err != nil {
+		z.close()
+		return nil, err
+	}
+	if recovery != nil {
+		z.history.append(zoneRecord{Dispatch: true, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
+	}
+	if prev.Pending != "" || recovery != nil {
+		if err = z.save(s, ""); err != nil {
 			z.close()
-			return nil, e
+			return nil, err
 		}
 	}
 	return z, nil

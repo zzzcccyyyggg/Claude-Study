@@ -53,6 +53,7 @@ func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
 	if err != nil || !bytes.Equal(content, f.Data) {
 		return errNoTurn
 	}
+	z.recordFile(t.peer, f.Name, "received", true)
 	t.inputs = append(t.inputs, labFile{Name: f.Name, Data: content})
 	return nil
 }
@@ -83,8 +84,8 @@ func (z *zoneSession) download(t *zoneTurn) (bool, error) {
 	if len(t.scanner.Scan(z.now, []orca.FileMeta{t.fileMeta})) == 0 {
 		return false, nil
 	}
-	raw, e := c.client.Get(ctx, t.fileMeta.Name)
-	if e != nil || digestFile(raw) != t.digest {
+	raw, e := c.client.GetVerified(ctx, items[0], t.digest)
+	if e != nil {
 		return false, errNoTurn
 	}
 	if fresh, e := t.scanner.Record(z.now, t.fileMeta, raw); e != nil || !fresh {

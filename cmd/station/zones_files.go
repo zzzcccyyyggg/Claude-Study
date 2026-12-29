@@ -14,12 +14,16 @@ type zoneOffer struct {
 }
 
 func (z *zoneSession) expireOffers() {
+	z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool { return z.now.Sub(c.at) >= 24*time.Hour })
 	z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool { return z.now.Sub(a.at) >= 24*time.Hour })
 }
 
 func (z *zoneSession) checkOutput(t *zoneTurn) {
 	file := wxbridge.Attachment{Name: t.output.Name, Data: t.output.Data}
 	d := z.outbound.Check(z.now, t.peer, "auto", file)
+	if d.Name != "" && d.Status != "drop" {
+		z.recordFile(t.peer, d.Name, d.Status, false)
+	}
 	t.decision = &d
 	t.output = nil
 	switch d.Status {
@@ -45,9 +49,11 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	}
 	z.expireOffers()
 	var own []wxbridge.Attachment
+	var available []wxbridge.OfferInfo
 	for _, a := range z.offers {
 		if a.work == t.work && a.peer == t.peer {
 			own = append(own, a.file)
+			available = append(available, wxbridge.OfferInfo{Name: a.file.Name, Size: len(a.file.Data), Modified: a.at})
 		}
 	}
 	want := r.Arg
@@ -56,9 +62,19 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	}
 	d := z.outbound.Get(z.now, t.peer, want, own)
 	out := row{"action": "reply", "to": t.peer, "command": r.Command, "file": d}
+	if !z.legacyCommands {
+		if r.Command == "files" {
+			out["text"] = z.fileJournals[t.peer].Text(z.now)
+		} else if want == "" {
+			out["text"] = wxbridge.RecentFiles(z.now, available)
+		}
+	}
 	if d.Status == "queued" {
 		if f, ok := z.outbound.Take(z.now, t.peer, d.ID); ok {
 			out["attachment"] = &labFile{Name: f.Name, Data: f.Data}
+			if !z.legacyCommands {
+				out["receipt"] = z.registerClaim(t.peer, f.Name, d.ID)
+			}
 			z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool {
 				return a.work == t.work && a.peer == t.peer && a.file.Name == f.Name
 			})

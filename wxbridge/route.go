@@ -210,7 +210,7 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 		return b.deliver(now, p, b.result(p, q.target, "forward"), q.text)
 	}
 	// Management events must not overtake an earlier file batch.
-	r.Before = b.flush(now, true)
+	r.Before = b.flush(now, true, false)
 	switch name {
 	case "pause", "resume":
 		b.mode = "manual"
@@ -245,7 +245,9 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 				return r.reply(p.name, "模型名称或强度不符合要求。")
 			}
 		}
-		if b.busy[r.Thread] || len(r.Before) > 0 {
+		// A command flushes every contact, but only this dispatch queue
+		// prevents a model change on the selected thread.
+		if b.busy[r.Thread] || slices.ContainsFunc(r.Before, func(job Result) bool { return job.Thread == r.Thread }) {
 			return r.reply(p.name, "当前会话仍有任务，请结束后再切换。")
 		}
 		p.prefs[r.Agent] = next
