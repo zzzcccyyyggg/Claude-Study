@@ -77,18 +77,20 @@ func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, gr
 }
 
 type screenGuard struct {
-	freshMention bool
-	at           time.Time
-	before       func(int) error
-	stop         int
-	stopped      bool
-	err          error
+	legacyLostPrefix bool
+	freshMention     bool
+	at               time.Time
+	before           func(int) error
+	stop             int
+	stopped          bool
+	err              error
 }
 
 // ObserveGuarded runs before under the bridge lock for each fresh incoming
 // bubble. The callback must not call the bridge. A non-negative stop commits
 // the screen through that bubble but processes only earlier entries.
-// Discard the instance on a callback error.
+// On a callback error ordinary overlap stops before that bubble. A lost
+// screen is already fully committed before group recovery starts.
 func (b *Bridge) ObserveGuarded(now time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, error) {
 	how, items, stopped, _, err := b.ObserveGuardedAt(now, time.Time{}, title, events, group, before, stop)
 	return how, items, stopped, err
@@ -98,13 +100,23 @@ func (b *Bridge) ObserveGuarded(now time.Time, title string, events []Event, gro
 // timestamps the durable prewrite and queue handoff at the stable read.
 // On a lost group alignment the second bool reports an unseen @ bubble.
 func (b *Bridge) ObserveGuardedAt(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, bool, error) {
+	return b.observeGuardedAt(now, at, title, events, group, before, stop, false)
+}
+
+// ObserveGuardedAtLegacy preserves the partial lost-screen baseline of
+// older interrupted-input records. New observations use ObserveGuardedAt.
+func (b *Bridge) ObserveGuardedAtLegacy(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, bool, error) {
+	return b.observeGuardedAt(now, at, title, events, group, before, stop, true)
+}
+
+func (b *Bridge) observeGuardedAt(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int, legacy bool) (string, []Result, bool, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.selected(title)
 	if p == nil || p.group() != group {
 		return "unknown-peer", nil, false, false, nil
 	}
-	g := &screenGuard{at: at, before: before, stop: stop}
+	g := &screenGuard{at: at, before: before, stop: stop, legacyLostPrefix: legacy}
 	how, results := b.observe(now, title, events, p, true, g)
 	return how, results, g.stopped, g.freshMention, g.err
 }
@@ -129,17 +141,20 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	how, cut := align(previous, current, same)
 	// The limit applies to the committed history, not the visible screen.
 	// An earlier line may be the only anchor for a long burst of messages.
-	history := current
-	if guard != nil && guard.stop >= 0 && guard.stop < len(current) && (how == "lost" || guard.stop >= cut) {
-		history = current[:guard.stop+1]
+	if how == "first" || how == "lost" {
+		// Lost group messages are recovered only after committing the
+		// whole frame. A restart must not replay its unhandled tail.
+		n := len(current)
+		if how == "lost" && guard != nil && guard.legacyLostPrefix && guard.stop >= 0 && guard.stop < n {
+			n = guard.stop + 1
+		}
+		p.screen = seenPrefix(nil, current, n)
 	}
-	if how == "overlap" {
-		history = append(previous, history[cut:]...)
+	advance := func(i int) {
+		if i >= cut {
+			p.screen = seenPrefix(previous, current[cut:], i+1-cut)
+		}
 	}
-	if len(history) > 50 {
-		history = append([]bubble(nil), history[len(history)-50:]...)
-	}
-	p.screen = history
 	var out []Result
 	// Dispatch happens after this frame's lock is released. Reserve targets
 	// mentioned earlier in the same frame until the owner admits those jobs.
@@ -157,6 +172,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	}
 	for i, e := range events {
 		if e.Side != "L" {
+			advance(i)
 			continue
 		}
 		if how == "lost" {
@@ -186,10 +202,12 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			continue
 		}
 		if strict && p.group() && p.members[fold(e.Sender)] != e.Sender {
+			advance(i)
 			continue
 		}
 		if guard != nil {
 			if i == guard.stop {
+				advance(i)
 				guard.stopped = true
 				break
 			}
@@ -199,6 +217,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 				}
 			}
 		}
+		advance(i)
 		e.Title = title
 		arrived := now
 		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {

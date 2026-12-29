@@ -46,7 +46,7 @@ func (z *zoneSession) panel(id string, p *panelInput) (row, error) {
 	return z.panelPrefix(id, p, nil)
 }
 func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interruptedInput) (row, error) {
-	f, err := decodePanel(id, p)
+	f, err := z.decodePanel(id, p)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func decodeChatPNG(data []byte) (image.Image, error) {
 	return img, nil
 }
 
-func decodePanel(id string, p *panelInput) (*chatFrame, error) {
+func (z *zoneSession) decodePanel(id string, p *panelInput) (*chatFrame, error) {
 	invalid := errors.New("无效的聊天区域或文字证据")
 	if p == nil || id == "" || len(id) > 80 || (len(p.Header) == 0) == (p.Title == "") {
 		return nil, invalid
@@ -88,7 +88,15 @@ func decodePanel(id string, p *panelInput) (*chatFrame, error) {
 	var items []wxbridge.Bubble
 	title := p.Title
 	if len(p.Header) > 0 {
-		title, items, e = wxbridge.ReadChat(img, wxbridge.DefaultLayout(), p.Header, p.Lines, p.Group)
+		layout := wxbridge.DefaultLayout()
+		if saved := z.activeCalibration(); saved != nil {
+			layout = saved.Layout()
+			if sz := img.Bounds().Size(); sz != layout.Size {
+				_, err := saved.Prepare(wxbridge.CalibrationWindow{W: sz.X, H: sz.Y})
+				return nil, err
+			}
+		}
+		title, items, e = wxbridge.ReadChat(img, layout, p.Header, p.Lines, p.Group)
 	} else {
 		items, e = wxbridge.ReadBubbles(img, p.Lines, p.Group)
 	}
@@ -153,7 +161,11 @@ func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.
 		}
 	}
 	z.bindIntake()
-	aligned, results, stopped, freshMention, err := z.wechat.ObserveGuardedAt(z.now, at, title, events, f.group, before, stop)
+	observe := z.wechat.ObserveGuardedAt
+	if z.legacyStorage && interrupted != nil {
+		observe = z.wechat.ObserveGuardedAtLegacy
+	}
+	aligned, results, stopped, freshMention, err := observe(z.now, at, title, events, f.group, before, stop)
 	if err != nil {
 		z.fenced = true
 		return nil, err

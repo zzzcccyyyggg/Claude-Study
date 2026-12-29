@@ -4,7 +4,7 @@
 
 **[运行完整示例](#运行完整示例) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
-本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在进程内运行，隔离区助手的终端回执来自测试输入。算力站会实际处理测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
+本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在进程内运行，隔离区助手的终端回执来自测试输入。算力站以独立进程实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
 ## 打开本机面板
 
@@ -24,7 +24,7 @@ go run ./cmd/station -offline-panel demo
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。程序未签名，仅供本机离线测试。
+运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。双击 `runtime.cmd` 可直接看 17 步历史恢复与跨进程打包。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。程序未签名，仅供本机离线测试。
 
 ## 运行完整示例
 
@@ -72,7 +72,7 @@ flowchart LR
 | 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
 | 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [发送核对](docs/CHAT.md) · [恢复](docs/STORE.md) |
 
-三部分联调使用进程内管道连接网关和站端。独立的跨进程测试覆盖 [compute-gate](cmd/compute-gate/main.go)、[pc-agent](cmd/pc-agent/main_linux.go)、[station](cmd/station/main.go) 和 [vm-agent](cmd/vm-agent/main.go)。两种测试的入口和范围见[验证记录](docs/VALIDATION.md)。
+三部分联调使用匿名管道连接网关和独立的本地站端进程。通信区与隔离区之间的文件在本机临时目录读写。独立的跨进程测试覆盖 [compute-gate](cmd/compute-gate/main.go)、[pc-agent](cmd/pc-agent/main_linux.go)、[station](cmd/station/main.go) 和 [vm-agent](cmd/vm-agent/main.go)。两种测试的入口和范围见[验证记录](docs/VALIDATION.md)。
 
 ## 常用命令
 
@@ -81,6 +81,9 @@ flowchart LR
 | [后台作业](docs/STATION-JOBS.md)、撤权、切换电脑与原站领取 | `python scripts/jobs.py` |
 | [微信查询助手状态与停止排队](docs/TERMINAL.md) | `python scripts/terminal.py` |
 | [两类分区的分阶段启动、失败与重试](docs/LIFECYCLE.md) | `python scripts/lifecycle.py` |
+| [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |
+| [微信窗口五点校准和恢复](docs/CALIBRATION.md) | `python scripts/calibration.py` |
+| [助手启动、终端重选及等待](docs/ORCA-START.md) | `python scripts/startup.py` |
 | 从空白环境[创建、配对、恢复和拆除](docs/BOOTSTRAP.md) | `python scripts/bootstrap.py` |
 | [附件收取、重名处理和打包领取](docs/INBOUND.md)，含三次进程重启 | `python scripts/inbound.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |

@@ -61,6 +61,7 @@ func servePanel(demo bool) error {
 		return err
 	}
 	defer ln.Close()
+	z.processes = true
 	app := &localPanel{host: ln.Addr().String(), z: z}
 	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -191,8 +192,8 @@ func browserEvent(q zoneInput) bool {
 	if q.Op == "assistant" {
 		return q.ID != "" && q.Assistant != nil && reflect.DeepEqual(q, zoneInput{Op: "assistant", ID: q.ID, Assistant: &assistantInput{UseResult: q.Assistant.UseResult}})
 	}
-	if q.Op == "jobs" {
-		return reflect.DeepEqual(q, zoneInput{Op: "jobs"})
+	if q.Op == "jobs" || q.Op == "runtime-status" {
+		return reflect.DeepEqual(q, zoneInput{Op: q.Op})
 	}
 	if q.Op == "wait" {
 		return slotJobID.MatchString(q.ID) && reflect.DeepEqual(q, zoneInput{Op: "wait", ID: q.ID})

@@ -16,6 +16,7 @@ from package_source import ARCHIVE, DIST, ROOT, main as package_source
 
 NAME = "Claude-Study-Windows-x64.zip"
 EXAMPLES = {
+    "runtime": ("RUNTIME", 17),
     "cycle": ("ASSISTANT", 12),
     "inbound": ("INBOUND", 14),
     "terminal": ("TERMINAL", 9),
@@ -34,7 +35,8 @@ demo.cmd       打开示例环境。保持窗口开启，复制显示的 127.0.0
 empty.cmd      从空白主机开始。创建工作区，选择一个本地算力站，再创建指向
                该工作区的通讯区。测试打包前，另在通讯区详情中开启文件通道。
 
-下面四个示例会分别运行一次，在窗口里逐行打印回执。输入见各自的 .jsonl 文件。
+下面五个示例会分别运行一次，在窗口里逐行打印回执。输入见各自的 .jsonl 文件。
+runtime.cmd    恢复合成气泡记录，上传附件到临时目录，核对独立站端进程和回执。
 cycle.cmd      通信区识别消息，隔离区助手发起自检，算力站返回结果并确认交付。
 inbound.cmd    两份同名文件进入隔离区，等待说明后打包，查看待领 ZIP。
 terminal.cmd   查询模拟助手状态，对比中断失败与成功，最后查看助手是否空闲。

@@ -13,6 +13,13 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
+    "scripts/calibration.py", "scripts/startup.py", "scripts/runtime.py",
+    "docs/CALIBRATION.md", "docs/ORCA-START.md", "docs/XFER-DISK.md", "docs/SEEN.md", "docs/RUNTIME.md",
+    "wxbridge/calibration.go", "wxbridge/calibration_test.go", "wxbridge/seen_codec.go", "wxbridge/seen_test.go",
+    "xfer/disk.go", "xfer/disk_test.go", "orca/startup.go", "orca/startup_test.go",
+    "cmd/station/zones_process.go", "cmd/station/zones_process_test.go", "cmd/station/zones_runtime_status.go",
+    "cmd/station/zones_seen.go", "cmd/station/zones_seen_test.go", "cmd/station/zones_startup_test.go",
+    "cmd/station/zones_calibration.go", "cmd/station/zones_calibration_test.go",
     "scripts/jobs.py", "docs/JOBS.md", "docs/STATION-JOBS.md", "cmd/station/zones_job.go",
     "cmd/station/zones_job_test.go", "cmd/station/zones_station_jobs.go", "cmd/station/zones_station_jobs_test.go",
     "workspace/station_lookup.go", "workspace/lifecycle_observed.go", "workspace/lifecycle_observed_test.go",

@@ -110,7 +110,16 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 	}
 	if d == nil {
 		d = &outputDirectory{entries: map[string]*outputEntry{}}
-		d.server = xfer.NewServer(func() time.Time { return d.clock })
+		server, e := z.newTransfer(func() time.Time { return d.clock })
+		if e != nil {
+			return nil, errNoTurn
+		}
+		d.server = server
+		defer func() {
+			if z.outputs != d {
+				_ = server.Close()
+			}
+		}()
 	}
 	switch v.Action {
 	case "poll":

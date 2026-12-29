@@ -25,6 +25,6 @@
 
 ## 区域生效与恢复
 
-[区域设置](LOCALE.md)由工作区决定。网关与站端在进程内管道协商 `workspace-region`。固定任务开始前，[网关](../gate/replay.go)通过 `policy` 消息发送时区和语言，[站端](../cmd/station/main.go)在接收并校验后报告结果。只有设置变化时才重复下发。桌面分辨率单独保留在隔离区。
+[区域设置](LOCALE.md)由工作区决定。网关与独立站端通过匿名管道协商 `workspace-region`。固定任务开始前，[网关](../gate/replay.go)通过 `policy` 消息发送时区和语言，[站端](../cmd/station/main.go)在接收并校验后报告结果。只有设置变化时才重复下发。桌面分辨率单独保留在隔离区。
 
 [站端测试](../cmd/station/zones_compute_test.go)和[管理测试](../cmd/station/zones_maintenance_test.go)覆盖撤销档位、到期、续期、断开、区域切换和快照恢复。检查点只保存已完成的结果，回放时不重新运行算力任务。真实密钥登记、配对文件、设备续期及自动重连仍在范围之外。

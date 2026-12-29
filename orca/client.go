@@ -152,13 +152,17 @@ func cliSend(send cliFields) Outcome {
 }
 
 func cliRead(terminal cliFields) Outcome {
+	// Even an unusable screen can identify its pane. A stale exit event
+	// must never invalidate a different pane currently bound to this turn.
+	v := Outcome{Handle: terminal.text("handle")}
 	if terminal.text("status") == "exited" {
-		return Outcome{Why: "no-terminal"}
+		v.Why = "no-terminal"
+		return v
 	}
 	if source := terminal["source"]; source != nil && source != "screen" {
-		return Outcome{Why: "unreachable"}
+		v.Why = "unreachable"
+		return v
 	}
-	v := Outcome{Handle: terminal.text("handle")}
 	switch tail := terminal["tail"].(type) {
 	case []any:
 		for _, line := range tail {

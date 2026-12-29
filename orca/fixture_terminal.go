@@ -23,6 +23,12 @@ func (f *Fixture) ObserveTerminal(b *Backend, t *Turn, kind string, next Transit
 		return
 	}
 	session := t.receipt.Session
+	if kind == "wait" && next.Reason == "no-terminal" {
+		if pane := f.panes[session]; pane.current != "" && pane.current == t.handle && pane.owner == t.receipt.route() {
+			pane.current = ""
+			f.panes[session] = pane
+		}
+	}
 	v := f.views[session]
 	if v.binding != t.binding || v.handle != t.binding.handle || v.owner != t.receipt.route() {
 		v = terminalView{owner: t.receipt.route(), binding: t.binding, handle: t.binding.handle, state: "unknown"}

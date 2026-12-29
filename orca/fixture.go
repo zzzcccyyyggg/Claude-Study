@@ -12,11 +12,29 @@ type AssistantInput struct {
 	Answer  string `json:"answer,omitempty"`
 	Busy    bool   `json:"busy,omitempty"`
 	Blocked string `json:"blocked,omitempty"`
+	Startup string `json:"startup,omitempty"`
+	Wait    string `json:"wait,omitempty"`
 }
 
 // Validate can be called before claiming the queue head. Reserve enough space
 // for the screen wrapper, one clipped prompt, and JSON punctuation per line.
 func (s AssistantInput) Validate() error {
+	if s.Startup != "" || s.Wait != "" {
+		if s.Answer != "" || s.Blocked != "" || s.Busy || s.Startup != "" && s.Wait != "" {
+			return ErrInvalid
+		}
+		switch s.Startup {
+		case "", "loading", "prompt", "blocked", "shell":
+		default:
+			return ErrInvalid
+		}
+		switch s.Wait {
+		case "", "timeout", "probe", "unreachable", "empty", "exited":
+			return nil
+		default:
+			return ErrInvalid
+		}
+	}
 	if !validText(s.Answer) || s.Blocked != "" && !blockedWord.MatchString(s.Blocked) ||
 		s.Busy && s.Blocked != "" || s.Answer != "" && (s.Busy || s.Blocked != "") {
 		return ErrInvalid
@@ -118,6 +136,9 @@ func (f *Fixture) Frame(_ time.Time, item Receipt, need Transition, spec Assista
 		return Frame{}, ErrConflict
 	}
 	frame := Frame{Kind: need.Next, Handle: need.Handle, Retry: need.Retry}
+	if spec.Startup != "" && need.Next != "open" && need.Next != "list" && need.Next != "create" && need.Next != "relist" && need.Next != "before" {
+		return Frame{}, ErrNotReady
+	}
 	switch need.Next {
 	case "open", "list", "create", "relist":
 		if need.Handle != "" {
@@ -146,20 +167,49 @@ func (f *Fixture) Frame(_ time.Time, item Receipt, need Transition, spec Assista
 	case "create":
 		result["pane"] = cliFields{"handle": pane.current}
 	case "before", "probe", "after":
+		if need.Next == "probe" && spec.Wait == "unreachable" {
+			frame.Envelope = json.RawMessage(`{"ok":false,"error":{"code":"connection_closed"}}`)
+			return frame, nil
+		}
 		answer := ""
 		if need.Next == "after" {
-			if strings.TrimSpace(spec.Answer) == "" {
+			if strings.TrimSpace(spec.Answer) == "" && spec.Wait != "empty" {
 				return Frame{}, ErrNotReady
 			}
 			answer = spec.Answer
 		}
-		result["terminal"] = cliFields{"handle": pane.current, "source": "screen", "tail": fixtureScreen(item, answer)}
+		lines := fixtureScreen(item, answer)
+		switch spec.Startup {
+		case "loading":
+			lines = []string{"Loading…"}
+		case "shell":
+			lines = []string{"$"}
+		case "prompt":
+			lines = []string{"Update available", "esc skip"}
+		case "blocked":
+			lines = []string{"Enter to confirm"}
+		}
+		result["terminal"] = cliFields{"handle": pane.current, "source": "screen", "tail": lines}
 	case "idle", "wait":
 		// Busy/blocked are observations after submission, not failures of
 		// the pre-submit idle check. An empty observation cannot complete.
 		wait := cliFields{"status": "running", "satisfied": need.Next == "idle" || strings.TrimSpace(spec.Answer) != ""}
 		if need.Next == "wait" && spec.Blocked != "" {
 			wait["blockedReason"] = spec.Blocked
+		}
+		if need.Next == "wait" {
+			switch spec.Wait {
+			case "empty":
+				wait["satisfied"] = true
+			case "exited":
+				wait["status"] = "exited"
+			case "timeout":
+				frame.Envelope = json.RawMessage(`{"ok":false,"error":{"code":"timeout"}}`)
+				return frame, nil
+			case "probe", "unreachable":
+				frame.Envelope = json.RawMessage(`{"ok":false,"error":{"code":"runtime_timeout"}}`)
+				return frame, nil
+			}
 		}
 		result["wait"] = wait
 	case "send":

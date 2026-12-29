@@ -243,6 +243,14 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 	if s := z.slots[t.stationSlot]; s != nil {
 		s.forget(job.ID)
 	}
+	if !z.legacyStorage && failed && job.Status != nil && !job.Status.Online {
+		if err := z.lostStationJob(t); err != nil {
+			return nil, err
+		}
+		out["action"] = "lost"
+		out["state"] = "unknown"
+		return out, nil
+	}
 	t.job = nil
 	out["action"] = "completed"
 	if job.Region != nil {
@@ -270,7 +278,8 @@ func (z *zoneSession) lostStationJob(t *zoneTurn) error {
 		return e
 	}
 	z.completed(t, false)
-	t.inputs, t.channel, t.output, t.job = nil, nil, nil, nil
+	t.closeTransfer()
+	t.inputs, t.output, t.job = nil, nil, nil
 	t.canCompute = false
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return nil

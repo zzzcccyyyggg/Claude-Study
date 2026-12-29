@@ -1,4 +1,4 @@
-"""Verify an in-memory attachment through the offline bridge, workspace and station."""
+"""Verify a synthetic attachment through the offline bridge, workspace and station."""
 
 import base64
 from contextlib import contextmanager

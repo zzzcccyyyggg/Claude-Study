@@ -1,7 +1,6 @@
 package main
 
 import (
-	"wscompute/orca"
 	"wscompute/wxbridge"
 )
 
@@ -79,7 +78,7 @@ func diagnose(d *diagRequest) (row, error) {
 // Verify all displayed text segments and, if present, the attachment.
 // A reply may be retired only as a whole. No retries are sent on "unsure".
 func (z *zoneSession) confirmDelivery(q zoneInput, t *zoneTurn, text string) (row, error) {
-	parts, _ := orca.Split(text, t.agent, t.member)
+	parts, _ := z.splitReply(text, t)
 	if t.decision != nil && t.decision.Status == "offered" {
 		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
 	}

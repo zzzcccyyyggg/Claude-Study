@@ -160,7 +160,7 @@ func (z *zoneSession) dispatchObserved(r wxbridge.Result, out row, mode string) 
 			continue
 		}
 		z.finishActivity(z.turns[p.ID], false)
-		delete(z.turns, p.ID)
+		z.discardTurn(p.ID)
 		// An already queued notice is independent of task cancellation.
 		// Explicit contact revocation still clears both.
 		if z.legacyEvents {

@@ -70,7 +70,7 @@ func (z *zoneSession) interrupted(id string) (row, error) {
 	z.completed(t, false)
 	t.inputs = nil
 	t.canCompute = false
-	t.channel = nil
+	t.closeTransfer()
 	t.output = nil
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return row{"action": "interrupted", "id": id}, nil
@@ -169,6 +169,7 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 		return e
 	}
 	defer z.close()
+	z.processes = ctx.Value(stationProcesses{}) == true
 	z.store = s
 	in := bufio.NewScanner(r)
 	in.Buffer(make([]byte, 4096), historyLimit)

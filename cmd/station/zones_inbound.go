@@ -5,7 +5,6 @@ import (
 	"context"
 	"time"
 	"wscompute/wxbridge"
-	"wscompute/xfer"
 )
 
 // The inbox survives a task but is retired with its communication allocation.
@@ -41,7 +40,11 @@ func (s zoneIntake) PutInbound(peer string, f wxbridge.Attachment) string {
 		return "not-configured"
 	}
 	if s.route.inbox == nil {
-		s.route.inbox = xfer.NewServer(func() time.Time { return s.z.now })
+		server, e := s.z.newTransfer(func() time.Time { return s.z.now })
+		if e != nil {
+			return "unreachable"
+		}
+		s.route.inbox = server
 	}
 	server := s.route.inbox
 	client := server.Client(func() error {
@@ -84,7 +87,9 @@ func (z *zoneSession) attachInput(t *zoneTurn, f wxbridge.Attachment, staged boo
 			return nil
 		}
 	}
-	z.transport(t)
+	if _, err := z.transport(t); err != nil {
+		return err
+	}
 	t.inputs = append(t.inputs, labFile{Name: f.Name, Data: data})
 	return nil
 }

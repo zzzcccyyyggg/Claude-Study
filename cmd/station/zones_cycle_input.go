@@ -94,7 +94,7 @@ func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
 	}
 	id := fmt.Sprintf("loop-%x-%x", z.allocation, z.loop.serial+1)
 	if t.Panel != nil {
-		f, e := decodePanel(id, t.Panel)
+		f, e := z.decodePanel(id, t.Panel)
 		if e != nil || f.snap == nil {
 			return s, errNoTurn
 		}

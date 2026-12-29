@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -14,6 +15,15 @@ const ReplyParts = 3
 // Split formats Unicode text for the local outbox. A nonempty speaker is
 // the group display name. The caller retains the full reply on overflow.
 func Split(text, agent, speaker string) ([]string, bool) {
+	return splitReply(text, agent, speaker, false)
+}
+
+// SplitV5 reproduces the whitespace handling of previously saved replies.
+func SplitV5(text, agent, speaker string) ([]string, bool) {
+	return splitReply(text, agent, speaker, true)
+}
+
+func splitReply(text, agent, speaker string, legacy bool) ([]string, bool) {
 	text = strings.TrimSpace(strings.ToValidUTF8(text, "�"))
 	if !label(agent) {
 		agent = "agent"
@@ -50,6 +60,7 @@ func Split(text, agent, speaker string) ([]string, bool) {
 			break
 		}
 		cut := room
+		natural := false
 		page := string(rest[:room])
 		for _, sep := range []string{"\n\n", "\n", "。", "！", "？", ". ", "；", " "} {
 			index := strings.LastIndex(page, sep)
@@ -59,12 +70,19 @@ func Split(text, agent, speaker string) ([]string, bool) {
 			start := utf8.RuneCountInString(page[:index])
 			if start >= room/2 {
 				cut = start + utf8.RuneCountInString(sep)
+				natural = true
 				break
 			}
 		}
-		parts = append(parts, strings.TrimRight(string(rest[:cut]), " \t\r\n"))
+		piece := string(rest[:cut])
+		if legacy {
+			piece = strings.TrimRight(piece, " \t\r\n")
+		} else if natural {
+			piece = strings.TrimRightFunc(piece, unicode.IsSpace)
+		}
+		parts = append(parts, piece)
 		rest = rest[cut:]
-		for len(rest) > 0 && rest[0] == '\n' {
+		for (legacy || natural) && len(rest) > 0 && rest[0] == '\n' {
 			rest = rest[1:]
 		}
 	}

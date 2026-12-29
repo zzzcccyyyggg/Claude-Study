@@ -19,6 +19,7 @@ import (
 // reserves directory space without making unverified bytes available.
 type file struct {
 	bytes    []byte
+	disk     *diskFile
 	hash     string
 	modified time.Time
 	reserved int
@@ -29,6 +30,7 @@ type Server struct {
 	now     func() time.Time
 	in, out map[string]file
 	serial  uint64
+	disk    *diskStore
 	audit   auditLog
 }
 
@@ -46,10 +48,20 @@ func (s *Server) Input(name string) ([]byte, error) {
 		return nil, ErrBadName
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready() {
+		return nil, ErrUnavailable
+	}
 	f, ok := s.in[name]
-	s.mu.Unlock()
 	if !ok {
 		return nil, ErrNotFound
+	}
+	if f.disk != nil {
+		body, code := f.disk.read(f.hash)
+		if code != "" {
+			return nil, code
+		}
+		return body, nil
 	}
 	return slices.Clone(f.bytes), nil
 }
@@ -63,11 +75,17 @@ func (s *Server) Publish(name string, data []byte) error {
 	if len(data) > MaxFileSize {
 		return ErrTooBig
 	}
-	f := file{bytes: slices.Clone(data), modified: s.now()}
-	f.hash = digest(f.bytes)
+	f := file{modified: s.now(), hash: digest(data)}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready() {
+		return ErrUnavailable
+	}
+	if s.disk != nil {
+		return s.publishDisk(name, data, f)
+	}
+	f.bytes = slices.Clone(data)
 	s.out[name] = f
-	s.mu.Unlock()
 	return nil
 }
 
@@ -75,14 +93,18 @@ type header map[string]any
 
 func (s *Server) list(which string) header {
 	s.mu.Lock()
+	if !s.ready() {
+		s.mu.Unlock()
+		return nil
+	}
 	dir := s.in
 	if which == "out" {
 		dir = s.out
 	}
 	items := make([]Item, 0, len(dir))
 	for name, f := range dir {
-		if validName(name) {
-			items = append(items, Item{name, int64(len(f.bytes)), f.modified.UnixNano()})
+		if validName(name) && (f.disk == nil || f.disk.matches()) {
+			items = append(items, Item{name, int64(f.size()), f.modified.UnixNano()})
 		}
 	}
 	s.mu.Unlock()
@@ -104,8 +126,14 @@ func (s *Server) sweep(ctx context.Context, arg string) (header, Error) {
 	if ctx.Err() != nil {
 		return nil, ErrTimeout
 	}
+	if !s.ready() {
+		return nil, ErrUnavailable
+	}
 	for name, f := range s.in {
 		if strings.HasPrefix(name, tempPrefix) && f.modified.Before(tempCutoff) || validName(name) && f.modified.Before(cutoff) {
+			if f.disk != nil && !f.disk.remove() {
+				continue
+			}
 			delete(s.in, name)
 			removed++
 		}
@@ -117,6 +145,11 @@ func existing(name, hash string, f file) (header, Error) {
 	if f.hash != hash {
 		return nil, ErrExistsDifferent
 	}
+	if f.disk != nil {
+		if _, code := f.disk.read(f.hash); code != "" {
+			return nil, ErrExistsDifferent
+		}
+	}
 	return header{"name": name, "result": "exists-same"}, ""
 }
 
@@ -124,6 +157,9 @@ func (s *Server) reserve(name, hash string, n int) (string, header, Error) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.ready() {
+		return "", nil, ErrUnavailable
+	}
 	if f, ok := s.in[name]; ok {
 		reply, code := existing(name, hash, f)
 		if code == ErrExistsDifferent {
@@ -135,14 +171,20 @@ func (s *Server) reserve(name, hash string, n int) (string, header, Error) {
 	}
 	used := 0
 	for _, f := range s.in {
-		used += len(f.bytes) + f.reserved
+		used += f.size() + f.reserved
 	}
 	if len(s.in) >= MaxFiles || used+n > MaxDirectorySize {
 		return "", nil, ErrFull
 	}
-	s.serial++
-	ticket := tempPrefix + strconv.FormatUint(s.serial, 16)
-	s.in[ticket] = file{modified: now, reserved: n}
+	ticket := s.nextTicket()
+	stage := file{modified: now, reserved: n}
+	if s.disk != nil {
+		stage.disk = newDiskFile(s.disk.in, ticket)
+		if stage.disk == nil {
+			return "", nil, ErrUnavailable
+		}
+	}
+	s.in[ticket] = stage
 	return ticket, nil, ""
 }
 
@@ -169,17 +211,28 @@ func (s *Server) put(ctx context.Context, grant func() error, args []string, inp
 	defer func() {
 		if ticket != "" {
 			s.mu.Lock()
+			if p := s.in[ticket].disk; p != nil {
+				p.remove()
+			}
 			delete(s.in, ticket)
 			s.mu.Unlock()
 		}
 	}()
-	data := make([]byte, int(size))
+	capacity := int(size)
+	if s.disk != nil {
+		capacity = min(capacity, ChunkSize)
+	}
+	data := make([]byte, capacity)
 	h := sha256.New()
-	for offset := 0; offset < len(data); {
+	for offset := 0; offset < int(size); {
 		if ctx.Err() != nil {
 			return nil, ErrTimeout
 		}
-		chunk := data[offset:min(offset+ChunkSize, len(data))]
+		start := offset
+		if s.disk != nil {
+			start = 0
+		}
+		chunk := data[start : start+min(ChunkSize, int(size)-offset)]
 		if _, err := io.ReadFull(input, chunk); err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTimeout) {
 				return nil, ErrTimeout
@@ -190,6 +243,9 @@ func (s *Server) put(ctx context.Context, grant func() error, args []string, inp
 			return nil, ErrBadSize
 		}
 		h.Write(chunk)
+		if s.disk != nil && !s.appendDisk(ticket, chunk) {
+			return nil, ErrUnavailable
+		}
 		offset += len(chunk)
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
@@ -207,15 +263,25 @@ func (s *Server) put(ctx context.Context, grant func() error, args []string, inp
 	if ctx.Err() != nil {
 		return nil, ErrTimeout
 	}
-	if _, ok := s.in[ticket]; !ok {
+	stage, ok := s.in[ticket]
+	if !ok || !s.ready() {
 		return nil, ErrUnavailable
 	}
 	if f, ok := s.in[name]; ok {
 		return existing(name, want, f)
 	}
+	if stage.disk != nil {
+		if !stage.disk.commit(int(size), want) {
+			return nil, ErrUnavailable
+		}
+		if ctx.Err() != nil {
+			return nil, ErrTimeout
+		}
+		data = nil
+	}
 	delete(s.in, ticket)
 	ticket = ""
-	s.in[name] = file{bytes: data, hash: want, modified: now}
+	s.in[name] = file{bytes: data, disk: stage.disk, hash: want, modified: now}
 	return header{"name": name, "result": "stored"}, ""
 }
 
@@ -225,10 +291,19 @@ func (s *Server) get(arg string) (header, []byte, Error) {
 		return nil, nil, code
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready() {
+		return nil, nil, ErrUnavailable
+	}
 	f, ok := s.out[name]
-	s.mu.Unlock()
 	if !ok {
 		return nil, nil, ErrNotFound
+	}
+	if f.disk != nil {
+		f.bytes, code = f.disk.read(f.hash)
+		if code != "" {
+			return nil, nil, code
+		}
 	}
 	if len(f.bytes) > MaxFileSize {
 		return nil, nil, ErrTooBig
@@ -270,6 +345,9 @@ func (s *Server) serve(ctx context.Context, grant func() error, command string, 
 		switch verb {
 		case "ls":
 			reply = s.list(words[1])
+			if reply == nil {
+				code = ErrUnavailable
+			}
 		case "put":
 			reply, code = s.put(ctx, grant, words[1:], input)
 			if reply != nil {

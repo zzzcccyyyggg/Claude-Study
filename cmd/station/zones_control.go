@@ -178,7 +178,7 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 			}
 		}
 		z.queue.Discard(id)
-		delete(z.turns, id)
+		z.discardTurn(id)
 		affected[t.thread] = true
 		discarded++
 	}

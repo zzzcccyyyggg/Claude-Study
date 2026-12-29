@@ -22,6 +22,8 @@ type Turn struct {
 	baseline             []string
 	submitted, notBefore time.Time
 	previous             map[string]bool
+	startup              startupWindow
+	idleAt               time.Time
 }
 type Frame struct {
 	Kind     string          `json:"kind"`
@@ -74,7 +76,7 @@ func (t *Turn) fail(q *Bridge, now time.Time, reason, retry string) (Transition,
 	v.Retry, v.Reason = p.RetryID, reason
 	return v, nil
 }
-func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now time.Time, created bool) (Transition, error) {
+func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now time.Time, created, legacy bool) (Transition, error) {
 	if !terminalID.MatchString(handle) {
 		return Transition{}, ErrInvalid
 	}
@@ -86,6 +88,7 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 			return Transition{}, ErrConflict
 		}
 	}
+	claimed := t.mode == "own" && state.handle != handle
 	t.handle = handle
 	state.handle = handle
 	if t.mode == "own" {
@@ -97,14 +100,23 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 	}
 	if created {
 		state.created = now
+		t.startup.fresh = true
+		if !legacy {
+			state.created = state.lastTry
+		}
+	} else if !legacy && claimed {
+		state.created = now
 	}
 	t.previous = nil
 	return t.next("before"), nil
 }
-func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBinding, items []Terminal, retry string) (Transition, error) {
+func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBinding, items []Terminal, retry string, legacy bool) (Transition, error) {
 	live := map[string]bool{}
 	matches := []string{}
 	replacing := state.replace && t.mode == "own" && t.phase == "list"
+	if !legacy && t.mode == "own" && t.phase == "list" && !replacing {
+		items = uniqueLive(items)
+	}
 	for _, item := range items {
 		// During replacement a same-title entry seen before creation is
 		// never the new terminal, even if it reconnects on the relist.
@@ -127,7 +139,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 		if len(matches) != 1 {
 			return t.fail(q, now, "launch-failed", "")
 		}
-		return b.accept(t, state, matches[0], now, true)
+		return b.accept(t, state, matches[0], now, true, legacy)
 	}
 	if retry != "" {
 		if t.handle == "" || state.handle != t.handle || !live[t.handle] {
@@ -136,10 +148,13 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 		return t.next("before"), nil
 	}
 	if t.mode == "own" && !state.replace && live[state.handle] && !state.retired[state.handle] {
-		return b.accept(t, state, state.handle, now, false)
+		return b.accept(t, state, state.handle, now, false, legacy)
 	}
 	if len(matches) == 1 {
-		return b.accept(t, state, matches[0], now, false)
+		return b.accept(t, state, matches[0], now, false, legacy)
+	}
+	if !legacy {
+		state.handle = ""
 	}
 	if len(matches) > 1 || t.mode == "attach" {
 		return t.fail(q, now, "no-terminal", "")
@@ -152,7 +167,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 	return t.next("create"), nil
 }
 
-func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame) (Transition, error) {
+func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, legacy bool) (Transition, error) {
 	if t.phase != "" && t.phase != "open" || len(f.Envelope) > 0 || f.Handle != "" || f.Retry != p.RetryID {
 		return Transition{}, ErrConflict
 	}
@@ -194,19 +209,37 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame) (Tra
 	}
 	t.receipt, t.mode = r, mode
 	t.binding = b.bindings[r.Session]
+	t.startup = startupWindow{}
+	cached := !legacy && mode == "attach" && t.binding.mode == mode && t.binding.handle != "" && !t.binding.retired[t.binding.handle]
 	t.binding.mode = mode
+	if cached && (p.RetryID == "" || t.handle == t.binding.handle) {
+		t.handle = t.binding.handle
+		return t.next("before"), nil
+	}
 	return t.next("list"), nil
 }
 
 // Step binds each reply to the expected phase, queue head and terminal.
 // The caller owns the clock and must recheck workspace access on each step.
 func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	return b.step(q, now, id, t, f, false)
+}
+
+// StepV5 replays recorded responses from the earlier observation protocol.
+func (b *Backend) StepV5(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	return b.step(q, now, id, t, f, true)
+}
+
+func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, legacy bool) (Transition, error) {
+	if q == nil {
+		return Transition{}, ErrNotReady
+	}
 	p, ok := q.Progress(id)
 	if !ok || t == nil || now.Before(t.notBefore) || now.Before(p.Next) {
 		return Transition{}, ErrNotReady
 	}
 	if f.Kind == "open" {
-		return b.start(q, id, t, p, f)
+		return b.start(q, id, t, p, f, legacy)
 	}
 	state := b.bindings[t.receipt.Session]
 	if state == nil || state != t.binding || t.receipt.ID != id || f.Kind != t.phase || f.Mode != "" || len(f.Envelope) == 0 {
@@ -236,7 +269,7 @@ func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (T
 		return Transition{}, ErrInvalid
 	}
 	v := DecodeEnvelope(kind, f.Envelope)
-	if v.Handle != "" && kind == "read" && v.Handle != t.handle {
+	if v.Handle != "" && kind == "read" && v.Handle != t.handle && (!legacy || v.Why == "") {
 		return Transition{}, ErrConflict
 	}
 	if v.Why != "" {
@@ -251,19 +284,26 @@ func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (T
 		}
 		if v.Why == "no-terminal" {
 			state.handle = ""
+			if !legacy && f.Kind == "before" && t.mode == "attach" && !t.startup.refreshed && p.RetryID == "" {
+				t.startup.refreshed = true
+				return t.next("list"), nil
+			}
 		}
 		return t.fail(q, now, v.Why, v.Retry)
 	}
 	switch f.Kind {
 	case "list", "relist":
-		return b.listed(t, q, now, state, v.Terminals, p.RetryID)
+		return b.listed(t, q, now, state, v.Terminals, p.RetryID, legacy)
 	case "create":
 		if v.Handle == "" {
 			return t.next("relist"), nil
 		}
-		return b.accept(t, state, v.Handle, now, true)
+		return b.accept(t, state, v.Handle, now, true, legacy)
 	case "before":
 		if p.RetryID == "" && !ScreenLooksLikeAgent(t.receipt.Agent, v.Lines) {
+			if !legacy {
+				return t.observeStartup(q, now, v.Lines)
+			}
 			if ScreenAsksHuman(v.Lines) {
 				return t.fail(q, now, "blocked", "")
 			}
@@ -306,9 +346,13 @@ func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (T
 		return next, nil
 	case "wait", "probe":
 		if v.Exited {
+			if !legacy {
+				state.handle = ""
+			}
 			return t.fail(q, now, "no-terminal", "")
 		}
 		if v.Idle {
+			t.idleAt = now
 			return t.next("after"), nil
 		}
 		return t.waiting(q, now, v.Blocked)
@@ -316,7 +360,11 @@ func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (T
 		if ScreenAsksHuman(v.Lines) {
 			return t.waiting(q, now, "agent-interactive-prompt")
 		}
-		text, ready := CollectScreen(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, now.Sub(t.submitted))
+		elapsed := now.Sub(t.submitted)
+		if !legacy && !t.idleAt.IsZero() {
+			elapsed = t.idleAt.Sub(t.submitted)
+		}
+		text, ready := CollectScreen(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, elapsed)
 		if !ready {
 			t.notBefore = now.Add(3 * time.Second)
 			next := t.next("wait")

@@ -762,6 +762,10 @@ async function exercise(zip){
       result=received;
     }
     requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
+    const runtime=await eventCall("runtime-status");
+    const station=runtime.stations.find(v=>v.slot===result.slot);
+    if(station?.process&&station.connected)log("已连接独立算力站进程 · "+station.slot+" 号站。");
+    if(zip&&runtime.files?.disk)log("临时文件通道已核对 · 入件 "+runtime.files.in+" 份，待领取的站端文件 "+runtime.files.results+" 份。");
     const finished=await eventCall("assistant",{id:q.id,assistant:{use_result:true}});
     requireStep(finished.next==="completed"&&finished.handle===started.handle,"助手未取回本次算力结果。");
     if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");

@@ -214,32 +214,40 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	}
 }
 func run() error {
+	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-station-worker" {
+		var tools string
+		if len(os.Args) == 3 {
+			tools = os.Args[2]
+		}
+		return stationWorker(tools)
+	}
+	ctx := context.WithValue(context.Background(), stationProcesses{}, true)
 	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-store" {
-		return runStored(context.Background(), os.Stdin, os.Stdout, os.Args[2])
+		return runStored(ctx, os.Stdin, os.Stdout, os.Args[2])
 	}
 	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-empty-store" {
-		return runStoredHost(context.Background(), os.Stdin, os.Stdout, os.Args[2], true)
+		return runStoredHost(ctx, os.Stdin, os.Stdout, os.Args[2], true)
 	}
 	if (len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "demo") && os.Args[1] == "-offline-panel" {
 		return servePanel(len(os.Args) == 3)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-zones-empty" {
-		return streamWithHost(context.Background(), os.Stdin, os.Stdout, false, true)
+		return streamWithHost(ctx, os.Stdin, os.Stdout, false, true)
 	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones-empty-log" {
-		return streamWithHost(context.Background(), os.Stdin, os.Stdout, true, true, os.Args[2:]...)
+		return streamWithHost(ctx, os.Stdin, os.Stdout, true, true, os.Args[2:]...)
 	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones-log" {
-		return runZoneStream(context.Background(), os.Stdin, os.Stdout, true, os.Args[2:]...)
+		return runZoneStream(ctx, os.Stdin, os.Stdout, true, os.Args[2:]...)
 	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones" {
-		return runZones(context.Background(), os.Stdin, os.Stdout, os.Args[2:]...)
+		return runZones(ctx, os.Stdin, os.Stdout, os.Args[2:]...)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-ui-mac" {
-		return platformSession(context.Background(), os.Stdin, os.Stdout, true)
+		return platformSession(ctx, os.Stdin, os.Stdout, true)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-ui" {
-		return operatorSession(context.Background(), os.Stdin, os.Stdout)
+		return operatorSession(ctx, os.Stdin, os.Stdout)
 	}
 
 	if (len(os.Args) != 4 && (len(os.Args) != 7 || os.Args[4] != "-guest-handles")) || os.Args[1] != "-offline-stdio" {

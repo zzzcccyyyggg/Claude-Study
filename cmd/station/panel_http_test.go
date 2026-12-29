@@ -229,7 +229,7 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 		`{"op":"verify-delivery"}`, `{"op":"verify-delivery","id":"demo","delivery":[]}`,
 		`{"op":"assistant","assistant":{}}`, `{"op":"assistant","id":"m","assistant":{"answer":"外部答复"}}`,
 		`{"op":"assistant","id":"m","assistant":{"blocked":"prompt"}}`, `{"op":"assistant-status"}`,
-		`{"op":"jobs","slot":1}`, `{"op":"wait"}`, `{"op":"wait","id":"j","mode":"extra"}`,
+		`{"op":"runtime-status","slot":1}`, `{"op":"jobs","slot":1}`, `{"op":"wait"}`, `{"op":"wait","id":"j","mode":"extra"}`,
 		`{"op":"wait","id":"j","slot":1}`, `{"op":"cancel","id":"j"}`,
 		`{"op":"compute","id":"m","task":"自检","mode":"detached"}`, `{"op":"compute","id":"m","task":"自检","mode":"background","slot":2}`,
 		`{"op":"compute","task":"自检"}`, `{"op":"compute","id":"m","task":"自检","slot":1}`,
@@ -246,6 +246,7 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 	send(`{"op":"compute","id":"m","task":"自检","mode":"background"}`, 409, "PRECONDITION")
 	send(`{"op":"wait","id":"j"}`, 409, "PRECONDITION")
 	send(`{"op":"jobs"}`, 409, "PRECONDITION")
+	send(`{"op":"runtime-status"}`, 409, "PRECONDITION")
 	for _, task := range []string{"自检", "ZIP打包", "文件校验"} {
 		send(`{"op":"act","task":"`+task+`"}`, 409, "PRECONDITION")
 	}

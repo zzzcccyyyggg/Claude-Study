@@ -15,6 +15,7 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
+	worker   *os.Process
 	observed chan proto.WorkspaceRegion
 	region   proto.WorkspaceRegion
 	gateway  gate.Replay
@@ -26,37 +27,12 @@ type localSlot struct {
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
 func openSlotWithTools(tools string) (*localSlot, error) {
-	dir, e := os.MkdirTemp("", "zones-slot-")
+	f, cleanup, e := openStationFolder(tools)
 	if e != nil {
 		return nil, e
 	}
-	d, e := vmagent.OpenDiskProjects(dir)
-	if e != nil {
-		os.RemoveAll(dir)
-		return nil, e
-	}
-	area, e := vmagent.OpenFileArea(d, 64<<20)
-	if e != nil {
-		d.Close()
-		os.RemoveAll(dir)
-		return nil, e
-	}
-	f, e := vmagent.OpenFolderService(area)
-	if e != nil {
-		area.Close()
-		d.Close()
-		os.RemoveAll(dir)
-		return nil, e
-	}
-	s := &localSlot{done: make(chan error, 1), observed: make(chan proto.WorkspaceRegion, 1)}
-	s.cleanup = func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
-	if tools != "" {
-		if e = f.UseWindowsTools(tools); e != nil {
-			s.cleanup()
-			return nil, e
-		}
-	}
-	s.gateway.State = gate.Snapshot{Paired: true, Caps: []string{"workspace-region"}, Policy: gate.PolicyFile{Server: []string{"task"}, Set: []string{"task"}}}
+	s := newSlot()
+	s.cleanup = cleanup
 	a, b := net.Pipe()
 	go func() { defer b.Close(); s.done <- serveObserved(b, f, nil, s.observed) }()
 	if e = s.gateway.AttachLocal(a); e != nil {
@@ -67,7 +43,45 @@ func openSlotWithTools(tools string) (*localSlot, error) {
 	}
 	return s, nil
 }
-func (s *localSlot) close() { s.gateway.Close(); <-s.done; clear(s.checks); s.cleanup() }
+
+func newSlot() *localSlot {
+	s := &localSlot{done: make(chan error, 1), observed: make(chan proto.WorkspaceRegion, 1)}
+	s.gateway.State = gate.Snapshot{Paired: true, Caps: []string{"workspace-region"}, Policy: gate.PolicyFile{Server: []string{"task"}, Set: []string{"task"}}}
+	return s
+}
+
+func openStationFolder(tools string) (*vmagent.FolderService, func(), error) {
+	dir, e := os.MkdirTemp("", "zones-slot-")
+	if e != nil {
+		return nil, nil, e
+	}
+	d, e := vmagent.OpenDiskProjects(dir)
+	if e != nil {
+		os.RemoveAll(dir)
+		return nil, nil, e
+	}
+	area, e := vmagent.OpenFileArea(d, 64<<20)
+	if e != nil {
+		d.Close()
+		os.RemoveAll(dir)
+		return nil, nil, e
+	}
+	f, e := vmagent.OpenFolderService(area)
+	if e != nil {
+		area.Close()
+		d.Close()
+		os.RemoveAll(dir)
+		return nil, nil, e
+	}
+	cleanup := func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
+	if tools != "" {
+		if e = f.UseWindowsTools(tools); e != nil {
+			cleanup()
+			return nil, nil, e
+		}
+	}
+	return f, cleanup, nil
+}
 
 func (s *localSlot) configure(ctx context.Context, next proto.WorkspaceRegion) error {
 	if !next.Valid() {

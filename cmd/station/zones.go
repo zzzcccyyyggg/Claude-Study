@@ -20,6 +20,8 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	Seen        *seenInput              `json:"seen,omitempty"`
+	Calibration *calibrationInput       `json:"calibration,omitempty"`
 	Assistant   *assistantInput         `json:"assistant,omitempty"`
 	Tick        *bridgeTickInput        `json:"tick,omitempty"`
 	Index       int                     `json:"index,omitempty"`
@@ -48,6 +50,7 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	legacySplit                           bool
 	job                                   *pendingStationJob
 	stationJobID                          string
 	stationSlot                           int
@@ -69,6 +72,8 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	legacyStorage  bool
+	processes      bool
 	jobsLost       bool
 	legacyWorkflow bool
 	legacyInbound  bool
@@ -98,6 +103,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	calibration    *wxbridge.Calibration
 	jobOwners      []stationOwner
 	inbox          *xfer.Server
 	modelsChanged  bool
@@ -223,7 +229,7 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 				pending++
 				if r.Command == "stop" && z.queue.Interrupt(id) {
 					z.finishActivity(t, false)
-					delete(z.turns, id)
+					z.discardTurn(id)
 				}
 			}
 			z.wechat.SetBusy(r.Thread, z.hasReady(r.Thread))
@@ -247,6 +253,11 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	if len(z.turns) >= 64 {
 		return row{"action": "drop", "reason": "queue_full"}
 	}
+	defer func() {
+		if t.id == "" {
+			t.closeTransfer()
+		}
+	}()
 	for i, file := range r.Attachments {
 		if z.legacyInbound && len(file.Data) > station.InlineBytes || len(file.Data) > 20<<20 {
 			return row{"action": "drop", "reason": "inline_limit"}
@@ -348,8 +359,16 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errRestore
 		}
 		s = z.slots[slot.Slot]
+		if !z.replaying && s != nil && s.disconnected() {
+			if z.stationInUse(slot.Slot) {
+				return nil, errors.New("站端已断开，先按原任务编号确认未领取的结果")
+			}
+			s.close()
+			delete(z.slots, slot.Slot)
+			s = nil
+		}
 		if !z.replaying && s == nil {
-			s, e = openSlotWithTools(z.tools)
+			s, e = z.openStation()
 			if e != nil {
 				return nil, errors.New("站端没有就绪")
 			}
@@ -357,8 +376,10 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		}
 		if !z.replaying {
 			if e = s.configure(ctx, region); e != nil {
-				s.close()
-				delete(z.slots, slot.Slot)
+				if !z.stationInUse(slot.Slot) {
+					s.close()
+					delete(z.slots, slot.Slot)
+				}
 				return nil, e
 			}
 		}
@@ -492,10 +513,10 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 		}
 		z.measureText(t.dispatch.carried)
 		z.dispatch.lastOut = z.now
-		delete(z.turns, msg.RequestID)
+		z.discardTurn(msg.RequestID)
 		return row{"action": "ack", "id": msg.ID}, nil
 	}
-	parts, truncated := orca.Split(msg.Text, t.agent, t.member)
+	parts, truncated := z.splitReply(msg.Text, t)
 	out := row{"action": "outbox", "id": msg.ID, "request": msg.RequestID, "to": t.peer, "parts": parts, "truncated": truncated}
 	if t.output != nil || t.decision != nil {
 		if !t.presented {
@@ -522,11 +543,18 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 		out["index"] = t.dispatch.cursor.index
 		out["parts"] = out["parts"].([]string)[t.dispatch.cursor.index:]
 	}
+	t.legacySplit = t.legacySplit || z.legacyStorage
 	t.presented = true
 	return out, nil
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "seen-load" || q.Op == "seen-export" || q.Seen != nil {
+		return z.seenEvent(q)
+	}
+	if q.Op == "calibrate" || q.Op == "calibration" || q.Calibration != nil {
+		return z.calibrationEvent(q)
+	}
 	if q.Op == "assistant" || q.Op == "assistant-status" || q.Assistant != nil {
 		return z.assistantEvent(q)
 	}
@@ -570,6 +598,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.deliveryEvent(q)
 	case "lost-input":
 		return z.lostInput(q)
+	case "runtime-status":
+		return z.runtimeStatus(ctx, q)
 	case "workspace-output":
 		return z.workspaceOutput(ctx, q)
 	case "use-comm", "stations":
@@ -640,7 +670,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			if _, ok := restored.Progress(p.ID); !ok {
 				if t := z.turns[p.ID]; t != nil {
 					z.completed(t, false)
-					t.channel = nil
+					t.closeTransfer()
 					t.inputs = nil
 					t.output = nil
 					t.canCompute = false
@@ -778,6 +808,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		z.history = &zoneHistory{Version: 1, Epoch: z.now.UTC(), Empty: empty}
 		z.now = z.history.Epoch
 	}
+	z.processes = ctx.Value(stationProcesses{}) == true
 	if len(tools) == 1 {
 		z.tools = tools[0]
 	}
@@ -801,6 +832,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 			restored, e = restoreZones(ctx, q.Snapshot)
 			if e == nil {
 				restored.tools = z.tools
+				restored.processes = z.processes
 				z.close()
 				z = restored
 				result = row{"action": "resumed", "pending": len(z.turns)}

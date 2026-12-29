@@ -29,9 +29,30 @@ func (z *zoneSession) allowFiles(enable bool) error {
 	return z.manager.SetFileLink(z.comm, state)
 }
 
-func (z *zoneSession) transport(t *zoneTurn) *turnFiles {
+func (z *zoneSession) newTransfer(now func() time.Time) (*xfer.Server, error) {
+	if z.processes {
+		return xfer.NewDiskServer(now)
+	}
+	return xfer.NewServer(now), nil
+}
+func (t *zoneTurn) closeTransfer() {
+	if t != nil && t.channel != nil {
+		_ = t.channel.server.Close()
+		t.channel = nil
+	}
+}
+
+func (z *zoneSession) discardTurn(id string) {
+	z.turns[id].closeTransfer()
+	delete(z.turns, id)
+}
+
+func (z *zoneSession) transport(t *zoneTurn) (*turnFiles, error) {
 	if t.channel == nil {
-		s := xfer.NewServer(func() time.Time { return z.now })
+		s, e := z.newTransfer(func() time.Time { return z.now })
+		if e != nil {
+			return nil, e
+		}
 		t.channel = &turnFiles{server: s, client: s.Client(func() error {
 			if !z.permitted(t) {
 				return errNoTurn
@@ -39,11 +60,14 @@ func (z *zoneSession) transport(t *zoneTurn) *turnFiles {
 			return z.manager.AuthorizeFiles(z.comm, t.work)
 		})}
 	}
-	return t.channel
+	return t.channel, nil
 }
 
 func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
-	c := z.transport(t)
+	c, e := z.transport(t)
+	if e != nil {
+		return e
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := c.client.Put(ctx, f.Name, f.Data); err != nil {
@@ -59,7 +83,10 @@ func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
 }
 
 func (z *zoneSession) publish(t *zoneTurn, f *labFile) error {
-	c := z.transport(t)
+	c, e := z.transport(t)
+	if e != nil {
+		return e
+	}
 	if err := c.server.Publish(f.Name, f.Data); err != nil {
 		return err
 	}

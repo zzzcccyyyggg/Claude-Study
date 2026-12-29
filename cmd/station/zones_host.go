@@ -54,6 +54,21 @@ func (z *zoneSession) activate(id string) error {
 	return nil
 }
 func (r *zoneRoute) close() {
+	r.closeSlots()
+	for _, t := range r.turns {
+		t.closeTransfer()
+	}
+	if r.outputs != nil {
+		_ = r.outputs.server.Close()
+		r.outputs = nil
+	}
+	if r.inbox != nil {
+		_ = r.inbox.Close()
+		r.inbox = nil
+	}
+}
+
+func (r *zoneRoute) closeSlots() {
 	for n, s := range r.slots {
 		s.close()
 		delete(r.slots, n)
@@ -81,7 +96,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 				z.stationDisconnected(id, 0)
 				for _, r := range z.routes {
 					if r.comm == id || r.work == id {
-						r.close()
+						r.closeSlots()
 					}
 				}
 				z.dropTelemetry(id, 0)

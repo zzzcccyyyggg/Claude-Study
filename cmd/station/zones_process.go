@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"time"
+
+	"wscompute/proto"
+	"wscompute/station"
+)
+
+// Only the public offline launchers enable process-backed workers. A JSON
+// request cannot choose a program, its working directory, or its arguments.
+type stationProcesses struct{}
+
+func (z *zoneSession) openStation() (*localSlot, error) {
+	if !z.processes {
+		return openSlotWithTools(z.tools)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-offline-station-worker"}
+	if z.tools != "" {
+		args = append(args, z.tools)
+	}
+	return startStationProcess(exec.Command(exe, args...))
+}
+
+// Keep the existing framed station protocol on stdin/stdout. The separate
+// observation pipe acknowledges only a region actually applied by the worker.
+func stationWorker(tools string) error {
+	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		info, e := f.Stat()
+		if e != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			return errors.New("worker requires dedicated pipes")
+		}
+	}
+	f, cleanup, e := openStationFolder(tools)
+	if e != nil {
+		return e
+	}
+	defer cleanup()
+	conn := pipeLink(os.Stdin, os.Stdout)
+	defer conn.Close()
+	seen := make(chan proto.WorkspaceRegion, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		out := json.NewEncoder(os.Stderr)
+		for v := range seen {
+			if out.Encode(v) != nil {
+				conn.Close()
+				return
+			}
+		}
+	}()
+	e = serveObserved(conn, f, nil, seen)
+	close(seen)
+	<-finished
+	if errors.Is(e, io.EOF) || errors.Is(e, io.ErrClosedPipe) || errors.Is(e, net.ErrClosed) {
+		return nil
+	}
+	return e
+}
+
+// The parent owns the write end. Closing it also gives the worker EOF
+// when this host exits without going through a graceful shutdown.
+func startStationProcess(cmd *exec.Cmd) (*localSlot, error) {
+	childIn, send, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	recv, childOut, err := os.Pipe()
+	if err != nil {
+		childIn.Close()
+		send.Close()
+		return nil, err
+	}
+	notices, childNotice, err := os.Pipe()
+	if err != nil {
+		childOut.Close()
+		childIn.Close()
+		send.Close()
+		recv.Close()
+		return nil, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = childIn, childOut, childNotice
+	err = cmd.Start()
+	childIn.Close()
+	childOut.Close()
+	childNotice.Close()
+	if err != nil {
+		send.Close()
+		recv.Close()
+		notices.Close()
+		return nil, err
+	}
+	s := newSlot()
+	s.worker = cmd.Process
+	s.cleanup = func() { send.Close(); recv.Close(); notices.Close() }
+	conn := pipeLink(recv, send)
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		scan := bufio.NewScanner(notices)
+		scan.Buffer(make([]byte, 512), 1024)
+		for scan.Scan() {
+			var v proto.WorkspaceRegion
+			if station.DecodeStrict(scan.Bytes(), &v) != nil || !v.Valid() {
+				conn.Close()
+				return
+			}
+			select {
+			case s.observed <- v:
+			default:
+				conn.Close()
+				return
+			}
+		}
+	}()
+	go func() {
+		e := cmd.Wait()
+		// An unexpected exit must also wake any pending gate calls.
+		conn.Close()
+		<-drained
+		s.done <- e
+	}()
+	if e := s.gateway.AttachLocal(conn); e != nil {
+		s.close()
+		return nil, e
+	}
+	return s, nil
+}
+
+func (s *localSlot) close() {
+	s.gateway.Close()
+	if s.worker != nil {
+		s.cleanup()
+		select {
+		case <-s.done:
+		case <-time.After(5 * time.Second):
+			_ = s.worker.Kill()
+			<-s.done
+		}
+	} else {
+		<-s.done
+		s.cleanup()
+	}
+	clear(s.checks)
+}
+
+func (s *localSlot) disconnected() bool {
+	return s.worker != nil && !s.gateway.LocalStatus().Online
+}
+
+func (z *zoneSession) stationInUse(slot int) bool {
+	for _, t := range z.turns {
+		if t.job != nil && t.stationSlot == slot {
+			return true
+		}
+	}
+	return false
+}

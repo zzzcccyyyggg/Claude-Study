@@ -103,7 +103,7 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 	if (t.decision != nil || t.output != nil) && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 		return part, errNoTurn
 	}
-	parts, _ := orca.Split(msg.Text, t.agent, t.member)
+	parts, _ := z.splitReply(msg.Text, t)
 	if t.decision != nil && t.decision.Status == "offered" {
 		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
 	}
@@ -232,7 +232,7 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 		case "final":
 			// The same event validated the exact queue head in pendingPart.
 			if z.ackReply(q.ID) {
-				delete(z.turns, p.turn.id)
+				z.discardTurn(p.turn.id)
 			}
 		}
 	}

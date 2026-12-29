@@ -12,11 +12,22 @@ type assistantInput struct {
 	UseResult bool `json:"use_result,omitempty"`
 }
 
+func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
+	if z.legacyStorage || t.legacySplit {
+		return orca.SplitV5(text, t.agent, t.member)
+	}
+	return orca.Split(text, t.agent, t.member)
+}
+
 func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, error) {
 	if t == nil || t.job != nil {
 		return orca.Transition{}, errNoTurn
 	}
-	next, e := z.backend.Step(z.queue, z.now, t.id, &t.terminal, f)
+	step := z.backend.Step
+	if z.legacyStorage {
+		step = z.backend.StepV5
+	}
+	next, e := step(z.queue, z.now, t.id, &t.terminal, f)
 	if e != nil {
 		return orca.Transition{}, e
 	}
@@ -36,7 +47,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, e
 	}
 	if next.Next == "failed" {
 		t.output = nil
-		t.channel = nil
+		t.closeTransfer()
 	}
 	if next.Next == "completed" || next.Next == "failed" {
 		t.inputs = nil
@@ -90,6 +101,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	a := *q.Assistant
+	if z.legacyStorage && (a.Startup != "" || a.Wait != "") {
+		return nil, errNoTurn
+	}
 	if q.ID == "" {
 		if a != (assistantInput{}) {
 			return nil, errNoTurn
@@ -142,6 +156,9 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput)
 	}
 	need, err := z.backend.Next(z.queue, p.ID, &t.terminal, z.now)
 	if err != nil || need.Delay > 0 {
+		return nil, errNoTurn
+	}
+	if a.Startup != "" && need.Next != "open" && need.Next != "before" || a.Wait != "" && need.Next != "wait" {
 		return nil, errNoTurn
 	}
 	steps := []string{}

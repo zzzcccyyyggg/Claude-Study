@@ -1,5 +1,5 @@
 // Package xfer models a restricted file channel between two synthetic
-// workspaces. It operates entirely on byte slices and in-process pipes.
+// workspaces. In-process pipes serve either memory or private temporary files.
 package xfer
 
 import (
