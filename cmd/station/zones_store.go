@@ -18,10 +18,11 @@ import (
 // The write before execution is a fence for interrupted fixed jobs: the
 // next process reports an uncertain result instead of submitting it again.
 type savedZones struct {
-	Version  int      `json:"version"`
-	Snapshot []byte   `json:"snapshot"`
-	Pending  string   `json:"pending,omitempty"`
-	Checksum [32]byte `json:"checksum"`
+	Incoming *interruptedInput `json:"incoming,omitempty"`
+	Version  int               `json:"version"`
+	Snapshot []byte            `json:"snapshot"`
+	Pending  string            `json:"pending,omitempty"`
+	Checksum [32]byte          `json:"checksum"`
 }
 
 // Bind the execution fence to the exact transcript. The inner checkpoint
@@ -32,6 +33,12 @@ func (p *savedZones) checksum() [32]byte {
 	io.WriteString(h, "offline-zones-store-v2\x00")
 	io.WriteString(h, p.Pending)
 	h.Write([]byte{0})
+	if p.Incoming != nil {
+		raw, _ := json.Marshal(p.Incoming)
+		io.WriteString(h, "incoming\x00")
+		h.Write(raw)
+		h.Write([]byte{0})
+	}
 	h.Write(p.Snapshot)
 	return [32]byte(h.Sum(nil))
 }
@@ -94,7 +101,7 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 		}
 		return z, nil
 	}
-	if err != nil || len(raw) > 6<<20 || station.DecodeStrict(raw, &prev) != nil || prev.Version != 2 || prev.Checksum != prev.checksum() {
+	if err != nil || len(raw) > 6<<20 || station.DecodeStrict(raw, &prev) != nil || prev.Version != 2 || prev.Incoming != nil && prev.Pending != "" || prev.Checksum != prev.checksum() {
 		return nil, errRestore
 	}
 	// Only accept the writer's exact envelope. Unknown, duplicate or
@@ -114,13 +121,19 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 		z.close()
 		return nil, errRestore
 	}
+	if prev.Incoming != nil {
+		if err = z.restoreInput(prev.Incoming); err != nil {
+			z.close()
+			return nil, errRestore
+		}
+	}
 	if prev.Pending != "" {
 		out, e := z.interrupted(prev.Pending)
 		if e != nil {
 			z.close()
 			return nil, errRestore
 		}
-		z.history.append(zoneRecord{Dispatch: true, Revision: 1, Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
+		z.history.append(zoneRecord{Dispatch: true, Revision: 2, Request: zoneInput{Op: "interrupted", ID: prev.Pending}, Result: rowHash(out)})
 	}
 	// Resolve the fixed job fence first. A request that reached compute
 	// already has a delivery receipt and must not produce a second warning.
@@ -130,9 +143,9 @@ func loadStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty bool) 
 		return nil, err
 	}
 	if recovery != nil {
-		z.history.append(zoneRecord{Dispatch: true, Revision: 1, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
+		z.history.append(zoneRecord{Dispatch: true, Revision: 2, Request: zoneInput{Op: "auto-recover"}, Result: rowHash(recovery)})
 	}
-	if prev.Pending != "" || recovery != nil {
+	if prev.Incoming != nil || prev.Pending != "" || recovery != nil {
 		if err = z.save(s, ""); err != nil {
 			z.close()
 			return nil, err

@@ -128,6 +128,15 @@ func sensitiveEvent(q zoneInput) bool {
 		m.Attachment = &a
 		q.Message = &m
 	}
+	if q.Interrupted != nil && q.Interrupted.Panel != nil {
+		if q.Panel != nil {
+			return true
+		}
+		v := *q.Interrupted
+		q.Panel = v.Panel
+		v.Panel = nil
+		q.Interrupted = &v
+	}
 	if q.Panel != nil {
 		p := *q.Panel
 		p.PNG = nil
@@ -159,6 +168,9 @@ func sensitiveRecord(rec zoneRecord) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
+	if q.Op == "unsent" || q.Op == "delivery-status" {
+		return true
+	}
 	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {
 		return true
 	}
@@ -181,6 +193,9 @@ func readOnlyZoneEvent(q zoneInput) bool {
 }
 
 func failedWithoutChanges(q zoneInput, result row) bool {
+	if q.Op == "drain" && (result["status"] == "pending" || result["status"] == "wait") {
+		return true
+	}
 	return q.Op == "verify-delivery" && result["action"] == "unconfirmed" || result["changed"] != true && result["ok"] == false && (q.Op == "admin" || q.Op == "panel-api" && result["completed"] == 0)
 }
 
@@ -190,7 +205,7 @@ func (h *zoneHistory) room(q zoneInput) bool {
 	if h == nil || h.full {
 		return false
 	}
-	rec := zoneRecord{Dispatch: true, Revision: 1, Request: q}
+	rec := zoneRecord{Dispatch: true, Revision: 2, Request: q}
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

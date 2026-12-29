@@ -13,31 +13,36 @@ import (
 	"wscompute/wxbridge"
 )
 
+func interruptedFrame(t *testing.T, title string, lines []string) *panelInput {
+	img := image.NewGray(image.Rect(0, 0, 1000, 800))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.Gray{Y: 232}), image.Point{}, draw.Src)
+	head := wxbridge.OCRLine{X0: 340, Y0: 40, X1: 399, Y1: 60, Text: title, Score: .99}
+	p := &panelInput{Header: []wxbridge.OCRLine{head}}
+	for i, txt := range lines {
+		if i > 0 {
+			p.Evidence = append(p.Evidence, panelEvidence{Index: i, Copied: txt})
+		}
+		top := 120 + i*75
+		draw.Draw(img, image.Rect(372, top, 535, top+42), image.White, image.Point{}, draw.Src)
+		p.Lines = append(p.Lines, wxbridge.OCRLine{X0: 382, Y0: top + 12, X1: 488, Y1: top + 30, Text: txt, Score: .99})
+	}
+	var b bytes.Buffer
+	if e := png.Encode(&b, img); e != nil {
+		t.Fatal(e)
+	}
+	p.PNG = b.Bytes()
+	return p
+}
+
 func TestZonePanelToQueue(t *testing.T) {
 	f := startZoneFlow(t)
 	// Only the new statement on the second screen has copy evidence.
 	frame := func(title string, more bool) *panelInput {
-		img := image.NewGray(image.Rect(0, 0, 1000, 800))
-		draw.Draw(img, img.Bounds(), image.NewUniform(color.Gray{Y: 232}), image.Point{}, draw.Src)
-		head := wxbridge.OCRLine{X0: 340, Y0: 40, X1: 399, Y1: 60, Text: title, Score: .99}
-		p := &panelInput{Header: []wxbridge.OCRLine{head}}
-		for i, txt := range []string{"上一条", "@codex 进度"} {
-			if i == 1 && !more {
-				break
-			}
-			top := 120 + i*75
-			draw.Draw(img, image.Rect(372, top, 535, top+42), image.White, image.Point{}, draw.Src)
-			p.Lines = append(p.Lines, wxbridge.OCRLine{X0: 382, Y0: top + 12, X1: 488, Y1: top + 30, Text: txt, Score: .99})
-		}
+		lines := []string{"上一条"}
 		if more {
-			p.Evidence = []panelEvidence{{Index: 1, Copied: "@codex 进度"}}
+			lines = append(lines, "@codex 进度")
 		}
-		var b bytes.Buffer
-		if e := png.Encode(&b, img); e != nil {
-			t.Fatal(e)
-		}
-		p.PNG = b.Bytes()
-		return p
+		return interruptedFrame(t, title, lines)
 	}
 	obs := func(id string, p *panelInput) row {
 		return f.step("observed", zoneInput{Op: "observe", ID: id, Panel: p})
@@ -127,5 +132,66 @@ func TestZoneNoExportOfSuppressedTurn(t *testing.T) {
 	}
 	if !sensitiveEvent(zoneInput{Backend: &orca.Frame{Kind: "after", Envelope: json.RawMessage(`{"ok":true,"result":{"terminal":{"tail":["密码为四个汉字"]}}}`)}}) {
 		t.Fatal("exported sensitive screen")
+	}
+}
+
+// Interrupt while accepting a column of incoming messages. Resuming the
+// same capture ID must submit the unseen tail with its original position.
+func TestInputFrameRecoveryCommitsOnlyPrefix(t *testing.T) {
+	z, s := restartSession(t, t.TempDir())
+	ctx := t.Context()
+	f := &collectionFlow{t, z}
+	frame := func(id string, n int) zoneInput {
+		lines := []string{"历史气泡", "确认昨天状态", "计划未来活动", "测试最新文字"}
+		return zoneInput{Op: "observe", ID: id, Panel: interruptedFrame(t, "主控", lines[:n])}
+	}
+	f.send(frame("base", 1), "observed")
+	if err := z.save(s, ""); err != nil {
+		t.Fatal(err)
+	}
+	live := f.send(frame("new", 3), "observed")
+	if len(live["items"].([]row)) != 2 {
+		t.Fatal(live)
+	}
+	var marked savedZones
+	if err := s.Load("session.json", &marked); err != nil || marked.Incoming == nil || marked.Incoming.Bubble != 2 || marked.Incoming.Mark.Text != "计划未来活动" {
+		t.Fatal(marked.Incoming, err)
+	}
+	restored, err := loadStored(ctx, s, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restored.close)
+	f.z = restored
+	if len(restored.turns) != 1 || len(restored.dispatch.notes) != 2 {
+		t.Fatal(restored.turns, restored.dispatch.notes)
+	}
+	first := restored.queue.Pending()[0]
+	if !strings.Contains(first.Text, "确认昨天状态") {
+		t.Fatal(first)
+	}
+	notice := restored.dispatch.notes[1]
+	if notice.kind != "restarted" || notice.to != "主控" || !strings.Contains(notice.text, "计划未来活动") {
+		t.Fatal(notice)
+	}
+	persisted, err := loadStored(ctx, s, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(persisted.close)
+	if len(persisted.dispatch.notes) != 2 || persisted.dispatch.notes[1].id != notice.id {
+		t.Fatal(persisted.dispatch.notes)
+	}
+	f.z = persisted
+	got := f.send(frame("new", 4), "observed")["items"].([]row)
+	if len(got) != 1 || got[0]["action"] != "forward" || !strings.Contains(got[0]["body"].(string), "测试最新文字") {
+		t.Fatal(got)
+	}
+	if duplicate := f.send(frame("other", 4), "observed")["items"].([]row); len(duplicate) != 0 {
+		t.Fatal(duplicate)
+	}
+	f.restart()
+	if len(f.z.queue.Pending()) != 2 {
+		t.Fatal(f.z.queue.Pending())
 	}
 }

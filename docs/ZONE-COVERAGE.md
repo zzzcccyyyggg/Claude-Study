@@ -33,6 +33,9 @@
 |[助手回执](BACKEND.md)|693 / 693|列举、创建、读取、发送和等待五类合成回执的选定字段|
 |[终端答复提取](SCREEN.md)|439 / 439|已解码文本中的回显、工具记录、正文、敏感标记、人工确认提示与等待决策|
 |[批次、编号和历史](BATCH.md)|444 / 444|合并时机、未读等待、名单淘汰、历史截断和对齐|
+|[投递节奏与故障](DRAIN.md)|131 / 131|356 步，覆盖已发、未确定、错误、暂存丢失和限速|
+|[接收中断](INFLIGHT.md)|416 / 416|摘要、标记、重启提醒、群转主控与过期|
+|[消息耗时](TIMING.md)|564 / 564|早回执、发送起点、整数舍入、桥状态摘要|
 |[活动时段与收件人](ACTIVITY.md)|375 / 375|2,865 次观察，覆盖发送、结束、重叠、重启和撤销|
 |[工作区目录轮询](POLLING.md)|283 / 283|初始目录、稳定性检查、退避、重试和去重|
 |[答复提及和主动领取](MENTIONS.md)|210 / 210|文件名边界、换行、编码、优先级与重名歧义|
@@ -122,7 +125,7 @@
 |`screen_diff`|已对照|[终端文字提取](../orca/screen.go)及[边界测试](../orca/screen_test.go)，输入为文本行|
 |`layout`、`bubbles`|部分|[五点布局](../wxbridge/layout.go)和[气泡合并](../wxbridge/bubbles.go)，缺不同客户端主题及真实窗口校准|
 |`ocr`|部分|[离线识别](../scripts/recognize.py)已运行原版模型，仅核对合成图|
-|`run`、`bridge`|部分|[事件处理](../wxbridge/bridge.go)和名单重载，缺常驻进程与真实客户端状态|
+|`run`、`bridge`|部分|[事件处理](../wxbridge/bridge.go)、名单重载、[分段投递与中断恢复](DELIVERY.md)已接入离线会话。缺常驻进程与真实客户端状态|
 |`gate`、`decide`、`sanitize`、`common`|部分|[路由判断](../wxbridge/route.go)和[文字规整](../wxbridge/text.go)，字符兼容范围有限，交付时拒绝歧义|
 |`seen`|部分|[历史对齐](../wxbridge/seen.go)，未验证真实滚动、遮挡和长期记录|
 |`inbound`、`fileguard`|部分|[附件接收](../wxbridge/files.go)与[文件检查](../wxbridge/outbound_policy.go)，未对接实际客户端目录|

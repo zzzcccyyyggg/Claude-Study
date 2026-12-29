@@ -343,23 +343,41 @@ func (b *Bridge) PendingReply(requestID string) (Reply, bool) {
 	return Reply{}, false
 }
 
-func (b *Bridge) Peek() (Reply, bool) {
+func (b *Bridge) Peek() (Reply, bool) { return b.PeekExcept(nil) }
+func (b *Bridge) Ack(id string) bool  { return b.AckExcept(id, nil) }
+
+// PeekExcept temporarily skips suspended requests, preserving their order
+// and receipts until their file grants become available again.
+func (b *Bridge) PeekExcept(suspended map[string]bool) (Reply, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.data.Outbox) == 0 {
-		return Reply{}, false
+	for _, msg := range b.data.Outbox {
+		if !suspended[msg.RequestID] {
+			return msg, true
+		}
 	}
-	return b.data.Outbox[0], true
+	return Reply{}, false
 }
-func (b *Bridge) Ack(id string) bool {
+
+// AckExcept can retire only the first eligible reply. Never accept an
+// arbitrary ID from a different position, even with an explicit grant.
+func (b *Bridge) AckExcept(id string, suspended map[string]bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.data.Outbox) == 0 || b.data.Outbox[0].ID != id {
-		return false
+	for i, msg := range b.data.Outbox {
+		if suspended[msg.RequestID] {
+			continue
+		}
+		if msg.ID != id {
+			return false
+		}
+		out := b.data.Outbox
+		copy(out[i:], out[i+1:])
+		out[len(out)-1] = Reply{}
+		b.data.Outbox = out[:len(out)-1]
+		return true
 	}
-	b.data.Outbox[0] = Reply{}
-	b.data.Outbox = b.data.Outbox[1:]
-	return true
+	return false
 }
 
 // Drain transfers all pending replies to an in-memory owner. Use Peek

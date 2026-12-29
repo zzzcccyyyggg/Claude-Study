@@ -16,6 +16,8 @@
 
 ## 观察字段
 
+面板实际使用[逐段投递](DELIVERY.md)。每次 `drain` 只提供一份观察，`unsure` 会结束当前段，`failed` 有重试上限。`verify-delivery` 保留整条核对的旧行为。一旦进入逐段投递，不能混用整条确认。
+
 `Bridge.CheckDelivery(peer, text, media, evidence)` 核对单段待发文字或一份附件。该方法不改变历史记录或队列。调用方另行检查工作区授权和回执归属。
 
 |字段|输入约定|

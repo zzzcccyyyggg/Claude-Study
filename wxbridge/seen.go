@@ -58,7 +58,7 @@ func align(previous, current []bubble, same func(a, b bubble) bool) (string, int
 func (b *Bridge) Observe(now time.Time, title string, events []Event) (string, []Result) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.observe(now, title, events, b.selectRoute(title), false)
+	return b.observe(now, title, events, b.selectRoute(title), false, nil)
 }
 
 // ObserveSelected uses a single exact chat identity for an entire screen.
@@ -70,10 +70,33 @@ func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, gr
 	if p == nil || p.group() != group {
 		return "unknown-peer", nil
 	}
-	return b.observe(now, title, events, p, true)
+	return b.observe(now, title, events, p, true, nil)
 }
 
-func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool) (string, []Result) {
+type screenGuard struct {
+	before  func(int) error
+	stop    int
+	stopped bool
+	err     error
+}
+
+// ObserveGuarded runs before under the bridge lock for each fresh incoming
+// bubble. The callback must not call the bridge. A non-negative stop commits
+// the screen through that bubble but processes only earlier entries.
+// Discard the instance on a callback error.
+func (b *Bridge) ObserveGuarded(now time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.selected(title)
+	if p == nil || p.group() != group {
+		return "unknown-peer", nil, false, nil
+	}
+	g := &screenGuard{before: before, stop: stop}
+	how, results := b.observe(now, title, events, p, true, g)
+	return how, results, g.stopped, g.err
+}
+
+func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool, guard *screenGuard) (string, []Result) {
 	if p == nil {
 		return "unknown-peer", nil
 	}
@@ -94,8 +117,11 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	// The limit applies to the committed history, not the visible screen.
 	// An earlier line may be the only anchor for a long burst of messages.
 	history := current
+	if guard != nil && guard.stop >= 0 && guard.stop < len(current) && (how == "lost" || guard.stop >= cut) {
+		history = current[:guard.stop+1]
+	}
 	if how == "overlap" {
-		history = append(previous, current[cut:]...)
+		history = append(previous, history[cut:]...)
 	}
 	if len(history) > 50 {
 		history = append([]bubble(nil), history[len(history)-50:]...)
@@ -132,8 +158,23 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		if strict && p.group() && p.members[fold(e.Sender)] != e.Sender {
 			continue
 		}
+		if guard != nil {
+			if i == guard.stop {
+				guard.stopped = true
+				break
+			}
+			if guard.before != nil {
+				if guard.err = guard.before(i); guard.err != nil {
+					break
+				}
+			}
+		}
 		e.Title = title
-		out = append(out, b.handle(now, p, e))
+		item := b.handle(now, p, e)
+		if guard != nil {
+			item.BubbleIndex = i
+		}
+		out = append(out, item)
 	}
 	return how, out
 }

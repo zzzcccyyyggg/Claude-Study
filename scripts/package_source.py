@@ -14,6 +14,11 @@ GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto works
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
     "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/zones.py",
+    "scripts/delivery.py", "docs/DELIVERY.md", "docs/TIMING.md", "docs/INFLIGHT.md", "docs/DRAIN.md",
+    "wxbridge/drain.go", "wxbridge/drain_test.go", "wxbridge/inflight.go", "wxbridge/inflight_test.go",
+    "wxbridge/timing.go", "wxbridge/timing_summary.go", "wxbridge/timing_test.go",
+    "cmd/station/zones_delivery.go", "cmd/station/zones_delivery_test.go", "cmd/station/zones_inflight.go",
+    "cmd/station/zones_inflight_test.go", "cmd/station/zones_panel_test.go",
     "scripts/outputs.py", "docs/OUTPUTS.md", "docs/ACTIVITY.md", "docs/MENTIONS.md", "docs/POLLING.md",
     "cmd/station/zones_output.go", "cmd/station/zones_output_dispatch.go", "cmd/station/zones_output_test.go",
     "cmd/station/zones_output_mentions_test.go", "orca/activity.go", "orca/output.go", "wxbridge/outbound_mentions.go",

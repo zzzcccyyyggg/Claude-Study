@@ -13,6 +13,9 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	needsFiles                  bool
+	cursor                      deliveryCursor
+	marks                       wxbridge.TimingMarks
 	file                        *wxbridge.FileDecision
 	attachment                  *labFile
 	serial                      uint64
@@ -37,10 +40,12 @@ type dispatchState struct {
 	lastReply       map[string]time.Time
 }
 type turnDispatch struct {
-	early         bool
-	started, sent time.Time
-	lastProblem   string
-	completed     uint64
+	cursor         deliveryCursor
+	marks, carried wxbridge.TimingMarks
+	early          bool
+	started, sent  time.Time
+	lastProblem    string
+	completed      uint64
 }
 
 func (d *dispatchState) next() uint64 {
@@ -71,8 +76,12 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 		}
 		d.notes = slices.Delete(d.notes, i, i+1)
 	}
+	var marks wxbridge.TimingMarks
+	if kind == "ack" {
+		marks = t.dispatch.marks
+	}
 	seq := d.next()
-	d.notes = append(d.notes, dispatchNote{serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind,
+	d.notes = append(d.notes, dispatchNote{marks: marks, serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind,
 		text: text, to: to, peer: t.peer, member: t.member, agent: t.agent, thread: t.thread})
 }
 
@@ -88,6 +97,7 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 			}
 		}
 		t.dispatch.early = true
+		t.dispatch.marks.Early = true
 		z.progress(t, "ack", "已开始处理", false)
 	} else if t.member == "" {
 		z.progress(t, "queued", fmt.Sprintf("排队中，前面还有 %d 条", pos-1), false)
@@ -101,7 +111,11 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	// A final result supersedes any undelivered early acknowledgment to
 	// this peer and target. Queue and retry notices retain their order.
 	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
-		return n.kind == "ack" && n.to == t.peer && n.agent == t.agent
+		carry := n.kind == "ack" && n.to == t.peer && n.agent == t.agent
+		if carry {
+			t.dispatch.carried = n.marks
+		}
+		return carry
 	})
 	if answered {
 		if d.lastReply == nil {
@@ -123,6 +137,7 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 	}
 	if kind == "send" && next.Next == "wait" && (next.Signal == "delivered" || next.Signal == "started") {
 		d.sent = z.now
+		d.marks = d.marks.Submitted(z.now)
 		if t.member == "" {
 			z.activity.Start(t.peer, t.thread, z.now)
 		}
@@ -183,37 +198,51 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 	}
 }
 
+// dispatchFront applies ordering and authorization to all delivery APIs.
+func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
+	d := &z.dispatch
+	var note *dispatchNote
+	// A paused file link must not starve later text acknowledgments.
+	index := slices.IndexFunc(d.notes, func(n dispatchNote) bool {
+		return n.kind != "output" && !n.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil
+	})
+	if index >= 0 {
+		note = &d.notes[index]
+	}
+	if msg, ok := z.nextReply(); ok {
+		t := z.turns[msg.RequestID]
+		if t == nil {
+			return -1, nil, errNoTurn
+		}
+		if note == nil || t.dispatch.completed < note.serial {
+			return -1, t, nil
+		}
+	}
+	if note == nil || !z.authorized(&zoneTurn{work: z.work, peer: note.peer, member: note.member}) {
+		return -1, nil, errNoTurn
+	}
+	if note.to != note.peer && (note.to != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: note.to})) {
+		return -1, nil, errNoTurn
+	}
+	return index, nil, nil
+}
+
 func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 	d := &z.dispatch
 	if q.Op == "dispatch-peek" && (q.ID != "" || q.Message != nil || q.Task != "" || q.Answer != "" || q.Mode != "" || q.Roster != nil || q.Sequence != 0 || q.Zone != "" || len(q.Params) != 0 || q.Slot != 0 || q.Seconds != 0) {
 		return nil, errNoTurn
 	}
-	var note *dispatchNote
-	// A paused file link must not starve later text acknowledgments.
-	index := slices.IndexFunc(d.notes, func(n dispatchNote) bool {
-		return n.kind != "output" || z.manager.AuthorizeFiles(z.comm, z.work) == nil
-	})
-	if index >= 0 {
-		note = &d.notes[index]
+	index, turn, err := z.dispatchFront()
+	if err != nil {
+		return nil, err
 	}
-	if msg, ok := z.queue.Peek(); ok {
-		t := z.turns[msg.RequestID]
-		if t == nil {
+	if turn != nil {
+		if q.Op != "dispatch-peek" {
 			return nil, errNoTurn
 		}
-		if note == nil || t.dispatch.completed < note.serial {
-			if q.Op != "dispatch-peek" {
-				return nil, errNoTurn
-			}
-			return z.deliver(zoneInput{Op: "peek"})
-		}
+		return z.deliver(zoneInput{Op: "peek"})
 	}
-	if note == nil || !z.authorized(&zoneTurn{work: z.work, peer: note.peer, member: note.member}) {
-		return nil, errNoTurn
-	}
-	if note.to != note.peer && (note.to != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: note.to})) {
-		return nil, errNoTurn
-	}
+	note := &d.notes[index]
 	parts := []string{}
 	if note.text != "" {
 		parts = append(parts, note.text)
@@ -229,7 +258,7 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 		}
 		return out, nil
 	}
-	if !note.presented || note.id != q.ID {
+	if !note.presented || note.id != q.ID || note.cursor.started {
 		return nil, errNoTurn
 	}
 	if q.Op == "verify-delivery" {
@@ -241,6 +270,7 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 		z.recordFile(note.to, note.attachment.Name, "sent", false)
 		z.confirmOutput(note.attachment.Name, note.file.ID)
 	}
+	z.measureText(note.marks)
 	d.notes = slices.Delete(d.notes, index, index+1)
 	d.lastOut = z.now
 	return row{"action": "ack", "id": q.ID}, nil
@@ -250,7 +280,7 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 // notices to the new primary contact.
 func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 	d := &z.dispatch
-	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
+	withdrawn := func(n dispatchNote) bool {
 		if n.to != n.peer && z.wechat.PrimaryContact() != n.to {
 			return true
 		}
@@ -263,6 +293,10 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 			}
 		}
 		return true
+	}
+	d.notes = slices.DeleteFunc(d.notes, withdrawn)
+	z.delivery.unsent = slices.DeleteFunc(z.delivery.unsent, func(f failedText) bool {
+		return withdrawn(dispatchNote{peer: f.peer, agent: f.agent, member: f.member, to: f.to})
 	})
 	active := map[string]bool{}
 	for _, peer := range next.Contacts {

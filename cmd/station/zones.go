@@ -19,28 +19,30 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
-	Output     *outputInput            `json:"output,omitempty"`
-	Yield      *wxbridge.YieldEvent    `json:"yield,omitempty"`
-	Stations   *[]workspace.Station    `json:"stations,omitempty"`
-	Diagnostic *diagRequest            `json:"diagnostic,omitempty"`
-	Delivery   []wxbridge.ChatEvidence `json:"delivery,omitempty"`
-	API        *panelRequest           `json:"api,omitempty"`
-	Admin      *adminInput             `json:"admin,omitempty"`
-	Panel      *panelInput             `json:"panel,omitempty"`
-	Backend    *orca.Frame             `json:"backend,omitempty"`
-	Snapshot   []byte                  `json:"snapshot,omitempty"`
-	Params     []string                `json:"params,omitempty"`
-	Zone       string                  `json:"zone,omitempty"`
-	Roster     json.RawMessage         `json:"roster,omitempty"`
-	Op         string                  `json:"op"`
-	Message    *wxbridge.Event         `json:"message,omitempty"`
-	Seconds    int                     `json:"seconds,omitempty"`
-	Sequence   uint64                  `json:"seq,omitempty"`
-	Mode       string                  `json:"mode,omitempty"`
-	ID         string                  `json:"id,omitempty"`
-	Task       string                  `json:"task,omitempty"`
-	Answer     string                  `json:"answer,omitempty"`
-	Slot       int                     `json:"slot,omitempty"`
+	Index       int                     `json:"index,omitempty"`
+	Interrupted *interruptedInput       `json:"interrupted,omitempty"`
+	Output      *outputInput            `json:"output,omitempty"`
+	Yield       *wxbridge.YieldEvent    `json:"yield,omitempty"`
+	Stations    *[]workspace.Station    `json:"stations,omitempty"`
+	Diagnostic  *diagRequest            `json:"diagnostic,omitempty"`
+	Delivery    []wxbridge.ChatEvidence `json:"delivery,omitempty"`
+	API         *panelRequest           `json:"api,omitempty"`
+	Admin       *adminInput             `json:"admin,omitempty"`
+	Panel       *panelInput             `json:"panel,omitempty"`
+	Backend     *orca.Frame             `json:"backend,omitempty"`
+	Snapshot    []byte                  `json:"snapshot,omitempty"`
+	Params      []string                `json:"params,omitempty"`
+	Zone        string                  `json:"zone,omitempty"`
+	Roster      json.RawMessage         `json:"roster,omitempty"`
+	Op          string                  `json:"op"`
+	Message     *wxbridge.Event         `json:"message,omitempty"`
+	Seconds     int                     `json:"seconds,omitempty"`
+	Sequence    uint64                  `json:"seq,omitempty"`
+	Mode        string                  `json:"mode,omitempty"`
+	ID          string                  `json:"id,omitempty"`
+	Task        string                  `json:"task,omitempty"`
+	Answer      string                  `json:"answer,omitempty"`
+	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
 	dispatch                              turnDispatch
@@ -75,6 +77,7 @@ type zoneSession struct {
 	replaying      bool
 	legacyCommands bool
 	legacyEvents   bool
+	legacyDelivery bool
 	outcome        *recordedJob
 	tools          string
 
@@ -82,6 +85,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	delivery     bridgeDelivery
 	activity     orca.ActivityLedger
 	outputs      *outputDirectory
 	allocation   uint32
@@ -249,6 +253,11 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 	t.id, t.session = receipt.ID, receipt.Session
 	z.turns[t.id] = t
 	if !z.legacyCommands {
+		seen := r.SeenAt
+		if seen.IsZero() && len(r.Attachments) == 0 {
+			seen = z.now
+		}
+		t.dispatch.marks = wxbridge.TimingMarks{Seen: seen, Queued: z.now}
 		z.admitted(t, receipt.Position)
 	}
 	z.wechat.SetBusy(t.thread, true)
@@ -406,7 +415,7 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	if q.Op == "dispatch-peek" || (q.Op == "ack" || q.Op == "verify-delivery") && strings.HasPrefix(q.ID, "notice-") {
 		return z.dispatchDelivery(q)
 	}
-	msg, ok := z.queue.Peek()
+	msg, ok := z.nextReply()
 	if !ok {
 		return nil, errNoTurn
 	}
@@ -420,7 +429,7 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	if q.Op == "ack" || q.Op == "verify-delivery" {
-		if !t.presented || q.ID != msg.ID {
+		if !t.presented || q.ID != msg.ID || t.dispatch.cursor.started {
 			return nil, errNoTurn
 		}
 		if q.Op == "verify-delivery" {
@@ -428,12 +437,13 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 				return result, e
 			}
 		}
-		if !z.queue.Ack(msg.ID) {
+		if !z.ackReply(msg.ID) {
 			return nil, errNoTurn
 		}
 		if t.output != nil {
 			z.recordFile(t.peer, t.output.Name, "sent", false)
 		}
+		z.measureText(t.dispatch.carried)
 		z.dispatch.lastOut = z.now
 		delete(z.turns, msg.RequestID)
 		return row{"action": "ack", "id": msg.ID}, nil
@@ -461,12 +471,16 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	if t.output != nil {
 		out["attachment"] = t.output
 	}
+	if t.dispatch.cursor.started {
+		out["index"] = t.dispatch.cursor.index
+		out["parts"] = out["parts"].([]string)[t.dispatch.cursor.index:]
+	}
 	t.presented = true
 	return out, nil
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
+	if q.Interrupted != nil && q.Op != "lost-input" || q.Index != 0 && q.Op != "drain" && q.Op != "unsent" || q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Op != "drain" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
 		return nil, errNoTurn
 	}
 	if q.Op == "auto-recover" {
@@ -496,6 +510,10 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	switch q.Op {
+	case "drain", "unsent", "delivery-status":
+		return z.deliveryEvent(q)
+	case "lost-input":
+		return z.lostInput(q)
 	case "workspace-output":
 		return z.workspaceOutput(ctx, q)
 	case "use-comm", "stations":
@@ -631,6 +649,22 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 		if q.Message.Attachment != nil && z.manager.AuthorizeFiles(z.comm, z.work) != nil {
 			return row{"action": "drop", "reason": "file-link"}, nil
+		}
+		fault := !z.legacyDelivery && q.Mode == "handle-error"
+		if fault || z.store != nil && !z.replaying {
+			mark, ok := z.wechat.MarkInflight(z.now, *q.Message)
+			if ok && z.store != nil && !z.replaying {
+				if e := z.saveInput(&interruptedInput{Mark: mark, ID: q.Message.ID}); e != nil {
+					return nil, e
+				}
+			}
+			if fault {
+				if !ok || !z.wechat.ConsumeInflight(mark, q.Message.ID) {
+					return nil, errNoTurn
+				}
+				notice := z.wechat.InflightError(mark)
+				return row{"action": "handle-error", "notified": z.notifyIntake(notice), "refresh": notice.Reset}, nil
+			}
 		}
 		return z.receive(z.wechat.HandleSelected(z.now, *q.Message), q.Message.ID), nil
 	case "advance":

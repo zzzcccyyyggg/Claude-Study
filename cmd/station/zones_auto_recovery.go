@@ -11,9 +11,8 @@ import (
 // Do not commit a store image that could not record its own cold start.
 // All routes share one auto-recover event. The independent fixed task
 // fence needs a second slot only while a job is being executed.
-func (z *zoneSession) roomForRecovery(fence string) bool {
+func (z *zoneSession) roomForRecovery(fence string, reserved ...zoneInput) bool {
 	h := z.history
-	var reserved []zoneInput
 	if fence != "" {
 		reserved = append(reserved, zoneInput{Op: "interrupted", ID: fence})
 	}
@@ -39,7 +38,7 @@ routes:
 	}
 	used := h.used
 	for _, q := range reserved {
-		rec := zoneRecord{Dispatch: true, Revision: 1, Request: q}
+		rec := zoneRecord{Dispatch: true, Revision: 2, Request: q}
 		for i := range rec.Result {
 			rec.Result[i] = 255
 		}

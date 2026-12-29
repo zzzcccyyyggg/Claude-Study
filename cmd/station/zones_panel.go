@@ -40,6 +40,9 @@ func (z *zoneSession) receive(r wxbridge.Result, id string) row {
 }
 
 func (z *zoneSession) panel(id string, p *panelInput) (row, error) {
+	return z.panelPrefix(id, p, nil)
+}
+func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interruptedInput) (row, error) {
 	invalid := errors.New("无效的聊天区域或文字证据")
 	if p == nil || id == "" || len(id) > 80 || (len(p.Header) == 0) == (p.Title == "") {
 		return nil, invalid
@@ -76,10 +79,51 @@ func (z *zoneSession) panel(id string, p *panelInput) (row, error) {
 		events[v.Index].Copied = v.Copied
 		events[v.Index].Notified = v.Notified
 	}
-	aligned, results := z.wechat.ObserveSelected(z.now, title, events, p.Group)
+	stop := -1
+	var before func(int) error
+	if interrupted != nil {
+		stop = interrupted.Bubble
+		if stop < 0 || stop >= len(events) || events[stop].ID != interrupted.ID {
+			return nil, errRestore
+		}
+		mark, ok := z.wechat.MarkInflight(z.now, events[stop])
+		if !ok || mark != interrupted.Mark {
+			return nil, errRestore
+		}
+	} else if z.store != nil && !z.replaying {
+		// Prepare before taking the screen lock. The callback may only
+		// write the store, never re-enter the bridge.
+		marks := map[int]wxbridge.InflightMark{}
+		for i, event := range events {
+			if mark, ok := z.wechat.MarkInflight(z.now, event); ok {
+				marks[i] = mark
+			}
+		}
+		before = func(i int) error {
+			mark, ok := marks[i]
+			if !ok {
+				return nil
+			}
+			return z.saveInput(&interruptedInput{Mark: mark, ID: events[i].ID, Panel: p, Capture: id, Bubble: i})
+		}
+	}
+	aligned, results, stopped, err := z.wechat.ObserveGuarded(z.now, title, events, p.Group, before, stop)
+	if err != nil {
+		z.fenced = true
+		return nil, err
+	}
+	if interrupted != nil && !stopped {
+		return nil, errRestore
+	}
 	out := []row{}
 	for i, r := range results {
-		out = append(out, z.receive(r, fmt.Sprintf("screen-%s-%d", id, i)))
+		// After recovering a prefix the ordinal in results starts at zero
+		// again. Bind the request to its position in the original capture.
+		index := i
+		if !z.legacyDelivery {
+			index = r.BubbleIndex
+		}
+		out = append(out, z.receive(r, fmt.Sprintf("screen-%s-%d", id, index)))
 	}
 	return row{"action": "observed", "alignment": aligned, "bubbles": len(events), "items": out}, nil
 }

@@ -195,10 +195,12 @@ func browserEvent(q zoneInput) bool {
 		return q.Output != nil && q.Output.Action == "put" && q.Output.Name == "示例报告.txt" && q.Output.Fault == "" && sampleReport.Match(q.Output.Data)
 	case "status", "use-comm", "stations", "select", "peek", "dispatch-peek", "ack", "advance":
 		return true
+	case "drain":
+		return q.ID != "" && q.Mode == "" && q.Index >= 0 && q.Index < 16 && len(q.Delivery) == 1
 	case "verify-delivery":
 		return q.ID != "" && len(q.Delivery) > 0 && len(q.Delivery) <= 16
 	case "message":
-		return q.Message != nil && len(q.Message.Text) <= 4096
+		return q.Mode == "" && q.Message != nil && len(q.Message.Text) <= 4096
 	case "act":
 		return len(q.Params) == 0 && q.Answer == "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验")
 	}

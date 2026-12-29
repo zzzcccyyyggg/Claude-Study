@@ -56,6 +56,8 @@ type Event struct {
 // Only forward contains work for an agent. ReplyTo can differ from Peer
 // when a group needs confirmation by the first private contact.
 type Result struct {
+	BubbleIndex int          `json:"-"`
+	SeenAt      time.Time    `json:"-"`
 	Action      string       `json:"action"`
 	Mode        string       `json:"mode"`
 	Peer        string       `json:"peer,omitempty"`

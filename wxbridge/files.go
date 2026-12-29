@@ -23,6 +23,7 @@ type Attachment struct {
 	Data []byte `json:"data"`
 }
 type batch struct {
+	seen         time.Time
 	files        []Attachment
 	text         []string
 	agent        string
@@ -205,6 +206,7 @@ func (b *Bridge) finish(p *route) Result {
 	}
 	r.Body = forAgent(r.Agent, strings.TrimSpace(words))
 	r.Attachments = q.files
+	r.SeenAt = q.seen
 	return r
 }
 
@@ -238,6 +240,7 @@ func (b *Bridge) deliver(now time.Time, p *route, r Result, text string) Result 
 			q.agent = r.Agent
 		}
 		q.text = append(q.text, text)
+		q.seen = now
 		q.until = now.Add(3 * time.Second)
 		r.Action = "buffer"
 		return r

@@ -1,0 +1,284 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"wscompute/orca"
+	"wscompute/wxbridge"
+)
+
+// Each segment advances independently. Only failed attempts may be retried.
+type deliveryCursor struct {
+	index, failures int
+	started         bool
+}
+type failedText struct {
+	needsFiles                    bool
+	id                            string
+	index                         int
+	to, peer, member, agent, text string
+}
+type bridgeDelivery struct {
+	pacer    wxbridge.DrainPacer
+	timing   *wxbridge.Timing
+	problems []string
+	unsent   []failedText
+}
+
+func (z *zoneSession) measureText(m wxbridge.TimingMarks) {
+	if !z.legacyDelivery {
+		if measured := m.Measure(z.now); measured != nil {
+			z.delivery.timing = measured
+		}
+	}
+}
+func (z *zoneSession) noteProblem(code string) {
+	if code == "" {
+		return
+	}
+	d := &z.delivery
+	if len(d.problems) >= 3 {
+		d.problems = slices.Delete(d.problems, 0, 1)
+	}
+	d.problems = append(d.problems, code)
+}
+func (z *zoneSession) deliveryDelay() int64 {
+	delta := z.delivery.pacer.Next(z.now).Sub(z.now)
+	return (delta + time.Millisecond - 1).Milliseconds()
+}
+
+// Resolve a previously presented part without opening a new delivery.
+type drainPart struct {
+	needsFiles                                        bool
+	cursor                                            *deliveryCursor
+	marks                                             wxbridge.TimingMarks
+	peer, member, agent, to, kind, text, name, fileID string
+	count                                             int
+	source                                            string
+	position                                          int
+	turn                                              *zoneTurn
+}
+
+func (z *zoneSession) pendingPart(id string) (drainPart, error) {
+	var part drainPart
+	if strings.HasPrefix(id, "claim-") {
+		for i := range z.claims {
+			c := &z.claims[i]
+			if c.id != id || z.now.Sub(c.at) >= 24*time.Hour {
+				continue
+			}
+			if !z.authorized(&zoneTurn{peer: c.peer, work: z.work}) || z.manager.AuthorizeFiles(z.comm, z.work) != nil {
+				break
+			}
+			return drainPart{cursor: &c.cursor, peer: c.peer, to: c.peer, name: c.name, kind: "file", fileID: c.fileID, source: "claim", position: i, count: 1}, nil
+		}
+		return part, errNoTurn
+	}
+	pos, t, err := z.dispatchFront()
+	if err != nil {
+		return part, err
+	}
+	if t == nil {
+		n := &z.dispatch.notes[pos]
+		if !n.presented || n.id != id {
+			return part, errNoTurn
+		}
+		part = drainPart{cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
+		if n.kind == "ack" {
+			part.kind = "ack"
+		}
+		if n.attachment != nil {
+			part.kind, part.name, part.fileID = "file", n.attachment.Name, n.file.ID
+		}
+		return part, nil
+	}
+
+	msg, ok := z.nextReply()
+	if !ok || msg.ID != id || !t.presented || !z.authorized(t) || t.agent != msg.Agent || t.work != msg.Workspace || t.thread != msg.Sender {
+		return part, errNoTurn
+	}
+	if (t.decision != nil || t.output != nil) && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+		return part, errNoTurn
+	}
+	parts, _ := orca.Split(msg.Text, t.agent, t.member)
+	if t.decision != nil && t.decision.Status == "offered" {
+		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+	}
+	index := t.dispatch.cursor.index
+	part = drainPart{needsFiles: t.output != nil || t.decision != nil, cursor: &t.dispatch.cursor, peer: t.peer, member: t.member, agent: t.agent, to: t.peer, kind: "text", turn: t, source: "final", count: len(parts)}
+	if index == 0 {
+		part.marks = t.dispatch.carried
+	}
+	if t.output != nil {
+		part.count++
+	}
+	if index < 0 || index >= part.count {
+		return drainPart{}, errNoTurn
+	}
+	if index < len(parts) {
+		part.text = parts[index]
+	} else {
+		part.kind, part.name = "file", t.output.Name
+	}
+	return part, nil
+}
+
+func (z *zoneSession) deliveryEvent(q zoneInput) (row, error) {
+	if q.Answer != "" || q.Task != "" || q.Message != nil || q.Seconds != 0 || q.Zone != "" || q.Sequence != 0 || q.Roster != nil || q.Slot != 0 || len(q.Params) > 0 || q.Index < 0 || !z.ingressReady() {
+		return nil, errNoTurn
+	}
+	switch q.Op {
+	case "delivery-status":
+		if q.ID != "" || q.Mode != "" {
+			return nil, errNoTurn
+		}
+		return row{"action": "delivery-status", "delay_ms": z.deliveryDelay(), "timing": z.delivery.timing, "problems": slices.Clone(z.delivery.problems), "unsent": len(z.delivery.unsent)}, nil
+	case "unsent":
+		if q.Mode != "" {
+			return nil, errNoTurn
+		}
+		for _, x := range z.delivery.unsent {
+			if x.id == q.ID && x.index == q.Index && (!x.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil) && z.authorized(&zoneTurn{work: z.work, peer: x.peer, member: x.member}) &&
+				(x.to == x.peer || x.to == z.wechat.PrimaryContact()) {
+				return row{"action": "unsent", "id": x.id, "index": x.index, "text": x.text, "to": x.to}, nil
+			}
+		}
+		return nil, errNoTurn
+	}
+	p, err := z.pendingPart(q.ID)
+	if err != nil || q.Index != p.cursor.index {
+		return nil, errNoTurn
+	}
+	observed, err := z.drainObservation(p, q)
+	if err != nil {
+		return nil, err
+	}
+	out := row{"action": "drained", "id": q.ID, "index": q.Index, "done": false, "status": observed, "delay_ms": z.deliveryDelay()}
+	if observed == "pending" {
+		return out, nil
+	}
+	result, err := z.delivery.pacer.Step(z.now, p.kind, observed, p.cursor.failures)
+	if err != nil {
+		return nil, errNoTurn
+	}
+	out["status"], out["delay_ms"], out["reason"] = result.Status, z.deliveryDelay(), result.Reason
+	if result.Status == "wait" {
+		return out, nil
+	}
+	p.cursor.started, p.cursor.failures = true, result.Failures
+	if result.Done {
+		p.cursor.index++
+		out["done"] = p.cursor.index == p.count
+		z.finishPart(p, q, result)
+	}
+	return out, nil
+}
+
+func (z *zoneSession) drainObservation(p drainPart, q zoneInput) (string, error) {
+	if q.Mode != "" {
+		if len(q.Delivery) != 0 || q.Mode != "error" && (p.kind != "file" || q.Mode != "missing") {
+			return "", errNoTurn
+		}
+		return q.Mode, nil
+	}
+	if len(q.Delivery) != 1 {
+		return "", errNoTurn
+	}
+	v, err := z.wechat.CheckDelivery(p.to, p.text, p.kind == "file", q.Delivery[0])
+	if err != nil {
+		return "", errNoTurn
+	}
+	switch v.Reason {
+	case "wrong-chat":
+		return "switch", nil
+	case "not-sent", "not-pasted":
+		return v.Reason, nil
+	}
+	return v.Status, nil
+}
+
+func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.DrainResult) {
+	z.noteProblem(result.Note)
+	if result.Status == "sent" {
+		z.dispatch.lastOut = z.now
+		if p.kind != "file" {
+			z.measureText(p.marks)
+		}
+	}
+	if p.kind == "file" {
+		z.recordFile(p.peer, p.name, result.Status, false)
+		if z.outputs != nil && p.fileID != "" {
+			if e := z.outputs.entries[p.name]; e != nil && e.fileID == p.fileID {
+				e.state = result.Status
+			}
+		}
+	}
+	if result.KeepText {
+		d := &z.delivery
+		if len(d.unsent) >= 64 {
+			d.unsent = slices.Delete(d.unsent, 0, 1)
+		}
+		d.unsent = append(d.unsent, failedText{needsFiles: p.needsFiles, id: q.ID, index: q.Index, to: p.to, peer: p.peer, member: p.member, agent: p.agent, text: p.text})
+	}
+	if p.cursor.index == p.count {
+		switch p.source {
+		case "claim":
+			z.claims = slices.Delete(z.claims, p.position, p.position+1)
+		case "notice":
+			z.dispatch.notes = slices.Delete(z.dispatch.notes, p.position, p.position+1)
+		case "final":
+			// The same event validated the exact queue head in pendingPart.
+			if z.ackReply(q.ID) {
+				delete(z.turns, p.turn.id)
+			}
+		}
+	}
+	if result.Notice {
+		text := result.NoticeText(p.name)
+		to := p.to
+		if p.member != "" {
+			to = z.wechat.PrimaryContact()
+			text = "群「" + p.peer + "」" + text
+		}
+		z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file")
+	}
+}
+
+func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, needsFiles bool) {
+	d := &z.dispatch
+	if to == "" || text == "" {
+		return
+	}
+	if len(d.notes) >= 256 {
+		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" })
+		if i < 0 {
+			return
+		}
+		d.notes = slices.Delete(d.notes, i, i+1)
+	}
+	seq := d.next()
+	d.notes = append(d.notes, dispatchNote{needsFiles: needsFiles, serial: seq, id: fmt.Sprintf("notice-bridge-%x-%x", z.allocation, seq), kind: kind, text: text, to: to, peer: peer, member: member, agent: agent})
+}
+
+// File suspension leaves text delivery running. Version 1 transcripts
+// retain the original strict head-of-line behavior during replay.
+func (z *zoneSession) suspendedReplies() map[string]bool {
+	if z.legacyDelivery || z.manager.AuthorizeFiles(z.comm, z.work) == nil {
+		return nil
+	}
+	suspended := map[string]bool{}
+	for id, t := range z.turns {
+		if t.output != nil || t.decision != nil {
+			suspended[id] = true
+		}
+	}
+	return suspended
+}
+func (z *zoneSession) nextReply() (orca.Reply, bool) {
+	return z.queue.PeekExcept(z.suspendedReplies())
+}
+func (z *zoneSession) ackReply(id string) bool {
+	return z.queue.AckExcept(id, z.suspendedReplies())
+}

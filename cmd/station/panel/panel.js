@@ -581,8 +581,9 @@ async function refresh(){
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));
   $("dispatch").disabled=!status.linked||comm?.wxbridge?.state!=="running"||!comm.contacts?.length;
-  $("review").hidden=!status.pending;
-  $("review").textContent="待处理 "+status.pending+" 条";
+  const pending=status.pending+(status.notices||0);
+  $("review").hidden=!pending;
+  $("review").textContent="待处理 "+pending+" 条";
   $("run").disabled=!!reason||!!status.pending;
   $("zip").disabled=!!reason||!status.files||!!status.pending;
   const restriction=outputRestriction(status,comm,work);
@@ -598,8 +599,16 @@ async function confirmSynthetic(out,title){
     return {title,before,checks:[{after:[...before,{side:"R",text}]}]};
   });
   if(out.attachment)delivery.push({title,checks:[{changed:true,cleared:true}]});
-  const reply=await eventCall("verify-delivery",{id:out.id,delivery});
-  if(reply.action!=="ack")throw Error("未能核对模拟送达画面，回执仍保留。");
+  for(const [position,evidence] of delivery.entries()){
+    const part={id:out.id,index:(out.index||0)+position,delivery:[evidence]};
+    let result=await eventCall("drain",part);
+    if(result.status==="wait"&&result.delay_ms>0){
+      await eventCall("advance",{seconds:Math.ceil(result.delay_ms/1000)});
+      result=await eventCall("drain",part);
+    }
+    if(result.status!=="sent"||result.done!==(position===delivery.length-1))
+      throw Error("未能核对模拟送达画面，请查看调度状态。");
+  }
 }
 
 function inspectDispatch(){
@@ -714,20 +723,21 @@ async function exercise(zip){
 $("review").onclick=()=>run(async()=>{
   await eventCall("advance",{seconds:3});
   let out;
-  try{out=await eventCall("peek")}
+  try{out=await eventCall("dispatch-peek")}
   catch{
     show("待处理任务",hint("当前没有可确认的回复。请检查分区授权和运行状态。任务可能仍在等待执行。"));
     return;
   }
-  if(out.action!=="outbox"){
+  if(out.action!=="outbox"&&out.action!=="notice"){
     notify("文件尚未就绪，请稍后再试。");
     return;
   }
-  show("待确认回执",hint(out.request+" · "+out.to),...out.parts.map(t=>node("p","",t)),
+  show("待确认回执",hint((out.request||"通知")+" · "+out.to),...out.parts.map(t=>node("p","",t)),
+    ...(out.attachment?[hint("附件 · "+out.attachment.name)]:[]),
     line(spacer(),button("暂不确认",()=>dialog.close()),button("模拟确认",()=>update(async()=>{
-      const next=await eventCall("peek");
-      if(next.id!==out.id||next.request!==out.request||next.to!==out.to)throw Error("回执已改变，请重新查看。");
-      await eventCall("ack",{id:out.id});
+      const next=await eventCall("dispatch-peek");
+      if(next.index!==out.index||next.id!==out.id||next.request!==out.request||next.to!==out.to)throw Error("回执已改变，请重新查看。");
+      await confirmSynthetic(out,out.to);
     }),"primary")));
 });
 $("run").onclick=()=>run(()=>exercise(false));
