@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 45 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 46 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，预期 **3,147 次交互、151 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **3,229 次交互、154 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -43,7 +43,8 @@ python scripts/three_zones.py --all
 | 42 | [助手答复后迁移整机](docs/ASSISTANT-COMPLETED.md)，分别验证微信桥首次检查文件前后如何领取 |
 | 43 | [隔离区自动和手动换端口](docs/ASSISTANT-PORTS.md)，恢复通信区配对，由原联系人领取二号站 ZIP |
 | 44 | [二号站 ZIP 和普通工作区副本](docs/ASSISTANT-OUTPUTS.md)，通信区重试、原私聊补取与确认 |
-| 45 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 45 | [双站客机端口登记](docs/ASSISTANT-VM-PORTS.md)，处理同号冲突、关闭、停机和跨回合查询 |
+| 46 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -195,6 +196,7 @@ flowchart LR
 | [成果已取回，助手答复前迁移整机](docs/ASSISTANT-HANDOFF.md) | `python scripts/assistant_handoff.py` |
 | [先等待，再显式取回二号站成果](docs/ASSISTANT-DEFERRED.md) | `python scripts/assistant_deferred.py` |
 | [助手答复后，在微信桥检查文件前后迁移](docs/ASSISTANT-COMPLETED.md) | `python scripts/assistant_completed.py` |
+| [双站客机端口登记、关闭和查询](docs/ASSISTANT-VM-PORTS.md) | `python scripts/assistant_vm_ports.py` |
 | [工作区文件传输失败后手动补取](docs/ASSISTANT-OUTPUTS.md) | `python scripts/assistant_outputs.py` |
 | [两次换端口后恢复私聊文件交付](docs/ASSISTANT-PORTS.md) | `python scripts/assistant_ports.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |

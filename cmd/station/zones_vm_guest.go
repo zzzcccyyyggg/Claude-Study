@@ -34,7 +34,7 @@ type zoneVMGuest struct {
 }
 
 func zoneVMFileCapabilities() []string {
-	return []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files"}
+	return []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files", "vm-port"}
 }
 
 func openZoneVMGuest() (*nativeLink, func(), error) {

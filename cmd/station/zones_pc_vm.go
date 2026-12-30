@@ -116,6 +116,17 @@ func (z *zoneSession) pcGuestOwner(ctx context.Context, q zoneInput) (*zoneTurn,
 	if !z.vmEnabled || z.replaying || z.history != nil || z.store != nil || ctx.Err() != nil {
 		return nil, 0, errNoTurn
 	}
+	// A text-only port owner may stop its own guest without obtaining
+	// access to the station's folder. All copy operations still require
+	// their original grants, including when a turn also opened ports.
+	if q.Op == "pc-vm-stop" {
+		if t := z.pcPortTurn(ctx, q.ID); t != nil && len(t.inputs) == 0 {
+			slot, e := z.manager.RouteVMFiles(z.comm, t.work, q.Slot)
+			if s := z.slots[slot.Slot]; e == nil && s != nil && s.portTurn == t.id && s.gateway.LocalStatus().StreamConnected {
+				return t, slot.Slot, nil
+			}
+		}
+	}
 	t, n, err := z.pcFolderOwner(q)
 	if err != nil {
 		return nil, 0, errNoTurn
@@ -142,8 +153,8 @@ func (z *zoneSession) pcVM(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	st := s.pcStageFor(t.id)
-	toolStop := q.Op == "pc-vm-stop" && s.hasPCReceipt(t.id)
-	if (st == nil && !toolStop) || (st != nil && st.job != "") {
+	canStop := q.Op == "pc-vm-stop" && (s.hasPCReceipt(t.id) || s.portTurn == t.id && s.gateway.LocalStatus().StreamConnected)
+	if (st == nil && !canStop) || (st != nil && st.job != "") {
 		return nil, errNoTurn
 	}
 	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -156,7 +167,7 @@ func (z *zoneSession) pcVM(ctx context.Context, q zoneInput) (row, error) {
 	case "pc-get":
 		return z.collectVMResult(run, t, n, s, st, q)
 	case "pc-vm-stop":
-		if (!toolStop && len(st.guests) == 0) || !z.canStopGuest(t, s) {
+		if (!canStop && len(st.guests) == 0) || !z.canStopGuest(t, s) {
 			return nil, errNoTurn
 		}
 		task, err := s.vmFiles(run, "stop", "", nil)

@@ -32,6 +32,8 @@ type localSlot struct {
 	stages     []*pcStage
 	unfinished *pcSyncSession
 	toolJobs   []pcToolReceipt
+	portTimes  map[int]time.Time
+	portTurn   string
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }

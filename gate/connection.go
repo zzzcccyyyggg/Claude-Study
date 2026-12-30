@@ -72,6 +72,9 @@ func (g *Gate) streamAllowed() bool {
 func (g *Gate) revokeStreamLocked() {
 	if g.stream != nil {
 		g.stream.cancel()
+		if g.localPortLocked() != nil {
+			g.stream = nil
+		}
 	}
 }
 
@@ -102,7 +105,9 @@ func (g *Gate) stationLoop() error {
 			status.Workload = cleanWorkload(status.Workload)
 			g.mu.Lock()
 			g.status = &status
-			if status.Paused || !slices.Contains(status.Tiers, "native") {
+			localRevoked := g.localPortLocked() != nil && (status.VMState != "running" ||
+				!slices.Contains(status.Tiers, "task") || status.VMWebSharing != nil && !*status.VMWebSharing)
+			if status.Paused || !slices.Contains(status.Tiers, "native") || localRevoked {
 				g.revokeStreamLocked()
 			}
 			g.mu.Unlock()

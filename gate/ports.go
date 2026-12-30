@@ -185,6 +185,12 @@ func (r *Replay) port(ctx context.Context, m proto.Msg, st proto.PcStatus) (prot
 	var e *portEpoch
 	if r.control != nil {
 		e = r.control.epoch()
+	} else if g := r.peer; g != nil {
+		g.mu.Lock()
+		if pipe := g.localPortLocked(); pipe != nil && g.stream.ctx.Err() == nil {
+			e = pipe.epoch
+		}
+		g.mu.Unlock()
 	}
 	if e == nil {
 		if q.Op == "open" {

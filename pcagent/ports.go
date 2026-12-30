@@ -12,6 +12,19 @@ import (
 // only. It never binds a port or forwards traffic.
 const PortIdleTimeout = 24 * time.Hour
 
+// NewLocalPortPipe starts the control-frame handler on a private in-memory
+// pipe. Closing the returned endpoint releases all reservations. The channel
+// closes after both the handler and its frame reader have stopped.
+func NewLocalPortPipe() (net.Conn, <-chan struct{}) {
+	local, agent := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serveWorkspace(agent, new(activity), PortIdleTimeout)
+	}()
+	return local, done
+}
+
 type portReservation struct {
 	number   int
 	deadline time.Time

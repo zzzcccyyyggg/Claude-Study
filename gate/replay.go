@@ -76,12 +76,17 @@ func (r *Replay) PublishLocalRegion(region proto.WorkspaceRegion) error {
 	if e != nil {
 		return e
 	}
-	return r.peer.sess.Send(msg)
+	if e = r.peer.sess.Send(msg); e != nil {
+		return e
+	}
+	r.CloseLocalPortStream()
+	return nil
 }
 
 func (r *Replay) Close() {
 	if r.peer != nil {
 		r.peer.sess.Close()
+		r.CloseLocalPortStream()
 	}
 }
 
@@ -90,11 +95,11 @@ func (r *Replay) Close() {
 func (r *Replay) LocalStatus() proto.PcStatus { return r.status() }
 
 func (r *Replay) status() proto.PcStatus {
-	snap := r.State
-	if r.control != nil {
-		snap.StreamActive = r.control.active()
-	}
 	if r.peer == nil {
+		snap := r.State
+		if r.control != nil {
+			snap.StreamActive = r.control.active()
+		}
 		return snap.Status()
 	}
 	select {
@@ -102,10 +107,21 @@ func (r *Replay) status() proto.PcStatus {
 		return proto.PcStatus{Online: false, Reason: "算力站连接已关闭"}
 	default:
 	}
-	if path := r.peer.cfg.PolicyPath; path != "" {
-		snap.Policy = readPolicy(path)
+	// Do not hold the station lock while reading the external policy.
+	active := r.control != nil && r.control.active()
+	path := r.peer.cfg.PolicyPath
+	var policy PolicyFile
+	if path != "" {
+		policy = readPolicy(path)
 	}
 	r.peer.mu.Lock()
+	snap := r.State
+	if r.control != nil {
+		snap.StreamActive = active
+	}
+	if path != "" {
+		snap.Policy = policy
+	}
 	snap.Station = r.peer.status
 	if r.peer.lastXfer != nil {
 		snap.LastXfer = r.peer.lastXfer
@@ -120,8 +136,16 @@ func (r *Replay) status() proto.PcStatus {
 	if r.peer.stream != nil && r.peer.stream.ctx.Err() != nil {
 		snap.StreamActive = false
 	}
-	r.peer.mu.Unlock()
 	st := snap.Status()
+	if r.peer.localPortLocked() != nil {
+		if !localPortPermitted(st) || r.peer.stream.ctx.Err() != nil {
+			r.peer.revokeStreamLocked()
+			st.StreamConnected = false
+		} else {
+			st.StreamConnected = true
+		}
+	}
+	r.peer.mu.Unlock()
 	if r.localToolChannel(st) {
 		st.VMToolchainSupported = true
 	}
@@ -181,6 +205,7 @@ func (r *Replay) dispatch(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 		resp, err := r.peer.forwardContext(ctx, m)
 		if err == nil && m.T == "vm.stop" && resp.T == "reply" {
 			r.control.resetPorts(ctx)
+			r.CloseLocalPortStream()
 		}
 		return resp, err
 	case "vm.files.put", "vm.files.get", "vm.files.cancel":

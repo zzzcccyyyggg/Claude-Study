@@ -25,7 +25,7 @@ func localFileGuest(t *testing.T) (context.Context, *localSlot) {
 	if err = s.configure(ctx, proto.WorkspaceRegion{Timezone: "Asia/Shanghai", Locale: "zh_CN.UTF-8"}); err != nil {
 		t.Fatal(err)
 	}
-	if st := s.gateway.LocalStatus(); !st.VMFilesSupported || st.VMState != "off" || st.VMExecSupported || st.VMPortSupported || st.VMDesktopOpenSupported {
+	if st := s.gateway.LocalStatus(); !st.VMFilesSupported || st.VMState != "off" || st.VMExecSupported || !st.VMPortSupported || st.VMDesktopOpenSupported {
 		t.Fatal(st)
 	}
 	return ctx, s

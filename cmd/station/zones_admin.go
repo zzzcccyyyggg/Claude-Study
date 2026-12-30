@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"wscompute/station"
 	"wscompute/workspace"
 )
@@ -377,6 +378,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 						continue
 					}
 					for _, s := range r.slots {
+						if !slices.Contains(cfg.Tiers, "native") {
+							s.resetPortStream()
+						}
 						if s.gateway.SetLocalVMFileTiers(cfg.Tiers) != nil {
 							// Never keep a station connection with stale grants.
 							s.gateway.Close()

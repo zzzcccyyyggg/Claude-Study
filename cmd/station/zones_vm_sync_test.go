@@ -74,7 +74,7 @@ func guestProjectCommit(t *testing.T, s *localSlot, id string, data []byte, back
 
 func TestZoneVMGuestSyncFileRoundTrip(t *testing.T) {
 	ctx, s := localFileGuest(t)
-	if st := s.gateway.LocalStatus(); !st.VMSyncSupported || !st.StreamSupported || !st.VMFilesSupported || !st.VMToolchainSupported || st.VMExecSupported || st.VMPortSupported || st.VMDesktopOpenSupported || st.StreamConnected {
+	if st := s.gateway.LocalStatus(); !st.VMSyncSupported || !st.StreamSupported || !st.VMFilesSupported || !st.VMToolchainSupported || st.VMExecSupported || !st.VMPortSupported || st.VMDesktopOpenSupported || st.StreamConnected {
 		t.Fatal("wrong disposable guest capabilities", st)
 	}
 	const first = "11111111111111111111111111111111"

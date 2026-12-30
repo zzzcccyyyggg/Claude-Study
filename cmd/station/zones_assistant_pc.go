@@ -86,7 +86,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
-		case "pc-toolchain", "pc-sync", "pc-put", "pc-mv", "pc-rm", "pc-vm-put", "pc-vm-get", "pc-vm-stop":
+		case "pc-port", "pc-toolchain", "pc-sync", "pc-put", "pc-mv", "pc-rm", "pc-vm-put", "pc-vm-get", "pc-vm-stop":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" || t.stationJobID != "" {
 				return bad()
 			}

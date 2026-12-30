@@ -126,6 +126,11 @@ func panelTelemetry(out row, v workspace.TelemetryFields, online, waiting, main 
 // A station can leave and return without changing its allocation. Keep
 // only the validated history and pending offer, never the live counters.
 func (z *zoneSession) discardLiveObservation(id string, slot int) {
+	for _, r := range z.routes {
+		if r.work == id && r.slots[slot] != nil {
+			r.slots[slot].resetPortStream()
+		}
+	}
 	q, ok := z.telemetry[id]
 	if !ok {
 		return
@@ -158,6 +163,13 @@ func (z *zoneSession) discardExpiredObservations() {
 
 func (z *zoneSession) expireStations() {
 	changes := z.manager.ExpireStationSlots(z.now)
+	if z.vmEnabled {
+		for _, r := range z.routes {
+			for _, s := range r.slots {
+				s.expireVMPorts(z.now)
+			}
+		}
+	}
 	if z.legacyStationPolicy {
 		return
 	}

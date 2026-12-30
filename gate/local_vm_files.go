@@ -56,7 +56,10 @@ func (r *Replay) SetLocalVMFileTiers(tiers []string) error {
 		!slices.Equal(tiers, intersect(allowed, tiers)) || len(tiers) > 0 && tiers[0] != "task" {
 		return errors.New("local VM file policy denied")
 	}
-	if slices.Equal(r.State.Policy.Set, tiers) {
+	r.peer.mu.Lock()
+	unchanged := slices.Equal(r.State.Policy.Set, tiers)
+	r.peer.mu.Unlock()
+	if unchanged {
 		return nil
 	}
 	msg, err := proto.NewMsg("policy", 0, proto.Policy{Allowed: tiers})
@@ -66,6 +69,11 @@ func (r *Replay) SetLocalVMFileTiers(tiers []string) error {
 	if err = r.peer.sess.Send(msg); err != nil {
 		return err
 	}
+	r.peer.mu.Lock()
+	defer r.peer.mu.Unlock()
 	r.State.Policy.Set = slices.Clone(tiers)
+	if !slices.Contains(tiers, "native") && r.peer.localPortLocked() != nil {
+		r.peer.revokeStreamLocked()
+	}
 	return nil
 }

@@ -4,10 +4,29 @@ import (
 	"net"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 	"wscompute/mux"
 	"wscompute/proto"
 )
+
+func TestLocalPortPipe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, stopped := NewLocalPortPipe()
+		defer conn.Close()
+		agentOpen(t, conn, 1, "listen:8421", "")
+		if err := mux.WriteFrame(conn, mux.Frame{Kind: mux.Data, Stream: 1, Data: []byte("unused")}); err != nil {
+			t.Fatal(err)
+		}
+		agentReply(t, conn, 1, mux.Reset, "")
+		agentOpen(t, conn, 3, "listen:8421", "")
+		time.Sleep(PortIdleTimeout)
+		agentReply(t, conn, 3, mux.Reset, "")
+		agentOpen(t, conn, 5, "listen:8421", "")
+		conn.Close()
+		<-stopped
+	})
+}
 
 func TestOfflinePortLifecycle(t *testing.T) {
 	a, b := net.Pipe()

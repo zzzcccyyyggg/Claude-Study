@@ -17,6 +17,9 @@ func (z *zoneSession) observeLifecycle(id, action string, raw []byte) (workspace
 		v, err = z.manager.StopObserved(id, raw)
 	}
 	if v.Changed {
+		if action == "stop" {
+			z.closeVMPorts(id)
+		}
 		z.refreshBindings()
 	}
 	return v, err

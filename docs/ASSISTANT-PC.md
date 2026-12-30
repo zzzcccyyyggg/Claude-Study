@@ -27,6 +27,7 @@
 - 普通单文件后台任务可以[先 `wait` 再 `get`](ASSISTANT-DEFERRED.md)。在等待事件中设 `pc.defer_get=true`，成功后由原助手显式取到 `data/transfer/out/`。省略这个字段时保留自动取件行为。
 - 仅接受已提交、处在等待阶段的队首助手回合。请求编号、会话线程和终端句柄必须同时匹配。冷导入的会话若带有 `origin`，将该值原样放在 `pc.origin`。在启动后台任务之前保存这些字段。后台期间，`assistant-status` 显示 `wait-station` 和任务号。图片批量的 `jobs` 列出仍需 `wait` 的编号，`pc jobs` 则查询所选站保留的本轮任务。
 - `argv` 从单独的 `pc` 开始。前置 `--站 1`、`--站 2`、`--站 3` 选择本次查询或提交的首站，省略使用当前选择。单站模式不能显式指定其他站点。未配对站点会被拒绝。选择首站不会改变之后的默认站点。
+- [客机端口](ASSISTANT-VM-PORTS.md)在 `-offline-zones-vm` 下支持 `pc port` 的登记、查询与关闭。仅使用内存控制帧，不创建监听器或网络转发。
 - [工具链](ASSISTANT-TOOLCHAIN.md)在临时客机中查询、核对和移除合成回执。支持 `list`、`add`、`rm` 与 `apt`。可用 `jobs` 查询或用 `wait` 重读本轮工具链任务输出，不支持取消这类任务。
 - [项目同步](ASSISTANT-SYNC.md)在临时客机入口接受 `sync data/transfer/in`。支持试运行、内容去重和冲突备份。目录只包含本轮收到的附件。
 - [查询任务和客机取件](ASSISTANT-VM.md)使用 `tasks` 与 `vm`。前者返回 34 个任务的客户端清单。后者仅在临时客机入口支持 `放`、`取`、`stop`。`vm 取` 把文件写入算力站，另用 `get` 交到本轮发件目录。

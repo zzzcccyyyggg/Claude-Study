@@ -318,6 +318,7 @@ func (r *Replay) ServeLocalPolicy(ctx context.Context, name, policy string, emit
 	}
 	defer l.Close()
 	c := &control{replay: r, emit: emit}
+	r.CloseLocalPortStream()
 	r.control = c
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

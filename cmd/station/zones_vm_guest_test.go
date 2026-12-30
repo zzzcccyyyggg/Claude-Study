@@ -26,7 +26,7 @@ func zoneGuestTestLink(t *testing.T) (*nativeLink, func()) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeGuest)
-	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files"}) {
+	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files", "vm-port"}) {
 		t.Fatal(n.state, n.session.Caps)
 	}
 	return n, closeGuest

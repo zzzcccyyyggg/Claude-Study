@@ -161,6 +161,7 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 		expected := "running"
 		if mode == "stop" {
 			expected = "off"
+			s.resetPortStream()
 		}
 		if !vmFilesAllowed(st) || st.VMState != expected {
 			return t, errors.New("虚拟机状态不符")

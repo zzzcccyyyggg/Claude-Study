@@ -56,6 +56,9 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 		action = "zone-started"
 	case "zone-stop":
 		err = z.manager.Stop(id)
+		if err == nil {
+			z.closeVMPorts(id)
+		}
 		action = "zone-stopped"
 	case "zone-status":
 	default:
