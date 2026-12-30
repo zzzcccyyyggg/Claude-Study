@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 20
+const zoneRevision = 21
 
 type recordedJob struct {
 	// Original revision 18 cancellations had no terminal status line.
@@ -38,7 +38,9 @@ type zoneRecord struct {
 	// carried by that same reply. Replay the historical queue as recorded.
 	ReturnedNames bool `json:"ReturnedNames,omitempty"`
 	// List extraction changed, but older screenshots must select the same chat.
-	ListNames bool `json:"ListNames,omitempty"`
+	ListNames   bool `json:"ListNames,omitempty"`
+	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 21 projects station badges and records gateway transfer observations.
 	// Revision 20 counts outstanding reply parts and preserves station last-seen observations.
 	// Revision 19 accounts for directory output bodies separately from control events.
 	// Revision 18 distinguishes download and staging failures and records detailed offer text.
@@ -159,6 +161,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	}
 	z.replaying = true
 	z.legacyV19 = h.SeedRevision < 20
+	z.legacyV20 = h.SeedRevision < 21
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -173,6 +176,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	currentOutput := h.SeedRevision >= 18
 	currentCapacity := h.SeedRevision >= 19
 	currentV20 := h.SeedRevision >= 20
+	currentV21 := h.SeedRevision >= 21
 	currentStationPolicy := h.SeedRevision >= 17
 	currentFiles := h.SeedRevision >= 14
 	for _, rec := range h.Events {
@@ -184,7 +188,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			currentFiles && rec.Revision < 14 || currentMode && rec.Revision < 15 ||
 			currentComponents && rec.Revision < 16 || currentStationPolicy && rec.Revision < 17 ||
 			currentOutput && rec.Revision < 18 || currentCapacity && rec.Revision < 19 ||
-			currentV20 && rec.Revision < 20 ||
+			currentV20 && rec.Revision < 20 || currentV21 && rec.Revision < 21 ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
@@ -216,6 +220,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyOutputCapacity = !currentCapacity
 		currentV20 = rec.Revision >= 20
 		z.legacyV19 = !currentV20
+		currentV21 = rec.Revision >= 21
+		z.legacyV20 = !currentV21
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
@@ -265,6 +271,10 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			}
 		}
 		result, e := z.step(ctx, rec.Request)
+		if rec.GatewayPoll && (z.legacyV20 || e != nil || result["ok"] != true || !z.refreshPolledTransfers(rec.Request)) {
+			z.close()
+			return nil, errRestore
+		}
 		if z.legacyFiles {
 			if current != nil {
 				current.SetLegacyFiles(false)
@@ -333,6 +343,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyOutput = false
 	z.legacyOutputCapacity = false
 	z.legacyV19 = false
+	z.legacyV20 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
@@ -498,8 +509,10 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if z.store != nil && sensitiveEvent(q) {
 		return nil, errHistorySensitive
 	}
+	q, gatewayPoll := z.prepareStationPoll(q)
+	readOnly := readOnlyZoneEvent(q) || stationStatusRead(q)
 	resultEvent := q.Op == "pc-image-batch" || q.Op == "pc-get" || q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
-	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || resultEvent || q.Mode == "background" || z.tracksStationJobs()) {
+	if z.history != nil && !readOnly && (z.store != nil || resultEvent || q.Mode == "background" || z.tracksStationJobs()) {
 		budget, ok := z.eventBudget(q)
 		if !ok {
 			return nil, errHistoryCapacity
@@ -512,6 +525,9 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	z.usedSlotList = false
 	z.usedReturnedNames = false
 	result, err := z.step(ctx, q)
+	if gatewayPoll && err == nil && result["ok"] == true {
+		z.refreshPolledTransfers(q)
+	}
 	if z.workerFault {
 		z.workerFault = false
 		if z.history != nil {
@@ -527,17 +543,22 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		z.history.full = true
 		return nil, errors.New("通信区存档写入失败，未覆盖上一次保存的记录")
 	}
-	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
+	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnly {
 		// An unobserved watch tick advances only the synthetic clock.
 		// Do not retain screen, clipboard, or collection data it never used.
 		if q.Op == "bridge-tick" && result["observed"] == false {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
-		z.history.append(zoneRecord{Dispatch: true, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
+		z.history.append(zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
 			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
 		z.pairs.recordRestart = false
 	}
 	z.outcome = nil
+	if err == nil && stationStatusRead(q) {
+		if report, ok := result["data"].(workspace.ComputeStatus); ok {
+			result["data"] = z.liveTransfers(report)
+		}
+	}
 	// Keep the durable select event identical to an operator selection.
 	// Only the caller needs the human-facing text with the previous slot.
 	if choice != nil && err == nil {

@@ -154,8 +154,7 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 			return nil, err
 		}
 	}
-	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
-	if !validPCBatch(q, o, z.legacyFiles) || o.Members[0].ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
+	if !z.checkPCDownload(q, n, o) || o.Members[0].ID != t.stationJobID || ctx.Err() != nil {
 		return nil, errNoTurn
 	}
 	code := 0
@@ -179,9 +178,7 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errNoTurn
 		}
 	}
-	if !z.replaying && z.history != nil {
-		z.outcome = o
-	}
+	z.commitPCDownload(t.work, n, o)
 	out := pcReply(q.Op, t.work, n, code, strings.Join(stdout, "\n"))
 	out["id"], out["job"], out["files"] = t.id, t.stationJobID, results
 	return out, nil

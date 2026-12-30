@@ -84,6 +84,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_limits", "大文件仅传摘要，撤权清理失败后重启并重新授权", 52, 4, 1))
         cases.append(("assistant_directory", "二号站生成明细，普通出件随通信区和整机迁移后确认", 65, 4, 1))
         cases.append(("assistant_pending", "两位助手分段回复，微信待发条数随确认和取件变化", 77, 3, 1))
+        cases.append(("assistant_poll", "二号站收件、巡检与显式取回，迁移后原私聊确认 ZIP", 58, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

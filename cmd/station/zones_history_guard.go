@@ -289,7 +289,9 @@ func readOnlyZoneEvent(q zoneInput) bool {
 			return len(q.Admin.Argv) == 2 && q.Admin.Argv[1] == "status" && len(q.Admin.Payload) == 0
 		case "mihomo":
 			return len(q.Admin.Argv) >= 2 && (q.Admin.Argv[1] == "list" || q.Admin.Argv[1] == "test" || q.Admin.Argv[1] == "verify" || q.Admin.Argv[1] == "ready")
-		case "fw-compat", "rdp-password", "test-egress", "open-ports-list", "link", "pair-offer", "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
+		case "fw-compat":
+			return pollIsReadOnly(q.Admin)
+		case "rdp-password", "test-egress", "open-ports-list", "link", "pair-offer", "files-list", "files-info", "host-status", "host-packages", "comm-packages", "status", "wxbridge-status":
 			return true
 		}
 	}
@@ -321,6 +323,7 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		return 0, false
 	}
 	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q}
+	rec.GatewayPoll = q.Op == "admin" && q.Admin != nil && len(q.Admin.Argv) == 1 && q.Admin.Argv[0] == "fw-compat"
 	rec.ListNames = listFrame(q)
 	rec.AllSlots = q.Op == "admin" || q.Op == "panel-api"
 	rec.DispatchDetail = q.Op == "backend" || q.Op == "assistant" || q.Op == "bridge-tick"

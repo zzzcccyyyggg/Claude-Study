@@ -91,8 +91,7 @@ func (z *zoneSession) getDeferred(ctx context.Context, q zoneInput) (row, error)
 		}
 		o = &recordedJob{Job: *v.Member}
 	}
-	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
-	if !rec.validDeferred() || o.Job.ID != t.stationJobID || o.Job.Task != t.stationTask || sensitiveRecord(rec) || ctx.Err() != nil {
+	if !z.checkPCDownload(q, n, o) || o.Job.ID != t.stationJobID || o.Job.Task != t.stationTask || ctx.Err() != nil {
 		return nil, errNoTurn
 	}
 	f := labFile{Name: q.Params[1], Data: o.Job.File.Data}
@@ -101,9 +100,7 @@ func (z *zoneSession) getDeferred(ctx context.Context, q zoneInput) (row, error)
 		!z.pcMemberSpace(t, []*labFile{&f}) || z.publish(t, &f) != nil {
 		return nil, errNoTurn
 	}
-	if !z.replaying && z.history != nil {
-		z.outcome = o
-	}
+	z.commitPCDownload(t.work, n, o)
 	if o.Job.File.Name != f.Name {
 		t.stationSource = o.Job.File.Name
 	}

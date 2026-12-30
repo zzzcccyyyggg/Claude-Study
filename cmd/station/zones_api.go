@@ -166,7 +166,11 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 			data = z.panelItem(rec, z.manager.List())
 		}
 		if s.Argv[0] == "compute" && s.Argv[1] == "status" {
-			data = panelStationView(data.(workspace.ComputeStatus))
+			report := data.(workspace.ComputeStatus)
+			if a.Method == "GET" && !z.replaying {
+				report = z.liveTransfers(report)
+			}
+			data = panelStationView(report)
 		}
 	}
 	return row{"action": "panel-api", "ok": true, "status": 200, "completed": len(steps), "data": data}

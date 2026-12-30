@@ -6,6 +6,47 @@ import (
 	"wscompute/workspace"
 )
 
+// computeBadge uses all paired slots. The top-level telemetry describes
+// station one only and serves as a fallback for a report without rows.
+func computeBadge(v workspace.ComputeStatus) row {
+	if !v.Enabled {
+		return nil
+	}
+	stations := v.Stations
+	if len(stations) == 0 {
+		stations = []workspace.ComputeSlot{{
+			Paired: v.Paired, Waiting: v.Waiting, Online: v.Online, Paused: v.Paused,
+			TelemetryFields: v.TelemetryFields,
+		}}
+	}
+	paired, online, paused := 0, 0, 0
+	waiting, last := false, ""
+	for _, s := range stations {
+		waiting = waiting || s.Waiting
+		if !s.Paired {
+			continue
+		}
+		paired++
+		// Validated UTC timestamps sort chronologically.
+		last = max(last, s.LastOnline)
+		if s.Online {
+			online++
+			if s.Paused {
+				paused++
+			}
+		}
+	}
+	badge := row{"paired": paired > 0, "waiting": paired == 0 && waiting,
+		"online": online > 0, "paused": online > 0 && paused == online}
+	if paired > 0 && online == 0 && last != "" {
+		badge["lastOnline"] = last
+	}
+	if paired > 1 {
+		badge["pairedCount"], badge["onlineCount"] = paired, online
+	}
+	return badge
+}
+
 func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
 	r := z.routes[c.ID]
 	if r == nil || c.State != "running" {
@@ -103,10 +144,10 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 		if e == nil {
 			item["stationMode"] = mode
 		}
-		if e == nil && len(list) > 0 {
+		var info row
+		if z.legacyV20 && len(list) > 0 {
 			online, paused := 0, 0
-			for i, st := range list {
-				list[i].Jobs = nil
+			for _, st := range list {
 				if st.Online {
 					online++
 					if st.Paused {
@@ -114,7 +155,22 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 					}
 				}
 			}
-			info := row{"taskEnabled": len(pol.Set) > 0, "paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
+			info = row{"paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false}
+		} else if !z.legacyV20 && e == nil && pe == nil && pol.Enabled {
+			// Reading all slots for a badge must not mark the event as a
+			// station-status command or change its recorded slot-list mode.
+			view := zoneSession{manager: z.manager, now: z.now, telemetry: z.telemetry}
+			if report, err := view.stationView(c.ID); err == nil {
+				info = computeBadge(report)
+			}
+		}
+		if info != nil && e == nil {
+			// Editable inventory and authorization stay separate from
+			// observed gateway status, including when a station is offline.
+			for i := range list {
+				list[i].Jobs = nil
+			}
+			info["taskEnabled"], info["stations"], info["mode"] = len(pol.Set) > 0, list, mode
 			// Keep the host-wide grant independent of a single owner's local choice.
 			var blocked []int
 			for _, st := range list {

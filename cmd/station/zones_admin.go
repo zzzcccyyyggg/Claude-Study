@@ -167,6 +167,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	var err error
 	switch cmd.Name {
 	case "fw-compat":
+		if !z.legacyV20 {
+			return z.pollAndCheck(raw)
+		}
 		if len(raw) == 0 {
 			return m.FWCompat(), nil
 		}

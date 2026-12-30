@@ -209,7 +209,7 @@ func TestBridgeSendCountRevision(t *testing.T) {
 	f.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")
 	f.restart()
 	events := f.z.history.Events
-	if events[n-1].Result != oldHash || events[n-1].Revision != 19 || events[n].Revision != 20 || events[n].Result == oldHash {
+	if events[n-1].Result != oldHash || events[n-1].Revision != 19 || events[n].Revision != zoneRevision || events[n].Result == oldHash {
 		t.Fatal("lost the old reply or the revision boundary")
 	}
 	events[n-1].Revision = 20
@@ -219,6 +219,6 @@ func TestBridgeSendCountRevision(t *testing.T) {
 	events[n-1].Revision = 19
 	events[n+1].Revision = 19
 	if _, err := replayConnectionHistory(t, f.z.history); err == nil {
-		t.Fatal("accepted revision downgrade after a v20 event")
+		t.Fatal("accepted revision downgrade after a current event")
 	}
 }

@@ -148,20 +148,14 @@ func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
 		}
 		o = &recordedJob{Job: *v.Member}
 	}
-	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
-	if z.legacyFiles {
-		rec.Revision = 13
-	}
-	if !rec.validOutcome() || o.Job.ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
+	if !z.checkPCDownload(q, n, o) || o.Job.ID != t.stationJobID || ctx.Err() != nil {
 		return nil, errNoTurn
 	}
 	f := labFile{Name: q.Params[1], Data: o.Job.File.Data}
 	if err := z.publish(t, &f); err != nil {
 		return nil, errNoTurn
 	}
-	if !z.replaying && z.history != nil {
-		z.outcome = o
-	}
+	z.commitPCDownload(t.work, n, o)
 	text := fmt.Sprintf("已取到 %s（%s）", pcVisible(pcOutDir+f.Name), pcSize(float64(len(f.Data))))
 	out := pcReply(q.Op, t.work, n, 0, text)
 	out["path"], out["sha256"] = q.Params[0], t.digest

@@ -502,6 +502,16 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if q.Op == "pc-get" {
+		if !rec.validPCDownloadStatus() {
+			return false
+		}
+		// Validate the original receipt shape separately. Only the outer
+		// outcome can carry one measurement, never an individual member.
+		body := *rec.Outcome
+		body.Job.Status = nil
+		rec.Outcome = &body
+	}
 	if o := rec.Outcome; o != nil {
 		if o.CancelLine && (rec.Revision < 18 || q.Op != "cancel") {
 			return false

@@ -208,27 +208,76 @@ function resources(rec){
     return change(rec,"resources",next);
   },r.box));
 }
+function stationAge(seconds,compact=false){
+  const mins=Math.floor(seconds/60),hours=Math.floor(mins/60);
+  if(mins<1)return "不到 1 分钟";
+  if(mins<60)return mins+" 分钟";
+  if(hours<24)return hours+" 小时"+(!compact&&mins%60?" "+mins%60+" 分钟":"");
+  return Math.floor(hours/24)+" 天"+(!compact&&hours%24?" "+hours%24+" 小时":"");
+}
+function stationElapsed(stamp,now){
+  const time=typeof stamp==="string"?Date.parse(stamp):NaN;
+  return Number.isFinite(time)?Math.max(0,(now-time)/1000):null;
+}
+function stationBytes(bytes){
+  if(bytes<1024)return bytes+" B";
+  for(const unit of ["KB","MB","GB","TB"]){
+    bytes/=1024;
+    if(bytes<1024||unit==="TB")return bytes.toFixed(1)+" "+unit;
+  }
+}
+function stationBadge(rec,now=Date.now()){
+  const c=rec.compute;
+  if(rec.role==="comm"||rec.computeDisabled||!c?.paired)return null;
+  const badge=(text,bad)=>node("span","pill "+(bad?"failed":"running"),"算力站 "+text);
+  if(c.pairedCount>1&&Number.isInteger(c.onlineCount)){
+    return badge("在线 "+c.onlineCount+"/"+c.pairedCount,c.onlineCount===0);
+  }
+  if(!c.online){
+    const age=stationElapsed(c.lastOnline,now);
+    return badge(age===null?"离线":"离线 "+stationAge(age,true),true);
+  }
+  return badge(c.paused?"暂停":"在线",c.paused);
+}
 async function stationReport(rec){
   const view=await request("/api/workspaces/"+rec.id+"/compute");
   const stamp=value=>value?value.replace("T"," ").replace("Z"," UTC"):"暂无记录";
+  const now=Date.now();
   const lines=[];
   for(const s of view.stations){
-    const state=s.expired?"已到期":s.waiting?"待确认":!s.paired?"空位":!s.online?"离线":s.paused?"暂停":"在线";
+    const state=s.paired&&s.expired?"已到期":s.online?(s.paused?"暂停":"在线"):s.paired?"离线":s.waiting?"待确认":"空位";
+    const tone=state==="在线"?"running":s.paired?"failed":"";
     const detail=node("div","item",node("strong","",s.slot+" 号站 · "+(s.label||"未命名")),
-      small(s.version||"未报告版本"),node("span","pill "+(s.online?"running":""),state));
+      small(s.version||"未报告版本"),node("span","pill "+tone,state));
     lines.push(detail);
-    if(s.lastOnline)lines.push(small("上次在线 "+stamp(s.lastOnline)));
-    if(s.pendingExpires)lines.push(small("等待截止 "+stamp(s.pendingExpires)));
+    if(s.lastOnline){
+      const age=stationElapsed(s.lastOnline,now);
+      const offline=!s.online&&age!==null?"离线 "+stationAge(age)+" · ":"";
+      lines.push(small(offline+"上次在线 "+stamp(s.lastOnline)));
+    }
+    if(s.pendingExpires)lines.push(small(s.pendingExpires==="9999-12-31T23:59:59Z"?"等待安装 · 长期有效":"等待截止 "+stamp(s.pendingExpires)));
     if(s.expires)lines.push(small("到期 "+stamp(s.expires)));
   }
   const summary=[node("h3","","一号站观测")];
-  if(view.since)summary.push(line(small("本次连接"),stamp(view.since)));
-  if(view.rttMs)summary.push(line(small("往返延迟"),view.rttMs+" ms"));
-  const w=view.workload;
-  if(w)summary.push(line(small("作业"),w.running.length+" / "+w.maxJobs,small("CPU 上限"),w.cpuPercent+"%",small("内存"),w.memoryMB+" MiB"));
+  if(view.online){
+    if(view.updateVersion)summary.push(line(small("有新版本"),node("strong","",view.updateVersion)));
+    const age=stationElapsed(view.since,now);
+    if(age!==null)summary.push(line(small("本次连接"),age<60?"刚连上":stationAge(age),small(stamp(view.since))));
+    if(view.rttMs)summary.push(line(small("往返延迟"),view.rttMs+" ms"));
+    const w=view.workload;
+    if(w)summary.push(line(small("作业"),w.running.length+" / "+w.maxJobs,small("CPU 上限"),w.cpuPercent+"%",small("内存"),w.memoryMB+" MiB"));
+    if(typeof view.vmDesktopConnected==="boolean")summary.push(line(small("虚拟机桌面"),view.vmDesktopConnected?"已连接桌面":"无桌面连接"));
+    if(typeof view.vmWebSharing==="boolean")summary.push(line(small("经 VPS 访问虚拟机网页服务"),view.vmWebSharing?"电脑主人已允许":"电脑主人已关闭"));
+  }
   const x=view.lastXfer;
-  if(x)summary.push(line(small(x.kind==="get"?"最近取回":"最近上传"),node("strong","",x.bytes+" 字节"),small(x.ms+" ms")),
-    small(stamp(x.at)));
+  const age=stationElapsed(x?.at,now);
+  if(age!==null&&["get","put"].includes(x.kind)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&Number.isSafeInteger(x.ms)&&x.ms>0){
+    const rate=stationBytes(Math.floor(x.bytes*1000/x.ms))+"/秒";
+    const when=age<60?"刚才":stationAge(age)+"前";
+    summary.push(node("div","stack",
+      line(small(x.kind==="get"?"最近取回":"最近上传"),node("strong","",stationBytes(x.bytes)),rate),
+      line(small(x.bytes+" 字节"),small(x.ms+" ms"),small(when),small(stamp(x.at)))));
+  }
   if(summary.length===1)summary.push(hint("还没有一号站的观测。可在三区联调中运行自检或打包。"));
   show("站点状态 · "+rec.id,hint("本机任务完成后更新观测。派发目标与一号站的观测分开显示。"),
     ...lines,...summary,line(spacer(),button("返回站点",()=>stations(rec))));
@@ -659,7 +708,10 @@ function card(rec){
     })));
   }
   actions.append(spacer(),button("详情",()=>details(rec)));
-  return node("article","",head,stats,node("p","",note),actions);
+  const badge=stationBadge(rec);
+  const summary=node("p","",note);
+  if(badge)summary.append(node("br",""),badge);
+  return node("article","",head,stats,summary,actions);
 }
 function render(){
   const shown=items.filter(x=>kind==="all"||kind===x.role);
