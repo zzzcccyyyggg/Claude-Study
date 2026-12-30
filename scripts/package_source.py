@@ -40,6 +40,7 @@ REQUIRED = CATALOG | {
     "scripts/native_targets.py", "docs/NATIVE-TARGETS.md",
     "cmd/station/zones_native_connection.go", "cmd/station/zones_native_connection_test.go",
     "scripts/assistant_pc.py", "docs/ASSISTANT-PC.md",
+    "cmd/station/zones_assistant_jobs_test.go",
     "cmd/station/zones_assistant_pc.go", "cmd/station/zones_assistant_pc_test.go",
     "cmd/station/zones_pc_command.go", "cmd/station/zones_pc_command_test.go",
     "cmd/station/zones_connection.go", "cmd/station/zones_connection_test.go",

@@ -238,11 +238,19 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	var queryOwner *zoneTurn
 	if q.PC != nil || q.Op == "assistant-pc" {
+		id := q.ID
 		var err error
 		q, err = z.assistantPC(q)
 		if err != nil {
 			return nil, err
+		}
+		if q.Op == "jobs" {
+			queryOwner = z.turns[id]
+			if queryOwner == nil {
+				return nil, errNoTurn
+			}
 		}
 		if (q.Op == "wait" || q.Op == "cancel") && q.Slot != 0 {
 			ctx = context.WithValue(ctx, pcFirstHop{}, q.Slot)
@@ -251,6 +259,11 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	}
 	if z.cli != nil && (ctx.Err() != nil || !cliEvent(q)) {
 		return nil, errNoTurn
+	}
+	// This authenticated read does not consume a receipt or advance history.
+	// A direct jobs request cannot supply the owner through JSON.
+	if queryOwner != nil {
+		return z.jobsFor(ctx, q, queryOwner)
 	}
 	// Reopening a persistent host starts a new panel process. Attach the
 	// boundary to its first committed operation; reads consume no history.

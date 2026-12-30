@@ -46,6 +46,8 @@ def pc(step, key, argv, action="error"):
                pc=dict(handle=key["handle"], thread=key["thread"], argv=argv))
     if action == "error":
         check(not {"attachment", "job", "result", "requests", "receipt"}.intersection(out), out)
+    elif action == "jobs":
+        check(out["work"] == "ws01" and isinstance(out["jobs"], list), out)
     else:
         check(out["id"] == key["id"] and out["work"] == "ws01", out)
     return out
@@ -60,6 +62,8 @@ def compute(step, files, name, content):
     archive = ["pc", "--站", "2", "run", "ZIP打包", *paths, "--bg"]
     digest = hashlib.sha256(content).hexdigest()
     checksum = ["pc", "run", "文件校验", *inputs, digest]
+    jobs = ["pc", "--站", "2", "jobs"]
+    pc(step, pack, jobs)
     pc(step, pack, archive)  # Single-station mode still selects station 1.
     check(step("station-mode", mode="multi")["slot"] == 1, route)
     pc(step, pack, ["pc", "--站", "3", *archive[3:]])
@@ -73,6 +77,11 @@ def compute(step, files, name, content):
     job = start["job"]
     check(job and job != pack["id"] and start["slot"] == 2 and start["task"] == "ZIP打包"
           and start["requests"] == ["put", "put", "run"] and "result" not in start, start)
+    default = pc(step, pack, ["pc", "jobs"], "jobs")
+    check(default["slot"] == 1 and not default["jobs"], default)
+    check(not pc(step, verify, jobs, "jobs")["jobs"], "另一回合看到了打包任务")
+    current = pc(step, pack, jobs, "jobs")
+    check(current["slot"] == 2 and [item["id"] for item in current["jobs"]] == [job], current)
     wait = ["pc", "--站", "1", "wait", job]
     pc(step, pack, archive)
     pc(step, pack, ["pc", "--站", "3", "wait", job])
@@ -80,6 +89,7 @@ def compute(step, files, name, content):
     pc(step, verify, ["pc", "cancel", job])
     pc(step, pack, ["pc", "wait", pack["id"]])
     step("file-unlink")
+    pc(step, pack, jobs)
     pc(step, pack, wait)
     pc(step, verify, checksum)
     check(not step("jobs", slot=2)["jobs"], "撤权后仍能查看附件任务")
@@ -91,6 +101,8 @@ def compute(step, files, name, content):
     pc(step, pack, wait)
     pc(step, pack, ["pc", "cancel", job])
 
+    finished, = pc(step, pack, jobs, "jobs")["jobs"]
+    check(finished["state"] == "done" and finished["id"] == job, finished)
     hashed = pc(step, verify, checksum, "completed")
     trace = hashed["requests"]
     check(hashed["slot"] == 1 and hashed["task"] == "文件校验" and hashed["job"]

@@ -26,7 +26,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 	v := q.PC
 	if v == nil || !reflect.DeepEqual(q, zoneInput{Op: "assistant-pc", ID: q.ID, PC: v}) ||
 		!collectionLabel(q.ID) || !collectionLabel(v.Handle) || !collectionLabel(v.Thread) ||
-		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 3 || len(v.Argv) > 80 ||
+		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 2 || len(v.Argv) > 80 ||
 		z.zoneRoute == nil || z.wechat == nil || !z.ingressReady() || z.legacyWorkflow {
 		return bad()
 	}
@@ -60,6 +60,8 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return bad()
 		}
 		switch cmd.Op {
+		case "jobs":
+			return zoneInput{Op: "jobs", Slot: cmd.Slot}, nil
 		case "compute":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
 				return bad()

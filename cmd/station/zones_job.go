@@ -47,6 +47,12 @@ func (z *zoneSession) startStationJob(t *zoneTurn, job labTask, via bool, out ro
 }
 
 func (z *zoneSession) jobs(ctx context.Context, q zoneInput) (row, error) {
+	return z.jobsFor(ctx, q, nil)
+}
+
+// An assistant may inspect only the job created by this exact turn. The
+// general workspace view also retains older records from authorized peers.
+func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn) (row, error) {
 	if z.legacyWorkflow || z.replaying || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" || !reflect.DeepEqual(q, zoneInput{Op: "jobs", Slot: q.Slot}) {
 		return nil, errNoTurn
 	}
@@ -55,16 +61,19 @@ func (z *zoneSession) jobs(ctx context.Context, q zoneInput) (row, error) {
 		return nil, err
 	}
 	result := []proto.ActiveJob{}
-	if s := z.slots[slot.Slot]; s != nil {
+	if s := z.slots[slot.Slot]; s != nil && (owner == nil || owner.stationSlot == slot.Slot && owner.stationJobID != "") {
 		list, e := s.list(ctx)
 		if e != nil {
 			return nil, errNoTurn
 		}
 		for _, item := range list {
+			if owner != nil && item.ID != owner.stationJobID {
+				continue
+			}
 			// The worker evicts completed records first. A running job can
 			// outlive the compact history on a busy slot.
 			if t := z.findStationJob(item.ID); t != nil {
-				if t.stationSlot == slot.Slot && t.job.task == item.Task && z.canInspect(t) {
+				if (owner == nil || owner == t) && t.stationSlot == slot.Slot && t.job.task == item.Task && z.canInspect(t) {
 					result = append(result, item)
 				}
 				continue
@@ -72,6 +81,9 @@ func (z *zoneSession) jobs(ctx context.Context, q zoneInput) (row, error) {
 			for _, v := range z.jobOwners {
 				if v.slot != slot.Slot || v.id != item.ID || v.task != item.Task {
 					continue
+				}
+				if owner != nil && (owner.job != nil || v.peer != owner.peer || v.member != owner.member) {
+					break
 				}
 				if v.files && z.manager.AuthorizeFiles(z.comm, z.work) != nil {
 					continue

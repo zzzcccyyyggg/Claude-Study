@@ -21,19 +21,25 @@ type pcCommand struct {
 // selection, ownership of the turn and permission to act are checked by the
 // caller. A zero slot means the current selection at the time of dispatch.
 func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
-	if len(argv) < 3 || argv[0] != "pc" {
+	if len(argv) < 2 || argv[0] != "pc" {
 		return pcCommand{}, errNoTurn
 	}
 	var c pcCommand
 	args := argv[1:]
 	if args[0] == "--站" {
-		if len(args) < 4 || len(args[1]) != 1 || args[1][0] < '1' || args[1][0] > '3' {
+		if len(args) < 3 || len(args[1]) != 1 || args[1][0] < '1' || args[1][0] > '3' {
 			return pcCommand{}, errNoTurn
 		}
 		c.Slot = int(args[1][0] - '0')
 		args = args[2:]
 	}
 	switch args[0] {
+	case "jobs":
+		if len(args) != 1 {
+			return pcCommand{}, errNoTurn
+		}
+		c.Op = "jobs"
+		return c, nil
 	case "wait", "cancel":
 		// VM jobs are managed on a separate channel.
 		if len(args) != 2 || !slotJobID.MatchString(args[1]) || args[1] == "--bg" || strings.HasPrefix(args[1], "vm-") {
