@@ -99,17 +99,39 @@ func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest,
 	if st == nil || st.job != "" || len(src) == 0 || len(src) > 5 || kind == "按剪辑单渲染" {
 		return bad()
 	}
+	if kind == "ZIP打包" {
+		// ZIP members retain the paths below their common parent. Do not
+		// flatten these station references into ordinary inbox filenames.
+		if len(params) != 0 {
+			return bad()
+		}
+		paths := make([]string, len(src))
+		upper, lower := map[string]bool{}, map[string]bool{}
+		for i, p := range src {
+			physical, _, ok := st.source(p)
+			if !ok || !strings.Contains(p, "/") || pcArchivePath(physical) != p {
+				return bad()
+			}
+			// Keep both the client's full uppercase mapping and the
+			// station's lowercase collision check on the full logical path.
+			u, l := pcZIPKey(p), strings.ToLower(p)
+			if upper[u] || lower[l] {
+				return bad()
+			}
+			upper[u], lower[l] = true, true
+			paths[i] = physical
+		}
+		q := station.TaskRequest{Task: kind, Args: paths}
+		if q.Validate() != nil {
+			return bad()
+		}
+		return q, paths, nil
+	}
 	var files []labFile
-	seen := map[string]bool{}
 	for _, p := range src {
 		if _, _, ok := st.source(p); !ok || !strings.Contains(p, "/") {
 			return bad()
 		}
-		key := pcZIPKey(path.Base(p))
-		if kind == "ZIP打包" && seen[key] {
-			return bad()
-		}
-		seen[key] = true
 		files = append(files, labFile{Name: path.Base(p)})
 	}
 	for _, p := range params {

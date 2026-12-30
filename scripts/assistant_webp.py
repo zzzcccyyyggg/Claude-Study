@@ -58,9 +58,13 @@ def paeth(left, up, diagonal):
 def check_png(raw, source, job):
     """Decode the station's 8-bit non-interlaced RGB/RGBA PNG and check every pixel."""
     check(len(raw) == job["size"] and hashlib.sha256(raw).hexdigest() == job["sha256"], job["name"])
-    check(raw.startswith(b"\x89PNG\r\n\x1a\n"), "成果缺少 PNG 文件头")
     width, height, want = REFERENCE[source]
     tolerance = 1 if source == LOSSY else 0  # Allow one level of YUV conversion rounding.
+    check_pixels(raw, source, width, height, want, tolerance)
+
+
+def check_pixels(raw, source, width, height, want, tolerance=0):
+    check(raw.startswith(b"\x89PNG\r\n\x1a\n"), "成果缺少 PNG 文件头")
     channels = len(want[0])
     header = struct.pack(">IIBBBBB", width, height, 8, 2 if channels == 3 else 6, 0, 0, 0)
     pos, compressed = 8, bytearray()

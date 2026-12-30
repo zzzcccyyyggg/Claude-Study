@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 65 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 66 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [57 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **4,975 次交互、231 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [58 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,025 次交互、234 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -64,6 +64,7 @@ python scripts/three_zones.py --all
 | 63 | [旧目录缺少收件人](docs/ASSISTANT-RECIPIENT.md)，保留有明确收件人的通知，向乙方交付二号站自检结果 |
 | 64 | [微信命令回条与群提示](docs/ASSISTANT-COMMAND-REPLY.md)，迁移后按原顺序核对收件人，再将二号站自检答复交给原私聊 |
 | 65 | [原私聊补取二号站 ZIP](docs/CLAIMS.md#站端附件如何补取)，两次切错会话或微信未确认送达后，由原联系人主动补取，核对原件和新回执 |
+| 66 | [微信桥恢复后按目录打包两张图片](docs/ASSISTANT-MEDIA-ARCHIVE.md)，隔离区只创建一个任务，主控领回 ZIP 后逐像素核对两份同名图片 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。

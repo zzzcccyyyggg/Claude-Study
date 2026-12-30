@@ -16,12 +16,14 @@ type Intake interface {
 
 // Receipt exposes transfer status without the original name or bytes.
 type Receipt struct {
-	Name      string `json:"name,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Polls     int    `json:"polls"`
-	ElapsedMS int    `json:"elapsed_ms"`
-	Attempts  int    `json:"attempts"`
-	Prepared  bool   `json:"prepared,omitempty"`
+	Copies     int    `json:"copies,omitempty"`
+	CopyWaitMS int    `json:"copy_wait_ms,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Polls      int    `json:"polls"`
+	ElapsedMS  int    `json:"elapsed_ms"`
+	Attempts   int    `json:"attempts"`
+	Prepared   bool   `json:"prepared,omitempty"`
 }
 
 // SetIntake enables immediate upload. Without an intake, the standalone

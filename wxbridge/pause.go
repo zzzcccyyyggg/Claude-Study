@@ -81,7 +81,7 @@ func (b *Bridge) PauseCommand(argv []string, answer string) PauseResult {
 		}
 	}
 	r.Changed = r.Mode != b.mode
-	b.mode = r.Mode
+	b.setChatMode(r.Mode)
 	r.Text += pauseStatus(r.Mode)
 	return r
 }
@@ -113,7 +113,7 @@ func (b *Bridge) ApplyModeRequest(mode string, seq uint64, fault string) string 
 	if fault == "pause-error" {
 		return fault
 	}
-	b.mode = mode
+	b.setChatMode(mode)
 	if fault == "sequence-error" {
 		return fault
 	}

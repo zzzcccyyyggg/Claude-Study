@@ -14,6 +14,9 @@ type zoneIntake struct {
 }
 
 func (z *zoneSession) bindIntake() {
+	// The same bridge may process an old snapshot and then a new capture.
+	// Bind per operation so upgraded sessions use the live copy policy.
+	z.wechat.SetLegacyMediaRetry(z.legacyV25)
 	if z.legacyInbound {
 		z.wechat.SetIntake(nil)
 		return

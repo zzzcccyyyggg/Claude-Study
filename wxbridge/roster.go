@@ -139,6 +139,7 @@ func (b *Bridge) reloadControl(raw []byte, legacy bool) error {
 	b.privateSlots.trim(live, false)
 	b.groupSlots.trim(live, true)
 	b.routes, b.admin, b.busy = next.routes, next.admin, next.busy
+	b.mediaRetry = nil
 	b.notices = next.notices
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 25
+const zoneRevision = 26
 
 type recordedJob struct {
 	// Original revision 18 cancellations had no terminal status line.
@@ -40,6 +40,7 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 26 retries private image copies and reapplies bridge controls on roster sync.
 	// Revision 25 queues ordinary text replies except immediate pause feedback.
 	// Revision 24 separates OCR notices from the forwarded message.
 	// Revision 23 drops legacy unaddressed text when more than one peer is configured.
@@ -171,6 +172,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyV22 = h.SeedRevision < 23
 	z.legacyV23 = h.SeedRevision < 24
 	z.legacyV24 = h.SeedRevision < 25
+	z.legacyV25 = h.SeedRevision < 26
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -190,6 +192,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	currentV23 := h.SeedRevision >= 23
 	currentV24 := h.SeedRevision >= 24
 	currentV25 := h.SeedRevision >= 25
+	currentV26 := h.SeedRevision >= 26
 	currentStationPolicy := h.SeedRevision >= 17
 	currentFiles := h.SeedRevision >= 14
 	readings := h.StationPolls
@@ -210,7 +213,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			currentV20 && rec.Revision < 20 || currentV21 && rec.Revision < 21 ||
 			currentV22 && rec.Revision < 22 ||
 			currentV23 && rec.Revision < 23 || currentV24 && rec.Revision < 24 ||
-			currentV25 && rec.Revision < 25 ||
+			currentV25 && rec.Revision < 25 || currentV26 && rec.Revision < 26 ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
@@ -255,6 +258,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyV23 = !currentV24
 		currentV25 = rec.Revision >= 25
 		z.legacyV24 = !currentV25
+		currentV26 = rec.Revision >= 26
+		z.legacyV25 = !currentV26
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
@@ -385,6 +390,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyV22 = false
 	z.legacyV23 = false
 	z.legacyV24 = false
+	z.legacyV25 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

@@ -349,6 +349,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			return z.replaceRoster(raw)
 		}
 		err = m.SetContactsJSON(id, raw)
+		if err == nil {
+			z.rosterSynced(id)
+		}
 	case "wxbridge-mode", "wxbridge-status":
 		if _, ok := m.Get(id); !ok {
 			return nil, workspace.ErrNotFound

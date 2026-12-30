@@ -95,6 +95,17 @@ func (z *zoneSession) reloadRoster(raw []byte) error {
 	return nil
 }
 
+// A successful roster write also reconciles the stored bridge switch.
+// Earlier journals left a failed switch pending until an explicit retry.
+func (z *zoneSession) rosterSynced(id string) {
+	if z.legacyV25 || !z.manager.CompleteBridgeControl(id) {
+		return
+	}
+	if z.wechat != nil && id == z.comm {
+		z.wechat.SetReady(z.ingressReady())
+	}
+}
+
 func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	prev, ok := z.manager.Get(z.comm)
 	if !ok {
@@ -108,6 +119,7 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 		// The bridge watches the rendered control file. Saving an equivalent
 		// payload must not restart it or clear temporary chat preferences.
 		if !z.legacyMode && string(raw) == z.roster {
+			z.rosterSynced(z.comm)
 			return row{"action": "roster", "contacts": len(prev.Contacts), "groups": len(prev.Groups), "discarded": 0, "removed_files": 0}, nil
 		}
 		err = z.reloadRoster(raw)
@@ -124,6 +136,7 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	next, _ := z.manager.Get(z.comm)
 	z.revokeProgress(prev, next)
 	discarded, files := z.discardWithdrawn(prev, next)
+	z.rosterSynced(z.comm)
 	return row{"action": "roster", "contacts": len(next.Contacts), "groups": len(next.Groups), "discarded": discarded, "removed_files": files}, nil
 }
 

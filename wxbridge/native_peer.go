@@ -93,6 +93,7 @@ func (b *Bridge) SavedMode() SavedMode {
 func (b *Bridge) RestoreMode(m SavedMode) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.mediaRetry = nil
 	b.mode = "auto"
 	if m.Manual {
 		b.mode = "manual"

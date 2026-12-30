@@ -118,6 +118,8 @@ type rate struct {
 
 type Bridge struct {
 	intake                   Intake
+	mediaRetry               *mediaCopyRetry
+	legacyMediaRetry         bool
 	legacyModel              bool
 	legacyMessages           bool
 	legacyConnection         bool
@@ -265,7 +267,8 @@ func (b *Bridge) SetMode(mode string, seq uint64) bool {
 	if (mode != "manual" && mode != "auto") || b.haveSeq && seq <= b.modeSeq {
 		return false
 	}
-	b.mode, b.modeSeq, b.haveSeq = mode, seq, true
+	b.setChatMode(mode)
+	b.modeSeq, b.haveSeq = seq, true
 	return true
 }
 
@@ -276,6 +279,7 @@ func (b *Bridge) SetConnection(c Connection) {
 	defer b.mu.Unlock()
 	b.connectionBlocked, b.inline = !c.Ready, c.Quote == "inline"
 	if !c.Ready {
+		b.mediaRetry = nil
 		return
 	}
 	// Only private slot 1 inherits the explicit target table. Do not
@@ -305,7 +309,14 @@ func (b *Bridge) SetConnection(c Connection) {
 	}
 }
 
-func (b *Bridge) SetReady(ready bool) { b.mu.Lock(); defer b.mu.Unlock(); b.blocked = !ready }
+func (b *Bridge) SetReady(ready bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.blocked = !ready
+	if !ready {
+		b.mediaRetry = nil
+	}
+}
 func (b *Bridge) SetBusy(thread string, busy bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -341,7 +352,7 @@ func (b *Bridge) Handle(now time.Time, e Event) Result {
 	defer b.mu.Unlock()
 	p := b.ocrCandidate(e.Title)
 	e.Sender = p.ocrSender(e.Sender)
-	return b.handle(now, p, e)
+	return b.handle(now, p, e, -1)
 }
 
 // HandleSelected is the stricter entry point for a caller that already
@@ -354,7 +365,7 @@ func (b *Bridge) HandleSelected(now time.Time, e Event) Result {
 	if p != nil && p.group() && p.members[fold(e.Sender)] != e.Sender {
 		p = nil
 	}
-	return b.handle(now, p, e)
+	return b.handle(now, p, e, -1)
 }
 
 func (b *Bridge) selected(title string) *route {
@@ -374,7 +385,8 @@ func (b *Bridge) selected(title string) *route {
 	return p
 }
 
-func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
+func (b *Bridge) handle(now time.Time, p *route, e Event, screenIndex int) Result {
+	b.selectMediaPeer(p)
 	r := b.result(p, "", "drop")
 	if p == nil {
 		return r.drop("unknown-peer")
@@ -388,7 +400,7 @@ func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
 	if e.ID != "" && slices.Contains(p.seen, e.ID) {
 		return r.drop("duplicate")
 	}
-	out := b.process(now, p, e, r)
+	out := b.process(now, p, e, r, screenIndex)
 	if e.ID != "" && out.Action != "retry" {
 		if len(p.seen) == 50 {
 			p.seen = p.seen[1:]
@@ -398,7 +410,9 @@ func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
 	return out
 }
 
-func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
+func (b *Bridge) process(now time.Time, p *route, e Event, r Result, screenIndex int) Result {
+	previous := b.mediaRetry
+	b.mediaRetry = nil
 	if e.mixedFetch() {
 		return r.drop("mixed-input")
 	}
@@ -433,6 +447,10 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 	if b.mode == "manual" {
 		// In manual mode only the visible text may resume processing.
 		e.Copied, e.Notified = "", ""
+	} else if !p.group() && !b.legacyMediaRetry && !b.legacyMessages {
+		if result, handled := b.copyMedia(now, p, e, r, screenIndex, previous); handled {
+			return result
+		}
 	}
 	if e.hasFile() {
 		if b.mode == "manual" {

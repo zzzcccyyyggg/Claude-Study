@@ -44,6 +44,8 @@ group := b.Handle(now, wxbridge.Event{
 
 第 25 版起，私聊命令、切换目标、群内禁用命令和不支持的内容等[文字回复](ASSISTANT-COMMAND-REPLY.md)也进入待发队列。读取 `dispatch-peek` 得到 `action=notice`、`kind=reply`，按通知自身的 `id` 确认。`/暂停` 只给即时反馈，`/继续` 的回复会排队。OCR、任务排满和断连各用原有通知，避免重复投递。
 
+第 26 版起，私聊图片首次未复制到时会[重试一次](ASSISTANT-MEDIA-ARCHIVE.md)。若第二次仍取不到，仅提示原联系人重发，图片 OCR 不作为正文。
+
 |Action|处理方式|
 |---|---|
 |`forward`|使用 `Thread`、`Agent`、`Model`、`Effort`、`Body` 和 `Attachments`。下游仍需独立核对当前工作区归属及权限。|

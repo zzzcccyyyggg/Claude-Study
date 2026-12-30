@@ -117,7 +117,8 @@ func (z *zoneSession) decodePanel(id string, p *panelInput) (*chatFrame, error) 
 		if v.Index < 0 || v.Index >= len(items) || used[v.Index] || events[v.Index].Side != "L" {
 			return nil, invalid
 		}
-		if v.Fetch != nil && (v.Copied != "" || v.Notified != "" || v.RetryCopy != nil || v.Retried) {
+		if v.Fetch != nil && (v.Copied != "" || v.Notified != "" || v.RetryCopy != nil ||
+			v.Retried && (z.legacyV25 || p.Group || !events[v.Index].Media)) {
 			return nil, invalid
 		}
 		used[v.Index] = true

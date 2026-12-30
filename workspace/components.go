@@ -219,6 +219,21 @@ func (m *Manager) BridgeEnabled(id string) bool {
 	return u != nil && u.bridgeEnabled()
 }
 
+// CompleteBridgeControl records a successful sync of the communication
+// workspace's control directory. Both a switch change and a roster save
+// write the saved wxbridge policy, even when the roster text is identical.
+// Storing a proposed list (or rolling it back) alone is not a successful sync.
+func (m *Manager) CompleteBridgeControl(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := m.records[id]
+	if u == nil || u.Role != Comm || u.retired() || !u.pendingComponents["wxbridge"] {
+		return false
+	}
+	delete(u.pendingComponents, "wxbridge")
+	return true
+}
+
 // A plain installation tree has no receipt log. Only a full backup can
 // preserve a still unresolved difference between policy and service state.
 func (m *Manager) HasPendingComponents() bool {

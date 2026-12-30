@@ -71,6 +71,7 @@ func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, gr
 	defer b.mu.Unlock()
 	p := b.selected(title)
 	if p == nil || p.group() != group {
+		b.mediaRetry = nil
 		return "unknown-peer", nil
 	}
 	return b.observe(now, title, events, p, true, nil)
@@ -114,6 +115,7 @@ func (b *Bridge) observeGuardedAt(now, at time.Time, title string, events []Even
 	defer b.mu.Unlock()
 	p := b.selected(title)
 	if p == nil || p.group() != group {
+		b.mediaRetry = nil
 		return "unknown-peer", nil, false, false, nil
 	}
 	g := &screenGuard{at: at, before: before, stop: stop, legacyLostPrefix: legacy}
@@ -122,6 +124,7 @@ func (b *Bridge) observeGuardedAt(now, at time.Time, title string, events []Even
 }
 
 func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool, guard *screenGuard) (string, []Result) {
+	b.selectMediaPeer(p)
 	if p == nil {
 		return "unknown-peer", nil
 	}
@@ -142,6 +145,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 	// The limit applies to the committed history, not the visible screen.
 	// An earlier line may be the only anchor for a long burst of messages.
 	if how == "first" || how == "lost" {
+		b.mediaRetry = nil
 		// Lost group messages are recovered only after committing the
 		// whole frame. A restart must not replay its unhandled tail.
 		n := len(current)
@@ -240,7 +244,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {
 			arrived = guard.at
 		}
-		item := b.handle(arrived, p, e)
+		item := b.handle(arrived, p, e, i)
 		if item.Action == "retry" && !b.legacyMessages {
 			if how != "lost" {
 				// Keep this bubble and everything after it uncommitted.
@@ -254,7 +258,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			// A lost group frame is already committed. With no second
 			// copy available, request confirmation instead of losing it.
 			e.Copied, e.Retried = "", true
-			item = b.handle(arrived, p, e)
+			item = b.handle(arrived, p, e, i)
 		}
 		advance(i)
 		for _, v := range item.Before {
