@@ -49,7 +49,11 @@ func (z *zoneSession) discardTurn(id string) {
 }
 
 func (z *zoneSession) newTurnFiles(t *zoneTurn) (*turnFiles, error) {
-	s, e := z.newTransfer(func() time.Time { return z.now })
+	return z.newTurnFilesAt(t, func() time.Time { return z.now })
+}
+
+func (z *zoneSession) newTurnFilesAt(t *zoneTurn, now func() time.Time) (*turnFiles, error) {
+	s, e := z.newTransfer(now)
 	if e != nil {
 		return nil, e
 	}

@@ -12,6 +12,7 @@ import (
 // Original queues refer to files indirectly through a prompt. Preserve the
 // actual binding on our exports. Never parse a prompt as a list of paths.
 type nativeIndex struct {
+	resultFiles   map[string]nativeResultFile   // validated files reserved for a sent turn
 	Version       int                           `json:"version"`
 	At            time.Time                     `json:"at"`
 	Hashes        map[string]string             `json:"sha256"`
@@ -26,12 +27,13 @@ type nativeIndex struct {
 }
 
 type nativeLinks struct {
-	Slot       string   `json:"slot"`
-	Thread     string   `json:"thread"`
-	Names      []string `json:"names,omitempty"`
-	CanCompute bool     `json:"can_compute,omitempty"`
-	Worktree   string   `json:"worktree,omitempty"`
-	Engine     string   `json:"engine,omitempty"`
+	Result     *nativeResult `json:"result,omitempty"`
+	Slot       string        `json:"slot"`
+	Thread     string        `json:"thread"`
+	Names      []string      `json:"names,omitempty"`
+	CanCompute bool          `json:"can_compute,omitempty"`
+	Worktree   string        `json:"worktree,omitempty"`
+	Engine     string        `json:"engine,omitempty"`
 }
 
 func (links *nativeLinks) storeInputs(z *zoneSession, t *zoneTurn, tree wxbridge.BridgeTree) error {

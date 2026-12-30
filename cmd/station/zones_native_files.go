@@ -44,8 +44,8 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 		}
 		meta.Claims = append(meta.Claims, nativeClaim{ID: c.id, Peer: c.peer, Name: c.name, At: c.at})
 	}
+	var sent []wxbridge.NativeSent
 	if d := z.outputs; d != nil && d.started {
-		var sent []wxbridge.NativeSent
 		for _, r := range d.poller.Ledger() {
 			sent = append(sent, wxbridge.NativeSent{Name: r.Name, Size: r.Size, MTimeNS: r.ModifiedNS, SHA256: r.SHA256})
 		}
@@ -55,7 +55,10 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 		}
 		tree[nativeRoot+"sent.json"] = v
 	}
-	return z.storeOutputDirectory(tree, meta, standalone)
+	if e := z.storeOutputDirectory(tree, meta, standalone); e != nil {
+		return e
+	}
+	return z.checkResultLedger(meta, sent)
 }
 
 func (z *zoneSession) loadNativeFiles(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex) error {
@@ -110,6 +113,9 @@ func (z *zoneSession) loadNativeFiles(tree wxbridge.BridgeTree, peers []wxbridge
 			return errNative
 		}
 		sent = rows
+	}
+	if e := z.checkResultLedger(meta, sent); e != nil {
+		return e
 	}
 	if e := z.loadOutputDirectory(tree, meta, peers, sent, present); e != nil {
 		return e

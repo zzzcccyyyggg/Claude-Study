@@ -38,6 +38,17 @@ func takeOutputFiles(target workspace.Record, route, rest wxbridge.BridgeTree) e
 		if station.DecodeStrict(raw, &index) != nil {
 			return errHostTree
 		}
+		for _, links := range index.Tasks {
+			if links.Result == nil {
+				continue
+			}
+			for _, f := range links.Result.Files {
+				if !station.ValidSharedName(f.Name) || names[f.Name] {
+					return errHostTree
+				}
+				names[f.Name] = true
+			}
+		}
 		for _, v := range index.Outputs {
 			if !station.ValidSharedName(v.Name) || names[v.Name] {
 				return errHostTree
@@ -72,6 +83,9 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 		defer cancel()
 		client := z.outputClient()
 		for _, name := range slices.Sorted(maps.Keys(d.entries)) {
+			if meta.reservedOutput(name) {
+				return errNative
+			}
 			entry := d.entries[name]
 			var data []byte
 			if z.manager.AuthorizeFiles(z.comm, z.work) == nil {
@@ -119,7 +133,7 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 		if z.now.Sub(a.at) >= 24*time.Hour {
 			continue
 		}
-		if _, ok := tree[nativeOutputRoot+a.file.Name]; ok || a.work != z.work || !z.storedFiles(a.peer) {
+		if _, ok := tree[nativeOutputRoot+a.file.Name]; ok || meta.reservedOutput(a.file.Name) || a.work != z.work || !z.storedFiles(a.peer) {
 			return errNative
 		}
 		v := nativeOutput{Name: a.file.Name, Owners: []string{a.peer}, ModifiedNS: a.at.UnixNano(), SHA256: digestFile(a.file.Data), State: "offered", Once: true, Multi: a.multi}
@@ -189,6 +203,9 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 		return errNative
 	}
 	consumed := map[string]bool{}
+	for name := range meta.resultFiles {
+		consumed[name] = true
+	}
 	var d *outputDirectory
 	if present || slices.ContainsFunc(rows, func(v nativeOutput) bool { return !v.Once }) {
 		d = &outputDirectory{entries: map[string]*outputEntry{}}

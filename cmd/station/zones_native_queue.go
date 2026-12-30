@@ -79,7 +79,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	for _, r := range z.queue.Pending() {
 		t := z.turns[r.ID]
 		state, ok := z.queue.Progress(r.ID)
-		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
+		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || (!includeFiles || backup) && (t.stationAnswer != "" || t.output != nil) || !backup && t.guest != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
 			return errNative
 		}
 		marks := t.dispatch.marks
@@ -114,6 +114,14 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			}
 			item.Before = &before
 			item.SentAt = wxbridge.NativeStamp(t.dispatch.sent)
+		}
+		if t.stationAnswer != "" || t.output != nil {
+			links := meta.Tasks[item.ID]
+			links.Slot, links.Thread = peers[t.peer].Slot, t.thread
+			if err := z.storeResult(tree, meta, t, item, &links); err != nil {
+				return err
+			}
+			meta.Tasks[item.ID] = links
 		}
 		if item.At == "" {
 			return errNative
@@ -268,7 +276,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				r := wxbridge.Result{Action: "forward", Peer: p.Name, Sender: item.Sender, Thread: target.Thread, Agent: target.Agent, Model: sel.Model, Effort: sel.Effort, Body: item.Text, SeenAt: observed}
 				links, bound := meta.Tasks[item.ID]
 				if bound {
-					if links.Slot != p.Slot || links.Thread != target.Thread || (links.CanCompute || links.Worktree != "" || links.Engine != "") && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
+					if links.Result != nil && item.State != "sent" || links.Slot != p.Slot || links.Thread != target.Thread || (links.CanCompute || links.Worktree != "" || links.Engine != "") && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
 						return errNative
 					}
 					for j, name := range links.Names {
@@ -337,6 +345,11 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 					z.terminalTrees[t.session] = pin
 					t.synthetic = true
 					t.canCompute = links.CanCompute
+					if links.Result != nil {
+						if err := z.restoreResult(tree, meta, t, item, links); err != nil {
+							return err
+						}
+					}
 					t.dispatch.started, t.dispatch.sent = sent, sent
 					t.dispatch.marks = t.dispatch.marks.Submitted(sent)
 					if z.terminalOwners == nil {
