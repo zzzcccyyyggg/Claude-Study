@@ -27,6 +27,7 @@ type nativeLinks struct {
 	Thread     string   `json:"thread"`
 	Names      []string `json:"names,omitempty"`
 	CanCompute bool     `json:"can_compute,omitempty"`
+	Worktree   string   `json:"worktree,omitempty"`
 }
 
 func (links *nativeLinks) storeInputs(z *zoneSession, t *zoneTurn, tree wxbridge.BridgeTree) error {

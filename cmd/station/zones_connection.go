@@ -23,6 +23,7 @@ type bridgeConnectionState struct {
 	sample                      bridgeConnectionInput
 	active                      wxbridge.Connection
 	customTargets               bool
+	applied                     nativeTargetSettings
 	toldAt, idleNext, idleWrite time.Time
 	groups                      map[string]time.Time
 }
@@ -126,9 +127,7 @@ func (z *zoneSession) setConnection(v wxbridge.Connection) {
 		}
 	}
 	z.loop.connection.active = v
-	var config map[string]json.RawMessage
-	_ = json.Unmarshal(z.loop.connection.sample.Config, &config)
-	z.loop.connection.customTargets = config["targets"] != nil || config["worktree"] != nil
+	z.loop.connection.rememberTargets()
 	z.loop.blocked = !v.Ready
 	z.wechat.SetConnection(v)
 	if v.Ready && v.OutAuto != nil {

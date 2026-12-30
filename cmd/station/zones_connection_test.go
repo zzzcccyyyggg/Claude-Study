@@ -354,8 +354,11 @@ func TestZoneConnectionAppliedTargets(t *testing.T) {
 				t.Fatal(got)
 			}
 		}
-		if _, e := f.z.nativeSnapshot(); e == nil {
-			t.Fatal("lossy export accepted")
+		tree := turnsSnapshot(f)
+		var saved bridgeConfig
+		if json.Unmarshal(tree[nativeRoot+"config.json"], &saved) != nil ||
+			saved.Worktree != "branch:group" || len(saved.Targets) == 0 {
+			t.Fatal("applied settings replaced by an unapplied sample")
 		}
 	}
 	check()

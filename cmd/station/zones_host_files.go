@@ -33,6 +33,7 @@ type hostManifest struct {
 	Replay      []string          `json:"replay_only,omitempty"`
 	History     bool              `json:"with_history,omitempty"`
 	Turns       bool              `json:"with_turns,omitempty"`
+	Targets     bool              `json:"with_targets,omitempty"`
 	Hashes      map[string]string `json:"sha256"`
 }
 
@@ -69,7 +70,7 @@ func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
 		}
 		return m, nil
 	}
-	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && (len(m.Replay) != 0 || m.Turns) || len(m.Hashes) != len(tree)-1 {
+	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && (len(m.Replay) != 0 || m.Turns || m.Targets) || len(m.Hashes) != len(tree)-1 {
 		return m, errHostTree
 	}
 	for k, data := range tree {
@@ -106,6 +107,12 @@ func (z *zoneSession) projectHost(backup, includeFiles bool) (wxbridge.BridgeTre
 // A backup can still contain the older projection without activity files.
 // The session transcript remains authoritative for all backup formats.
 func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool) (wxbridge.BridgeTree, error) {
+	return z.projectHostTargets(backup, includeFiles, includeTurns, true)
+}
+
+// Replay the older rule as a whole when validating a backup made before
+// native target support. Those backups kept custom routes only in history.
+func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
 	state, e := z.manager.NativeState()
 	if e != nil {
 		return nil, errHostTree
@@ -165,7 +172,7 @@ func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool)
 			}
 			tree[hostControl(c.ID)+"mode.json"] = data
 		}
-		route, e := z.routeSnapshotWithTurns(true, includeFiles, backup, includeTurns)
+		route, e := z.routeSnapshotWithTurns(true, includeFiles, backup, includeTurns, includeTargets)
 		if e != nil {
 			if !backup || !errors.Is(e, errNative) && !errors.Is(e, errHistoryCapacity) {
 				return nil, errors.Join(errHostReplay, e)
@@ -174,6 +181,9 @@ func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool)
 			// restored from the original transcript; never approximate their status.
 			index.Replay = append(index.Replay, c.ID)
 			continue
+		}
+		if backup && includeTargets && r.loop.connection != nil && (r.loop.connection.customTargets || r.loop.connection.applied.configured()) {
+			index.Targets = true
 		}
 		target, ok := z.manager.Get(c.Target)
 		if !ok {

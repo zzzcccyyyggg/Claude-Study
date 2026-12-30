@@ -50,7 +50,7 @@ func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
 	return &nativeTimes{wxbridge.NativeStamp(m.Seen), wxbridge.NativeStamp(m.Queued), wxbridge.NativeStamp(m.Started), m.Early}
 }
 
-func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex, includeFiles, backup bool) error {
+func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex, includeFiles, backup, includeTargets bool) error {
 	// Imported IDs are stable but may overlap the new session's counters.
 	// Reserve those first across both queues and all attachment bindings.
 	used := map[string]bool{}
@@ -87,8 +87,16 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if item.ID == "" {
 			item.ID = allocate(r.ID)
 		}
-		if len(t.inputs) > 0 || t.canCompute {
-			links := nativeLinks{Slot: peers[t.peer].Slot, Thread: t.thread, CanCompute: t.canCompute}
+		var selector string
+		if x := z.loop.connection; includeTargets && item.State == "sent" && x != nil && x.applied.configured() {
+			pin, err := z.nativeTerminal(t)
+			if err != nil || z.terminalTrees[t.session] != pin {
+				return errNative
+			}
+			selector = pin.selector
+		}
+		if len(t.inputs) > 0 || t.canCompute || selector != "" {
+			links := nativeLinks{Slot: peers[t.peer].Slot, Thread: t.thread, CanCompute: t.canCompute, Worktree: selector}
 			if err := links.storeInputs(z, t, tree); err != nil {
 				return err
 			}
@@ -247,7 +255,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				r := wxbridge.Result{Action: "forward", Peer: p.Name, Sender: item.Sender, Thread: target.Thread, Agent: target.Agent, Model: sel.Model, Effort: sel.Effort, Body: item.Text, SeenAt: observed}
 				links, bound := meta.Tasks[item.ID]
 				if bound {
-					if links.Slot != p.Slot || links.Thread != target.Thread || links.CanCompute && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
+					if links.Slot != p.Slot || links.Thread != target.Thread || (links.CanCompute || links.Worktree != "") && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
 						return errNative
 					}
 					for j, name := range links.Names {
@@ -298,6 +306,16 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 					if !ok || sent.IsZero() || sent.Before(at) || sent.After(z.now) || i != 0 || item.Before == nil || z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil {
 						return errNative
 					}
+					pin, err := z.nativeTerminal(t)
+					x := z.loop.connection
+					if err != nil || links.Worktree != "" && links.Worktree != pin.selector ||
+						meta.Version != 0 && x != nil && x.applied.configured() && links.Worktree == "" {
+						return errNative
+					}
+					if z.terminalTrees == nil {
+						z.terminalTrees = make(map[string]terminalTree)
+					}
+					z.terminalTrees[t.session] = pin
 					t.synthetic = true
 					t.canCompute = links.CanCompute
 					t.dispatch.started, t.dispatch.sent = sent, sent

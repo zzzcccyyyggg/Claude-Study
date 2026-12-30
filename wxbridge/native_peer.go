@@ -27,6 +27,20 @@ type SavedRoute struct {
 	Default string `json:"default"`
 }
 
+func (p *route) savedDefault() string {
+	for agent := range p.defaults {
+		if slices.Contains(p.targets, agent) {
+			return agent
+		}
+	}
+	// An explicit slot-one table can omit the roster's preferred agent.
+	// Keep the preference intact so a later reload can restore it.
+	if len(p.targets) == 1 {
+		return p.targets[0]
+	}
+	return ""
+}
+
 func (b *Bridge) SavedRoute(name string, group bool) (SavedRoute, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -34,10 +48,8 @@ func (b *Bridge) SavedRoute(name string, group bool) (SavedRoute, bool) {
 	if p == nil || len(p.defaults) != 1 {
 		return SavedRoute{}, false
 	}
-	for agent := range p.defaults {
-		return SavedRoute{p.current, agent}, true
-	}
-	return SavedRoute{}, false
+	agent := p.savedDefault()
+	return SavedRoute{p.current, agent}, agent != "" && slices.Contains(p.targets, p.current)
 }
 
 // Restore the selection on a freshly allocated peer. Never infer a
@@ -49,11 +61,13 @@ func (b *Bridge) RestoreRoute(name string, group bool, saved SavedRoute) bool {
 	if p == nil || len(p.defaults) != 1 {
 		return false
 	}
-	for agent := range p.defaults {
-		p.current = agent
-		if agent == saved.Default && slices.Contains(p.targets, saved.Current) {
-			p.current = saved.Current
-		}
+	agent := p.savedDefault()
+	if agent == "" {
+		return false
+	}
+	p.current = agent
+	if agent == saved.Default && slices.Contains(p.targets, saved.Current) {
+		p.current = saved.Current
 	}
 	return true
 }

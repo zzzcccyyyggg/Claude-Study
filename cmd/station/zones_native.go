@@ -53,6 +53,7 @@ func freshImportID() string {
 }
 
 type bridgeConfig struct {
+	nativeTargetSettings
 	Contact string `json:"contact,omitempty"`
 	Quote   string `json:"quote,omitempty"`
 	OutAuto *bool  `json:"outAuto,omitempty"`
@@ -160,13 +161,12 @@ func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error
 }
 
 func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.BridgeTree, error) {
-	return z.routeSnapshotWithTurns(host, includeFiles, backup, includeFiles)
+	return z.routeSnapshotWithTurns(host, includeFiles, backup, includeFiles, true)
 }
 
-func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, includeTurns bool) (wxbridge.BridgeTree, error) {
-	// The native subset cannot preserve a suspended connection or a custom
-	// terminal table. Avoid silently resuming on a different workspace tree.
-	if x := z.loop.connection; x != nil && (!x.active.Ready || x.customTargets) {
+func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
+	// A failed probe cannot be materialized as a healthy connection.
+	if x := z.loop.connection; x != nil && (!x.active.Ready || !includeTargets && x.customTargets) {
 		return nil, errNative
 	}
 	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
@@ -180,6 +180,12 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 	}
 	auto := z.outbound.Automatic()
 	cfg.OutAuto = &auto
+	if x := z.loop.connection; includeTargets && x != nil {
+		cfg.nativeTargetSettings = x.applied
+		if cfg.configured() && len(nativeJSON(cfg)) > 16<<10 {
+			return nil, errNative
+		}
+	}
 	slots := b.ExportSlots()
 	tree := wxbridge.BridgeTree{
 		nativeControl:                   []byte(z.roster),
@@ -236,7 +242,7 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 		}
 	}
 	meta := newNativeIndex(z.now)
-	if e := z.exportNativeQueues(tree, meta, includeFiles, backup); e != nil {
+	if e := z.exportNativeQueues(tree, meta, includeFiles, backup, includeTargets); e != nil {
 		return nil, e
 	}
 	if includeTurns {
@@ -307,6 +313,11 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 		mode.Sequence = *saved.Seq
 	}
 	b.RestoreMode(mode)
+	if data, ok := tree[nativeRoot+"config.json"]; ok {
+		if err := z.restoreNativeConfig(data, cfg); err != nil {
+			return err
+		}
+	}
 	b.SetReady(z.ingressReady())
 	z.bindIntake()
 	if data, ok := tree[nativeRoot+"layout.json"]; ok {

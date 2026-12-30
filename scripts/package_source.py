@@ -37,6 +37,8 @@ REQUIRED = CATALOG | {
     "cmd/station/zones_native_turns.go", "cmd/station/zones_native_turns_test.go",
     "scripts/reattach.py", "docs/REATTACH.md",
     "scripts/connection.py", "docs/BRIDGE-CONNECTION.md",
+    "scripts/native_targets.py", "docs/NATIVE-TARGETS.md",
+    "cmd/station/zones_native_connection.go", "cmd/station/zones_native_connection_test.go",
     "scripts/assistant_pc.py", "docs/ASSISTANT-PC.md",
     "cmd/station/zones_assistant_pc.go", "cmd/station/zones_assistant_pc_test.go",
     "cmd/station/zones_pc_command.go", "cmd/station/zones_pc_command_test.go",
