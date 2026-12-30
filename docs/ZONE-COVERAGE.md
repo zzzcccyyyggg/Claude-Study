@@ -120,7 +120,7 @@
 |[管理入口](CONTROL.md)与[面板样例](../scripts/panel_examples.py)|40/40 个管理命令名有离线处理。[47/47 个面板请求](PANEL.md)按方法和路径各有一个本地示例，检查状态码和完成步骤数|样例仅用合成数据。桌面和客户端只预览元数据，未验证真实权限、宿主操作或原版后台任务|
 |[画面与消息](../cmd/station/zones_panel_test.go)|按布局关联气泡，选中会话必须匹配。OCR 本身不生成独立复制证据|实际聊天身份、桌面交互、剪贴板和图片内容无法由标题证明|
 |[权限与撤权](../cmd/station/zones_control_test.go)|会话和文件权限分开核对。联系人移除后清理对应待办、待发和待领取项，保留其他回合|未验证外部身份、服务端撤销传播和网络连接|
-|[会话与答复](../orca/backend_test.go)|从合成回执判断是否送达、等待、重试或暂停，提取答复并检查敏感内容|真实终端的创建、发送及求助提示由调用者模拟|
+|[会话与答复](../orca/backend_test.go)|从合成回执判断是否送达、等待、重试或暂停，提取答复并检查敏感内容|已用[独立 CLI](ORCA-PROCESS.md)验证创建、提交、复用和读屏。助手由临时程序模拟，人工确认仍留在外部终端|
 |[任务与文件](../cmd/station/zones_transfer.go)|同一配属使用独立收件目录，每个任务有自己的出件空间，站端在本机临时目录执行固定任务，取回时核对摘要，再做审批、提示和领取|[临时磁盘通道](XFER-DISK.md)未验证远端认证、宿主权限或真实接收回执|
 |[保存与中断](../cmd/station/zones_store_test.go)|专用目录恢复待确认回复与附件。已记录执行意图、尚未保存结果的固定任务按结果未知处理，不自动重跑|不接管旧任务，不迁移原客户端目录，断电持久性未验证|
 
@@ -182,7 +182,7 @@
 |`inbound`、`fileguard`|部分|[轮询和传输](INBOUND.md)、[格式检查](FILEGUARD.md)及[图片处理](PICTURE.md)已接入，未读取真实客户端目录，静态图编码有差异|
 |`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。临时目录使用合成样例，复杂内容及真实客户端回执待核实|
-|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)和[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)依赖合成终端观察。主循环可在原句柄读取结果，未调用外部助手|
+|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)、[后端状态](../orca/backend.go)、[回执解析](../orca/client.go)、[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)。已实现[逐次 CLI 调用](ORCA-PROCESS.md)，实测限合成程序。真实 Orca 配对、模型执行、跨机回传仍待核对|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)、[磁盘接收端](XFER-DISK.md)及[启动时清理](XFER-SWEEP.md)，未连真实跨区服务|
 |`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。[待发附件与一次性领取](STAGED-FILES.md)可迁移。[私聊剩余文字段](BRIDGE-FILES.md#私聊长回复迁移)可独立迁移。分段结果不明或涉及附件时仍依赖本地历史|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|

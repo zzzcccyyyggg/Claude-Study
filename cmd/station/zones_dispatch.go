@@ -183,7 +183,7 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 		if why == "" {
 			why = "在等人确认"
 		}
-		if collecting {
+		if collecting && z.cli == nil {
 			stop := "/停"
 			if t.member != "" {
 				stop += " " + t.peer

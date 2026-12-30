@@ -246,6 +246,9 @@ func run() error {
 	if len(os.Args) == 4 && (os.Args[1] == "-offline-bridge-import" || os.Args[1] == "-offline-bridge-export") {
 		return transferBridge(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
 	}
+	if len(os.Args) == 3 && os.Args[1] == "-zones-orca" {
+		return runLocalOrca(ctx, os.Args[2], os.Stdin, os.Stdout)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-store" {
 		return runStored(ctx, os.Stdin, os.Stdout, os.Args[2])
 	}

@@ -36,11 +36,11 @@ def main():
             stdout=subprocess.PIPE if capture else None,
         ).stdout
 
-    pending = run("gofmt", "-l", *PACKAGES, capture=True)
+    pending = run("gofmt", "-l", *PACKAGES, "scripts/testdata/orca", capture=True)
     if pending:
         raise SystemExit("Run gofmt on these files\n" + os.fsdecode(pending))
     run("go", "test", "-count=1", "./...")
-    run("go", "vet", "./...")
+    run("go", "vet", "./...", "./scripts/testdata/orca")
     if not args.quick:
         with tempfile.TemporaryDirectory(prefix="wscompute-build-") as tmp:
             for (system, arch), names in TARGETS.items():

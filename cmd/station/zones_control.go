@@ -187,7 +187,7 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 		// terminal. Do not invalidate it when only a queued member leaves.
 		retained := map[string]bool{}
 		for _, t := range z.turns {
-			if _, pending := z.queue.Progress(t.id); pending && (t.synthetic || t.manualBackend) {
+			if _, pending := z.queue.Progress(t.id); pending && (t.managed() || t.manualBackend) {
 				retained[t.session] = true
 			}
 		}

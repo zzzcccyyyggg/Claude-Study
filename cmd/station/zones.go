@@ -63,7 +63,7 @@ type zoneTurn struct {
 	job                                   *pendingStationJob
 	stationJobID                          string
 	stationSlot                           int
-	manualBackend, synthetic              bool
+	manualBackend, synthetic, viaCLI      bool
 	choice                                wxbridge.ModelChoice
 	stationAnswer                         string
 	dispatch                              turnDispatch
@@ -81,6 +81,7 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	cli                     *zoneCLI
 	vmEnabled               bool
 	pairs                   pairClock
 	legacyPair              bool
@@ -505,7 +506,7 @@ func (z *zoneSession) finishStationTurn(t *zoneTurn, viaBackend bool, out row, t
 	if viaBackend {
 		t.inputs = nil
 		t.canCompute = false
-		if t.synthetic {
+		if t.managed() {
 			t.stationAnswer = text
 		}
 		out["result"] = text
@@ -710,7 +711,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.interrupted(q.ID)
 	case "backend":
 		t := z.turns[q.ID]
-		if q.Backend == nil || !z.authorized(t) || t.job != nil || t.upload != nil || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
+		if q.Backend == nil || !z.authorized(t) || t.job != nil || t.upload != nil || t.managed() || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
 			return nil, errNoTurn
 		}
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
@@ -914,6 +915,12 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		z.now = z.history.Epoch
 	}
 	z.processes = ctx.Value(stationProcesses{}) == true
+	if client, ok := ctx.Value(orcaCLIKey{}).(orcaCaller); ok {
+		if history || empty || len(tools) != 0 || z.vmEnabled {
+			return errNoTurn
+		}
+		z.bindOrca(ctx, client)
+	}
 	if len(tools) == 1 {
 		z.tools = tools[0]
 	}

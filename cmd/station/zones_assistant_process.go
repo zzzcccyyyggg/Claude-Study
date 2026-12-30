@@ -120,6 +120,9 @@ func (r *zoneRoute) releaseAssistant(t *zoneTurn) {
 }
 
 func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transition, a orca.AssistantInput) (orca.Frame, error) {
+	if z.cli != nil {
+		return z.orcaFrame(p, t, n)
+	}
 	if n.Next == "open" || !z.processes || z.replaying {
 		return z.fixture.Frame(z.now, p, n, a)
 	}

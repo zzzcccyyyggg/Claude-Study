@@ -177,6 +177,8 @@ func (z *zoneSession) dispatchObserved(r wxbridge.Result, out row, mode string) 
 	out["retained"] = status.pending - count
 	if z.legacyEvents {
 		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
+	} else if z.cli != nil {
+		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条。进行中的请求需要在 Orca 终端手动中断。", prefix, r.Agent, count)
 	} else if !z.legacyWorkflow && mode != "interrupt-failed" && z.terminal(r.Peer, r.Thread, r.Agent).Live {
 		out["text"] = fmt.Sprintf("%s[%s] 已发中断，清掉了排队的 %d 条", prefix, r.Agent, count)
 	} else {

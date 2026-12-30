@@ -4,7 +4,7 @@
 
 **[运行完整示例](#运行完整示例) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
-本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在主进程运行。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
+本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在主进程运行。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。默认助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
 ## 先跑一条完整链路
 
@@ -15,6 +15,8 @@ python scripts/three_zones.py
 ```
 
 九组都通过时，会看到 **723 次交互，47 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
+
+**核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 39 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
 
 **跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 36 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
 
@@ -104,7 +106,7 @@ flowchart LR
 | --- | --- | --- |
 | 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
 | 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) · [文件诊断](docs/FILEDIAG.md) |
-| 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
+| 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [CLI 实测](docs/ORCA-PROCESS.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
 | 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
 | 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [发送核对](docs/CHAT.md) · [恢复](docs/STORE.md) |
 

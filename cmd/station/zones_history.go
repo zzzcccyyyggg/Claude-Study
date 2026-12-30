@@ -231,6 +231,9 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	if z.cli != nil && (ctx.Err() != nil || !cliEvent(q)) {
+		return nil, errNoTurn
+	}
 	// Reopening a persistent host starts a new panel process. Attach the
 	// boundary to its first committed operation; reads consume no history.
 	if z.pairs.restored && z.store != nil {

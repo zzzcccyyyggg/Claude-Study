@@ -26,6 +26,9 @@ func (z *zoneSession) runtimeStatus(ctx context.Context, q zoneInput) (row, erro
 		stations = append(stations, row{"slot": n, "process": s.worker != nil, "connected": s.gateway.LocalStatus().Online, "outstanding": z.stationInUse(n)})
 	}
 	out := row{"action": "runtime-status", "work": z.work, "comm": z.comm, "stations": stations}
+	if z.cli != nil {
+		out["assistant"] = row{"transport": "orca", "bound": z.cliBound()}
+	}
 	if h := z.assistantHost; h != nil {
 		out["assistant"] = row{"connected": h.worker.connected(), "active": len(h.receipts), "stats": h.stats}
 	}

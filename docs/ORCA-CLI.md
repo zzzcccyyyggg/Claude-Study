@@ -2,6 +2,8 @@
 
 `orca.CLIPlanFor(item, need, command)` 接受队列的 `Receipt`、`Backend.Next` 返回的到期阶段及 `wxbridge.ModelChoice.Command()` 生成的模型选项。结果 `CLIPlan` 的 JSON 字段为字符串数组 `args` 和整数 `timeout_ms`。前者保留原参数次序，首项固定为符号名 `orca`，末尾标明工作区和 JSON 格式。后者是整次调用的毫秒预算。
 
+[独立进程测试](ORCA-PROCESS.md)在 Windows 和 Linux 上用同一份计划启动临时测试程序，每个到期阶段都单独读取标准输出。测试不依赖已安装的 Orca。
+
 这一函数只在内存中生成比较数据。它不读文件、不启动终端、不发送按键、不处理授权。保留的文字和重试编号可能包含业务内容，调用方应避免打印或存储参数数组。队首、工作区授权和句柄归属仍由调用方与 `Backend` 在消费回执前检查。
 
 ## 阶段与时间

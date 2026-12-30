@@ -16,9 +16,21 @@ func (z *zoneSession) changeModel(r wxbridge.Result, closed bool) wxbridge.Resul
 	}
 	z.modelsChanged = true
 	delete(z.dispatch.lastReply, r.Thread)
+	if z.cli != nil {
+		closed = z.closeOrca(session, r)
+	}
 	z.fixture.Relaunch(session, closed)
 	if z.backend.Relaunch(session, closed) == "close-failed" {
+		if z.cli != nil {
+			r.ModelChanged = false
+			cmd := (wxbridge.ModelChoice{Agent: r.Agent, Model: r.Model, Effort: r.Effort}).Command()
+			r.Reply = "新命令已经记下（" + cmd + "），旧会话可能没关掉。请在 Orca 里手动核对。下一条消息会新开终端。"
+			return r
+		}
 		return r.ModelCloseFailed()
+	}
+	if z.cli != nil && !closed {
+		r.Reply = strings.Replace(r.Reply, "这个会话已关掉，", "", 1)
 	}
 	r.ModelChanged = false
 	return r

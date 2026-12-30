@@ -5,7 +5,7 @@ import (
 	"wscompute/orca"
 )
 
-// Assistant observations are always caller-provided data. A fixed task
+// In the offline driver observations are caller-provided data. A fixed task
 // result may be read back only on the request that ran that task.
 type assistantInput struct {
 	orca.AssistantInput
@@ -60,10 +60,10 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 	}
 	z.fixture.ObserveTerminal(&z.backend, &t.terminal, f.Kind, next)
 	z.backendProgress(t, f.Kind, next, collecting)
-	if !t.synthetic || f.Kind == "send" {
+	if !t.managed() || f.Kind == "send" {
 		t.canCompute = f.Kind == "send" && next.Next == "wait"
 	}
-	if t.synthetic && next.Next == "wait" && next.Delay > 0 {
+	if t.managed() && next.Next == "wait" && next.Delay > 0 {
 		t.canCompute = false
 	}
 	if next.Next == "failed" {
@@ -103,6 +103,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				continue
 			}
 			state := row{"id": p.ID, "thread": p.Sender, "agent": p.Agent, "position": p.Position, "next": "queued", "synthetic": t.synthetic}
+			if z.cli != nil {
+				state["transport"] = "orca"
+			}
 			if u := t.upload; u != nil {
 				if _, err := z.manager.RouteStation(z.comm, t.work, u.slot); err != nil {
 					continue
@@ -122,7 +125,7 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next
 				state["delay"] = next.Delay
-				if collectView && next.Next == "wait" && t.synthetic && !t.manualBackend {
+				if collectView && next.Next == "wait" && t.managed() && !t.manualBackend {
 					state["handle"] = next.Handle
 					if origin := z.collectionOrigin(p, t); origin != "" {
 						state["origin"] = origin
@@ -181,7 +184,7 @@ func (z *zoneSession) dispatchHeads(collect map[string]*bridgeCollection) []row 
 			if out, err := z.collectHead(p, t, v); err == nil {
 				items = append(items, out)
 			}
-		} else if z.queue.Ready(p.ID) {
+		} else if z.cli != nil || z.queue.Ready(p.ID) {
 			if out, err := z.assist(p, t, orca.AssistantInput{}, false); err == nil {
 				items = append(items, out)
 			}
@@ -200,6 +203,12 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 	if err != nil || need.Delay > 0 {
 		return nil, errNoTurn
 	}
+	if z.cli != nil {
+		if !z.cliBound() || a != (orca.AssistantInput{}) {
+			return nil, errNoTurn
+		}
+		collecting = need.Next == "wait" || need.Next == "probe" || need.Next == "after"
+	}
 	if a.Startup != "" && need.Next != "open" && need.Next != "before" || a.Wait != "" && need.Next != "wait" {
 		return nil, errNoTurn
 	}
@@ -212,6 +221,12 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 	signals := []string{}
 	out := row{"action": "assistant", "id": p.ID, "choice": t.choice, "thread": p.Sender}
 	done := func(next orca.Transition) (row, error) {
+		if z.cli != nil {
+			out["transport"] = "orca"
+			if collecting && next.Next == "failed" && next.Reason == "no-terminal" {
+				z.collectionExit(t, p.Text)
+			}
+		}
 		out["next"], out["steps"], out["signals"] = next.Next, steps, signals
 		if next.Delay > 0 {
 			out["delay"] = next.Delay
@@ -224,6 +239,11 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 	}
 	for range 12 {
 		frame, e := z.assistantFrame(p, t, need, a)
+		if z.cli != nil && need.Next == "send" {
+			if e != nil || uncertainSend(p, frame, need) {
+				return done(z.uncertainOrca(t))
+			}
+		}
 		if e != nil {
 			if e == errWorker {
 				z.workerFault = true
@@ -232,9 +252,12 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 		}
 		next, e := z.backendStep(t, frame, collecting)
 		if e != nil {
+			if z.cli != nil && need.Next == "send" {
+				return done(z.uncertainOrca(t))
+			}
 			break
 		}
-		t.synthetic = true
+		t.synthetic, t.viaCLI = z.cli == nil, z.cli != nil
 		steps = append(steps, frame.Kind)
 		if frame.Handle != "" {
 			out["handle"] = frame.Handle

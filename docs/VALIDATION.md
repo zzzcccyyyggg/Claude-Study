@@ -59,6 +59,7 @@ python scripts/package_source.py
 | [calibration.py](../scripts/calibration.py) | 12 次交互、两次重启，使用合成五点鼠标轨迹和 PNG 核对校准 |
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
 | [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
+| [orca_cli.py](../scripts/orca_cli.py) | 39 次交互，13 次独立 CLI 调用。先建终端，再复用并自动读取测试程序画面，核对 ZIP 内容和原会话归属。[实测边界](ORCA-PROCESS.md) |
 | [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |
 | [lifecycle.py](../scripts/lifecycle.py) | 53 次交互、三次重启。核对启停故障与资源保留 |
 | [staged_files.py](../scripts/staged_files.py) | 60 次交互、5 个会话进程。迁移后核对待发文件、同名替换、错区拒绝和摘要冲突 |

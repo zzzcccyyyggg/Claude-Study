@@ -8,7 +8,23 @@ import (
 
 // Backend consumes observations from one serialized event loop. It never
 // launches programs, approves prompts, or connects to a live shell.
-type Backend struct{ bindings map[string]*terminalBinding }
+type Backend struct {
+	bindings map[string]*terminalBinding
+	isolated bool
+}
+
+// NewIsolatedBackend only reuses panes created on this binding. A matching
+// title alone must never hand a new process an existing operator terminal.
+func NewIsolatedBackend() Backend { return Backend{isolated: true} }
+
+func (b *Backend) OwnedHandle(session string) string {
+	s := b.bindings[session]
+	if s != nil && s.mode == "own" && s.owned[s.handle] && !s.retired[s.handle] {
+		return s.handle
+	}
+	return ""
+}
+
 type terminalBinding struct {
 	handle, mode     string
 	created, lastTry time.Time
@@ -95,7 +111,7 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 	if !terminalID.MatchString(handle) {
 		return Transition{}, ErrInvalid
 	}
-	if t.mode == "own" && (state.retired[handle] || state.replace && t.previous[handle]) {
+	if t.mode == "own" && (state.retired[handle] || (state.replace || b.isolated) && t.previous[handle]) {
 		return Transition{}, ErrConflict
 	}
 	for key, other := range b.bindings {
@@ -129,6 +145,21 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 	live := map[string]bool{}
 	matches := []string{}
 	replacing := state.replace && t.mode == "own" && t.phase == "list"
+	if b.isolated {
+		// A disconnected pane can reappear. A successful create may not
+		// name any handle already present, including disconnected ones.
+		for _, item := range items {
+			if item.Handle != "" && item.Handle == state.handle {
+				if item.Title != t.receipt.Sender || item.Worktree != "" && item.Worktree != "/home/"+t.receipt.Workspace {
+					state.retire(state.handle)
+					state.handle = ""
+					return t.fail(q, now, "no-terminal", "")
+				}
+			} else if terminalID.MatchString(item.Handle) {
+				state.retire(item.Handle)
+			}
+		}
+	}
 	if !legacy && t.mode == "own" && t.phase == "list" && !replacing {
 		items = uniqueLive(items)
 	}
@@ -146,7 +177,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 			if strings.Contains(strings.ToLower(item.Title), strings.ToLower(t.receipt.Sender)) {
 				matches = append(matches, item.Handle)
 			}
-		} else if !replacing && item.Title == t.receipt.Sender && !t.previous[item.Handle] && !state.retired[item.Handle] {
+		} else if !replacing && !b.isolated && item.Title == t.receipt.Sender && !t.previous[item.Handle] && !state.retired[item.Handle] {
 			matches = append(matches, item.Handle)
 		}
 	}
@@ -193,7 +224,7 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, lega
 	if mode == "" {
 		mode = "own"
 	}
-	if mode != "own" && mode != "attach" || t.mode != "" && mode != t.mode {
+	if b.isolated && mode != "own" || mode != "own" && mode != "attach" || t.mode != "" && mode != t.mode {
 		return Transition{}, ErrInvalid
 	}
 	var r Receipt
@@ -351,6 +382,15 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 	case "list", "relist":
 		return b.listed(t, q, now, state, v.Terminals, p.RetryID, legacy)
 	case "create":
+		if b.isolated {
+			// Do not adopt a pane by title on relist, or rerun create
+			// when a CLI returns no proof that it created a new pane.
+			next, err := b.accept(t, state, v.Handle, now, true, legacy)
+			if err != nil {
+				return t.fail(q, now, "launch-failed", "")
+			}
+			return next, nil
+		}
 		if v.Handle == "" {
 			return t.next("relist"), nil
 		}

@@ -13,6 +13,9 @@ CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
+    "cmd/station/zones_orca.go", "cmd/station/zones_orca_test.go",
+    "orca/cli_process.go", "orca/cli_process_test.go", "docs/ORCA-PROCESS.md",
+    "scripts/orca_cli.py", "scripts/testdata/orca/main.go",
     "cmd/station/zones_collect.go", "cmd/station/zones_collect_test.go", "orca/collect_test.go",
     "cmd/station/zones_collect_recovery_test.go",
     "gate/local_upload_progress_test.go", "cmd/station/zones_upload_test.go",
@@ -155,7 +158,7 @@ def sources(directory):
             raise SystemExit(f"Unexpected path {name}")
         top = rel.parts[0]
         if stat.S_ISDIR(info.st_mode):
-            if top in GO_DIRS or top == "docs" or name in {"scripts", "dist"}:
+            if top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "scripts/testdata", "scripts/testdata/orca"}:
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):
