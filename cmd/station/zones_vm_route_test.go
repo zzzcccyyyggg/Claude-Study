@@ -56,11 +56,13 @@ func (v vmRouteFixture) transfer(f *collectionFlow, mode string) {
 	if mode == "put" {
 		action = "vm-stored"
 	}
+	s := f.z.slots[1]
+	cold := s == nil || s.gateway.LocalStatus().VMState == "off"
 	got := f.send(v.op(mode), action)
 	trace := got["requests"].([]string)
 	start, copyAt := slices.Index(trace, "vm.ensure"), slices.Index(trace, "vm.files."+mode)
 	if got["id"] != v.id || got["work"] != "ws01" || got["slot"] != 1 || got["bytes"] != len(v.text) ||
-		got["sha256"] != digestFile([]byte(v.text)) || start < 0 || start >= copyAt || trace[len(trace)-1] != "rm" {
+		got["sha256"] != digestFile([]byte(v.text)) || len(trace) < 2 || trace[0] != "status" || (start == 1) != cold || (!cold && start != -1) || copyAt <= 0 || start >= copyAt || trace[len(trace)-1] != "rm" {
 		f.t.Fatal(got)
 	}
 }

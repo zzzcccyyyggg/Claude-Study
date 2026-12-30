@@ -47,7 +47,7 @@ python scripts/vm_files.py
 | `get` | `completed` | `requests` 包含 `vm.ensure` 和 `vm.files.get`。`slot`、`bytes`、`sha256` 应与放入时一致 |
 | `dispatch-peek` | `outbox` | `request` 对应原请求，`to` 为「主控」，`attachment.name` 为「测试.txt」，`attachment.data` 为 `b2sK` |
 
-`requests` 中还可能出现状态检查、普通文件放取和清理操作。每次都应先看到 `vm.ensure`，再看到对应的 `vm.files.put` 或 `vm.files.get`。取回后推进 3 秒，供隔离区出件完成稳定性检查。最后用 `outbox` 的投递编号确认。再次读取时应无待投递的结果。
+`requests` 中还可能出现状态检查、普通文件放取和清理操作。上面的示例在关机状态下放取，两次都会在 `status` 后看到 `vm.ensure`。省去中间的 `stop` 时，取回已运行客机的附件只查看一次状态，跳过开机请求。取回后推进 3 秒，供隔离区出件完成稳定性检查。最后用 `outbox` 的投递编号确认。再次读取时应无待投递的结果。
 
 ```jsonl
 {"op":"ack","id":"投递编号"}
@@ -68,7 +68,7 @@ python scripts/vm_files.py
 | 隔离区 | 按请求号、文件授权、目标站和当前权限派发。拒绝以另一台站或另一轮请求取件 | [会话绑定](../cmd/station/zones_vm_route.go)、[站点选择](../workspace/stations.go) |
 | 站点与客机 | 网关协商文件能力，站端处理临时中转文件，通过多路流访问独立的客机文件区 | [网关策略](../gate/local_vm_files.go)、[放取操作](../cmd/station/zones_vm_files.go)、[客机文件服务](../cmd/station/zones_vm_guest.go) |
 
-留存的 `pc` 客户端在 `pc vm 放` 与 `pc vm 取` 前会检查能力并按需启动客机。这里的放入经过 `vm.ensure`、站侧 `put`、`vm.files.put`，取回经过 `vm.ensure`、`vm.files.get`、站侧 `get`。脚本返回的 `requests` 还包括状态查询、临时文件回收以及大文件的分块操作。取回时使用站端实际读出的内容，长度和摘要必须与放入时一致。
+留存的 `pc` 客户端在 `pc vm 放` 与 `pc vm 取` 前会检查能力并按需启动客机。状态为 `off`、`starting` 或 `configuring` 时才发出 `vm.ensure`。正在关机或状态异常时拒绝本次复制。放入时由站侧 `put` 中转到 `vm.files.put`，取回时先 `vm.files.get` 再通过站侧 `get` 读取。关机只发出 `vm.stop`，通过站端主动上报的状态确认关机。脚本返回的 `requests` 还包括状态查询、临时文件回收以及大文件的分块操作。取回时使用站端实际读出的内容，长度和摘要必须与放入时一致。
 
 `vm-files` 是本项目用来串联三区的离线事件。来件限一份，最大 20 MiB。程序为每一轮生成独立的客机路径，回传采用通信区接收时确定的文件名。客机临时文件区的容量为 64 MiB，模拟关机后保留文件，退出站端时清理。这个入口没有快照恢复、宿主机命令执行、真实微信连接或硬件虚拟化。普通入口仍仅允许固定任务。
 

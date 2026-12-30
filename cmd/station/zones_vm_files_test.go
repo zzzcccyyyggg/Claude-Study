@@ -47,16 +47,12 @@ func TestLocalVMFilesLifecycle(t *testing.T) {
 	ctx, s := localFileGuest(t)
 	const guest = "/home/dev/隔离/样本.bin"
 	data := []byte{0, 1, 2, 3, 4, 0xff}
-	if job, err := s.vmFiles(ctx, "put", guest, data); err == nil || job.File != nil || !slices.Equal(job.Trace, []string{"status"}) {
-		t.Fatal("put before ensure", job.Trace, err)
+	requireVMFile(t, ctx, s, "put", guest, data, "done", "status", "vm.ensure", "put", "vm.files.put", "rm")
+	requireVMFile(t, ctx, s, "stop", "", nil, "off", "vm.stop")
+	cold := requireVMFile(t, ctx, s, "get", guest, nil, "done", "status", "vm.ensure", "vm.files.get", "get", "rm")
+	if cold.File == nil || !bytes.Equal(cold.File.Data, data) {
+		t.Fatal("copy changed after power cycle")
 	}
-	requireVMFile(t, ctx, s, "ensure", "", nil, "running", "vm.ensure", "status")
-	requireVMFile(t, ctx, s, "put", guest, data, "done", "status", "put", "vm.files.put", "rm")
-	requireVMFile(t, ctx, s, "stop", "", nil, "off", "vm.stop", "status")
-	if job, err := s.vmFiles(ctx, "get", guest, nil); err == nil || job.File != nil || !slices.Equal(job.Trace, []string{"status"}) {
-		t.Fatal("get while off", job.Trace, err)
-	}
-	requireVMFile(t, ctx, s, "ensure", "", nil, "running", "vm.ensure", "status")
 	// Do not use or delete a same-named station file owned by someone else.
 	const other = "成果/样本.bin"
 	unrelated := []byte("other")
@@ -240,5 +236,21 @@ func TestLocalVMFilesCancellation(t *testing.T) {
 				t.Fatal(result.Trace, err)
 			}
 		})
+	}
+}
+
+func TestVMFileStartup(t *testing.T) {
+	for _, state := range []string{"off", "starting", "configuring", "running", "stopping", "error", "", "unknown"} {
+		for _, grant := range []string{"ok", "offline", "paused", "disabled", "task"} {
+			st := proto.PcStatus{Online: grant != "offline", Paused: grant == "paused", VMFilesSupported: grant != "disabled", VMState: state, Effective: []string{"native"}}
+			if grant == "task" {
+				st.Effective = []string{"task"}
+			}
+			start, err := vmFileStartup(st)
+			waiting := state == "off" || state == "starting" || state == "configuring"
+			if start != (grant == "ok" && waiting) || (err == nil) != (grant == "ok" && (waiting || state == "running")) {
+				t.Fatalf("state %q grant %q start=%v error=%v", state, grant, start, err)
+			}
+		}
 	}
 }

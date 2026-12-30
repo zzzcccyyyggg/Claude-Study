@@ -71,6 +71,25 @@ func vmFilesAllowed(st proto.PcStatus) bool {
 	return st.Online && !st.Paused && st.VMFilesSupported && slices.Contains(st.Effective, "native")
 }
 
+// The PC file client checks the current grants and power state first.
+// A file operation does not require a workspace stream. An already
+// running guest needs neither a power request nor a connection attempt.
+func vmFileStartup(st proto.PcStatus) (bool, error) {
+	if !vmFilesAllowed(st) {
+		return false, errors.New("当前不允许虚拟机文件操作")
+	}
+	switch st.VMState {
+	case "off", "starting", "configuring":
+		return true, nil
+	case "running":
+		return false, nil
+	case "stopping":
+		return false, errors.New("虚拟机正在关机，等关机完成后再运行")
+	default:
+		return false, errors.New("虚拟机尚未就绪")
+	}
+}
+
 // The gate rewrites each wire ID. Cancellation identifies the copy using
 // its independent 32-hex ID. Join the cancellation before reusing the slot.
 func (s *localSlot) requestVMCopy(ctx context.Context, t *labTask, kind string, q station.VMFileRequest, result *vmCopyReceipt) error {
@@ -135,10 +154,9 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 		if err = s.call(&t, "vm."+mode, struct{}{}, &struct{}{}); err != nil {
 			return t, err
 		}
-		var st proto.PcStatus
-		if err = s.call(&t, "status", struct{}{}, &st); err != nil {
-			return t, err
-		}
+		// This adapter publishes the new state on the control pipe before
+		// replying. Reading it locally avoids adding a second PC request.
+		st := s.gateway.LocalStatus()
 		t.Status = &st
 		expected := "running"
 		if mode == "stop" {
@@ -165,6 +183,19 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 		return t, err
 	}
 	t.Status = &st
+	ensure, err := vmFileStartup(st)
+	if err != nil {
+		return t, err
+	}
+	if ensure {
+		if err = ctx.Err(); err != nil {
+			return t, err
+		}
+		if err = s.call(&t, "vm.ensure", struct{}{}, &struct{}{}); err != nil {
+			return t, err
+		}
+		st = s.gateway.LocalStatus()
+	}
 	if !vmFilesAllowed(st) || st.VMState != "running" {
 		return t, errors.New("虚拟机尚未就绪")
 	}

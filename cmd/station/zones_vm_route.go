@@ -103,10 +103,6 @@ func (z *zoneSession) vmFileEvent(ctx context.Context, q zoneInput) (row, error)
 		return out, nil
 	}
 
-	ready, e := s.vmFiles(run, "ensure", "", nil)
-	if e != nil {
-		return nil, e
-	}
 	address := t.guest
 	var body []byte
 	if q.Mode == "put" {
@@ -117,7 +113,7 @@ func (z *zoneSession) vmFileEvent(ctx context.Context, q zoneInput) (row, error)
 	if e != nil {
 		return nil, e
 	}
-	out["requests"] = append(ready.Trace, job.Trace...)
+	out["requests"] = job.Trace
 	out["bytes"], out["sha256"] = len(file.Data), address.digest
 	if q.Mode == "put" {
 		t.guest = address

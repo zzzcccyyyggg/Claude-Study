@@ -79,7 +79,7 @@ def policy(step, tiers):
     check(changed["ok"], changed)
 
 
-def transfer(step, mode, rid, slot, fixture):
+def transfer(step, mode, rid, slot, fixture, *, cold=True):
     action = "vm-stored" if mode == "put" else "completed"
     reply = step("vm-files", action, mode=mode, id=rid, slot=slot)
     digest = hashlib.sha256(fixture[2]).hexdigest()
@@ -87,7 +87,8 @@ def transfer(step, mode, rid, slot, fixture):
           and reply["bytes"] == len(fixture[2]) and reply["sha256"] == digest, reply)
     trace = reply["requests"]
     method = "vm.files." + mode
-    check("vm.ensure" in trace and trace.count(method) == 1 and trace.index("vm.ensure") < trace.index(method), trace)
+    expected = ["status"] + (["vm.ensure"] if cold else []) + [method]
+    check([part for part in trace if part == "status" or part.startswith("vm.")] == expected, trace)
     check(trace.count(mode) == 1 and trace[-1] == "rm" and "run" not in trace, trace)
     check((trace.index("put") < trace.index(method)) if mode == "put" else
           (trace.index(method) < trace.index("get")), trace)
@@ -139,7 +140,7 @@ def exercise(binary, root):
             put = transfer(step, "put", first, 1, FIRST)
             stop = step("vm-files", "vm-stopped", mode="stop", id=first, slot=1)
             check(stop["state"] == "off" and stop["slot"] == 1 and stop["id"] == first
-                  and stop["requests"] == ["vm.stop", "status"], stop)
+                  and stop["requests"] == ["vm.stop"], stop)
             reject(step, "get", second, 1)
             reject(step, "get", first, 2)
             reject(step, "put", first, 1)
@@ -160,7 +161,7 @@ def exercise(binary, root):
             transfer(step, "put", second, 2, SECOND)
             reject(step, "get", first, 2)
             reject(step, "get", second, 1)
-            transfer(step, "get", second, 2, SECOND)
+            transfer(step, "get", second, 2, SECOND, cold=False)
             size_b = receive(step, second, SECOND)
             reject(step, "get", second, 2)
             final = step("status")
