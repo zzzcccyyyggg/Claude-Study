@@ -144,7 +144,21 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	}
 	pending := []envelope{}
 	unscannedTurns := map[string]*zoneTurn{}
+	linked := map[string]*nativePartial{}
 	for _, n := range z.dispatch.notes {
+		if n.partial != nil {
+			if !includeFiles || n.partial.uncertain || z.deliveryDelay() > 0 || n.nativeID == "" || !z.storedFiles(n.peer) {
+				return errNative
+			}
+			if n.kind == "answer" {
+				if !n.needsFiles || n.file != nil || n.attachment != nil {
+					return errNative
+				}
+				linked[n.nativeID] = n.partial
+			} else if n.kind != "output" || n.nativeID != n.partial.tail {
+				return errNative
+			}
+		}
 		if n.cursor.started || n.to != n.peer {
 			return errNative
 		}
@@ -156,7 +170,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			pending = append(pending, envelope{n.serial, file})
 			continue
 		}
-		if (n.needsFiles || n.file != nil) && (!includeFiles || n.kind != "output") || n.attachment != nil || n.text == "" {
+		if (n.needsFiles || n.file != nil) && (!includeFiles || n.kind != "output" && linked[n.nativeID] == nil) || n.attachment != nil || n.text == "" {
 			return errNative
 		}
 		id := n.nativeID
@@ -193,21 +207,30 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 				return errNative
 			}
 			if withFile {
-				// Keep a file-bound reply atomic until its entire text is confirmed.
-				// Only the final output entry carries the file grant on import.
-				if unscanned || c.index != len(parts) || !z.pendingFileTail(t, peers[t.peer]) {
+				// All remaining segments must carry the original file grant.
+				if unscanned || c.index > len(parts) || !z.pendingFileTail(t, peers[t.peer]) {
 					return errNative
 				}
 			} else if c.index >= len(parts) {
 				return errNative
 			}
 		}
+		var link *nativePartial
+		if withFile && !backup && !unscanned && !t.spentOffer && c.index < len(parts) {
+			if !c.started && !z.pendingFileTail(t, peers[t.peer]) {
+				return errNative
+			}
+			link = &nativePartial{Slot: peers[t.peer].Slot, Name: t.decision.Name, SHA256: t.digest}
+		}
 		for i, part := range parts {
 			if i < c.index {
 				continue
 			}
 			reply := nativeReply{Text: part, To: t.peer, Target: t.agent, Kind: "answer"}
-			if unscanned && len(t.finalIDs) == len(parts) {
+			if link != nil {
+				reply.ID = allocate(fmt.Sprintf("%s%s-%d", partialPrefix, r.ID, i))
+				linked[reply.ID] = link
+			} else if unscanned && len(t.finalIDs) == len(parts) {
 				reply.ID = t.finalIDs[i]
 			} else {
 				reply.ID = allocate(fmt.Sprintf("%s-%d", r.ID, i))
@@ -234,6 +257,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 				}
 				pending = append(pending, envelope{t.dispatch.completed, file})
 			}
+			if link != nil {
+				link.tail = pending[len(pending)-1].reply.ID
+			}
 		}
 	}
 	slices.SortStableFunc(pending, func(a, b envelope) int { return int(a.serial) - int(b.serial) })
@@ -254,6 +280,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			return err
 		}
 		meta.Groups = parts
+	}
+	if err := indexPartialRows(meta, replies, linked); err != nil {
+		return err
 	}
 	tree[nativeRoot+"sendq.json"] = nativeJSON(replies)
 	return nil
@@ -419,6 +448,10 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if e != nil {
 		return e
 	}
+	linked, err := z.readPartialRows(tree, meta, replies)
+	if err != nil {
+		return err
+	}
 	owners, err := z.checkedReplyOwners(replies, peers, meta)
 	if err != nil {
 		return err
@@ -450,6 +483,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			if e = z.loadStage(tree, meta, user, item, peers); e != nil {
 				return e
 			}
+			z.dispatch.notes[len(z.dispatch.notes)-1].partial = linked[item.ID]
 			continue
 		}
 		if item.Media != "" || item.Path != "" {
@@ -481,9 +515,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if !z.manager.StoredPeer(z.comm, z.work, item.To, member) {
 			return errNative
 		}
-		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, item.Kind == "output")
+		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, item.Kind == "output" || linked[item.ID] != nil)
 		n := &z.dispatch.notes[len(z.dispatch.notes)-1]
-		n.nativeID, n.thread = item.ID, thread
+		n.nativeID, n.thread, n.partial = item.ID, thread, linked[item.ID]
 		// An answer can belong to an earlier, now completed request.
 		if head := heads[thread]; item.Kind == "ack" && head != nil && head.member == member {
 			n.request = head.id

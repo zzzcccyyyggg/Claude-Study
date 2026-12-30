@@ -23,7 +23,9 @@ func tailConfirm(f *collectionFlow, item row, parts []string) {
 		}
 		f.send(zoneInput{Op: "advance", Seconds: 2}, "flushed")
 		if i+1 < len(parts) {
-			if _, err := f.z.nativeSnapshot(); err == nil {
+			if tree, err := f.z.nativeSnapshot(); err != nil {
+				f.t.Fatal("cannot carry remaining text", err)
+			} else if m, e := readNativeIndex(tree); e != nil || len(m.Partials) != 1 || m.Partials[0].Count != len(parts)-i-1 {
 				f.t.Fatal("detached unconfirmed text from file grant")
 			}
 		}

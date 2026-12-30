@@ -23,6 +23,7 @@ type nativeIndex struct {
 	Outputs       []nativeOutput                `json:"outputs,omitempty"`
 	Archives      []nativeArchive               `json:"archives,omitempty"`
 	ArchiveSerial uint64                        `json:"archive_serial,omitempty"`
+	Partials      []nativePartial               `json:"partial_replies,omitempty"`
 	Groups        []groupReplyPart              `json:"group_parts,omitempty"`
 	Claims        []nativeClaim                 `json:"claims,omitempty"`
 }

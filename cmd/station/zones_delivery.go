@@ -87,7 +87,7 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		if !n.presented || n.id != id {
 			return part, errNoTurn
 		}
-		part = drainPart{cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
+		part = drainPart{needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
 		}
@@ -231,6 +231,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 		case "claim":
 			z.claims = slices.Delete(z.claims, p.position, p.position+1)
 		case "notice":
+			if link := z.dispatch.notes[p.position].partial; link != nil && p.cursor.unconfirmed {
+				link.uncertain = true
+			}
 			z.dispatch.notes = slices.Delete(z.dispatch.notes, p.position, p.position+1)
 		case "final":
 			// The same event validated the exact queue head in pendingPart.
@@ -259,7 +262,7 @@ func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, n
 		return
 	}
 	if len(d.notes) >= 256 {
-		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" })
+		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" && n.partial == nil })
 		if i < 0 {
 			return
 		}

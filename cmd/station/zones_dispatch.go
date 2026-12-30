@@ -14,6 +14,7 @@ import (
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
 	nativeID, nativeFolder      string
+	partial                     *nativePartial
 	stagedAt                    time.Time
 	needsFiles                  bool
 	cursor                      deliveryCursor
@@ -73,7 +74,7 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	// A client consuming finals only must not accumulate unbounded notices.
 	// Never evict a currently presented (but unconfirmed) receipt.
 	if len(d.notes) >= 256 {
-		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" })
+		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" && n.partial == nil })
 		if i < 0 {
 			return
 		}

@@ -132,8 +132,11 @@ func ObserveStartupLinks(port int, recent, current string) (AccessView, error) {
 		}
 	}
 	v := AccessView{Port: port, Source: source, Browser: true}
+	// Consume the entire candidate before looking for the next one. A
+	// nested marker in another invitation's query is not a second offer.
+	const invitation = "orca://pair?"
 	for {
-		_, tail, ok := strings.Cut(text, pairPrefix)
+		_, tail, ok := strings.Cut(text, invitation)
 		if !ok {
 			break
 		}
@@ -141,7 +144,7 @@ func ObserveStartupLinks(port int, recent, current string) (AccessView, error) {
 		if n < 0 {
 			n = len(tail)
 		}
-		if n <= 1900 && ValidPairing(pairPrefix+tail[:n], port) {
+		if n <= 1900+len("code=") && ValidPairing(invitation+tail[:n], port) {
 			v.Pairing = true
 		}
 		text = tail[n:]
@@ -196,25 +199,19 @@ func (m *Manager) Access(id string, fresh bool, q AccessFixture) (AccessView, er
 	if fresh && (q.Rotated || q.BrowserOnly) || !fresh && q.Exit != 0 || q.Exit < 0 || q.Exit > 255 {
 		return AccessView{}, ErrInvalid
 	}
-	port := rec.Port
-	if q.WrongPort {
-		port++
-	}
-	const marker = "offline-fixture"
-	body, _ := json.Marshal(map[string]any{"v": 2, "endpoint": "ws://127.0.0.1:" + strconv.Itoa(port), "deviceToken": marker, "publicKeyB64": marker})
-	candidate := pairPrefix + base64.RawURLEncoding.EncodeToString(body)
+	candidate := sampleInvitation(rec.Port, q.WrongPort)
 	if q.Missing || q.BrowserOnly {
 		candidate = ""
 	}
 	if fresh {
 		return ObserveNewOffer(rec, q.Exit == 0, q.Exit, candidate)
 	}
-	var snapshot string
+	var sample PairingJournal
 	if !q.Missing {
-		snapshot = "http://127.0.0.1:" + strconv.Itoa(rec.Port) + "/\n" + candidate
+		sample.Recent = sampleEntries(rec.Port, candidate)
 	}
 	if q.Rotated {
-		return ObserveStartupLinks(rec.Port, "", snapshot)
+		sample.InvocationID, sample.Current, sample.Recent = sampleInvocation, sample.Recent, ""
 	}
-	return ObserveStartupLinks(rec.Port, snapshot, "")
+	return ObservePairingJournal(rec.Port, sample)
 }

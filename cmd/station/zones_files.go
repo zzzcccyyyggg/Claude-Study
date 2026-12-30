@@ -206,6 +206,14 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 // A presented notice may already have a delivery in flight. Keep its ID
 // and evidence stable until the caller acknowledges it.
 func (z *zoneSession) retireMemberOffer(a zoneOffer) {
+	// The original turn is gone after a cold import. Retire an unshown
+	// one-use prompt by its exact linked ID, including single-file results.
+	// Any remaining answer rows keep their file grant until acknowledged.
+	z.dispatch.notes = slices.DeleteFunc(z.dispatch.notes, func(n dispatchNote) bool {
+		return n.partial != nil && n.kind == "output" && n.nativeID == n.partial.tail &&
+			n.peer == a.peer && n.to == a.peer && a.work == z.work && n.partial.Name == a.file.Name &&
+			n.attachment == nil && !n.presented && !n.cursor.started && n.partial.SHA256 == digestFile(a.file.Data)
+	})
 	if !a.multi {
 		return
 	}

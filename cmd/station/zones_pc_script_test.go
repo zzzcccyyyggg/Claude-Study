@@ -90,9 +90,25 @@ func TestPCScriptWirePreflight(t *testing.T) {
 	for range 44 {
 		cmd.Args = append(cmd.Args, strings.Repeat("&", 4096))
 	}
+	// The compact UTF-8 transport leaves ampersands intact. This fits
+	// and reaches the offline slot, where script permission is disabled.
 	trace := new(labTask)
 	s := new(localSlot)
-	if _, err := s.submitScripts(t.Context(), station.ScriptBatch{Parallel: 1, Programs: []station.ScriptCommand{cmd}}, trace); err != errSlotJob || len(trace.Trace) != 0 {
+	if _, err := s.submitScripts(t.Context(), station.ScriptBatch{Parallel: 1, Programs: []station.ScriptCommand{cmd}}, trace); err == nil || err == errSlotJob || !slices.Equal(trace.Trace, []string{"script"}) {
+		t.Fatal(err, trace.Trace)
+	}
+	// Even with a compact encoder, escaping quotes in these otherwise
+	// valid argument lists takes the combined frame over the limit.
+	b := station.ScriptBatch{Parallel: 2}
+	for _, name := range []string{"data/a.py", "data/b.py", "data/c.py"} {
+		one := station.ScriptCommand{Program: name}
+		for range 43 {
+			one.Args = append(one.Args, strings.Repeat("\"", 4064))
+		}
+		b.Programs = append(b.Programs, one)
+	}
+	trace = new(labTask)
+	if _, err := s.submitScripts(t.Context(), b, trace); err != errSlotJob || len(trace.Trace) != 0 {
 		t.Fatal(err, trace.Trace)
 	}
 }

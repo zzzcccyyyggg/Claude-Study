@@ -31,9 +31,7 @@ func (p *pairFixture) valid(create bool) bool {
 		return create && len(p.Results) == 0
 	}
 	for _, code := range p.Results {
-		switch code {
-		case "retry", "stopped", "ok", "missing", "browser-only", "wrong-port":
-		default:
+		if code != "retry" && code != "stopped" && !workspace.ValidPairingSample(code) {
 			return false
 		}
 	}
@@ -178,10 +176,9 @@ func (z *zoneSession) tryPair(id string, now time.Time, create bool) bool {
 		// Use the same restricted startup observations as the link preview.
 		// A page alone, a missing offer or a foreign port cannot serve as
 		// pairing evidence, even when both service records say running.
-		access, e := z.manager.Access(c.Target, false, workspace.AccessFixture{
-			Missing: p.last == "missing", BrowserOnly: p.last == "browser-only", WrongPort: p.last == "wrong-port",
-		})
+		access, e := z.manager.PairingSample(c.Target, p.last)
 		if e == nil && access.Pairing && access.Port == w.Port && z.manager.Pair(id) == nil {
+			p.last = "ok"
 			p.results = nil
 			z.pairs.changed = true
 			return true

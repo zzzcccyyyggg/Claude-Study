@@ -99,7 +99,7 @@ func (z *zoneSession) bindScripts(t *zoneTurn, b station.ScriptBatch, jobs []sta
 }
 
 func (s *localSlot) submitScripts(ctx context.Context, b station.ScriptBatch, trace *labTask) ([]station.JobInfo, error) {
-	// The transport escapes HTML while encoding JSON. Check the wire frame
+	// Quotes and backslashes expand in JSON. Check the actual wire frame
 	// before handing off so an oversize request leaves the turn retryable.
 	var body any = b
 	if len(b.Programs) == 1 {

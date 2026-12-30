@@ -269,6 +269,9 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 			return nil, e
 		}
 	}
+	if e := z.sealPartialRows(tree, meta); e != nil {
+		return nil, e
+	}
 	meta.seal(tree)
 	return tree, validateNative(tree)
 }

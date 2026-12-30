@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 51 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 52 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [43 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,574 次交互、166 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [44 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,654 次交互、171 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -49,7 +49,8 @@ python scripts/three_zones.py --all
 | 48 | [微信桥让出与重载](docs/BRIDGE-WATCH.md)，恢复后只校验新增的私聊附件 |
 | 49 | [正文已送达，附件继续领取](docs/ASSISTANT-TAIL.md)，连续迁移主机和通信区目录 |
 | 50 | [两位助手核对同名项目中的各自附件](docs/ASSISTANT-EXEC.md)，检查摘要、字节数和后台取消 |
-| 51 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 51 | [私聊第一段送达后迁移](docs/ASSISTANT-PARTIAL.md)，续发第二、三段及 ZIP 领取提示 |
+| 52 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -61,6 +62,8 @@ python scripts/three_zones.py --all
 **查看一批任务中有一项失败时的答复**可运行 `python scripts/assistant_scripts.py`。两个助手分别上传合成 ZIP，二号站解包后核对固定字符串。批次先收取失败项，再收取两项成功结果。原私聊按提交顺序收到三项摘要。[受控程序样本](docs/ASSISTANT-SCRIPTS.md)只由离线校验器读取，不执行脚本。
 
 **复测正文发完后迁移附件**可运行 `python scripts/assistant_tail.py`。二号站打包，隔离区取件，微信通信区确认正文。删除原会话后，新目录只投递剩余的领取提示，原联系人可领取一次。另可单独查看[群聊诊断](docs/BRIDGE-GROUPDIAG.md)、[通知服务](docs/BRIDGE-NOTIFY.md)和[敏感内容检查](docs/BRIDGE-REDACT.md)。
+
+**复测带附件的私聊答复发到一半时迁移**可运行 `python scripts/assistant_partial.py`。第一段确认且发送间隔结束后，依次迁移普通整机目录和通信区目录。恢复后只发余下两段及领取提示，文件权限同时约束剩余正文和 ZIP。[这组测试](docs/ASSISTANT-PARTIAL.md)有 80 次交互、5 个外层会话。若送达结果不确定或仍待重试，应保留[含历史的完整备份](docs/HOST-FILES.md)。
 
 **复测微信桥恢复后的第一条消息**可运行 `python scripts/bridge_watch.py`。微信桥暂停收件让出桌面后，脚本检查[主机准备情况](docs/HOST-STATUS.md)、[桌面状态](docs/BRIDGE-STATUS.md)和[内存峰值](docs/BRIDGE-MEMORY.md)。两次重启后，旧消息只用来定位，新增附件交给一号站校验，原私聊只确认一次。
 
@@ -176,10 +179,10 @@ flowchart LR
 
 | 读代码的顺序 | 能看到的行为 | 入口 |
 | --- | --- | --- |
-| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [主机检查](docs/HOST-STATUS.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
+| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [配对与巡检](docs/PAIRING-LOOP.md) · [容量](docs/INVENTORY.md) · [主机检查](docs/HOST-STATUS.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
 | 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [启动与重载](docs/BRIDGE-WATCH.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) · [文件诊断](docs/FILEDIAG.md) |
 | 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [CLI 实测](docs/ORCA-PROCESS.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
-| 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
+| 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [算力协议帧](docs/COMPUTE-PROTO.md) · [四个程序](docs/ARCHITECTURE.md) |
 | 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [发送核对](docs/CHAT.md) · [恢复](docs/STORE.md) |
 
 三部分联调使用匿名管道连接网关和独立的本地站端进程。通信区与隔离区之间的文件在本机临时目录读写。独立的跨进程测试覆盖 [compute-gate](cmd/compute-gate/main.go)、[pc-agent](cmd/pc-agent/main_linux.go)、[station](cmd/station/main.go) 和 [vm-agent](cmd/vm-agent/main.go)。两种测试的入口和范围见[验证记录](docs/VALIDATION.md)。
@@ -215,6 +218,7 @@ flowchart LR
 | [正文已确认后的附件迁移与领取](docs/ASSISTANT-TAIL.md) | `python scripts/assistant_tail.py` |
 | [微信桥让出、重载与原私聊校验答复](docs/BRIDGE-WATCH.md) | `python scripts/bridge_watch.py` |
 | [核验本轮项目文件，原私聊收到摘要和字节数](docs/ASSISTANT-EXEC.md) | `python scripts/assistant_exec.py` |
+| [私聊首段已确认，迁移其余正文与 ZIP 领取提示](docs/ASSISTANT-PARTIAL.md) | `python scripts/assistant_partial.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
@@ -237,7 +241,10 @@ flowchart LR
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |
 | [微信投递与中断恢复](docs/DELIVERY.md)、限速、失败原文与分段重启 | `python scripts/delivery.py` |
-| [长回复发到一半时迁移](docs/BRIDGE-FILES.md#私聊长回复迁移)，只保留原私聊未发的文字段 | `go test ./cmd/station -run TestNativeRemainingText` |
+| [纯文字私聊答复中途迁移](docs/BRIDGE-FILES.md#私聊长回复迁移)，只保留未发的文字段 | `go test ./cmd/station -run TestNativeRemainingText` |
+| [带附件私聊答复中途迁移](docs/ASSISTANT-PARTIAL.md)，核对余下文字段、文件顺序和撤权处理 | `go test ./cmd/station -run '^TestNativePartial'` |
+| [配对入口选择、重试与离线恢复](docs/PAIRING-LOOP.md) | `go test ./workspace ./cmd/station -run '^TestPairingLoop'` |
+| [协议帧编码、分段读取和请求应答](docs/COMPUTE-PROTO.md) | `go test ./proto -run '^TestFrameReference'` |
 | [工作区出件](docs/OUTPUTS.md)、重启、答复提及与多人归属 | `python scripts/outputs.py` |
 | [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |
 | 逐项复测[管理面板](docs/PANEL.md)的 47 个请求示例 | `python scripts/panel_examples.py` |
@@ -257,5 +264,6 @@ flowchart LR
 - 目前对照的 20 个 `pc` 一级命令、34 项固定任务均已在本机原版客户端验收中至少成功一次。18 条电脑端设置路径在离线回放中均收到过成功响应。详细条件见[逐项对照](docs/COVERAGE.md)。
 - **20 个 `pc` 一级命令**均有[三区助手入口](docs/ASSISTANT-PC.md#原版对照范围)。`pc script` 限固定字符串校验。[`pc exec`](docs/ASSISTANT-EXEC.md) 仅在 `-offline-zones-vm` 使用临时子进程，文件核验限本轮同步的 `in` 项目。
 - `pc exec` 通过[参数解析](docs/ASSISTANT-EXEC-ARGS.md)后仍需核对权限和固定操作清单，不支持任意命令、Shell 或真实服务。
-- 这些数字只统计对应样本和接口。原版管理面板、运行服务与真实客户端的覆盖范围单列在[分区覆盖表](docs/ZONE-COVERAGE.md)。源码级等价和整套生产部署尚未验证。
+- [算力协议帧](docs/COMPUTE-PROTO.md)的 298 项对照全部一致，另列 19 项类型边界。[配对与巡检](docs/PAIRING-LOOP.md)的 2,820 项观测中，2,802 项一致，18 项保留更严格的本地拒绝规则。两组均使用合成输入，未验证真实账号、服务日志或跨机握手。
+- [分区覆盖表](docs/ZONE-COVERAGE.md#按原模块盘点)按原模块统计。工作区控制面有 11 / 46 个模块、微信通信区有 14 / 36 个模块的主要离线规则已对照，合计 25 / 82 个，其余 57 个仅部分覆盖。源码级等价和整套生产部署尚未验证。
 - 本仓库以 `main` 为维护分支。新增逻辑请附带可重复执行的合成测试。原始部署、反汇编文件、安装包、工具和模型、聊天数据与凭据保留在仓库之外。

@@ -41,6 +41,6 @@ go test -count=1 -run '^TestNativeTail' ./cmd/station
 
 ## 何时保留完整备份
 
-带文件的答复开始[逐段投递](DELIVERY.md)后，[普通导出](../cmd/station/zones_native_queue.go)要求正文每段都已确认，且 `delivery-status` 的 `delay_ms` 为零。正文还剩一段、送达不确定、仍在重试或有失败记录时，普通目录不能单独移交文件。[归属检查](../cmd/station/zones_native_tail.go)还会拒绝失去文件授权、错收件人、内容等长替换、缺失、已领或已过期的待领项。
+带文件的答复开始[逐段投递](DELIVERY.md)后，[普通导出](../cmd/station/zones_native_queue.go)要求已经发出的段落明确送达，且 `delivery-status` 的 `delay_ms` 为零。尚未发送的正文与文件可[一起迁移](ASSISTANT-PARTIAL.md)。送达不确定、仍在重试或有失败记录时，使用完整备份。[归属检查](../cmd/station/zones_native_tail.go)还会拒绝失去文件授权、错收件人、内容等长替换、缺失、已领或已过期的待领项。
 
 若必须在这些进度点保留现场，可用 `-offline-host-backup` 保存历史和原投递进度。`TestNativeTailUncertain` 模拟首段送达不确定、后段已确认，两种普通导出均拒绝。完整备份恢复后仍是原 `outbox`，保留待发首件和原进度，未把不确定的记录改判为送达。更早的[助手答复后尚未预览](ASSISTANT-COMPLETED.md)属于另一个迁移阶段。

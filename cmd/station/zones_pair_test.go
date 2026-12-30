@@ -315,3 +315,41 @@ func TestPairRequiresObservedTargetOffer(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestPairingLoopTimerAndFallback(t *testing.T) {
+	f := newPairFlow(t, &pairFixture{Results: []string{
+		"recent-failed", "invocation-failed", "invocation-invalid", "current-failed", "unrelated", "split", "rotated",
+	}})
+	for n := 1; n <= 6; n++ {
+		p := pairingState(f)
+		if p["create_attempts"] != n || p["paired"] != false || p["last"] != "retry" || p["retry_ms"] != int64(10000) {
+			t.Fatal(p)
+		}
+		elapsePair(f, 10)
+	}
+	f.restart()
+	if p := pairingState(f); p["last"] != "ok" || p["create_attempts"] != 7 || p["paired"] != true || p["heal_attempts"] != 0 {
+		t.Fatal(p)
+	}
+	if s := f.send(zoneInput{Op: "status"}, "status"); s["linked"] != true || s["files"] != false {
+		t.Fatal(s)
+	}
+}
+
+func TestPairingLoopOfflineResetsHeal(t *testing.T) {
+	f := newPairFlow(t, &pairFixture{Results: []string{"stopped", "invocation-invalid", "rotated"}})
+	elapsePair(f, 75)
+	if p := pairingState(f); p["last"] != "retry" || p["cooldown_ms"] != int64(285000) {
+		t.Fatal(p)
+	}
+	f.send(zoneInput{Op: "advance", Mode: "offline", Days: 1}, "advanced")
+	elapsePair(f, 59)
+	f.restart()
+	if p := pairingState(f); p["paired"] != false || p["cooldown_ms"] != int64(0) || p["scan_ms"] != int64(1000) {
+		t.Fatal(p)
+	}
+	elapsePair(f, 1)
+	if p := pairingState(f); p["paired"] != true || p["create_attempts"] != 0 || p["heal_attempts"] != 1 {
+		t.Fatal(p)
+	}
+}
