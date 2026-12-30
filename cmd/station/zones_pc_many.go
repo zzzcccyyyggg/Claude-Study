@@ -334,7 +334,7 @@ func (z *zoneSession) downloadPCMembers(ctx context.Context, t *zoneTurn, items 
 		d := z.outbound.Check(z.now, t.peer, "auto", a)
 		if d.Status == "offered" {
 			z.offers = append(z.offers, zoneOffer{work: t.work, peer: t.peer, file: a, at: z.now, multi: true})
-			z.outputNote(t.id, d, "如需领取文件，请回复 /取 "+d.Name, nil)
+			z.outputNote(t.id, d, offerText(d, z.legacyOutput), nil)
 		} else if received, ok := z.outbound.Take(z.now, t.peer, d.ID); ok {
 			z.outputNote(t.id, d, "", &labFile{Name: received.Name, Data: received.Data})
 		}

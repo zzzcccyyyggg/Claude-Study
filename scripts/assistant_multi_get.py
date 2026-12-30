@@ -22,6 +22,13 @@ from results import delivery
 from turns import transfer
 
 
+def zip_offer(name, size, legacy=False):
+    if legacy:
+        return "如需领取文件，请回复 /取 " + name
+    check(0 < size < 1024, "预期为小于 1 KB 的测试压缩包")
+    return f"工作区里生成了文件「{name}」（zip，{size} B）。里面的内容看不到，要的话发 /取 {name}"
+
+
 OTHER = "值班乙"
 SMALL, LARGE, EXTRA = "摘要.txt", "明细.txt", "留在站端.txt"
 MEMBERS = {

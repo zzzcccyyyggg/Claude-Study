@@ -264,7 +264,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 			return errNative
 		}
 		switch v.State {
-		case "baseline", "pending", "queued", "sent", "ambiguous", "unclaimed", "revoked", "waiting", "new", "retry", "duplicate", "failed", "offered", "held":
+		case "baseline", "pending", "queued", "sent", "ambiguous", "unclaimed", "revoked", "waiting", "new", "retry", "duplicate", "failed", "unsure", "offered", "held":
 		default:
 			return errNative
 		}

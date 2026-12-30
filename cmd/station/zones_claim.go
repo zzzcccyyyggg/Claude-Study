@@ -24,9 +24,25 @@ func (z *zoneSession) recordFile(peer, name, status string, incoming bool) {
 	}
 	z.fileJournals[peer].Record(z.now, incoming, name, status)
 }
+
+// Expiry or eviction loses the ability to confirm a copy already handed
+// off. The original file may have been replaced or claimed a second time.
+func (z *zoneSession) retireOutputClaim(c claimReceipt) {
+	if z.legacyOutput || z.outputs == nil || c.fileID == "" {
+		return
+	}
+	e := z.outputs.entries[c.name]
+	if e == nil || e.state != "queued" || e.fileID != c.fileID {
+		return
+	}
+	e.state, e.fileID = "unsure", ""
+	z.recordFile(c.peer, c.name, "unsure", false)
+}
+
 func (z *zoneSession) registerClaim(peer, name, fileID string) string {
 	id := fmt.Sprintf("claim-%x-%s", z.allocation, fileID)
 	if len(z.claims) >= 64 {
+		z.retireOutputClaim(z.claims[0])
 		z.claims = slices.Delete(z.claims, 0, 1)
 	}
 	z.claims = append(z.claims, claimReceipt{id: id, peer: peer, name: name, fileID: fileID, at: z.now})

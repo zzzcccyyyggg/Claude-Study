@@ -50,7 +50,7 @@ func TestCompletedAfterEarlyAck(t *testing.T) {
 	h.restart()
 	h.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")
 	n := h.send(peek, "outbox")
-	if n["request"] != wait["request"] || !slices.Equal(n["parts"].([]string), append(parts, "如需领取文件，请回复 /取 交付.zip")) {
+	if n["request"] != wait["request"] || !slices.Equal(n["parts"].([]string), append(parts, expectedOffer("交付.zip", len(data)))) {
 		t.Fatal("lost previous reply or offer")
 	}
 	h.send(zoneInput{Op: "ack", ID: n["id"].(string)}, "ack")

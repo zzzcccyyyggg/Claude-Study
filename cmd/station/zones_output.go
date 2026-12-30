@@ -109,7 +109,7 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 		if v.Action == "list" {
 			return z.outputView(), nil
 		}
-		if v.Fault != "" && v.Fault != "list" && v.Fault != "fetch" {
+		if !validOutputFault(v.Fault, z.legacyOutput) {
 			return nil, errNoTurn
 		}
 	case "seed", "put":

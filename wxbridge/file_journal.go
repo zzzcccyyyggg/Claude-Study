@@ -70,6 +70,16 @@ func journalSizeText(n int) string {
 // Render only the requesting peer's pre-authorized offers. The caller
 // supplies times from its own clock, never a path to a shared directory.
 func RecentFiles(now time.Time, offers []OfferInfo) string {
+	recent := RecentOutputLines(now, offers)
+	if recent == "" {
+		return "工作区 out/ 里现在没有文件。智能体做出来的文件要放进 data/transfer/out/ 才能发回来"
+	}
+	return "工作区 out/ 里最近的文件：\n" + recent + "\n发 /取 文件名 就发给你"
+}
+
+// RecentOutputLines formats up to ten preauthorized entries for a list,
+// ambiguous selector, or an answer that names too many outputs.
+func RecentOutputLines(now time.Time, offers []OfferInfo) string {
 	list := slices.Clone(offers)
 	slices.SortStableFunc(list, func(a, b OfferInfo) int { return b.Modified.Compare(a.Modified) })
 	var lines []string
@@ -87,8 +97,5 @@ func RecentFiles(now time.Time, offers []OfferInfo) string {
 			break
 		}
 	}
-	if len(lines) == 0 {
-		return "工作区 out/ 里现在没有文件。智能体做出来的文件要放进 data/transfer/out/ 才能发回来"
-	}
-	return "工作区 out/ 里最近的文件：\n" + strings.Join(lines, "\n") + "\n发 /取 文件名 就发给你"
+	return strings.Join(lines, "\n")
 }

@@ -83,6 +83,7 @@ type zoneTurn struct {
 	output                                *labFile
 	presented                             bool
 	spentOffer                            bool
+	legacyOffer                           bool
 	decision                              *wxbridge.FileDecision
 	scanner                               orca.FileScanner
 	fileMeta                              orca.FileMeta
@@ -96,6 +97,7 @@ type zoneSession struct {
 	legacyMode                  bool
 	legacyComponents            bool
 	legacyStationPolicy         bool
+	legacyOutput                bool
 	unboundModes                map[string]pendingMode
 	legacyMessages, legacyReply bool
 	legacyFileLink, legacyFiles bool
@@ -627,7 +629,7 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 	if t.decision != nil {
 		out["file"] = *t.decision
 		if t.decision.Status == "offered" {
-			out["parts"] = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+			out["parts"] = append(parts, t.offerText())
 		}
 	}
 	if t.output != nil {

@@ -67,7 +67,7 @@ func VisibleOutputName(name string) bool { return safeOutputName(name) && !heldN
 // Check distinguishes automatic discovery, a reply mentioning a file, and
 // an explicit /get. None of the three suppresses name or content checks.
 func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileDecision {
-	return o.inspect(now, peer, how, file, false)
+	return o.inspect(now, peer, how, file, false, false)
 }
 
 // CheckPolled is only for an authorized, verified directory download whose
@@ -76,10 +76,17 @@ func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileD
 // deliveries, so consulting it again could suppress a new directory entry.
 // The normal content, confirmation and recipient checks still apply.
 func (o *Outbound) CheckPolled(now time.Time, peer string, file Attachment) FileDecision {
-	return o.inspect(now, peer, "auto", file, true)
+	return o.inspect(now, peer, "auto", file, true, false)
 }
 
-func (o *Outbound) inspect(now time.Time, peer, how string, file Attachment, polled bool) FileDecision {
+// CheckDirectory accepts a verified workspace file. For auto, the caller
+// must first commit a new download through OutputPoller.Finish. A staging
+// fault is only observable when a copy actually needs to be queued.
+func (o *Outbound) CheckDirectory(now time.Time, peer, how string, file Attachment, stageFailed bool) FileDecision {
+	return o.inspect(now, peer, how, file, how == "auto", stageFailed)
+}
+
+func (o *Outbound) inspect(now time.Time, peer, how string, file Attachment, polled, stageFailed bool) FileDecision {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.expire(now)
@@ -126,6 +133,10 @@ func (o *Outbound) inspect(now time.Time, peer, how string, file Attachment, pol
 		if confirm {
 			d.Reason = "confirmation"
 		}
+		return d
+	}
+	if stageFailed {
+		d.Status, d.Reason = "failed", "stage"
 		return d
 	}
 	o.seq++

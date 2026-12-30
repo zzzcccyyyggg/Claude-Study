@@ -11,7 +11,7 @@ import zipfile
 sys.dont_write_bytecode = True
 from assistant_components import WORK, XFER, admin, unavailable
 from assistant_mode import COMM, FILES, pack
-from assistant_multi_get import OTHER, denied, idle
+from assistant_multi_get import OTHER, denied, idle, zip_offer
 from bootstrap import check
 from chunks import PEER
 from demo import build
@@ -41,12 +41,12 @@ def route(step, port, paired, pending):
           and status["linked"] is paired and status["pending"] == pending, status)
 
 
-def interrupt(step, store):
+def interrupt(step, store, legacy=False):
     key, name, text = pack(step)
     offer = step("dispatch-peek", "outbox")
     check(offer["request"] == key and offer["to"] == PEER and offer["downloaded"]
           and offer["file"]["name"] == name and offer["file"]["status"] == "offered"
-          and offer["parts"] == ["[claude] " + text, "如需领取文件，请回复 /取 " + name]
+          and offer["parts"] == ["[claude] " + text, zip_offer(name, offer["file"]["size"], legacy)]
           and "attachment" not in offer, offer)
     route(step, 6768, True, 1)
     history = store / "session.json"

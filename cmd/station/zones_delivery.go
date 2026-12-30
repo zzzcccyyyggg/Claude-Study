@@ -106,7 +106,7 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 	}
 	parts, _ := z.splitReply(msg.Text, t)
 	if t.decision != nil && t.decision.Status == "offered" {
-		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+		parts = append(parts, t.offerText())
 	}
 	index := t.dispatch.cursor.index
 	part = drainPart{needsFiles: t.output != nil || t.decision != nil, cursor: &t.dispatch.cursor, peer: t.peer, member: t.member, agent: t.agent, to: t.peer, kind: "text", turn: t, source: "final", count: len(parts)}

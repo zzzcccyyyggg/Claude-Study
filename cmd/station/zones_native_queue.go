@@ -215,7 +215,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		}
 		if withFile && !unscanned && !t.spentOffer {
 			if t.decision.Status == "offered" {
-				pending = append(pending, envelope{t.dispatch.completed, nativeReply{ID: allocate(r.ID + "-offer"), Kind: "output", To: t.peer, Text: "如需领取文件，请回复 /取 " + t.decision.Name}})
+				pending = append(pending, envelope{t.dispatch.completed, nativeReply{ID: allocate(r.ID + "-offer"), Kind: "output", To: t.peer, Text: t.offerText()}})
 			} else {
 				n := dispatchNote{id: r.ID, kind: "output", file: t.decision, attachment: t.output, peer: t.peer, to: t.peer, stagedAt: t.stagedAt}
 				file, err := z.stageReply(tree, meta, peers[t.peer], n, used)

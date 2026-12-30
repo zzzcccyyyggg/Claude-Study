@@ -73,7 +73,7 @@ func completedNamesCycle(t *testing.T, migrate func(*collectionFlow) *collection
 	reserved(g, "waiting for stability")
 	g.send(zoneInput{Op: "advance", Seconds: 3}, "flushed")
 	n := g.send(peek, "outbox")
-	if n["to"] != "主控" || !slices.Contains(n["parts"].([]string), "如需领取文件，请回复 /取 "+name) {
+	if n["to"] != "主控" || !slices.Contains(n["parts"].([]string), expectedOffer(name, len(original))) {
 		t.Fatal("wrong offer or private contact")
 	}
 	reserved(g, "offered")

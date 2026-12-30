@@ -75,7 +75,7 @@ func TestCompletedGuardBatch(t *testing.T) {
 			g.restart()
 			g.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")
 			if !auto {
-				parts = append(parts, "如需领取文件，请回复 /取 z.txt")
+				parts = append(parts, expectedOffer("z.txt", len(bodies[0])))
 			}
 			for i, selected := range names {
 				action := "notice"
@@ -103,7 +103,7 @@ func TestCompletedGuardBatch(t *testing.T) {
 					if !ok || file.Name != base || !bytes.Equal(file.Data, []byte(bodies[i])) || decision.Status != "queued" {
 						t.Fatal("wrong automatic attachment", i)
 					}
-				} else if n["attachment"] != nil || decision.Status != "offered" || !slices.Contains(n["parts"].([]string), "如需领取文件，请回复 /取 "+base) {
+				} else if n["attachment"] != nil || decision.Status != "offered" || !slices.Contains(n["parts"].([]string), expectedOffer(base, len(bodies[i]))) {
 					t.Fatal("wrong manual offer", i, n)
 				}
 				g.send(zoneInput{Op: "ack", ID: n["id"].(string)}, "ack")
@@ -212,7 +212,7 @@ func TestCompletedGuardOrderAndSuspension(t *testing.T) {
 	g.reject(peek)
 	g.send(zoneInput{Op: "file-link"}, "file-link")
 	n = g.send(peek, "outbox")
-	if n["request"] == status[0]["id"] || !slices.Equal(n["parts"].([]string), append(parts, "如需领取文件，请回复 /取 z.txt")) {
+	if n["request"] == status[0]["id"] || !slices.Equal(n["parts"].([]string), append(parts, expectedOffer("z.txt", len("甲件")))) {
 		t.Fatal("resumed reply no longer belongs to the previous turn")
 	}
 }

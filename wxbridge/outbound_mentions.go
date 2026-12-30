@@ -282,7 +282,7 @@ func outputLower(s string) string {
 // metadata only and must never bypass PlanGet or Outbound.Check.
 func MatchOutput(want string, names []string) (match string, many []string) {
 	want = strings.TrimSpace(want)
-	if want == "" || !safeOutputName(want) {
+	if want == "" || !outputSelector(want) {
 		return "", nil
 	}
 	needle := outputLower(want)
@@ -336,8 +336,28 @@ func outputCandidate(peer, name string) FileDecision {
 	return FileDecision{Status: "candidate", Peer: peer, Name: name}
 }
 
+// A selector may be a supported extension. It is never a path and is
+// never used for download. Every matching entry must still pass the
+// complete name and content checks independently.
+func outputSelector(s string) bool {
+	switch strings.ToLower(s) {
+	case ".txt", ".md", ".json", ".csv", ".log", ".pdf", ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".webp", ".docx", ".xlsx", ".pptx", ".zip":
+		return true
+	}
+	return safeOutputName(s)
+}
+
 // PlanGet never stages bytes. Only "candidate" identifies an item to fetch.
 func PlanGet(peer, want string, names []string) FileDecision {
+	return planGet(peer, want, names, false)
+}
+
+// PlanGetBeforeExtensions reproduces the old selector check during replay.
+func PlanGetBeforeExtensions(peer, want string, names []string) FileDecision {
+	return planGet(peer, want, names, true)
+}
+
+func planGet(peer, want string, names []string, legacy bool) FileDecision {
 	if !validLabel(peer) {
 		return FileDecision{Status: "drop", Reason: "invalid-peer"}
 	}
@@ -347,7 +367,7 @@ func PlanGet(peer, want string, names []string) FileDecision {
 		d.Reason, d.Choices = "list", outputChoices(names)
 		return d
 	}
-	if !safeOutputName(want) {
+	if !outputSelector(want) || (legacy && !safeOutputName(want)) {
 		d.Status, d.Reason = "held", "name"
 		return d
 	}

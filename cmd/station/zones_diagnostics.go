@@ -80,7 +80,7 @@ func diagnose(d *diagRequest) (row, error) {
 func (z *zoneSession) confirmDelivery(q zoneInput, t *zoneTurn, text string) (row, error) {
 	parts, _ := z.splitReply(text, t)
 	if t.decision != nil && t.decision.Status == "offered" {
-		parts = append(parts, "如需领取文件，请回复 /取 "+t.decision.Name)
+		parts = append(parts, t.offerText())
 	}
 	return z.confirmParts(q, t.peer, parts, t.output != nil)
 }

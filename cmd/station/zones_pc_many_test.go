@@ -95,7 +95,7 @@ func TestZoneMultiGetOrderedPages(t *testing.T) {
 					if g := r["attachment"].(*labFile); g.Name != name || string(g.Data) != bodies[i] {
 						t.Fatal(g)
 					}
-				} else if !slices.Contains(r["parts"].([]string), "如需领取文件，请回复 /取 "+name) {
+				} else if !slices.Contains(r["parts"].([]string), expectedOffer(name, len(bodies[i]))) {
 					t.Fatal(r)
 				}
 				f.send(zoneInput{Op: "ack", ID: r["id"].(string)}, "ack")
@@ -298,7 +298,7 @@ func TestZoneMultiGetEarlyAndExpired(t *testing.T) {
 	f.send(zoneInput{Op: "ack", ID: first["id"].(string)}, "ack")
 	f.restart()
 	for _, g := range []*collectionFlow{hostCycle(t, f, false), f} {
-		if len(g.z.dispatch.notes) != 1 || g.z.dispatch.notes[0].text != "如需领取文件，请回复 /取 三.txt" {
+		if len(g.z.dispatch.notes) != 1 || g.z.dispatch.notes[0].text != expectedOffer("三.txt", 1) {
 			t.Fatal("advertised a claimed item")
 		}
 		g.send(zoneInput{Op: "advance", Mode: "offline", Days: 1}, "advanced")

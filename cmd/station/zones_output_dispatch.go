@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"wscompute/orca"
 	"wscompute/wxbridge"
+	"wscompute/xfer"
 )
 
 // Read back through the same list and digest-checked download path as
@@ -16,8 +18,14 @@ func (z *zoneSession) listOutputs(ctx context.Context) ([]orca.FileMeta, error) 
 	if d.fault == "list" {
 		return nil, errNoTurn
 	}
+	if code, ok := strings.CutPrefix(d.fault, "list:"); ok {
+		return nil, xfer.Error(code)
+	}
 	items, err := z.outputClient().List(ctx, "out")
-	if err != nil || len(items) != len(d.entries) {
+	if err != nil {
+		return nil, err
+	}
+	if len(items) != len(d.entries) {
 		return nil, errNoTurn
 	}
 	var result []orca.FileMeta
@@ -34,6 +42,9 @@ func (z *zoneSession) listOutputs(ctx context.Context) ([]orca.FileMeta, error) 
 func (z *zoneSession) fetchOutput(ctx context.Context, peer string, e *outputEntry) ([]byte, error) {
 	if z.outputs.fault == "fetch" || !z.authorized(&zoneTurn{work: z.work, peer: peer}) || !slices.Contains(z.outputOwners(e), peer) {
 		return nil, errNoTurn
+	}
+	if transferFailureCode(z.outputs.fault) {
+		return nil, xfer.Error(z.outputs.fault)
 	}
 	return z.outputClient().GetVerified(ctx, e.item, e.digest)
 }
@@ -56,7 +67,7 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 		var err error
 		items, err = z.listOutputs(ctx)
 		if err != nil {
-			code = "list"
+			code = z.outputCode(err, "list")
 		}
 	}
 	r := d.poller.Poll(z.now, items, code)
@@ -86,7 +97,11 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 			_ = d.poller.Skip(meta)
 			e.state = "ambiguous"
 			for _, peer := range owners {
-				z.outputNote("", wxbridge.FileDecision{Peer: peer, Name: meta.Name, Status: "ambiguous"}, "多位联系人同时使用工作区，未自动发送「"+meta.Name+"」。需要时请发 /取 "+meta.Name, nil)
+				text := "多位联系人同时使用工作区，未自动发送「" + meta.Name + "」。需要时请发 /取 " + meta.Name
+				if !z.legacyOutput {
+					text = "工作区 out/ 里新生成了文件「" + meta.Name + "」。那段时间不止一个人在用智能体，分不清是给谁的，没有自动发。是你要的话，发 /取 " + meta.Name
+				}
+				z.outputNote("", wxbridge.FileDecision{Peer: peer, Name: meta.Name, Status: "ambiguous"}, text, nil)
 			}
 			continue
 		}
@@ -94,7 +109,7 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 		data, err := z.fetchOutput(ctx, peer, e)
 		failure := ""
 		if err != nil {
-			failure = "fetch"
+			failure = z.outputCode(err, "fetch")
 		}
 		result, err := d.poller.Finish(meta, data, failure)
 		if err != nil {
@@ -106,7 +121,7 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 		case "new":
 			z.sendOutput("", peer, e, data, "auto")
 		case "failed":
-			z.outputFailure("", peer, meta.Name)
+			z.outputFailure("", peer, meta.Name, failure)
 		}
 	}
 }
@@ -135,14 +150,19 @@ func (z *zoneSession) outputNote(request string, decision wxbridge.FileDecision,
 	}
 	z.dispatch.notes = append(z.dispatch.notes, note)
 	status := decision.Status
-	if decision.Reason == "not-found" {
+	if decision.Reason == "not-found" && decision.Status != "failed" {
 		status = "not-found"
 	}
 	if decision.Name != "" {
 		z.recordFile(peer, decision.Name, status, false)
 	}
 }
-func (z *zoneSession) outputFailure(id, peer, name string) {
+func (z *zoneSession) outputFailure(id, peer, name, code string) {
+	if !z.legacyOutput {
+		d := wxbridge.FileDecision{Peer: peer, Name: name, Status: "failed", Reason: code}
+		z.outputNote(id, d, wxbridge.OutputFailure(name, code, id == ""), nil)
+		return
+	}
 	z.outputNote(id, wxbridge.FileDecision{Peer: peer, Name: name, Status: "failed"}, "暂时无法下载「"+name+"」，请稍后发 /取 "+name, nil)
 }
 
@@ -150,23 +170,35 @@ func (z *zoneSession) sendOutput(id, peer string, e *outputEntry, data []byte, h
 	name := e.item.Name
 	file := wxbridge.Attachment{Name: name, Data: data}
 	var d wxbridge.FileDecision
-	if how == "auto" && !z.legacyReply {
+	if !z.legacyOutput {
+		d = z.outbound.CheckDirectory(z.now, peer, how, file, z.outputs.fault == "stage")
+	} else if how == "auto" && !z.legacyReply {
 		d = z.outbound.CheckPolled(z.now, peer, file)
 	} else {
 		d = z.outbound.Check(z.now, peer, how, file)
 	}
+	if d.Status == "failed" && e.state == "queued" {
+		z.outputNote(id, d, wxbridge.OutputFailure(name, d.Reason, how == "auto"), nil)
+		return
+	}
 	e.state = d.Status
 	switch d.Status {
+	case "failed":
+		z.outputNote(id, d, wxbridge.OutputFailure(name, d.Reason, how == "auto"), nil)
 	case "queued":
 		e.fileID = d.ID
 		if f, ok := z.outbound.Take(z.now, peer, d.ID); ok {
 			z.outputNote(id, d, "", &labFile{Name: f.Name, Data: f.Data})
 		}
 	case "offered":
-		z.outputNote(id, d, "如需领取文件，请回复 /取 "+name, nil)
+		z.outputNote(id, d, offerText(d, z.legacyOutput), nil)
 	case "held":
 		z.archiveFileHold(peer, "", "", id, d)
-		z.outputNote(id, d, "文件未通过检查，已暂缓发送。", nil)
+		text := "文件未通过检查，已暂缓发送。"
+		if !z.legacyOutput {
+			text = wxbridge.OutputHeld(d)
+		}
+		z.outputNote(id, d, text, nil)
 	case "drop":
 		e.state = d.Reason
 	}
@@ -222,7 +254,13 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 	names, err := z.visibleOutputs(t.peer)
 	if err != nil {
 		if wxbridge.HasNamedOutput(reply.Text) {
-			z.outputNote(t.id, wxbridge.FileDecision{Peer: t.peer, Status: "failed"}, "未能读取工作区文件，请稍后发 /取 文件名。", nil)
+			text := "未能读取工作区文件，请稍后发 /取 文件名。"
+			d := wxbridge.FileDecision{Peer: t.peer, Status: "failed"}
+			if !z.legacyOutput {
+				d.Reason = z.outputCode(err, "list")
+				text = wxbridge.MentionListFailure(d.Reason)
+			}
+			z.outputNote(t.id, d, text, nil)
 		}
 		return
 	}
@@ -235,16 +273,30 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 			}
 			data, err := z.fetchOutput(context.Background(), t.peer, e)
 			if err != nil {
-				z.outputFailure(t.id, t.peer, d.Name)
+				z.outputFailure(t.id, t.peer, d.Name, z.outputCode(err, "fetch"))
 				continue
 			}
 			e.owners, e.fixed, e.legacyPending = z.outputOwners(e), true, false
 			_ = z.outputs.poller.Remember(e.meta(), data)
 			z.sendOutput(t.id, t.peer, e, data, "mention")
 		case d.Reason == "many":
-			z.outputNote(t.id, d, "答复提到多份文件，请用 /取 文件名单独领取。\n"+strings.Join(d.Choices, "\n"), nil)
+			text := "答复提到多份文件，请用 /取 文件名单独领取。\n" + strings.Join(d.Choices, "\n")
+			if !z.legacyOutput {
+				found, _ := wxbridge.FindMentions(reply.Text, names)
+				var files []wxbridge.OfferInfo
+				for _, name := range found {
+					e := z.outputs.entries[name]
+					files = append(files, wxbridge.OfferInfo{Name: name, Size: int(e.item.Size), Modified: time.Unix(0, e.item.MTimeNS)})
+				}
+				text = fmt.Sprintf("答复里提到了 out/ 里的 %d 个文件，没有一个个发。要哪个发 /取 文件名：\n%s", len(found), wxbridge.RecentOutputLines(z.now, files))
+			}
+			z.outputNote(t.id, d, text, nil)
 		case d.Reason == "not-found" && wxbridge.VisibleOutputName(d.Name):
-			z.outputNote(t.id, d, "在可领取的文件中没找到「"+d.Name+"」。", nil)
+			text := "在可领取的文件中没找到「" + d.Name + "」。"
+			if !z.legacyOutput {
+				text = "答复里提到了「" + d.Name + "」，但工作区 data/transfer/out/ 里没有这个文件（只发直接放在 out/ 里的文件），没有发。让智能体把它放进 data/transfer/out/，或者发 /取 看那里有什么"
+			}
+			z.outputNote(t.id, d, text, nil)
 		case d.Status == "held":
 			z.outputNote(t.id, d, "文件名未通过检查。", nil)
 		}
