@@ -103,6 +103,7 @@ type zoneSession struct {
 	legacyOutputCapacity         bool
 	legacyV19                    bool
 	legacyV20                    bool
+	legacyV21                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -347,9 +348,11 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 	}
 	receipt, e := z.queue.SubmitOnce(id, t.work, t.thread, t.agent, r.Body)
 	if errors.Is(e, orca.ErrFull) && !z.legacyCommands {
-		text := fmt.Sprintf("[%s] 排队的太多了（%d 条），这条没收，稍后再发", t.agent, orca.QueueLimit)
-		if t.member != "" {
-			text = fmt.Sprintf("%s：排满了（已经有 %d 条在排队），这条没收，等前面的处理完再发", t.member, orca.QueueLimit)
+		text := queueFullText(t.agent, t.member)
+		if !z.legacyV21 {
+			// The inline result diagnoses admission. Delivery still belongs
+			// to this peer's outbox, independent of any accepted request.
+			z.bridgeNotice("queue-full", text, t.peer, t.peer, t.member, t.agent, false)
 		}
 		return row{"action": "reply", "reason": "queue_full", "to": t.peer, "text": text}
 	}

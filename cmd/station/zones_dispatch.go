@@ -57,6 +57,13 @@ func (d *dispatchState) next() uint64 {
 	return d.sequence
 }
 
+func queueFullText(agent, member string) string {
+	if member != "" {
+		return fmt.Sprintf("%s：排满了（已经有 %d 条在排队），这条没收，等前面的处理完再发", member, orca.QueueLimit)
+	}
+	return fmt.Sprintf("[%s] 排队的太多了（%d 条），这条没收，稍后再发", agent, orca.QueueLimit)
+}
+
 func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	d := &z.dispatch
 	to := t.peer

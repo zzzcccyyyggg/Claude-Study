@@ -26,6 +26,7 @@ type nativeIndex struct {
 	ArchiveSerial uint64                        `json:"archive_serial,omitempty"`
 	Partials      []nativePartial               `json:"partial_replies,omitempty"`
 	Groups        []groupReplyPart              `json:"group_parts,omitempty"`
+	QueueFull     map[string]nativeQueueFull    `json:"queue_full,omitempty"`
 	Claims        []nativeClaim                 `json:"claims,omitempty"`
 }
 

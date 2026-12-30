@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 61 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十组流程 | 4176 | 207 |
+| `python scripts/three_zones.py --all` | [完整 62 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十一组流程 | 4221 | 211 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 53 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 61 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 54 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 62 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 61 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 62 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -61,6 +61,7 @@
 | 59 | [assistant_directory](ASSISTANT-DIRECTORY.md) | 65 | 4 |
 | 60 | [assistant_pending](ASSISTANT-PENDING.md) | 77 | 3 |
 | 61 | [assistant_poll](ASSISTANT-POLL.md) | 58 | 3 |
+| 62 | [assistant_refusal](ASSISTANT-REFUSAL.md) | 45 | 4 |
 
 ### 分别复测
 
@@ -94,6 +95,7 @@ python scripts/assistant_limits.py
 python scripts/assistant_directory.py
 python scripts/assistant_pending.py
 python scripts/assistant_poll.py
+python scripts/assistant_refusal.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -267,6 +269,8 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | Go 回归 | 1,516 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [大附件出件与目录迁移，断网 Linux 客机](ASSISTANT-DIRECTORY.md) | 382 项专项测试 | amd64 非特权用户，10 个包均通过，无跳过。含 Windows 跳过的链接检查 |
 | [列表站点状态](../cmd/station/zones_collection.go) | 226,180 / 226,180 | 对照原部署的 `computeBadge` 和本地计算函数。覆盖 0 至 3 台、启用与禁用、在线与暂停组合、日期及空列表回退。未对照原版异步缓存 |
+| [排满后的派发顺序](ASSISTANT-REFUSAL.md) | 776 项一致 | 8 个会话中逐条核对待发顺序、状态、确认和独立业务队列，包含 24 次排满 |
+| [拒收与换站升级](ASSISTANT-REFUSAL.md) | 55 次交互，10 个会话 | 另有 1 次整机导出。第 21 版旧事件不补发，新增配对不沿用先前观测 |
 | [最近传输升级](ASSISTANT-POLL.md) | 107 次交互，6 个会话 | 另有 1 次整机导出。保留 `ffa84a1` 的 17 条第 20 版事件，追加 33 条第 21 版事件。两次打包、两次下载，分别核对 ZIP 和原私聊确认 |
 | [单轮巡检](ASSISTANT-POLL.md) | 30 / 30 轮 | 合成网关输入对照原部署的记录函数，核对可见读数和管理命令回执。另测 6 组无效批次和 11 项集成检查。未将内部写入次数计入一致项 |
 | [待发条数升级](ASSISTANT-PENDING.md) | 152 次交互，8 个会话 | 另有 4 次目录操作。保留第 19 版的 20 条旧事件，追加 7 条第 20 版事件。原私聊按段确认，领取后再确认文件 |

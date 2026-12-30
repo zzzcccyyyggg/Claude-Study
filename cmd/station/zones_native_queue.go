@@ -41,6 +41,16 @@ type nativeReply struct {
 	Media  string       `json:"media,omitempty"`
 }
 
+// A native full-queue warning is plain text with no target, kind or request.
+// Preserve the offline subtype separately. A matching message alone never
+// identifies a warning or grants permission to deliver it.
+type nativeQueueFull struct {
+	Slot   string `json:"slot"`
+	Peer   string `json:"peer"`
+	Member string `json:"member,omitempty"`
+	Target string `json:"target"`
+}
+
 var nativeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
 
 func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
@@ -184,7 +194,20 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if id == "" {
 			id = allocate(n.id)
 		}
-		pending = append(pending, envelope{n.serial, nativeReply{ID: id, Text: n.text, To: n.to, Kind: n.kind, Target: n.agent, Times: nativeMarks(n.marks)}})
+		item := nativeReply{ID: id, Text: n.text, To: n.to, Kind: n.kind, Target: n.agent, Times: nativeMarks(n.marks)}
+		if n.kind == "queue-full" {
+			_, target := queues[peerPath(peers[n.peer], "queue/"+n.agent+".json")]
+			if !target || n.request != "" || item.Times != nil || n.text != queueFullText(n.agent, n.member) ||
+				!z.manager.StoredPeer(z.comm, z.work, n.peer, n.member) {
+				return errNative
+			}
+			if meta.QueueFull == nil {
+				meta.QueueFull = make(map[string]nativeQueueFull)
+			}
+			meta.QueueFull[id] = nativeQueueFull{Slot: peers[n.peer].Slot, Peer: n.peer, Member: n.member, Target: n.agent}
+			item.Kind, item.Target = "", ""
+		}
+		pending = append(pending, envelope{n.serial, item})
 	}
 	for _, t := range z.turns {
 		if t.dispatch.completed == 0 {
@@ -310,12 +333,12 @@ func nativeList[T any](raw []byte, limit int) ([]T, error) {
 
 func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex, staged map[string]string, user string) error {
 	seenIDs := map[string]bool{}
-	known := map[string]bool{}
+	known := map[string]string{}
 	expected := map[string]bool{}
 	heads := map[string]*zoneTurn{}
 	var uncertain []*zoneTurn
 	for _, p := range peers {
-		known[p.Name] = true
+		known[p.Name] = p.Slot
 		turns, haveTurns := tree[peerPath(p, "turns.json")]
 		var waiting []string
 		for _, target := range z.wechat.DispatchTargets(p.Name) {
@@ -474,15 +497,31 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if err != nil {
 		return err
 	}
+	if z.legacyV21 && meta.QueueFull != nil {
+		return errNative
+	}
 	end, restored := 0, 0
 	for i, item := range replies {
+		q, full := meta.QueueFull[item.ID]
+		if full {
+			if item.To == "" || q.Peer != item.To || q.Slot != known[item.To] ||
+				q.Member != owners[item.ID] || q.Target == "" || item.Target != "" || item.Kind != "" ||
+				item.Times != nil || item.Text != queueFullText(q.Target, q.Member) || i < end {
+				return errNative
+			}
+			if _, final := meta.Finals[item.ID]; final {
+				return errNative
+			}
+			// The normal roster, target and sender checks still apply below.
+			item.Target = q.Target
+		}
 		if item.To == "" {
 			if item.Kind == "file" && len(peers) != 1 {
 				return errNative
 			}
 			item.To = z.wechat.PrimaryContact()
 		}
-		if !known[item.To] || !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
+		if _, ok := known[item.To]; !ok || !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
 			return errNative
 		}
 		seenIDs[item.ID] = true
@@ -519,7 +558,10 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		switch item.Kind {
 		case "":
 			item.Kind = "notice"
-			if member != "" && !strings.HasPrefix(item.Text, member+"：") || archiveNoticeName(item.Text, item.Target, member) != "" {
+			if full {
+				item.Kind = "queue-full"
+				delete(meta.QueueFull, item.ID)
+			} else if member != "" && !strings.HasPrefix(item.Text, member+"：") || archiveNoticeName(item.Text, item.Target, member) != "" {
 				item.Kind = "answer"
 			}
 		case "ack", "notice", "queued", "answer", "waiting", "blocked", "reconnected", "restarted", "warning", "reply", "retry":
@@ -544,7 +586,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			return e
 		}
 	}
-	if restored != len(meta.Finals) || len(meta.Stages) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

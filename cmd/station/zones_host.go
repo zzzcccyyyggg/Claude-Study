@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 	"wscompute/orca"
 	"wscompute/workspace"
@@ -174,6 +175,22 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 	}
 	if e = z.manager.SetStations(q.ID, mode, *q.Stations); e != nil {
 		return nil, e
+	}
+	// A new pairing consumes the offer and starts with no history from
+	// the prior occupant. A reachability or mode change keeps the pairing.
+	// Only reset the affected slots, not the workspace-wide observations.
+	if report, ok := z.telemetry[q.ID]; ok && !z.legacyV21 {
+		var added [4]bool
+		for _, next := range *q.Stations {
+			added[next.Slot] = true
+		}
+		for _, prev := range old {
+			added[prev.Slot] = false
+		}
+		report.Slots = slices.DeleteFunc(report.Slots, func(v workspace.TelemetryObservation) bool {
+			return added[v.Slot]
+		})
+		z.telemetry[q.ID] = report
 	}
 	for _, prev := range old {
 		retained, exists := false, false
