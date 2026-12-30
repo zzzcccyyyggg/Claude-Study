@@ -53,7 +53,18 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	if attempt == nil {
 		attempt = &uploadAttempt{batch: s.seq + 1}
 	}
-	q, paths, files, e := zoneTask(kind, batchDir(attempt.batch), files, params)
+	var q station.TaskRequest
+	var paths []string
+	var staged *pcStage
+	if len(attempt.sources) > 0 {
+		if len(files) != 0 || attempt.resuming || attempt.interrupt || attempt.first != 0 {
+			return t, errSlotJob
+		}
+		staged = s.pcStageFor(attempt.request)
+		q, paths, e = staged.task(kind, attempt.sources, params)
+	} else {
+		q, paths, files, e = zoneTask(kind, batchDir(attempt.batch), files, params)
+	}
 	if e != nil {
 		return t, e
 	}
@@ -105,14 +116,23 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	}
 	ref := slotJobCheck{task: kind}
 	if kind == "文件校验" {
-		ref.name = files[0].Name
-		ref.size = int64(len(files[0].Data))
-		ref.digest = digestFile(files[0].Data)
+		if staged != nil {
+			info := staged.entries[attempt.sources[0]]
+			ref.name, ref.size, ref.digest = path.Base(attempt.sources[0]), info.size, info.digest
+		} else {
+			ref.name = files[0].Name
+			ref.size = int64(len(files[0].Data))
+			ref.digest = digestFile(files[0].Data)
+		}
 		if len(params) == 1 {
 			ref.expected = strings.ToLower(params[0])
 		}
 	}
 	s.checks[job.ID] = ref
+	if staged != nil {
+		staged.job = job.ID
+		paths = nil
+	}
 	s.recordFolder(job.ID, attempt, paths)
 	t.ID, t.State = job.ID, job.State
 	return t, nil

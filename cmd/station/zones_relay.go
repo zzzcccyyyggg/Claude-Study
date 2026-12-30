@@ -48,6 +48,9 @@ type stationCall struct {
 	Batch                        uint64
 	First                        int
 	Folder                       *pcFolderRequest
+	Sources                      []string
+	Force                        bool
+	Recursive                    bool
 }
 
 type stationReply struct {
@@ -58,6 +61,9 @@ type stationReply struct {
 	Jobs                       []proto.ActiveJob
 	Job                        labTask
 	Folder                     *pcFolderReply
+	Put                        *pcPutReply
+	Bound                      int
+	Change                     *pcChange
 }
 
 // No station channel or connection identifier appears in a saved transcript.
@@ -96,6 +102,12 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		delete(p.stations, a)
 		s.close()
 		return out, nil
+	case "pc-put":
+		out.Put, err = s.putPCFiles(ctx, c.ID, c.Inputs, c.Params, c.Force)
+	case "pc-mv", "pc-rm":
+		out.Change, err = s.managePC(ctx, c)
+	case "pc-plan":
+		out.Bound, err = s.pcPlan(c.ID, c.Task, c.Params)
 	case "folder":
 		if c.Folder == nil {
 			return stationReply{}, errRestore
@@ -121,7 +133,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		} else if c.Batch != s.seq+1 || c.First != 0 {
 			return stationReply{}, errRestore
 		}
-		attempt := &uploadAttempt{request: c.ID, batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
+		attempt := &uploadAttempt{request: c.ID, sources: c.Sources, batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
 		if c.Claim {
 			attempt.begin = begin
 		}
@@ -205,7 +217,7 @@ func (s *localSlot) remoteRun(ctx context.Context, background bool, a *uploadAtt
 	}
 	budget, _ := ctx.Value(stationResultBudget{}).(int64)
 	c := stationCall{Op: "run", ID: a.request, Claim: a.begin != nil, Background: background, Task: kind,
-		Inputs: files, Params: params, Budget: budget, Interrupt: a.interrupt, Resuming: a.resuming, Restarted: a.restarted, Batch: a.batch, First: a.first}
+		Inputs: files, Sources: a.sources, Params: params, Budget: budget, Interrupt: a.interrupt, Resuming: a.resuming, Restarted: a.restarted, Batch: a.batch, First: a.first}
 	v, e := s.remote(c, a.begin)
 	return v.Job, e
 }

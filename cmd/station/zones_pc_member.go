@@ -43,13 +43,7 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 	if len(rest) > 0 {
 		p = rest[0]
 	}
-	for strings.HasPrefix(p, "./") {
-		p = p[2:]
-	}
-	p = strings.TrimLeft(p, "/")
-	if p == "." {
-		p = ""
-	}
+	p = pcRemoteName(p)
 	rel, e := station.CleanRel(p)
 	if e != nil {
 		return bad()

@@ -16,12 +16,19 @@ type pcCommand struct {
 	Background bool
 	Job        string
 	JSON       bool
+	Force      bool
+	Recursive  bool
 }
 
 // parsePCCommand reads an already tokenized workspace request. Station
 // selection, ownership of the turn and permission to act are checked by the
 // caller. A zero slot means the current selection at the time of dispatch.
 func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
+	return parsePCInputs(argv, files, false)
+}
+
+// Only authenticated assistant dispatch can resolve a live station path.
+func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, error) {
 	if len(argv) < 2 || argv[0] != "pc" {
 		return pcCommand{}, errNoTurn
 	}
@@ -35,6 +42,10 @@ func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
 		args = args[2:]
 	}
 	switch args[0] {
+	case "mv", "rm":
+		return parsePCManage(c, args)
+	case "put":
+		return parsePCPut(c, args[1:], files)
 	case "ls", "du", "get":
 		return parsePCFileCommand(c, args)
 	case "站":
@@ -96,6 +107,10 @@ func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
 		return pcCommand{}, errNoTurn
 	}
 	c.Task, rest = rest[0], rest[1:]
+	if staged && len(files) > 0 && len(rest) > 0 && !strings.HasPrefix(rest[0], nativeInput) {
+		c.Op, c.Params = "pc-run", rest
+		return c, nil
+	}
 	n := len(files)
 	if c.Task == "按剪辑单渲染" {
 		// Only the CSV is positional. zoneTask binds each source inside

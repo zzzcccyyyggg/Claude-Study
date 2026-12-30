@@ -78,11 +78,26 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 // Retry explicitly with the same station, path and bytes and a fresh ID.
 // Already complete registrations (all blocks present) proceed to commit.
 func (r *Replay) PutLocalBlocksProgress(ctx context.Context, id uint64, path string, data []byte, interrupt bool) (trace []string, progress UploadProgress, err error) {
-	trace, err = r.putLocalBlocks(ctx, id, path, data, interrupt, &progress)
+	trace, err = r.putLocalBlocks(ctx, id, path, data, interrupt, &progress, false, nil)
 	return
 }
 
-func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, data []byte, interrupt bool, progress *UploadProgress) ([]string, error) {
+// LocalPutResult carries the station registration decision. From must
+// never be shown outside the caller's own visible folder.
+type LocalPutResult struct {
+	Same bool
+	From string
+}
+
+// PutLocalFile uses the same registration and stream validation as ordinary
+// uploads. Only an explicit request from the folder owner allows replacement.
+func (r *Replay) PutLocalFile(ctx context.Context, id uint64, path string, data []byte, force bool) ([]string, LocalPutResult, error) {
+	var result LocalPutResult
+	trace, err := r.putLocalBlocks(ctx, id, path, data, false, &UploadProgress{}, force, &result)
+	return trace, result, err
+}
+
+func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, data []byte, interrupt bool, progress *UploadProgress, force bool, result *LocalPutResult) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -91,7 +106,7 @@ func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, dat
 		return nil, errors.New("文件分块参数无效")
 	}
 	size := int64(len(data))
-	m, err := proto.NewMsg("put", id, proto.PutReq{Path: path, Size: size, Sha256: fmt.Sprintf("%x", sha256.Sum256(data))})
+	m, err := proto.NewMsg("put", id, proto.PutReq{Path: path, Size: size, Force: force, Sha256: fmt.Sprintf("%x", sha256.Sum256(data))})
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +132,9 @@ func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, dat
 	put, missing, err := localUploadPlan(response, size)
 	if err != nil {
 		return trace, err
+	}
+	if result != nil {
+		result.Same, result.From = put.Same, put.From
 	}
 	progress.ReusedBlocks = station.FolderBlocks(size) - len(missing)
 	progress.SavedBlocks = progress.ReusedBlocks

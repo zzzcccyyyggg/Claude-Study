@@ -28,6 +28,7 @@ type localSlot struct {
 	seq       uint64
 	checks    map[string]slotJobCheck
 	folders   []stationFolder
+	stages    []*pcStage
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }

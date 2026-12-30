@@ -456,7 +456,12 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			if !viaBackend {
 				attempt.begin = func() bool { return z.queue.Begin(q.ID) }
 			}
-			job, err = s.executeFixed(run, background, attempt, q.Task, t.inputs, q.Params...)
+			files := t.inputs
+			if paths, ok := ctx.Value(pcPreparedPaths{}).([]string); ok {
+				attempt.sources = paths
+				files = nil
+			}
+			job, err = s.executeFixed(run, background, attempt, q.Task, files, q.Params...)
 			snapshot := s.lastStatus()
 			job.Status = &snapshot
 			received := s.region

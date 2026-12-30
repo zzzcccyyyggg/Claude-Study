@@ -78,6 +78,9 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			}
 		}
 	}
+	if st := s.pcStageFor(q.Request); st != nil && st.job == q.Job && st.contains(rel) {
+		return s.stageWithResult(ctx, st, f, q)
+	}
 	if !f.contains(rel) {
 		return nil, errNoTurn
 	}
@@ -211,11 +214,11 @@ func (z *zoneSession) pcFolder(ctx context.Context, q zoneInput) (row, error) {
 	if err != nil {
 		return nil, errNoTurn
 	}
-	var s *localSlot
-	if t.stationSlot == n && t.stationJobID != "" {
-		s = z.slots[n]
+	job := ""
+	if t.stationSlot == n {
+		job = t.stationJobID
 	}
-	v, err := s.readPCFolder(ctx, pcFolderRequest{q.Op, t.stationJobID, t.id, rel})
+	v, err := z.slots[n].readPCFolder(ctx, pcFolderRequest{q.Op, job, t.id, rel})
 	if err != nil || v == nil {
 		return nil, errNoTurn
 	}

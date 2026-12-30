@@ -58,6 +58,7 @@ func (t *zoneTurn) keepUpload(q zoneInput, slot int, s *localSlot, attempt *uplo
 // requests advanced the message counter. Files before first were committed.
 type uploadAttempt struct {
 	request                        string
+	sources                        []string
 	batch                          uint64
 	first                          int
 	interrupt, resuming, restarted bool

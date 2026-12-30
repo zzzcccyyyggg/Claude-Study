@@ -55,7 +55,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 		if err != nil || next.Next != "wait" || next.Handle != v.Handle || next.Delay != 0 {
 			return bad()
 		}
-		cmd, err := parsePCCommand(v.Argv, t.inputs)
+		cmd, err := parsePCInputs(v.Argv, t.inputs, true)
 		if err != nil {
 			return bad()
 		}
@@ -72,11 +72,23 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
-		case "compute":
+		case "pc-put", "pc-mv", "pc-rm":
+			if !t.canCompute || t.job != nil || t.stationAnswer != "" || t.stationJobID != "" {
+				return bad()
+			}
+			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.Force {
+				out.Mode = "f"
+			}
+			if cmd.Recursive {
+				out.Mode += "r"
+			}
+			return out, nil
+		case "compute", "pc-run":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
 				return bad()
 			}
-			out := zoneInput{Op: "compute", ID: t.id, Task: cmd.Task, Params: cmd.Params, Slot: cmd.Slot}
+			out := zoneInput{Op: cmd.Op, ID: t.id, Task: cmd.Task, Params: cmd.Params, Slot: cmd.Slot}
 			if cmd.Background {
 				out.Mode = "background"
 			}
