@@ -79,6 +79,19 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 	return row{"action": action, "id": id, "zone": q.Zone, "state": rec.State, "linked": linked, "station_mode": mode}, nil
 }
 
+func (z *zoneSession) reloadRoster(raw []byte) error {
+	if z.legacyMode {
+		return z.wechat.ReloadControlLegacy(raw)
+	}
+	if err := z.wechat.ReloadControl(raw); err != nil {
+		return err
+	}
+	// All profiles now come from the new roster. A later cold start must
+	// not journal a second recovery for overrides already discarded here.
+	z.modelsChanged = false
+	return nil
+}
+
 func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	prev, ok := z.manager.Get(z.comm)
 	if !ok {
@@ -89,7 +102,12 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	}
 	raw, err := z.manager.ControlJSON(z.comm)
 	if err == nil {
-		err = z.wechat.ReloadControl(raw)
+		// The bridge watches the rendered control file. Saving an equivalent
+		// payload must not restart it or clear temporary chat preferences.
+		if !z.legacyMode && string(raw) == z.roster {
+			return row{"action": "roster", "contacts": len(prev.Contacts), "groups": len(prev.Groups), "discarded": 0, "removed_files": 0}, nil
+		}
+		err = z.reloadRoster(raw)
 	}
 	if err != nil {
 		// The bridge checks display-name ambiguity in addition to schema.

@@ -52,6 +52,11 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 		item["target"], item["contact"], item["contacts"] = c.Target, c.Contact, c.Contacts
 		item["groups"] = append([]workspace.Group{}, c.Groups...)
 		item["link"], item["xfer"] = c.Link, c.Xfer
+		if !z.legacyMode {
+			if state := z.modeStatus(c.ID); state["pending"] == true {
+				item["modeRequest"] = state["requested"]
+			}
+		}
 		if status := z.manager.PanelBridgeStatus(c.ID, z.bridgeObservation(c), z.now.Unix()); status != nil {
 			item["wxbridge"] = status
 		}

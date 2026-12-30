@@ -162,19 +162,20 @@ func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, inc
 			tree[hostControl(c.ID)+key] = data
 		}
 		r := z.routes[c.ID]
+		request := z.requestedMode(c.ID)
+		if request.mode != "" {
+			data, e := workspace.NativeMode(request.mode, request.seq)
+			if e != nil {
+				return nil, errHostTree
+			}
+			tree[hostControl(c.ID)+"mode.json"] = data
+		}
 		if r == nil {
 			continue
 		}
 		z.zoneRoute = r
 		if includeFiles {
 			index.Allocations[c.ID] = r.allocation
-		}
-		if r.controlMode != "" {
-			data, e := workspace.NativeMode(r.controlMode, r.controlSeq)
-			if e != nil {
-				return nil, errHostTree
-			}
-			tree[hostControl(c.ID)+"mode.json"] = data
 		}
 		route, e := z.routeSnapshotWithTurns(true, includeFiles, backup, includeTurns, includeTargets)
 		if e != nil {

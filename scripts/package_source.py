@@ -71,6 +71,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "cmd/station/zones_vm_toolchain_test.go", "vmproto/toolchain_client.go", "vmproto/toolchain_client_test.go",
     "scripts/assistant_messages.py", "docs/ASSISTANT-MESSAGES.md",
     "scripts/assistant_replies.py", "docs/ASSISTANT-REPLIES.md",
+    "scripts/assistant_mode.py", "docs/ASSISTANT-MODE.md", "docs/ROSTER-RELOAD.md",
     "scripts/assistant_webp.py", "docs/ASSISTANT-WEBP.md",
     "scripts/assistant_image_batch.py", "docs/ASSISTANT-IMAGE-BATCH.md",
     "cmd/station/zones_pc_image_folder_test.go",

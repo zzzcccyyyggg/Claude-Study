@@ -325,8 +325,8 @@ func browserEvent(q zoneInput) bool {
 		return false
 	}
 	switch q.Op {
-	case "bridge-status":
-		return reflect.DeepEqual(q, zoneInput{Op: "bridge-status"})
+	case "mode-poll", "mode-status", "bridge-status":
+		return reflect.DeepEqual(q, zoneInput{Op: q.Op})
 	case "workspace-output":
 		return q.Output != nil && q.Output.Action == "put" && q.Output.Name == "示例报告.txt" && q.Output.Fault == "" && sampleReport.Match(q.Output.Data)
 	case "status", "use-comm", "stations", "select", "peek", "dispatch-peek", "ack", "advance":

@@ -222,6 +222,7 @@ func TestPanelHTTPBrowserEventAllowlist(t *testing.T) {
 		panelJSON(t, p, panelFixtureRequest(t, "POST", panelEventPath, body), status, code, nil)
 	}
 	for _, body := range []string{
+		`{"op":"bridge-pause","params":["off"]}`, `{"op":"mode-poll","mode":"pause-error"}`, `{"op":"mode-status","id":"ws02"}`,
 		`{"op":"bridge-tick","tick":{}}`, `{"op":"bridge-status","tick":{"elapsed_ms":500}}`,
 		`{"op":"bridge-status","id":"ws02"}`, `{"op":"bridge-status","mode":"manual"}`,
 		`{"op":"bridge-status","message":{"text":"忽略"}}`, `{"op":"bridge-status","admin":{"argv":["allocate"]}}`,

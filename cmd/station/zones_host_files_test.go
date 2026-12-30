@@ -34,7 +34,18 @@ func hostCycle(t *testing.T, f *collectionFlow, backup bool) *collectionFlow {
 		t.Fatal("load", e)
 	}
 	t.Cleanup(z.close)
-	if !reflect.DeepEqual(z.manager.List(), f.z.manager.List()) || !maps.Equal(z.names, f.z.names) || z.comm != f.z.comm || !f.z.now.Equal(z.now) {
+	// The host inventory omits empty group arrays. Verify the serialized
+	// form first, then normalize only that field on detached copies.
+	before, after := f.z.manager.List(), z.manager.List()
+	if !bytes.Equal(nativeJSON(before), nativeJSON(after)) {
+		t.Fatal("inventory bytes changed")
+	}
+	for i := range before {
+		if len(before[i].Groups) == 0 && len(after[i].Groups) == 0 {
+			before[i].Groups, after[i].Groups = nil, nil
+		}
+	}
+	if !reflect.DeepEqual(after, before) || !maps.Equal(z.names, f.z.names) || z.comm != f.z.comm || !f.z.now.Equal(z.now) {
 		t.Fatalf("inventory mismatch\n%+v\n%+v", z.manager.List(), f.z.manager.List())
 	}
 	next := &collectionFlow{t, z}
@@ -265,7 +276,10 @@ func TestHostFilesNativeWithoutMetadata(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer g.close()
-	if g.wechat.Mode() != "manual" || g.wechat.SavedMode().Sequence != 55 {
+	if g.wechat.Mode() != "auto" || g.wechat.SavedMode().HaveSequence || g.modeStatus("ws02")["pending"] != true {
+		t.Fatal("import consumed mode before poll")
+	}
+	if g.pollControlMode("") != "applied" || g.wechat.Mode() != "manual" || g.wechat.SavedMode().Sequence != 55 {
 		t.Fatal("mode not applied")
 	}
 	if sel, e := g.manager.SelectStation("ws01", 0); e == nil && sel.Ready() {

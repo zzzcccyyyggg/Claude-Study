@@ -90,6 +90,8 @@ type zoneSession struct {
 	vmEnabled                   bool
 	pairs                       pairClock
 	legacyConnection            bool
+	legacyMode                  bool
+	unboundModes                map[string]pendingMode
 	legacyMessages, legacyReply bool
 	legacyFileLink, legacyFiles bool
 	legacyPair                  bool
@@ -641,6 +643,12 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		// changed readiness after the callback has returned.
 		defer z.publishPairing()
 	}
+	if q.Op == "mode-status" || q.Op == "mode-poll" || q.Op == "bridge-pause" {
+		if z.legacyMode {
+			return nil, errNoTurn
+		}
+		return z.modeEvent(q)
+	}
 	if q.Pair != nil || q.Op == "pair-status" || q.Op == "pair-fixture" {
 		return z.pairEvent(q)
 	}
@@ -777,7 +785,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		slot, _ := z.manager.SelectStation(z.work, 0)
 		return row{"action": "status", "work": z.work, "comm": z.comm, "mode": z.wechat.Mode(), "linked": z.manager.Authorize(z.comm, z.work) == nil, "files": z.manager.AuthorizeFiles(z.comm, z.work) == nil, "slot": slot.Slot, "pending": len(z.turns), "notices": len(z.dispatch.notes)}, nil
 	case "mode":
-		if !z.wechat.SetMode(q.Mode, q.Sequence) {
+		if !z.legacyMode && q.Sequence > 1<<63-1 || !z.wechat.SetMode(q.Mode, q.Sequence) {
 			return nil, errors.New("无效或过时的模式请求")
 		}
 		z.controlMode, z.controlSeq = q.Mode, int64(q.Sequence)
@@ -814,6 +822,10 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if q.Op == "message" && (q.Message == nil || q.Message.ID == "" || len(q.Message.ID) > 96) || q.Op == "observe" && q.Message != nil || q.Task != "" || q.Answer != "" || len(q.Params) != 0 {
 			return nil, errors.New("无效的消息事件")
 		}
+		// A synthetic bubble is the message-reading part of a bridge round.
+		if q.Op == "message" && !z.legacyMode && z.controlMode != "" {
+			z.pollControlMode("")
+		}
 		if !z.ingressReady() || z.connectionIdle() {
 			return row{"action": "drop", "reason": "unavailable"}, nil
 		}
@@ -822,7 +834,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errNoTurn
 		}
 		if string(raw) != z.roster {
-			if z.wechat.ReloadControl(raw) != nil {
+			if z.reloadRoster(raw) != nil {
 				return nil, errNoTurn
 			}
 			z.roster = string(raw)

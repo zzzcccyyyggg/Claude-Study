@@ -85,6 +85,9 @@ func TestZonesCommandCoverage(t *testing.T) {
 	call("", "set-component", "ws02", "desktop", "on")
 	call(`{"contacts":[{"name":"主控"}]}`, "set-contacts", "ws02")
 	call("", "wxbridge-mode", "ws02", "manual")
+	if z.pollControlMode("") != "applied" {
+		t.Fatal("mode request not consumed")
+	}
 	if got := call("", "wxbridge-status", "ws02").(row); got["mode"] != "manual" || !z.ingressReady() || z.manager.AuthorizeFiles("ws02", "ws01") != nil {
 		t.Fatal(got)
 	}

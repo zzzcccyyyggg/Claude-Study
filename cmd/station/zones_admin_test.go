@@ -80,6 +80,12 @@ func TestZoneOperatorLifecycle(t *testing.T) {
 	}
 	call(0, "", "set-component", "ws02", "desktop", "on")
 	call(0, "", "wxbridge-mode", "ws02", "manual")
+	if call(0, "", "wxbridge-status", "ws02").(row)["mode"] != "auto" {
+		t.Fatal("mode changed without a poll")
+	}
+	if v, err := z.event(ctx, zoneInput{Op: "mode-poll"}); err != nil || v["result"] != "applied" {
+		t.Fatal(v, err)
+	}
 	if call(0, "", "wxbridge-status", "ws02").(row)["mode"] != "manual" {
 		t.Fatal("expected manual")
 	}

@@ -8,13 +8,14 @@ import (
 	"time"
 	"wscompute/station"
 	"wscompute/workspace"
+	"wscompute/wxbridge"
 )
 
 // Optional, bounded transcript of synthetic events on stdin/stdout. Keep
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 14
+const zoneRevision = 15
 
 type recordedJob struct {
 	Job         labTask
@@ -26,6 +27,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 15 defers mode requests until a bridge round and preserves unchanged rosters.
 	// Revision 14 rechecks pending attachments under the unified file rules.
 	// Revision 13 preserves a file grant when its link is enabled again.
 	// Revision 12 cleans direct replies and uses the poller's duplicate ledger.
@@ -116,7 +118,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		var e error
-		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10, h.SeedRevision < 14)
+		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10, h.SeedRevision < 14, h.SeedRevision < 15)
 		if e != nil {
 			return nil, errRestore
 		}
@@ -134,6 +136,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.replaying = true
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
+		z.legacyMode = h.SeedRevision < 15
 		z.legacyFiles = h.SeedRevision < 14
 		h.used = len(nativeJSON(h.Bridge)) + 16
 		if h.Empty || h.used > historyLimit-64*1024 || z.loadBridgeSeed(h.Bridge) != nil {
@@ -141,13 +144,14 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 	}
+	currentMode := h.SeedRevision >= 15
 	currentFiles := h.SeedRevision >= 14
 	for _, rec := range h.Events {
 		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || !rec.validOutcome() {
 			z.close()
 			return nil, errRestore
 		}
-		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || currentFiles && rec.Revision < 14 || rec.Revision != 0 && !rec.Dispatch {
+		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || currentFiles && rec.Revision < 14 || currentMode && rec.Revision < 15 || rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
 		}
@@ -155,6 +159,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.upgradePendingFiles()
 			currentFiles = true
 		}
+		currentMode = rec.Revision >= 15
+		z.legacyMode = !currentMode
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
@@ -256,6 +262,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyReply = false
 	z.legacyFileLink = false
 	z.legacyFiles = false
+	z.legacyMode = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
@@ -306,6 +313,18 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	// A desktop prompt only needs the decision. Do not put typed or pasted
+	// contents in the event journal or pass them on to another process.
+	if q.Op == "bridge-pause" && q.Answer != "" {
+		if len(q.Answer) > 256 {
+			return nil, errNoTurn
+		}
+		if wxbridge.PauseConfirmed(q.Answer) {
+			q.Answer = "y"
+		} else {
+			q.Answer = ""
+		}
+	}
 	if q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
 		q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
 		return nil, errNoTurn

@@ -104,6 +104,9 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	if !off && !z.yield.Blocked() && z.now.Before(l.retryAt) {
 		return r.finish(wxbridge.CycleStep{State: c.State(), Result: "backoff", WaitMS: (l.retryAt.Sub(z.now) + time.Millisecond - 1).Milliseconds()})
 	}
+	if !off && !z.legacyMode && !z.connectionIdle() {
+		z.applyControlMode("")
+	}
 	z.wechat.SetReady(ready && !l.blocked)
 	defer z.wechat.SetReady(ready)
 	changed := s.frame != nil && (s.digest != l.screen || l.snapshot.Changed(s.frame.snap, false))

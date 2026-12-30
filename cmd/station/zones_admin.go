@@ -60,6 +60,9 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	if errors.As(err, &usage) {
 		return adminFailure(usage.Code, usage.Step, usage.Message)
 	}
+	if err == nil && !z.legacyMode && cmd.Name == "wxbridge-mode" && len(a.Payload) == 0 {
+		return z.requestMode(cmd.ID, cmd.Option)
+	}
 	var data any
 	if err == nil {
 		var before workspace.SetupView

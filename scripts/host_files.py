@@ -296,8 +296,9 @@ def bare_control(lab, root, native):
     target = root / "独立验证"
     result = lab.transfer("host-import", bare, target, False, active="ws02")
     with lab.session(result["cli"], target) as step:
-        state = step("status")
-        check(state["comm"] == "ws02" and not state["linked"] and state["mode"] == "manual", state)
+        state = step("mode-status")
+        check(state["comm"] == "ws02" and state["pending"] and not state["have_applied"]
+              and state["mode"] == "auto" and state["requested"] == "manual", state)
         step("use-comm", "using", id="ws04")
         state = step("status")
         check(state["work"] == "ws03" and state["linked"] and state["files"] and state["slot"] == 0, state)

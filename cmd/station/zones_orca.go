@@ -77,7 +77,7 @@ func (z *zoneSession) cliBound() bool {
 }
 
 func cliEvent(q zoneInput) bool {
-	return q.Op != "backend" && q.Backend == nil && q.Op != "act" && q.Answer == "" &&
+	return q.Op != "backend" && q.Backend == nil && q.Op != "act" && (q.Answer == "" || q.Op == "bridge-pause") &&
 		(q.Assistant == nil || *q.Assistant == (assistantInput{})) && (q.Tick == nil || q.Tick.Collect == nil) &&
 		q.Mode != "close-failed" && q.Mode != "interrupt-failed" && q.Mode != "probe-failed"
 }

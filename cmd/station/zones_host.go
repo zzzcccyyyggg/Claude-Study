@@ -41,6 +41,10 @@ func (z *zoneSession) routeFor(id string) (*zoneRoute, error) {
 		outbound: wxbridge.NewOutbound(true), queue: orca.NewForAllocation(func() time.Time { return z.now }, z.serial),
 	}
 	z.serial++
+	if req, ok := z.unboundModes[id]; ok {
+		r.controlMode, r.controlSeq = req.mode, req.seq
+		delete(z.unboundModes, id)
+	}
 	z.routes[id] = r
 	return r, nil
 }
@@ -123,6 +127,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 	z.dropTelemetry(id, 0)
 	z.orcaRuntime.Forget(id)
 	z.cleanup.ForgetAllocation(id)
+	delete(z.unboundModes, id)
 	z.egress.Forget(id)
 	_ = z.catalog.SetReference(id, "", nil, z.now.Unix())
 	for key, r := range z.routes {

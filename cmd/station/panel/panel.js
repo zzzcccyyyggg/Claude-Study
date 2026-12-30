@@ -489,11 +489,15 @@ function details(rec){
         modify(rec.xfer.enabled?"关闭":"开启","filelink",{on:!rec.xfer.enabled}));
       if(rec.xfer.enabled&&!rec.xfer.keyed)row("文件授权",modify("重新授权","filelink",{on:true}));
       const manual=rec.wxbridge?.manual;
-      if(rec.state!=="running")row("微信桥",small("请先启动通讯区"));
-      else row("微信桥",small(manual?"人工模式":"自动模式"),
-        button(manual?"切至自动":"切至人工",()=>update(async()=>{
+      const requested=rec.modeRequest;
+      const desired=requested?requested==="manual":manual;
+      const current=rec.state==="running"?(manual?"人工模式":"自动模式"):"未运行";
+      const pending=requested?" · 待切至"+(desired?"人工":"自动"):"";
+      row("微信桥",small(current+pending),
+        button(desired?"切至自动":"切至人工",()=>update(async()=>{
           await eventCall("advance",{seconds:1});
-          await change(rec,"wxbridge-mode",{mode:manual?"auto":"manual"});
+          await change(rec,"wxbridge-mode",{mode:desired?"auto":"manual"});
+          if(rec.state==="running"&&selected.comm===rec.id)await eventCall("mode-poll");
         },()=>details(get(rec.id)))));
       row("微信名单",button("编辑联系人与群",()=>contacts(rec)));
       if(selected.comm!==rec.id)row("三区联调",button("选用此通讯区",()=>update(async()=>{

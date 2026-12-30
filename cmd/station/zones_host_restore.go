@@ -14,7 +14,7 @@ import (
 
 // Load the primary records first. Controls, homes and station choices are
 // located by allocation, never by a username from an incoming request.
-func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection, legacyFiles bool) (*zoneSession, error) {
+func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection, legacyFiles, legacyMode bool) (*zoneSession, error) {
 	if seed.ImportID != "" && !validImportID(seed.ImportID) {
 		return nil, errHostTree
 	}
@@ -41,6 +41,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 	z := newZoneHost(m)
 	z.legacyConnection = legacyConnection
 	z.legacyFiles = legacyFiles
+	z.legacyMode = legacyMode
 	z.now = epoch.UTC()
 	z.processes = ctx.Value(stationProcesses{}) == true
 	complete := false
@@ -111,7 +112,10 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 		}
 		if !feats.Comm {
 			if mode != "" {
-				return nil, errHostTree
+				if z.legacyMode {
+					return nil, errHostTree
+				}
+				z.storeMode(c.ID, mode, seq)
 			}
 			continue
 		}
@@ -145,7 +149,9 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 		if mode != "" {
 			z.controlMode, z.controlSeq = mode, seq
 			// A stale request must not undo a subsequent in-chat /resume.
-			z.wechat.SetMode(mode, uint64(seq))
+			if z.legacyMode {
+				z.wechat.SetMode(mode, uint64(seq))
+			}
 		}
 		if index.Version == 0 && active == "" {
 			active = c.ID
@@ -214,7 +220,7 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 	if used > historyLimit-64*1024 {
 		return nil, errHistoryCapacity
 	}
-	z, e := restoreNativeHost(ctx, seed, epoch, false, false)
+	z, e := restoreNativeHost(ctx, seed, epoch, false, false, false)
 	if e != nil {
 		return nil, e
 	}

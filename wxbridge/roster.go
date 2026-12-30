@@ -2,6 +2,7 @@ package wxbridge
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -51,6 +52,16 @@ func (l *labelSlots) trim(live map[string]*route, group bool) {
 // outstanding confirmations between owners. Invalid input changes nothing.
 // As on a restart, per-session model overrides revert to the saved profile.
 func (b *Bridge) ReloadControl(raw []byte) error {
+	return b.reloadControl(raw, false)
+}
+
+// ReloadControlLegacy reproduces the pre-v15 replay order: pending work
+// was filtered against the built-in target names before connection setup.
+func (b *Bridge) ReloadControlLegacy(raw []byte) error {
+	return b.reloadControl(raw, true)
+}
+
+func (b *Bridge) reloadControl(raw []byte, legacy bool) error {
 	next, err := NewFromControl(raw)
 	if err != nil {
 		return err
@@ -74,8 +85,26 @@ func (b *Bridge) ReloadControl(raw []byte) error {
 			continue
 		}
 		p.seen, p.screen = prev.seen, prev.screen
-		if _, unchanged := prev.defaults[p.current]; unchanged && slices.Contains(p.targets, prev.current) {
-			p.current = prev.current
+		if legacy {
+			if _, unchanged := prev.defaults[p.current]; unchanged && slices.Contains(p.targets, prev.current) {
+				p.current = prev.current
+			}
+		} else {
+			// Resolve the configured default against the same stable slot's
+			// target table before checking route.json, queued input or busy
+			// threads. An offline probe can leave that table in place.
+			if p.suffix == "" && prev.suffix == "" && prev.primary != "" {
+				p.targets, p.primary, p.engines = slices.Clone(prev.targets), prev.primary, maps.Clone(prev.engines)
+				for name := range p.prefs {
+					if p.engine(name) != name {
+						delete(p.prefs, name)
+					}
+				}
+			}
+			p.current = p.savedDefault()
+			if prev.savedDefault() == p.current && slices.Contains(p.targets, prev.current) {
+				p.current = prev.current
+			}
 		}
 		if !p.group() && prev.batch != nil && (prev.batch.agent == "" || slices.Contains(p.targets, prev.batch.agent)) {
 			p.batch = prev.batch

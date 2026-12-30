@@ -81,7 +81,7 @@
 | POST `W/stop` | 无 | stop |
 | POST `W/provision` | 无 | provision |
 | POST `W/components` | `{"component":"files","on":true}` | set-component |
-| POST `W/wxbridge-mode` | `{"mode":"manual"}` | wxbridge-mode |
+| POST `W/wxbridge-mode` | `{"mode":"manual"}` | [模式请求](ASSISTANT-MODE.md)，可在停机时预设。非当前通信区会显示待切换状态，直到该区下一轮处理 |
 | POST `W/orcalink` | `{"on":true}` | 开启依次 add、pair，关闭 remove |
 | POST `W/filelink` | `{"on":true}` | 开启依次 add、key，关闭 remove。key 只更新合成状态 |
 | POST `W/resources` | `{"cpus":2,"memoryMB":4096}` | set-resources |
