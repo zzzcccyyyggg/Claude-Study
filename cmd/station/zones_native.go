@@ -244,6 +244,9 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	if e != nil {
 		return errNative
 	}
+	// A cold import can renumber the queue and reuse a saved terminal
+	// handle. Scope observations to this input tree, including on replay.
+	z.collectSource = digestFile(nativeJSON(tree))
 	z.wechat = b
 	var cfg bridgeConfig
 	if data, ok := tree[nativeRoot+"config.json"]; ok && station.DecodeStrict(data, &cfg) != nil {

@@ -146,7 +146,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 846 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 847 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
 | [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |

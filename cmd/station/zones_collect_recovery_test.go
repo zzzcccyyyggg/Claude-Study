@@ -144,6 +144,7 @@ func TestBridgeCollectNativeSent(t *testing.T) {
 	}
 	v := rows[0]
 	reply := observedTurn(v, "answer", "迁移回来")
+	reply["origin"] = v["origin"]
 	checkCollected(t, tickCollected(g, 1200, reply), v, "completed", "wait", "after")
 	if g.z.assistantHost.stats.Sends != 0 || g.z.assistantHost.stats.Recovered != 1 {
 		t.Fatal(g.z.assistantHost.stats)
@@ -178,5 +179,52 @@ func TestBridgeCollectEmptyClockRestored(t *testing.T) {
 	out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
 	if !slices.Equal(out["parts"].([]string), []string{"[claude] （没有可读的答复）"}) {
 		t.Fatal(out)
+	}
+}
+
+func TestBridgeCollectReusedHandleAfterImport(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(assistMessage("prior", "较早请求"), "forward")
+	first := tickSent(f)
+	checkCollected(t, tickCollected(f, 1000, observedTurn(first, "answer", "首次答复")), first, "completed", "wait", "after")
+	out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	f.send(zoneInput{Op: "ack", ID: out["id"].(string)}, "ack")
+	f.send(assistMessage("later", "下一轮请求"), "forward")
+	second := tickSent(f)
+	if first["handle"] != second["handle"] || first["id"] == second["id"] {
+		t.Fatal(first, second)
+	}
+	tree, err := f.z.nativeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := nativeStoreFlow(t, nativeFresh(t, tree))
+	status := zoneInput{Op: "assistant-status", Mode: "collect"}
+	current := g.send(status, "assistant-status")["items"].([]row)[0]
+	for _, k := range []string{"id", "thread", "handle"} {
+		if current[k] != first[k] {
+			t.Fatal("test must reproduce the old identity", current, first)
+		}
+	}
+	stale := observedTurn(first, "answer", "上轮迟到的消息")
+	if rows := tickCollected(g, 1000, stale); len(rows) > 0 || g.z.assistantHost != nil {
+		t.Fatal("completed a different request using stale observation", rows)
+	}
+	origin, ok := current["origin"].(string)
+	if !ok || origin == "" {
+		t.Fatal("missing cold-import identity", current)
+	}
+	stale["origin"] = "different-import"
+	if rows := tickCollected(g, 1000, stale); len(rows) > 0 || g.z.assistantHost != nil {
+		t.Fatal("foreign origin accepted")
+	}
+	valid := observedTurn(current, "answer", "这一轮的新答复")
+	valid["origin"] = origin
+	g.restart()
+	checkCollected(t, tickCollected(g, 1, valid), current, "completed", "wait", "after")
+	g.restart()
+	reply := g.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	if !strings.Contains(reply["parts"].([]string)[0], "这一轮的新答复") {
+		t.Fatal(reply)
 	}
 }

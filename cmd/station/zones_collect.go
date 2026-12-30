@@ -15,6 +15,7 @@ type bridgeCollection struct {
 	ID     string `json:"id"`
 	Thread string `json:"thread"`
 	Handle string `json:"handle"`
+	Origin string `json:"origin,omitempty"`
 	assistantInput
 }
 
@@ -36,7 +37,7 @@ func (t *bridgeTickInput) collections() (map[string]*bridgeCollection, error) {
 	for i := range t.Collect {
 		v := &t.Collect[i]
 		if !collectionLabel(v.ID) || !collectionLabel(v.Thread) || !collectionLabel(v.Handle) ||
-			byID[v.ID] != nil || v.Startup != "" || v.Validate() != nil ||
+			byID[v.ID] != nil || (v.Origin != "" && !collectionLabel(v.Origin)) || v.Startup != "" || v.Validate() != nil ||
 			(v.UseResult && v.AssistantInput != (orca.AssistantInput{})) || v.assistantInput == (assistantInput{}) ||
 			v.Answer != "" && strings.TrimSpace(v.Answer) == "" {
 			return nil, errNoTurn
@@ -46,13 +47,24 @@ func (t *bridgeTickInput) collections() (map[string]*bridgeCollection, error) {
 	return byID, nil
 }
 
+// Queue numbers restart on native import. An original and a later
+// request may then have the very same ID, thread and terminal. The
+// import marker is an identity check only; it grants no permissions.
+func (z *zoneSession) collectionOrigin(p orca.Receipt, t *zoneTurn) string {
+	if z.collectSource == "" {
+		return ""
+	}
+	return digestFile(nativeJSON([]string{z.collectSource, z.comm, p.Workspace, p.ID,
+		t.nativeID, t.peer, t.member, p.Agent, p.Text}))
+}
+
 func (z *zoneSession) collectHead(p orca.Receipt, t *zoneTurn, v *bridgeCollection) (row, error) {
 	if !t.synthetic || t.manualBackend || v.Thread != p.Sender || v.ID != p.ID || t.session != p.Session {
 		return nil, errNoTurn
 	}
 	// Next checks the queue's sent phase, terminal binding and both timers.
 	need, err := z.backend.Next(z.queue, p.ID, &t.terminal, z.now)
-	if err != nil || need.Next != "wait" || need.Delay != 0 || need.Handle != v.Handle {
+	if err != nil || need.Next != "wait" || need.Delay != 0 || need.Handle != v.Handle || v.Origin != z.collectionOrigin(p, t) {
 		return nil, errNoTurn
 	}
 	spec, err := v.assistantInput.resolve(t)

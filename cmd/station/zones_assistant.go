@@ -116,6 +116,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				state["delay"] = next.Delay
 				if collectView && next.Next == "wait" && t.synthetic && !t.manualBackend {
 					state["handle"] = next.Handle
+					if origin := z.collectionOrigin(p, t); origin != "" {
+						state["origin"] = origin
+					}
 				}
 				state["can_compute"] = t.canCompute
 				state["has_result"] = t.stationAnswer != ""

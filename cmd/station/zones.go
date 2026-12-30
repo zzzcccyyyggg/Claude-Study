@@ -115,6 +115,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	collectSource  string
 	controlMode    string
 	controlSeq     int64
 	xferWorker     *xfer.PipeWorker
