@@ -56,7 +56,11 @@ func TestSnapshotKeepsOnlyIdentifiedStationJobs(t *testing.T) {
 	}
 	for _, r := range []Receipt{job, retry, sent, next} {
 		want, _ := b.Progress(r.ID)
-		if got, ok := s.Progress(r.ID); !ok || got != want {
+		got, ok := s.Progress(r.ID)
+		// JSON preserves the deadline but cannot retain a process-local
+		// location pointer (especially time.Local on UTC hosts).
+		got.Next, want.Next = got.Next.UTC(), want.Next.UTC()
+		if !ok || got != want {
 			t.Fatal("changed handoff", r.ID, got)
 		}
 	}

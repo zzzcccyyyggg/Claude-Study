@@ -34,7 +34,7 @@ func (z *zoneSession) openStation() (*localSlot, error) {
 	}
 	// Isolate every station in its own parent-owned temporary directory.
 	// A killed child cannot run the defers in stationWorkerMode.
-	scratch, err := os.MkdirTemp("", "zones-station-")
+	scratch, err := os.MkdirTemp("", "zones-slot-worker-")
 	if err != nil {
 		return nil, err
 	}
