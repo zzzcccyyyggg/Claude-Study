@@ -34,7 +34,7 @@ func ValidateNativeMedia(f Attachment, media string) bool {
 }
 
 func validStageMedia(f Attachment, media string, legacy bool) bool {
-	if !nativeSafeName(f.Name) || len(f.Data) > bridgeTreeLimit {
+	if !nativeSafeName(f.Name) || len(f.Data) > NativeStageLimit {
 		return false
 	}
 	actual, reason, _ := checkOutputVersion(f, legacy)
@@ -48,17 +48,23 @@ func PutNativeStage(tree BridgeTree, user, folder, media string, f Attachment) (
 		return "", ErrStoreUnsafe
 	}
 	dir := nativeStagePrefix + folder
-	left := bridgeTreeLimit - len(f.Data)
+	key := dir + "/" + f.Name
+	budget := bridgeLayout.budget()
+	left := NativeStageLimit - len(f.Data)
 	for key, v := range tree {
 		if strings.EqualFold(path.Dir(key), dir) {
 			return "", ErrStoreUnsafe
 		}
-		left -= len(v)
+		if !budget.add(key, len(v)) {
+			return "", ErrStoreLimit
+		}
+		if strings.HasPrefix(key, nativeStagePrefix) {
+			left -= len(v)
+		}
 	}
-	if left < 0 || len(tree) >= 200 {
+	if left < 0 || len(tree) >= 200 || !budget.add(key, len(f.Data)) {
 		return "", ErrStoreLimit
 	}
-	key := dir + "/" + f.Name
 	tree[key] = bytes.Clone(f.Data)
 	return "/home/" + user + "/" + key, nil
 }
@@ -108,6 +114,7 @@ func ValidateRecordedStages(tree BridgeTree, user string, legacy bool) error {
 	}
 	folders := map[string]string{}
 	ids := map[string]bool{}
+	left := NativeStageLimit
 	if raw, exists := tree[nativeSendQueue]; exists {
 		err := nativeRows(raw, 256, func(f map[string]json.RawMessage) bool {
 			for k := range f {
@@ -143,7 +150,8 @@ func ValidateRecordedStages(tree BridgeTree, user string, legacy bool) error {
 			name := peerString(f["text"])
 			key, owner, ok := stageKey(user, peerString(f["path"]), name)
 			folder := path.Dir(key)
-			if !ok || folders[folder] != "" || !validStageMedia(Attachment{Name: name, Data: tree[key]}, peerString(f["media"]), legacy) {
+			left -= len(tree[key])
+			if !ok || left < 0 || folders[folder] != "" || !validStageMedia(Attachment{Name: name, Data: tree[key]}, peerString(f["media"]), legacy) {
 				return false
 			}
 			user = owner

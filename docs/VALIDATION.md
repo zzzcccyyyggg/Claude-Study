@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 58 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十七组流程 | 3976 | 197 |
+| `python scripts/three_zones.py --all` | [完整 59 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十八组流程 | 4041 | 201 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 50 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 58 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 51 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 59 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 58 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 59 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -58,6 +58,7 @@
 | 56 | [assistant_desktop](STATION-PREFERENCES.md) | 57 | 4 |
 | 57 | [assistant_join](ASSISTANT-JOIN.md) | 52 | 3 |
 | 58 | [assistant_limits](ASSISTANT-LIMITS.md) | 52 | 4 |
+| 59 | [assistant_directory](ASSISTANT-DIRECTORY.md) | 65 | 4 |
 
 ### 分别复测
 
@@ -88,6 +89,7 @@ python scripts/assistant_receipts.py
 python scripts/assistant_desktop.py
 python scripts/assistant_join.py
 python scripts/assistant_limits.py
+python scripts/assistant_directory.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -258,7 +260,9 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,478 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,495 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| [大附件出件与目录迁移，断网 Linux 客机](ASSISTANT-DIRECTORY.md) | 382 项专项测试 | amd64 非特权用户，10 个包均通过，无跳过。含 Windows 跳过的链接检查 |
+| [长文本筛查](../orca/screen_redact_long_test.go) | 3,202 / 3,202 | 与 `242e7f8` 的筛查结果对照，覆盖长前缀、分隔符、大小写和字节边界。67 项经预筛直接排除，未漏掉旧版命中。仅限合成样本 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 18 版记录，覆盖过期、离线、重启和解除配对 |
 | [原版读取部分答复](ASSISTANT-PARTIAL.md) | 6 / 6 项，88 次交互 | 分别读取普通整机与通信区目录。每确认一段就再导出一次，逐项对照原版待发队列，核对收件人和最终空队列 |
@@ -305,7 +309,9 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | [双站客机端口，断网 Linux 客机](ASSISTANT-VM-PORTS.md) | 133 项专项测试，82 次交互 | 3 个会话。另跑下方九个流程的 708 次交互，合计 790 次交互、43 个会话。专项测试有重合，不累加 |
 | [客机端口控制](ASSISTANT-VM-PORTS.md) | 142 个可比场景，1,153 项一致 | 120 个控制器场景和 22 个参数拒绝场景，核对 406 帧。13 个上游差异或边界单列。7 个类型异常的端口数组以空值代替，仅核对拒绝结果 |
 | [工作区文件交付，断网 Linux 客机](ASSISTANT-OUTPUTS.md) | 119 项专项测试，123 次交互 | 4 个会话。另跑下方八个流程的 585 次交互，合计 708 次交互、40 个会话。专项测试有重合，不累加 |
-| [自动出件、答复提及与手动领取](ASSISTANT-OUTPUTS.md) | 84 个可对照场景，601 项一致 | 原版共 91 个场景。5 个超过离线入口 256 KiB 上限，另有空文件和保留名各 1 个。可比部分核对 228 步、92 条提示、51 份附件、38 次回执和 84 份目录记录 |
+| [自动出件、答复提及与手动领取](ASSISTANT-OUTPUTS.md) | 89 个可对照场景，640 项一致 | 共 91 个场景。空文件与保留名在入口拒绝。其余核对 241 步、98 条提示、55 份附件、42 次手动确认和 89 次目录导出 |
+| [大附件领取](ASSISTANT-DIRECTORY.md) | 补充 3 个场景，22 项一致 | 40 次交互，9 个会话。核对 20 MiB 附件、冷启动、错聊拒绝和重复领取，单列统计 |
+| [出件容量升级](ASSISTANT-DIRECTORY.md) | 76 次交互，6 个会话 | 保留第 18 版 15 条记录，追加第 19 版 28 条记录。10 次确认成功，11 次重复确认被拒 |
 | [领取提示与失败计数升级](ASSISTANT-OUTPUTS.md) | 186 次交互，21 个会话 | 从 1fc4fc1 升级，第 17 版保留已生成的 3 条提示，新事件按第 18 版产生 3 条提示。6 个检查点分别完成交付，18 次核对旧历史，没有重新提交站端任务 |
 | [换端口与重新配对，断网 Linux 客机](ASSISTANT-PORTS.md) | 103 项专项测试，68 次交互 | 4 个会话。另跑下方七个流程的 517 次交互。专项测试有重合，不累加 |
 | [工作区换端口](PANEL.md#更换工作区端口) | 4,216 项一致 | 120 个路由请求与 4,096 种占用组合。10 项类型或主机查询边界单列，含 JSON 空值、类型损失和查询失败。另测 8 项本地保护 |

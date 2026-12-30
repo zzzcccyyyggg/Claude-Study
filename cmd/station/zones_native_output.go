@@ -85,6 +85,10 @@ func takeOutputFiles(target workspace.Record, route, rest wxbridge.BridgeTree) e
 
 func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativeIndex, standalone bool) error {
 	if d := z.outputs; d != nil && len(d.entries) > 0 {
+		if len(d.entries) > 64 {
+			return errNative
+		}
+		remaining := int64(xfer.MaxFileSize)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		client := z.outputClient()
@@ -93,6 +97,10 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 				return errNative
 			}
 			entry := d.entries[name]
+			if entry.item.Size < 0 || entry.item.Size > remaining {
+				return errNative
+			}
+			remaining -= entry.item.Size
 			var data []byte
 			if z.manager.AuthorizeFiles(z.comm, z.work) == nil {
 				var e error
@@ -109,7 +117,7 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 						break
 					}
 				}
-				if data == nil {
+				if data == nil || int64(len(data)) != entry.item.Size {
 					return errNative
 				}
 			}
@@ -260,7 +268,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 			continue
 		}
 		total += len(data)
-		if len(data) > station.InlineBytes || total > 2<<20 || len(d.entries) >= 64 {
+		if total > xfer.MaxFileSize || len(d.entries) >= 64 {
 			return errNative
 		}
 		switch v.State {

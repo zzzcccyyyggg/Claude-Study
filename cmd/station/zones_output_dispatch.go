@@ -90,7 +90,7 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 			_ = d.poller.Skip(meta)
 			continue
 		}
-		if !z.outputSpace(len(owners), meta.Size) {
+		if !z.directoryNoticeRoom(len(owners), meta.Size) {
 			e.state = "waiting"
 			continue
 		}
@@ -127,16 +127,30 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 	}
 }
 
+// Offers, policy holds, transfer errors and ambiguous ownership need
+// notice slots only. Before revision 19 even those reserved the file size.
+// Leave the poller's ledger untouched until all recipients can be notified.
+func (z *zoneSession) directoryNoticeRoom(n int, size int64) bool {
+	if !z.legacyOutputCapacity {
+		size = 0
+	}
+	return z.outputSpace(n, size)
+}
+
 func (z *zoneSession) outputSpace(n int, size int64) bool {
-	if len(z.dispatch.notes)+n > 256 {
+	if n < 0 || n > 256-len(z.dispatch.notes) || size < 0 {
 		return false
+	}
+	room := int64(outputStageLimit)
+	if z.legacyOutputCapacity {
+		room = 2 << 20
 	}
 	for _, note := range z.dispatch.notes {
 		if note.attachment != nil {
-			size += int64(len(note.attachment.Data))
+			room -= int64(len(note.attachment.Data))
 		}
 	}
-	return size <= 2<<20
+	return size <= room
 }
 
 func (z *zoneSession) outputNote(request string, decision wxbridge.FileDecision, text string, f *labFile) {
@@ -171,21 +185,31 @@ func (z *zoneSession) sendOutput(id, peer string, e *outputEntry, data []byte, h
 	name := e.item.Name
 	file := wxbridge.Attachment{Name: name, Data: data}
 	var d wxbridge.FileDecision
+	capacity := !z.legacyOutputCapacity && !z.outputSpace(1, int64(len(data)))
 	if !z.legacyOutput {
-		d = z.outbound.CheckDirectory(z.now, peer, how, file, z.outputs.fault == "stage")
+		// CheckDirectory applies policy and confirmation before trying to
+		// stage. A full queue must not consume a file ID or a got.json row.
+		d = z.outbound.CheckDirectory(z.now, peer, how, file, z.outputs.fault == "stage" || capacity)
 	} else if how == "auto" && !z.legacyReply {
 		d = z.outbound.CheckPolled(z.now, peer, file)
 	} else {
 		d = z.outbound.Check(z.now, peer, how, file)
 	}
-	if d.Status == "failed" && e.state == "queued" {
-		z.outputNote(id, d, wxbridge.OutputFailure(name, d.Reason, how == "auto"), nil)
-		return
+	// A repeated mention may be suppressed or require confirmation.
+	// Neither retires an outstanding claim or its directory binding.
+	if e.state != "queued" || d.Status == "queued" || z.legacyOutputCapacity && d.Status != "failed" {
+		e.state = d.Status
+		if d.Status == "drop" {
+			e.state = d.Reason
+		}
 	}
-	e.state = d.Status
 	switch d.Status {
 	case "failed":
-		z.outputNote(id, d, wxbridge.OutputFailure(name, d.Reason, how == "auto"), nil)
+		text := wxbridge.OutputFailure(name, d.Reason, how == "auto")
+		if capacity && z.outputs.fault != "stage" {
+			text += "。稍后发 /取 " + name + " 再试"
+		}
+		z.outputNote(id, d, text, nil)
 	case "queued":
 		e.fileID = d.ID
 		if f, ok := z.outbound.Take(z.now, peer, d.ID); ok {
@@ -200,8 +224,6 @@ func (z *zoneSession) sendOutput(id, peer string, e *outputEntry, data []byte, h
 			text = wxbridge.OutputHeld(d)
 		}
 		z.outputNote(id, d, text, nil)
-	case "drop":
-		e.state = d.Reason
 	}
 }
 
@@ -296,7 +318,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		switch {
 		case d.Status == "candidate":
 			e := z.outputs.entries[d.Name]
-			if !z.outputSpace(1, e.item.Size) {
+			if !z.directoryNoticeRoom(1, e.item.Size) {
 				continue
 			}
 			data, err := z.fetchOutput(context.Background(), t.peer, e)

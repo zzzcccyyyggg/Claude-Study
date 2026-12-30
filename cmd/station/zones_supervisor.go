@@ -17,7 +17,7 @@ import (
 
 // The only parent/child transport is a pair of private inherited pipes.
 // No public input is interpreted as a request to the station supervisor.
-const workspaceLineLimit = 12 << 20 // includes a base64-encoded store envelope
+const workspaceLineLimit = (storedWireLimit+2)/3*4 + 1<<20 // includes a base64-encoded store envelope
 
 type workspaceBoot struct {
 	Empty, Created, Warm bool
@@ -80,7 +80,7 @@ func (p *zoneSupervisor) start(ctx context.Context) (workspaceCounts, error) {
 	boot := workspaceBoot{Empty: p.empty, Created: !warm && p.store.Created(), Warm: warm}
 	if !boot.Created {
 		raw, err := p.store.ReadBytes("session.json")
-		if err != nil || len(raw) > 6<<20 {
+		if err != nil || len(raw) > storedWireLimit {
 			return workspaceCounts{}, errRestore
 		}
 		sum := sha256.Sum256(raw)
@@ -135,7 +135,7 @@ func (p *zoneSupervisor) talk(ctx context.Context, next workspaceDown) (workspac
 				return workspaceUp{}, errRestore
 			}
 			b, e := json.Marshal(v.Save)
-			if e != nil || len(b) > 6<<20 {
+			if e != nil || len(b) > storedWireLimit {
 				return workspaceUp{}, errRestore
 			}
 			if e = p.store.Save("session.json", v.Save); e != nil {
@@ -196,7 +196,7 @@ func runSupervised(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 		return err
 	}
 	scan := bufio.NewScanner(r)
-	scan.Buffer(make([]byte, 4096), historyLimit)
+	scan.Buffer(make([]byte, 4096), outputEventLimit)
 	out := json.NewEncoder(w)
 	for scan.Scan() {
 		got, err := p.input(ctx, scan.Bytes())

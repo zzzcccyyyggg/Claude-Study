@@ -119,10 +119,11 @@ func validateNative(tree wxbridge.BridgeTree) error {
 	if len(tree) == 0 || len(tree) > 200 || len(tree[nativeControl]) == 0 || len(tree[nativeControl]) > 16384 {
 		return errNative
 	}
-	room := 3 << 20
+	if wxbridge.CheckBridgeTransferBytes(tree) != nil {
+		return errHistoryCapacity
+	}
 	for key, v := range tree {
-		room -= len(v)
-		if room < 0 || len(key) > 512 {
+		if len(key) > 512 {
 			return errHistoryCapacity
 		}
 		if wxbridge.IsReplyArchive(key) {
@@ -140,7 +141,7 @@ func validateNative(tree wxbridge.BridgeTree) error {
 		}
 		if strings.HasPrefix(key, nativeStageRoot) || strings.HasPrefix(key, nativeOutputRoot) {
 			name := path.Base(key)
-			if !station.ValidSharedName(name) || !wxbridge.VisibleOutputName(name) || restrictedAttachment(name, v) {
+			if !station.ValidSharedName(name) || !wxbridge.VisibleOutputName(name) || restrictedWorkspaceOutput(name, v) {
 				return errNative
 			}
 			continue
@@ -506,7 +507,10 @@ func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) erro
 			z.now = meta.At.UTC()
 		}
 		seed := &bridgeSeed{Files: tree, ImportID: freshImportID()}
-		z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Epoch: z.now, Bridge: seed, used: len(nativeJSON(seed)) + 16}
+		z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Epoch: z.now, Bridge: seed}
+		if !z.history.chargeSeed() {
+			return errHistoryCapacity
+		}
 		if e = z.loadBridgeSeed(seed); e != nil {
 			return e
 		}

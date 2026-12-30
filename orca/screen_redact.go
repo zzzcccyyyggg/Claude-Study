@@ -55,9 +55,35 @@ func looksAssigned(s string, zh, token bool) bool {
 	return false
 }
 
+// MayContainSensitiveSyntax rules out impossible matches in long documents.
+// Keep in sync with the full patterns in redact.go and outbound_policy.go.
+// The attachment and screen expressions share these token prefixes.
+// Header matching can be case-insensitive, so use only its punctuation.
+func MayContainSensitiveSyntax(text string) bool {
+	if len(text) < 4096 {
+		return true
+	}
+	for _, prefix := range [...]string{"-----", "://", "sk-", "gh", "github_pat_", "xox", "AKIA", "ASIA", "glpat-", "AIza", "eyJ"} {
+		if strings.Contains(text, prefix) {
+			return true
+		}
+	}
+	// All assignments require a separator. English labels start with
+	// a/c/p/s/t (including the long s). The Chinese labels have four
+	// possible initial characters. Their order and distance are unrestricted.
+	return strings.ContainsAny(text, ":=：为是") && strings.ContainsAny(text, "aAcCpPsStTſ口密令秘")
+}
+
 // ScreenSensitive checks the complete extracted text before process
 // filtering, splitting or truncation. A match withholds the entire reply.
 func ScreenSensitive(text string) bool {
+	if !MayContainSensitiveSyntax(text) {
+		return false
+	}
+	return screenSensitiveFull(text)
+}
+
+func screenSensitiveFull(text string) bool {
 	if screenTokens.MatchString(text) {
 		return true
 	}

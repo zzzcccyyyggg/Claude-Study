@@ -71,7 +71,17 @@ func gb18030Quad(ptr int) rune {
 // A valid UTF-8 result can alias data; use it only as a read-only inspection
 // view. The attachment keeps its original bytes for hashing and delivery.
 func DecodeAttachmentText(data []byte) ([]byte, bool) {
-	if len(data) == 0 || len(data) > 20<<20 || bytes.IndexByte(data, 0) >= 0 {
+	if len(data) > 20<<20 {
+		return nil, false
+	}
+	return DecodeWorkspaceText(data)
+}
+
+// DecodeWorkspaceText is an inspection view for the larger transfer
+// directory. Content that cannot be sent must still be screened before
+// it can be stored. Delivery uses the narrower DecodeAttachmentText.
+func DecodeWorkspaceText(data []byte) ([]byte, bool) {
+	if len(data) == 0 || len(data) > 25<<20 || bytes.IndexByte(data, 0) >= 0 {
 		return nil, false
 	}
 	if utf8.Valid(data) {

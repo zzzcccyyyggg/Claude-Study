@@ -102,6 +102,26 @@ func restrictedAttachment(name string, data []byte) bool {
 	return restrictedContent(data)
 }
 
+// Directory files can reach xfer's size limit. Even if the bridge will
+// hold one for size, inspect its complete text before adding it to a seed.
+func restrictedWorkspaceOutput(name string, data []byte) bool {
+	if len(data) <= outputStageLimit {
+		return restrictedAttachment(name, data)
+	}
+	if len(data) > outputPayloadLimit {
+		return true
+	}
+	text, ok := wxbridge.DecodeWorkspaceText(data)
+	if ok {
+		return restrictedContent(text)
+	}
+	dot := strings.LastIndexByte(name, '.')
+	if dot >= 0 && wxbridge.TextAttachmentExtension(name[dot+1:]) {
+		return true
+	}
+	return restrictedContent(data)
+}
+
 // Inspect raw snapshots (including rejected and mixed evidence), then
 // screen only their metadata in the serialized event. Never mutate input.
 func screenFetch(in **wxbridge.FetchInput) bool {
@@ -159,7 +179,7 @@ func sensitiveEvent(q zoneInput) bool {
 	// mutate the event owned by the caller when dropping encoded copies.
 	if q.Output != nil {
 		v := *q.Output
-		if restrictedAttachment(v.Name, v.Data) {
+		if restrictedWorkspaceOutput(v.Name, v.Data) {
 			return true
 		}
 		v.Data = nil
@@ -308,11 +328,11 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}
-	b, err := json.Marshal(rec)
-	if err != nil {
+	cost, _, ok := h.recordCost(rec)
+	if !ok {
 		return 0, false
 	}
-	size, events := len(b)+1, 1
+	size, events := cost, 1
 	// A clock change can age a queued attachment past its startup deadline.
 	// Keep one recovery slot across all allocations.
 	if z.reserveStageRecovery(q) {
@@ -376,7 +396,7 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		}
 		if q.Mode == "interrupt-upload" {
 			events++ // reserve a retry before stopping deliberately
-			size += len(b) + observation + 1024
+			size += cost - 1 + observation + 1024
 		}
 		if q.Mode == "background" || q.Mode == "interrupt-upload" {
 			// Include one cancellation receipt and a separate collection.

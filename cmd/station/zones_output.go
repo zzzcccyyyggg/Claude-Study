@@ -115,7 +115,10 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 	case "seed", "put":
 		// Previous histories may already contain an overlapping single
 		// file. Preserve those exact records, but refuse new collisions.
-		if v.Fault != "" || z.stationNameReserved(v.Name, !z.replaying) || !wxbridge.VisibleOutputName(v.Name) || len(v.Data) > station.InlineBytes || v.Data == nil || restrictedAttachment(v.Name, v.Data) || orca.ScreenSensitive(v.Name) {
+		if v.Fault != "" || v.Data == nil || len(v.Data) > outputPayloadLimit ||
+			z.legacyOutputCapacity && len(v.Data) > station.InlineBytes ||
+			z.stationNameReserved(v.Name, !z.replaying) || !wxbridge.VisibleOutputName(v.Name) ||
+			orca.ScreenSensitive(v.Name) || restrictedWorkspaceOutput(v.Name, v.Data) {
 			return nil, errNoTurn
 		}
 	default:
@@ -160,7 +163,7 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 				baseline = append(baseline, e.meta())
 			}
 		}
-		if size > 2<<20 {
+		if size > outputPayloadLimit || z.legacyOutputCapacity && size > 2<<20 {
 			return nil, errNoTurn
 		}
 		d.clock = z.now

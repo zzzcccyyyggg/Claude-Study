@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"wscompute/orca"
 )
 
 func safeOutputName(s string) bool {
@@ -59,6 +61,13 @@ func SensitiveAttachmentText(data []byte) bool {
 }
 
 func sensitiveAttachmentText(data []byte, legacy bool) bool {
+	if len(data) >= 4096 && !orca.MayContainSensitiveSyntax(string(data)) {
+		return false
+	}
+	return sensitiveAttachmentTextFull(data, legacy)
+}
+
+func sensitiveAttachmentTextFull(data []byte, legacy bool) bool {
 	if sensitiveHeader.Match(data) || sensitiveValue.Match(data) {
 		return true
 	}

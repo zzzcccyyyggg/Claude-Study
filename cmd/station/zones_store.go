@@ -118,7 +118,7 @@ func readStoredHost(ctx context.Context, s zoneStorage, newDir, empty, export bo
 		}
 		return z, nil
 	}
-	if err != nil || len(raw) > 6<<20 || station.DecodeStrict(raw, &prev) != nil || prev.Version != 2 || prev.Incoming != nil && prev.Pending != "" || prev.Checksum != prev.checksum() {
+	if err != nil || len(raw) > storedWireLimit || station.DecodeStrict(raw, &prev) != nil || prev.Version != 2 || prev.Incoming != nil && prev.Pending != "" || prev.Checksum != prev.checksum() {
 		return nil, errRestore
 	}
 	// Only accept the writer's exact envelope. Unknown, duplicate or
@@ -195,7 +195,7 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 	z.tools = tools
 	z.store = s
 	in := bufio.NewScanner(r)
-	in.Buffer(make([]byte, 4096), historyLimit)
+	in.Buffer(make([]byte, 4096), outputEventLimit)
 	out := json.NewEncoder(w)
 	for in.Scan() {
 		reply, err := z.storedRequest(ctx, in.Bytes())
@@ -214,7 +214,7 @@ func (z *zoneSession) storedRequest(ctx context.Context, raw []byte) (row, error
 	var q zoneInput
 	var reply row
 	switch {
-	case station.DecodeStrict(raw, &q) != nil || len(raw) > 512<<10 && !q.carriesFile() || q.Op == "resume" || q.Op == "checkpoint":
+	case station.DecodeStrict(raw, &q) != nil || !q.fitsLine(len(raw), historyLimit) || q.Op == "resume" || q.Op == "checkpoint":
 		reply = row{"action": "error", "error": "此输入不能写入持久会话"}
 	default:
 		reply, e = z.persistEvent(ctx, q)

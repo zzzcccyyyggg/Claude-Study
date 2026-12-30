@@ -100,6 +100,7 @@ type zoneSession struct {
 	legacyComponents             bool
 	legacyStationPolicy          bool
 	legacyOutput                 bool
+	legacyOutputCapacity         bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -1014,11 +1015,10 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		z.tools = stationToolset{dir: tools[0]}
 	}
 	in := bufio.NewScanner(r)
-	// A single 20 MiB file plus base64 and event metadata. Checkpoint
-	// streams keep their previous 6 MiB resume bound.
-	limit := 28 << 20
+	// Only output bodies and a first resume may exceed ordinary event limits.
+	limit, normal := outputEventLimit, 28<<20
 	if history {
-		limit = 6 << 20
+		limit, normal = storedWireLimit, 6<<20
 	}
 	in.Buffer(make([]byte, 4096), limit)
 	first := true
@@ -1038,7 +1038,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 				z = restored
 				result = row{"action": "resumed", "pending": len(z.turns)}
 			}
-		} else if len(in.Bytes()) > 512<<10 && !q.carriesFile() &&
+		} else if !q.fitsLine(len(in.Bytes()), normal) &&
 			!(z.vmEnabled && q.Op == "assistant-pc" && q.PC.isScript() && len(in.Bytes()) <= (1<<20)+4096) {
 			e = errRestore
 		} else {

@@ -27,7 +27,8 @@ func (z *zoneSession) storedFiles(peer string) bool {
 func (z *zoneSession) stageReply(tree wxbridge.BridgeTree, meta *nativeIndex, p wxbridge.PeerSlot, n dispatchNote, used map[string]bool) (nativeReply, error) {
 	if p.Name != n.peer || p.Group || !z.storedFiles(n.peer) || n.kind != "output" || n.text != "" || n.member != "" ||
 		n.attachment == nil || n.file == nil || n.file.Status != "queued" || n.file.Name != n.attachment.Name ||
-		n.file.Peer != p.Name || n.file.Size != len(n.attachment.Data) || !hostTime(n.stagedAt) || n.stagedAt.After(z.now) {
+		n.file.Peer != p.Name || n.file.Size != len(n.attachment.Data) || n.file.Size > wxbridge.NativeStageLimit ||
+		!hostTime(n.stagedAt) || n.stagedAt.After(z.now) {
 		return nativeReply{}, errNative
 	}
 	comm, _ := z.manager.Get(z.comm)

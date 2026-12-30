@@ -217,15 +217,16 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 		epoch = time.Now().UTC()
 	}
 	seed := &hostSeed{Files: tree, ImportID: freshImportID()}
-	used := len(nativeJSON(seed)) + 16
-	if used > historyLimit-64*1024 {
+	history := &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Host: seed, Epoch: epoch}
+	if !history.chargeSeed() {
 		return nil, errHistoryCapacity
 	}
 	z, e := restoreNativeHost(ctx, seed, epoch, false, false, false, false)
 	if e != nil {
 		return nil, e
 	}
-	z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Host: seed, Epoch: z.now, used: used}
+	history.Epoch = z.now
+	z.history = history
 	if !z.roomForRecovery("") {
 		z.close()
 		return nil, errHistoryCapacity

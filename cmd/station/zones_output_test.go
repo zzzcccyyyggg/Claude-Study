@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"wscompute/station"
 	"wscompute/workspace"
 	"wscompute/wxbridge"
 )
@@ -190,7 +189,7 @@ func TestOutputInactiveAndIsolation(t *testing.T) {
 func TestOutputGuards(t *testing.T) {
 	f := collectionStart(t, false)
 	for _, bad := range []zoneInput{
-		directoryPut("../a.txt", "sample"), directoryPut("id_rsa", "sample"), directoryPut("doc.txt", strings.Repeat("x", station.InlineBytes+1)),
+		directoryPut("../a.txt", "sample"), directoryPut("id_rsa", "sample"), directoryPut("doc.txt", strings.Repeat("x", outputPayloadLimit+1)),
 		directoryPut("sample.txt", "密码为合成示例"), directoryOp("unknown"),
 		{Op: "status", Output: &outputInput{Action: "list"}}, {Op: "workspace-output", Output: &outputInput{Action: "list"}, ID: "other"},
 	} {

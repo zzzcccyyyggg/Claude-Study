@@ -19,7 +19,7 @@ var homeFolder = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,15}$`)
 var hostLayout = treeLayout{HostStateFile, 8 << 20, 1200, 1600, hostEntry, func(key string) int {
 	switch {
 	case key == HostHistoryFile:
-		return (4 << 20) + 32
+		return hostSessionBase
 	case strings.Contains(key, "/data/transfer/in/"), strings.Contains(key, "/data/transfer/out/"), strings.Contains(key, "/"+nativeStagePrefix):
 		return bridgeTreeLimit
 	case key == HostLimitsFile:

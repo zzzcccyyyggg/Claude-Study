@@ -128,7 +128,7 @@ func (layout treeLayout) read(dir string) (BridgeTree, error) {
 	}
 	defer root.Close()
 	tree := BridgeTree{}
-	left, count := int64(layout.total), layout.entries
+	budget, count := layout.budget(), layout.entries
 	var visit func(*os.Root, string) error
 	visit = func(r *os.Root, rel string) error {
 		d, e := r.Open(".")
@@ -170,13 +170,14 @@ func (layout treeLayout) read(dir string) (BridgeTree, error) {
 				}
 				continue
 			}
-			limit := min(left, int64(layout.limit(key)))
-			contents, e := (&Store{root: r}).contents(name, limit)
+			contents, e := (&Store{root: r}).contents(name, int64(budget.readLimit(key)))
 			if e != nil {
 				return e
 			}
+			if !budget.add(key, len(contents)) {
+				return ErrStoreLimit
+			}
 			tree[key] = contents
-			left -= int64(len(contents))
 		}
 		return nil
 	}
@@ -230,7 +231,7 @@ func (layout treeLayout) validateRecorded(tree BridgeTree, legacy bool) error {
 	if len(tree[layout.marker]) == 0 || len(tree) > layout.files {
 		return ErrStoreUnsafe
 	}
-	left := layout.total
+	budget := layout.budget()
 	dirs := map[string]bool{}
 	keys := []string{}
 	for key, raw := range tree {
@@ -248,8 +249,7 @@ func (layout treeLayout) validateRecorded(tree BridgeTree, legacy bool) error {
 				return ErrStoreUnsafe
 			}
 		}
-		left -= len(raw)
-		if left < 0 || len(raw) > layout.limit(key) || len(dirs)+len(tree) > layout.entries {
+		if !budget.add(key, len(raw)) || len(dirs)+len(tree) > layout.entries {
 			return ErrStoreLimit
 		}
 		if key != layout.marker {

@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 18
+const zoneRevision = 19
 
 type recordedJob struct {
 	// Original revision 18 cancellations had no terminal status line.
@@ -39,6 +39,7 @@ type zoneRecord struct {
 	ReturnedNames bool `json:"ReturnedNames,omitempty"`
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames bool `json:"ListNames,omitempty"`
+	// Revision 19 accounts for directory output bodies separately from control events.
 	// Revision 18 distinguishes download and staging failures and records detailed offer text.
 	// Revision 17 enforces installation policy and separates last seen from current station status.
 	// Revision 16 separates component selection from observed service application.
@@ -70,14 +71,16 @@ type zoneHistory struct {
 	// Native seeds precede the first event. In particular a history can
 	// contain a configured bridge with no events at all.
 	// Unmarked histories must retain their original turn projection.
-	QueueClock   bool  `json:"QueueClock,omitempty"`
-	SeedRevision uint8 `json:"SeedRevision,omitempty"`
-	Empty        bool  `json:"Empty,omitempty"`
-	Version      int
-	Epoch        time.Time
-	Events       []zoneRecord
-	used         int
-	full         bool
+	QueueClock     bool  `json:"QueueClock,omitempty"`
+	SeedRevision   uint8 `json:"SeedRevision,omitempty"`
+	Empty          bool  `json:"Empty,omitempty"`
+	Version        int
+	Epoch          time.Time
+	Events         []zoneRecord
+	used           int
+	outputBytes    int
+	encodedOutputs int
+	full           bool
 }
 
 var errRestore = errors.New("恢复记录无效或与当前版本不一致")
@@ -90,13 +93,11 @@ func (h *zoneHistory) append(rec zoneRecord) {
 	if h.full {
 		return
 	}
-	raw, e := json.Marshal(rec)
-	if e != nil || h.used+len(raw)+1 > historyLimit-256 || len(h.Events) >= historyCount || sensitiveRecord(rec) {
+	if len(h.Events) >= historyCount || sensitiveRecord(rec) || !h.charge(rec) {
 		h.full = true
 		h.Events = nil
 		return
 	}
-	h.used += len(raw) + 1
 	h.Events = append(h.Events, rec)
 }
 
@@ -105,7 +106,7 @@ func (h *zoneHistory) checkpoint() (row, error) {
 		return nil, errors.New("会话超过容量或含受限内容，不能导出快照")
 	}
 	data, err := json.Marshal(h)
-	if err != nil || len(data) > historyLimit {
+	if err != nil || len(data) > historyLimit+h.encodedOutputs || len(data) > historyWireLimit {
 		return nil, errRestore
 	}
 	sum := sha256.Sum256(data)
@@ -115,7 +116,7 @@ func (h *zoneHistory) checkpoint() (row, error) {
 // Rebuild from recorded outcomes. Never resubmit work or reopen
 // station directories while restoring a transcript.
 func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
-	if len(blob) <= 32 || len(blob) > historyLimit+32 || [32]byte(blob[:32]) != sha256.Sum256(blob[32:]) {
+	if len(blob) <= 32 || len(blob) > historyWireLimit+32 || [32]byte(blob[:32]) != sha256.Sum256(blob[32:]) {
 		return nil, errRestore
 	}
 	var h zoneHistory
@@ -130,8 +131,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		if h.Empty || h.Bridge != nil {
 			return nil, errRestore
 		}
-		h.used = len(nativeJSON(h.Host)) + 16
-		if h.used > historyLimit-64*1024 {
+		if !h.chargeSeed() {
 			return nil, errRestore
 		}
 		var e error
@@ -161,8 +161,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
 		z.legacyFiles = h.SeedRevision < 14
-		h.used = len(nativeJSON(h.Bridge)) + 16
-		if h.Empty || h.used > historyLimit-64*1024 || z.loadBridgeSeed(h.Bridge) != nil {
+		if h.Empty || !h.chargeSeed() || z.loadBridgeSeed(h.Bridge) != nil {
 			z.close()
 			return nil, errRestore
 		}
@@ -170,6 +169,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	currentMode := h.SeedRevision >= 15
 	currentComponents := h.SeedRevision >= 16
 	currentOutput := h.SeedRevision >= 18
+	currentCapacity := h.SeedRevision >= 19
 	currentStationPolicy := h.SeedRevision >= 17
 	currentFiles := h.SeedRevision >= 14
 	for _, rec := range h.Events {
@@ -177,7 +177,11 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.close()
 			return nil, errRestore
 		}
-		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || currentFiles && rec.Revision < 14 || currentMode && rec.Revision < 15 || currentComponents && rec.Revision < 16 || currentStationPolicy && rec.Revision < 17 || currentOutput && rec.Revision < 18 || rec.Revision != 0 && !rec.Dispatch {
+		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision ||
+			currentFiles && rec.Revision < 14 || currentMode && rec.Revision < 15 ||
+			currentComponents && rec.Revision < 16 || currentStationPolicy && rec.Revision < 17 ||
+			currentOutput && rec.Revision < 18 || currentCapacity && rec.Revision < 19 ||
+			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
 		}
@@ -204,6 +208,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyStationPolicy = !currentStationPolicy
 		currentOutput = rec.Revision >= 18
 		z.legacyOutput = !currentOutput
+		currentCapacity = rec.Revision >= 19
+		z.legacyOutputCapacity = !currentCapacity
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
@@ -282,12 +288,14 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		// Use the same record budget before and after a process restart.
-		eventBytes, e := json.Marshal(rec)
-		if e != nil || h.used+len(eventBytes)+1 > historyLimit-256 {
+		if !h.charge(rec) {
 			z.close()
 			return nil, errRestore
 		}
-		h.used += len(eventBytes) + 1
+	}
+	if len(blob) > historyLimit+32+h.encodedOutputs {
+		z.close()
+		return nil, errRestore
 	}
 	if !currentFiles {
 		z.upgradePendingFiles()
@@ -317,6 +325,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	}
 	z.legacyStationPolicy = false
 	z.legacyOutput = false
+	z.legacyOutputCapacity = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

@@ -32,6 +32,15 @@ func TestBridgeRedactCategories(t *testing.T) {
 	var text string
 	for _, v := range synthetic {
 		labels = append(labels, v.kind)
+		long := strings.Repeat("7", 8192) + "\n" + v.marker
+		if !slices.Equal(RedactFindings(long), []string{v.kind}) || !RedactSensitive(long) {
+			t.Fatal("long category", v.kind)
+		}
+		for _, old := range []bool{true, false} {
+			if sensitiveAttachmentText([]byte(long), old) != sensitiveAttachmentTextFull([]byte(long), old) {
+				t.Fatal("long file scan differs", v.kind)
+			}
+		}
 		text = v.marker + "\n" + text
 		if !slices.Equal(RedactFindings(v.marker), []string{v.kind}) || !RedactSensitive(v.marker) {
 			t.Fatal(v.kind)

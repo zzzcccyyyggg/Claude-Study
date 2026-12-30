@@ -99,6 +99,13 @@ func redactAssigned(text string, rx *regexp.Regexp, zh, token bool) bool {
 // RedactFindings follows the original classifier. Each category appears
 // once, in rule order. Empty findings alone do not authorize delivery.
 func RedactFindings(text string) []string {
+	if !MayContainSensitiveSyntax(text) {
+		return []string{}
+	}
+	return redactFindingsFull(text)
+}
+
+func redactFindingsFull(text string) []string {
 	out := []string{}
 	for _, rule := range redactPrefixes {
 		if strings.Contains(text, rule.hint) && rule.rx.MatchString(text) {
