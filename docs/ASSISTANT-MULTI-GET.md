@@ -27,7 +27,7 @@ go test ./cmd/station -run TestZoneMultiGet
 以下是[隔离区助手事件](ASSISTANT-PC.md)中的 `pc.argv` 示例。把 `<任务号>` 换成该助手本轮已收取的 ZIP 解包任务编号。不会使用宿主机路径。
 
 ```json
-["pc","--站","2","get","成果/unpacked-<任务号>/摘要.txt","成果/unpacked-<任务号>/明细.txt","data/transfer/out/"]
+["pc","--站","2","get","成果/unpacked-<任务号>/内层/摘要.txt","成果/unpacked-<任务号>/内层/明细.txt","data/transfer/out/"]
 ```
 
 - 多选需要至少两个来源，最后一个参数是 `data/transfer/out/` 或 `data/transfer/out`。可选嵌套目录里的文件。输出使用各自的基本文件名，不能把两个文件合并为同一个目标。单件改名见[目录操作](ASSISTANT-FOLDER.md)。

@@ -25,6 +25,7 @@ var panelAssets embed.FS
 
 type localPanel struct {
 	computeCache    panelComputeCache
+	memoryCache     map[string]panelMemory
 	storeFailed     bool
 	ocr             *localOCR
 	mu              sync.Mutex
@@ -203,6 +204,19 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(503, "STORE_FAILED")
 		return
 	}
+	if r.Method == http.MethodPost && apiPath == "/lab/memory" {
+		result, status, code := p.observeMemory(body)
+		if code != "" {
+			reject(status, code)
+			return
+		}
+		reply(status, result)
+		return
+	}
+	if r.Method == http.MethodPost && len(p.memoryCache) != 0 {
+		// Even a partially failed operation may have stopped a workspace.
+		defer p.pruneMemory()
+	}
 	allocation := p.allocationHeader()
 	checkSelection := func(query bool) bool {
 		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
@@ -241,6 +255,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status := result["status"].(int)
 		if result["ok"] == true {
 			p.projectCompute(r.Method, apiPath, result)
+			if r.Method == http.MethodGet {
+				p.projectMemory(apiPath, result["data"])
+			}
 			// The HTTP demo has no background service. Only after the update
 			// has been admitted do we advance its local worker. The browser
 			// fetches the final job state independently, including failures.

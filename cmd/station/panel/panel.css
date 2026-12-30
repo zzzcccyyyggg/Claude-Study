@@ -51,6 +51,11 @@ article .meta small{font:13px/20px Consolas,monospace}
 dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 dd{font-weight:550;margin-top:2px;overflow-wrap:anywhere}
 article p{background:#f6f8fc;border-radius:6px;padding:10px 12px;overflow-wrap:anywhere;flex:1}
+.memory-pressure{display:block;margin-top:8px;padding:8px 10px;border-radius:6px;background:#fff1db;color:#874403;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.memory-pressure strong{display:inline-block;margin-right:8px}
+.memory-advice{display:block;margin-top:4px}
+.memory-sample{padding:10px 0;border-bottom:1px solid #edf0f4}
+.memory-sample .item{border:0;padding:0 0 5px}
 article .line{border-top:1px solid #eef1f5;padding-top:14px}
 .empty{grid-column:1/-1;text-align:center;padding:42px 12px;border-style:dashed}
 .empty p{margin:8px 0 20px}
@@ -113,6 +118,7 @@ button{padding:6px 10px}
 .log p+p{margin-top:6px}
 .item small{overflow-wrap:anywhere}
 @media(max-width:520px){
+.memory-sample .item>strong{flex-basis:100%}
 #storage span,#runtime span{display:none}
 .bar{gap:5px}
 .bar button{padding:5px 8px}

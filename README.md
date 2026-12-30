@@ -136,7 +136,7 @@ python scripts/three_zones.py --all
 
 **要试一台电脑的权限**，在工作区卡片中打开「本地算力站」，再选「2 号电脑设置」。暂停或取消固定任务只影响这台电脑。恢复后，电脑和工作区都允许的任务才可提交。详见[本机设置和队列](docs/STATION-PREFERENCES.md)。
 
-**首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再试试[合并两张表](docs/ASSISTANT-JOIN.md)或打包示例文件。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
+**首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再试试[合并两张表](docs/ASSISTANT-JOIN.md)或打包示例文件。运行中的工作区可在详情里[模拟内存吃紧](docs/PANEL.md#工作区内存提示)。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
 
 从源码运行[可保存的面板](docs/PANEL-STORE.md)时，在仓库根目录用 PowerShell 或 Bash 执行以下命令。
 
@@ -163,6 +163,8 @@ go run ./cmd/station -offline-panel demo
 工作区和通讯区都能通过「详情 → 出口管理」查看[共享目录](docs/CATALOG.md)，分区停机后可跟随默认项或固定选择。更改目录时先预览受影响的分区。另有[访问预览](docs/LOCALACCESS.md)与[宿主诊断](docs/HOSTCHECKS.md)。目录、访问与健康状态均使用模拟记录，不包含真实连接、口令或脚本。
 
 ### 打包到另一台 Windows 电脑
+
+Windows 体验包只附一个可执行文件 `station.exe`。它可以启动本机三区联调所需的子进程。要分别构建和验证网关、PC 代理与 VM 代理，使用[源码和独立程序测试](docs/VALIDATION.md)。
 
 运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。双击 `runtime.cmd` 可直接看 17 步历史恢复与跨进程打包。用 `archives.cmd` 可查回发送失败的答复，核对 31 天后的过期清理。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。可选的截图识别需另备源码、Python 和本地模型。程序未签名，仅供本机离线测试。
 

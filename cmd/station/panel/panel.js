@@ -634,6 +634,60 @@ async function chooseExit(rec,note=""){
     })));
 }
 
+const memorySample={
+  "current":"3221225472",
+  "high":"2684354560",
+  "pressure":"full avg10=1.00 avg60=10.00 avg300=2.50 total=26"
+};
+function memoryWarning(reading){
+  if(!reading)return "";
+  const {usedMB,highMB,fullAvg60}=reading;
+  const valid=n=>Number.isInteger(n)&&n>=0;
+  if(!valid(usedMB)||(highMB!==null&&!valid(highMB))||
+     !Number.isFinite(fullAvg60)||fullAvg60<10||fullAvg60>100)return "";
+  const gb=n=>(n/1024).toFixed(1)+" GB";
+  const limit=highMB?"（上限 "+gb(highMB)+"）":"";
+  return "已用 "+gb(usedMB)+limit+"。最近一分钟，所有程序同时等待内存的时间占 "+Math.round(fullAvg60)+"%。";
+}
+function drawMemory(box,rec){
+  const active=rec?.role==="work"&&rec.state==="running";
+  box.hidden=!active;
+  const clear=box.querySelector(".memory-clear");
+  if(clear)clear.disabled=!active||!rec.memoryNow;
+  const warning=box.querySelector(".memory-pressure");
+  const message=active?memoryWarning(rec.memoryNow):"";
+  warning.hidden=!message;
+  if(!message){
+    warning.replaceChildren();
+    warning.removeAttribute("title");
+    return;
+  }
+  const advice="智能体更新或重装可能卡住。可关闭闲置程序，或停止工作区后在「资源」中调大内存。";
+  const title="合成样本。"+message+advice;
+  if(warning.title===title)return;
+  warning.title=title;
+  warning.replaceChildren(node("strong","","内存吃紧"),message);
+  if(clear)warning.append(node("span","memory-advice",advice));
+}
+function memoryBox(rec,detail=false){
+  const warning=node("span","memory-pressure");
+  const box=node(detail?"div":"span",detail?"memory-sample":"");
+  box.dataset.memoryFor=rec.id;
+  if(detail){
+    const apply=sample=>run(async()=>{
+      await request("/lab/memory",{id:rec.id,sample});
+      await refresh();
+    });
+    warning.setAttribute("role","status");
+    box.append(node("div","item",node("strong","","内存样本"),
+      button("模拟内存吃紧",()=>apply(memorySample)),
+      button("清除样本",()=>apply(null),"memory-clear")),
+      hint("合成数据仅在当前本机面板生效，不改变内存配额。"));
+  }
+  box.append(warning);
+  drawMemory(box,rec);
+  return box;
+}
 function details(rec){
   const controls=node("div","");
   const modify=(title,path,body={})=>button(title,()=>update(()=>change(rec,path,body),()=>details(get(rec.id))));
@@ -666,6 +720,7 @@ function details(rec){
       })));
     }else{
       row("本地算力站",button("管理站点",()=>stations(rec)));
+      if(rec.role==="work"&&rec.state==="running")controls.append(memoryBox(rec,true));
       for(const a of rec.agents||[]){
         const absent=a.state==="absent";
         const controls=[modify(absent?"安装":"更新","agents",{agent:a.id,action:absent?"install":"update"})];
@@ -728,6 +783,7 @@ function card(rec){
     status.dataset.badgeFor=rec.id;
     drawBadge(status,rec);
     summary.append(status);
+    if(active)summary.append(memoryBox(rec));
   }
   return node("article","",head,stats,summary,actions);
 }
@@ -753,6 +809,13 @@ async function watchBadges(){
     for(const status of $("cards").querySelectorAll("[data-badge-for]")){
       const record=list.find(r=>r.id===status.dataset.badgeFor);
       if(record&&record.role==="work")drawBadge(status,record);
+    }
+    for(const box of document.querySelectorAll("[data-memory-for]")){
+      const record=list.find(r=>r.id===box.dataset.memoryFor);
+      drawMemory(box,record);
+      // Opening details after this poll should show the same sample as the card.
+      const current=get(box.dataset.memoryFor);
+      if(current)current.memoryNow=box.hidden?null:record.memoryNow;
     }
     const target=stationDetails;
     if(target?.box.isConnected&&dialog.open){
@@ -853,6 +916,7 @@ async function refresh(){
     metric("工作区内存",c.memCommittedMB/1024,"GiB")
   );
   render();
+  for(const box of content.querySelectorAll("[data-memory-for]"))drawMemory(box,get(box.dataset.memoryFor));
   const comm=get(status.comm), work=get(status.work);
   $("bridgeStatus").hidden=!comm;
   if(!comm)$("bridgeStatus").open=false;
