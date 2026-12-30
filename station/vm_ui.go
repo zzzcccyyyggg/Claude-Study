@@ -80,26 +80,13 @@ func (ui *VMUI) status() (Status, Settings, []string) {
 	cfg := ui.Power.limits
 	cfg.Tiers = append([]string{}, cfg.Tiers...)
 	cfg.Paused = cfg.Paused || s.Paused
-	supported := ui.Supported
-	if supported == nil {
-		supported = []string{"task", "script", "native"}
-	}
-	s.Online = s.Online && s.Paired && !cfg.Disconnected
-	s.Paused = cfg.Paused
-	s.Mine = cfg.Tiers
+	supported := preferenceSupport(ui.Supported)
+	// Older VM fixtures supplied only Effective on the initial observation.
+	// Keep their compatibility fallback here, outside the policy API.
 	if s.Allowed == nil {
 		s.Allowed = ui.Status.Effective
 	}
-	s.Allowed = append([]string{}, s.Allowed...)
-	s.Effective = []string{}
-	if s.Online && !cfg.Paused {
-		for _, t := range s.Allowed {
-			if slices.Contains(supported, t) && slices.Contains(cfg.Tiers, t) && !slices.Contains(s.Effective, t) {
-				s.Effective = append(s.Effective, t)
-			}
-		}
-	}
-	return s, cfg, supported
+	return cfg.PreferenceStatus(s, supported), cfg, supported
 }
 
 // Use the VM-related subset of station.UIState from layouts.json. app.js

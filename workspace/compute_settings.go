@@ -168,6 +168,7 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 			out.KeysRemoved = true
 			out.Disconnected = out.Disconnected || v.Online
 			delete(s.rows, n)
+			s.local[n] = nil
 			s.expiry[n] = time.Time{}
 		}
 	}
@@ -239,8 +240,8 @@ func (m *Manager) computeStatus(id string, allSlots bool) (ComputeStatus, error)
 			text := s.expiry[i].Format(time.RFC3339)
 			v.Expires = &text
 		}
-		if ok && r.Ready() {
-			v.Effective = slices.Clone(out.Set)
+		if ok && r.Ready() && out.Enabled {
+			v.Effective = s.activeTiers(i)
 		}
 		if allSlots || i <= out.MaxStations || ok {
 			out.Stations = append(out.Stations, v)
@@ -250,6 +251,9 @@ func (m *Manager) computeStatus(id string, allSlots bool) (ComputeStatus, error)
 	out.Paired, out.Online, out.Paused, out.Effective = first.Paired, first.Online, first.Paused, slices.Clone(first.Effective)
 	if first.Online {
 		out.Station = m.stationTiers()
+		if p := s.local[1]; p != nil {
+			out.Station = slices.Clone(p.Tiers)
+		}
 	}
 	return out, nil
 }

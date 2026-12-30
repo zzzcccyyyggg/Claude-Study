@@ -161,6 +161,20 @@ func TestStationJobPartialRetirement(t *testing.T) {
 }
 
 func TestStationJobStatusBeforeWait(t *testing.T) {
+	if out, ok := pcActiveLines(nil); !ok || out != "还没有任务" {
+		t.Fatal(out)
+	}
+	name := strings.Repeat("测", 79)
+	list := []proto.ActiveJob{{ID: "job-2", Task: "打包\n", State: "running"},
+		{ID: "vm-a", Task: name + "\u202ex", State: "cancelled"}}
+	if out, ok := pcActiveLines(list); !ok || out != "job-2  打包?  运行中\nvm-a  "+name+"?  已取消" {
+		t.Fatal(out)
+	}
+	for _, j := range []proto.ActiveJob{{ID: "a", State: "?"}, {ID: "bad\n", State: "done"}} {
+		if out, ok := pcActiveLines(append(list, j)); ok || out != "" {
+			t.Fatal("partial list after malformed observation", out)
+		}
+	}
 	f := collectionStart(t, false)
 	id, job := newJobRequest(f, true)
 	request := zoneInput{Op: "assistant-status"}
@@ -209,7 +223,10 @@ func TestStationJobHistoryBudget(t *testing.T) {
 		}
 		h.Events = old
 		job := f.send(req, "submitted")["job"].(string)
-		f.send(zoneInput{Op: "cancel", ID: job}, "cancel")
+		cancelled := f.send(zoneInput{Op: "cancel", ID: job}, "cancel")
+		if cancelled["exit_code"] != 0 || cancelled["stdout"] != job+"  自检  "+pcExecState(cancelled["state"].(string)) {
+			t.Fatal(cancelled)
+		}
 		f.reject(step)
 		if !durable {
 			saved := h.Events

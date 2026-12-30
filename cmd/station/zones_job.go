@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"wscompute/gate"
@@ -102,7 +103,33 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 	if owner != nil {
 		result = append(result, z.pcToolJobs(ctx, owner, slot.Slot)...)
 	}
-	return row{"action": "jobs", "work": z.work, "slot": slot.Slot, "jobs": result}, nil
+	out := row{"action": "jobs", "work": z.work, "slot": slot.Slot, "jobs": result}
+	// Only render the authenticated turn's filtered list. The workspace
+	// observation above remains a structured view, not a terminal command.
+	if owner != nil {
+		text, ok := pcActiveLines(result)
+		if !ok {
+			return nil, errNoTurn
+		}
+		out["stdout"], out["exit_code"] = text, 0
+	}
+	return out, nil
+}
+
+func pcActiveLines(jobs []proto.ActiveJob) (string, bool) {
+	if len(jobs) == 0 {
+		return "还没有任务", true
+	}
+	lines := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		label := pcExecState(j.State)
+		if !slotJobID.MatchString(j.ID) || label == "" {
+			return "", false
+		}
+		task := []rune(j.Task)
+		lines = append(lines, j.ID+"  "+pcVisible(string(task[:min(80, len(task))]))+"  "+label)
+	}
+	return strings.Join(lines, "\n"), true
 }
 
 // Keep only compact ownership information. The station's job list may
@@ -203,13 +230,14 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		return nil, errNoTurn
 	}
 	p := t.job
+	cancelLine := q.Op == "cancel"
 	var job labTask
 	var failed bool
 	if z.replaying {
 		if z.outcome == nil {
 			return nil, errRestore
 		}
-		job, failed = z.outcome.Job, z.outcome.Failed
+		job, failed, cancelLine = z.outcome.Job, z.outcome.Failed, z.outcome.CancelLine
 		z.outcome = nil
 	} else {
 		// pc checks the selected station first. Only "notfound" can
@@ -302,7 +330,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		region := s.region
 		job.Status, job.Region = &snap, &region
 		if z.history != nil {
-			z.outcome = &recordedJob{Job: job, Failed: failed}
+			z.outcome = &recordedJob{Job: job, Failed: failed, CancelLine: cancelLine}
 		}
 	}
 
@@ -334,6 +362,14 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 			p.state = job.State
 		}
 		out["action"] = "cancel"
+		if cancelLine {
+			text, ok := pcActiveLines([]proto.ActiveJob{{ID: job.ID, Task: job.Task, State: job.State}})
+			if !ok {
+				return nil, errRestore
+			}
+			// Acknowledging a cancellation never consumes the wait receipt.
+			out["stdout"], out["exit_code"] = text, 0
+		}
 		return out, nil
 	}
 	if s := z.slots[t.stationSlot]; s != nil {
@@ -467,6 +503,9 @@ func stationFailure(job labTask, out row) string {
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
 	if o := rec.Outcome; o != nil {
+		if o.CancelLine && (rec.Revision < 18 || q.Op != "cancel") {
+			return false
+		}
 		if slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Table != nil }) {
 			return false
 		}

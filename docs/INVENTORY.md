@@ -1,4 +1,30 @@
-# 宿主资源清单与容量预览
+# 从主机资源清单到新建工作区
+
+原版管理命令 `host-status` 调用 `inventory.collect` 汇总占用，`allocate` 调用 `alloc.inspect` 两次清点。离线入口接受[合成观测](../workspace/inventory_flow.go)，包含命令输出文本、返回码和文件内容。所有输入都留在本地模拟环境，不查询宿主账号、网络或系统服务。
+
+## 在三区会话中分配
+
+在默认 `station -offline-zones` 会话中逐行输入以下两条 JSON。已有工作区 `ws01` 和通讯区 `ws02` 分别占用 6768、6769。
+
+```jsonl
+{"op":"admin","admin":{"argv":["host-status"],"payload":{"inventory":{"cpuCores":4,"meminfo":"MemTotal: 8388608 kB\nMemAvailable: 6291456 kB","limits":"HOST_RESERVE_MB=1024\nRESERVED_PORTS=6770","netns":"ws03","nsListeners":{"ws03":"LISTEN 0 8 *:6771"},"declarations":[{"kind":"unit","name":"demo.service","text":"--port=6772"}]}}}}
+{"op":"admin","admin":{"argv":["allocate"],"payload":{"request":{},"inventory":{"scans":[{"cpuCores":4,"meminfo":"MemTotal: 8388608 kB","limits":"HOST_RESERVE_MB=1024\nRESERVED_PORTS=6770","netns":"ws03","nsListeners":{"ws03":"LISTEN 0 8 *:6771"},"declarations":[{"kind":"unit","name":"demo.service","text":"--port=6772"}]},{"limits":"RESERVED_PORTS=6770","netns":"ws03","nsListeners":{"ws03":"LISTEN 0 8 *:6771"},"declarations":[{"kind":"unit","name":"demo.service","text":"--port=6772"}]}]}}}}
+```
+
+第一条读取 `data.capacity` 和 `data.occupied`。主机内存 8192 MB，扣除 1024 MB 后可分配 7168 MB，当前可用 6144 MB。这里省略了系统、软件包等准备检查的输入，`prepared` 可为 `false`。第二条按相同的占用情况重新检查两次。已有 `ws03` 命名空间、保留端口 6770、分区监听 6771 和声明端口 6772，因而得到 `ws04`、`10.200.3.0/24`、6773，状态为 `allocating`。
+
+若要验证失败，先在新会话中给第二次清点加上 `"exitCodes":{"ns:ws03":124}`。分配会报第 6 类错误“清点资源”。改为只加 `"links":"2: veth-ws04@if8:"`，前后可用编号变化，分配会报第 4 类错误“分配”。两者都不写工作区记录。
+
+## 观测、配额与失败处理
+
+- `Manager.CollectInventory` 用当前记录计算容量。`HostStatusSnapshot.Inventory` 接收同一结构，避免与外层平铺清单混用。只读采集仍解析非零返回码附带的输出。涉及分配的探测失败时，该报告的 `NextSlot` 也会拒绝选址。
+- `exitCodes` 缺省表示合成探测成功。接受 `netns`、`links`、`addresses`、`routes`、`listeners`、`directoryUsers`、`ns:<命名空间>`、`running`。仅清单内的命名空间参与清点。`running` 只影响状态统计。没有观察值的文本按空文本处理。
+- `AllocateInventoryJSON` 拆分创建请求和观测，先按第一份观测校验 CPU 核数、总内存与预留内存。通讯区再检查功能开关、系统版本与目标。管理器原有资源和功能约束仍有效。`MAX_RUNNING`、`MAX_SHARED`、已承诺内存和当前可用内存参与容量展示，运行限制由启动流程另行判断。观测不会改写管理器持久限额。
+- `scans` 必须恰好两份，端口组与管理器一致。两次独立选择的编号和端口一致才会预留。自定义用户名还需要 `userLookup` 两个模拟返回码，依次代表用户与同名组，均为 2 才表示未占用。`CreateInventoryJSON` 额外模拟配置完成，最终为 `stopped`。详见[分配规则](ALLOC.md)。
+- Go 调用方可用 `(*ManagedFiles).InventorySource` 在同一把读锁下读取逻辑文件 `limits.conf`、`meminfo`、`users` 和 `unit/`、`sbin/`、`bin/` 下的声明。每份文件最多读前 1 MiB，跳过链接、不可读项和非普通文件，按目录及文件名排序。合成用户只需填写模拟的工作区编号，避免放入真实账户数据。
+- `ParseInventoryListeners` 保留行序、地址、端口和原行，`Wildcard()` 识别通配绑定。只有当前端口组内的端口号进入清单。旧平铺快照保留原解析方式，新增入口还支持 Unicode 十进制端口与多种分行符。
+
+## 已有快照接口
 
 `workspace.SummarizeInventory` 只解析显式传入的合成文本和工作区记录。它不读取宿主文件、查询用户或进程，也不调用系统命令。`m.HostInventory()` 在同一把读锁下读取内存管理器的限额、记录和服务状态，返回相同结构。管理器未持有的外部监听、路由和文件声明保持为空。
 
@@ -46,7 +72,7 @@ fmt.Println(id, port) // ws02 6770
 ## 回归
 
 ```sh
-go test -count=1 ./workspace -run '^TestInventory'
+go test -count=1 ./workspace -run '^Test(Inventory|AllocationObserved|HostStatus)'
 ```
 
-用例覆盖合成清单、端口组边界、缺失值、工作区与通讯区的容量统计和内存管理器的只读隔离。
+[新增用例](../workspace/inventory_flow_test.go)覆盖四组端口、内存目录、清点失败、参数顺序、创建工作区和绑定通讯区。另用留存原函数和内存输入逐组核对清单、容量、监听行及分配结果，493 组均一致，其中 129 组使用合成目录。173 组分配成功，24 组参数错误，108 组前置条件不满足，40 组没有可用组合，148 组清点或查询失败。对照范围不含真实命令、真实进程竞争或系统安装。

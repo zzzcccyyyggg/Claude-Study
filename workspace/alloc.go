@@ -13,6 +13,9 @@ type AllocationObservation struct {
 	OSRelease     string               `json:"osRelease,omitempty"`
 	DefaultEgress bool                 `json:"defaultEgress,omitempty"`
 	DefaultWasSet bool                 `json:"defaultWasSet,omitempty"`
+	// Only a complete InventoryFlow supplies measured creation limits.
+	// The original observation API continues to use the manager profile.
+	measured *InventoryCapacity
 }
 
 type AllocationError struct {
@@ -51,6 +54,11 @@ func (m *Manager) checkAllocationRequest(q CreateRequest, obs AllocationObservat
 		q.Role == Comm && (!commandID(q.Target) || q.Contact != "" && !validName(q.Contact)) {
 		return &AllocationError{2, "参数校验", "资源参数不合法"}
 	}
+	if obs.measured != nil {
+		if err := obs.measured.checkCreation(q); err != nil {
+			return err
+		}
+	}
 	l := m.limits
 	if l.CPUs < 1 {
 		return &AllocationError{3, "资源检查", "读不到整机的核数"}
@@ -65,6 +73,11 @@ func (m *Manager) checkAllocationRequest(q CreateRequest, obs AllocationObservat
 		return &AllocationError{3, "资源检查", "内存要在最小值和整机可分配量之间"}
 	}
 	if q.Role == Comm {
+		if obs.measured != nil {
+			if f := ParseCommFeatures(obs.Scans[0].Limits); !f.Comm {
+				return &AllocationError{3, "分配", f.Describe() + "，不能建通讯区"}
+			}
+		}
 		if !m.features.Comm {
 			f := CommFeatures{Valid: m.profile.CommValid}
 			return &AllocationError{3, "分配", f.Describe() + "，不能建通讯区"}
@@ -96,6 +109,10 @@ func (m *Manager) selectAllocation(user string, obs *AllocationObservation) (str
 	}
 	var id string
 	var port int
+	listenPorts := inventoryListenPorts
+	if obs.measured != nil {
+		listenPorts = observedListenPorts
+	}
 	for i, scan := range obs.Scans {
 		if obs.Failed[i] {
 			return "", 0, &AllocationError{6, "清点资源", "这一步失败"}
@@ -103,7 +120,7 @@ func (m *Manager) selectAllocation(user string, obs *AllocationObservation) (str
 		if scan.PortGroup != l.PortGroup {
 			return "", 0, ErrInvalid
 		}
-		r, err := SummarizeInventory(scan, records)
+		r, err := summarizeInventory(scan, records, listenPorts)
 		if err != nil {
 			return "", 0, err
 		}

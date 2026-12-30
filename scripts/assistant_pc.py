@@ -53,6 +53,14 @@ def pc(step, key, argv, action="error"):
     return out
 
 
+def unpacked_path(receipt, files, size):
+    folder = receipt["path"]
+    check(receipt["exit_code"] == 0 and folder == "成果/unpacked-" + receipt["job"]
+          and receipt["files"] == files and receipt["size"] == size
+          and f"目录：{folder}\n文件：{files} 个，" in receipt["stdout"], receipt)
+    return folder + "/"
+
+
 def compute(step, files, name, content):
     route = step("status")
     check(route["linked"] and route["files"] and route["slot"] == 1 and not route["pending"], route)
@@ -78,10 +86,12 @@ def compute(step, files, name, content):
     check(job and job != pack["id"] and start["slot"] == 2 and start["task"] == "ZIP打包"
           and start["requests"] == ["put", "put", "run"] and "result" not in start, start)
     default = pc(step, pack, ["pc", "jobs"], "jobs")
-    check(default["slot"] == 1 and not default["jobs"], default)
-    check(not pc(step, verify, jobs, "jobs")["jobs"], "另一回合看到了打包任务")
+    check(default["slot"] == 1, default)
+    for empty in (default, pc(step, verify, jobs, "jobs")):
+        check(not empty["jobs"] and empty["stdout"] == "还没有任务" and empty["exit_code"] == 0, empty)
     current = pc(step, pack, jobs, "jobs")
-    check(current["slot"] == 2 and [item["id"] for item in current["jobs"]] == [job], current)
+    check(current["slot"] == 2 and [item["id"] for item in current["jobs"]] == [job]
+          and current["exit_code"] == 0 and current["stdout"].startswith(job + "  ZIP打包  "), current)
     wait = ["pc", "--站", "1", "wait", job]
     pc(step, pack, archive)
     pc(step, pack, ["pc", "--站", "3", "wait", job])
@@ -101,12 +111,18 @@ def compute(step, files, name, content):
     pc(step, pack, wait)
     pc(step, pack, ["pc", "cancel", job])
 
-    finished, = pc(step, pack, jobs, "jobs")["jobs"]
+    check(packed["exit_code"] == 0 and packed["path"] == f"成果/packed-{job}.zip"
+          and packed["size"] > 0 and f'ZIP：{packed["path"]}\n大小：' in packed["stdout"], packed)
+    history = pc(step, pack, jobs, "jobs")
+    check(history["stdout"] == job + "  ZIP打包  已完成", history)
+    finished, = history["jobs"]
     check(finished["state"] == "done" and finished["id"] == job, finished)
     hashed = pc(step, verify, checksum, "completed")
     trace = hashed["requests"]
     check(hashed["slot"] == 1 and hashed["task"] == "文件校验" and hashed["job"]
           and trace[:2] == ["put", "run"] and all(x == "wait" for x in trace[2:])
+          and hashed["exit_code"] == 0 and hashed["sha256"] == digest and hashed["size"] == len(content)
+          and hashed["stdout"].endswith(f"SHA-256：{digest}\n大小：{len(content)} 字节")
           and hashed["result"] == f"{name} 共 {len(content)} 字节，SHA-256 为 {digest}", hashed)
     pc(step, verify, checksum)
     for result in (packed, hashed):

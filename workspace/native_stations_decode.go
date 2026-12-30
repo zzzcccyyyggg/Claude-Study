@@ -96,13 +96,16 @@ func (s *stationSet) loadStationLive(raw []byte) bool {
 	seen := map[int]bool{}
 	for _, record := range rows {
 		var status nativeStationLive
-		fields, e := requestFields(record, map[string]any{"slot": &status.Slot, "online": &status.Online, "paused": &status.Paused, "jobs": &status.Jobs})
+		fields, e := requestFields(record, map[string]any{"slot": &status.Slot, "online": &status.Online, "paused": &status.Paused, "jobs": &status.Jobs, "localPreferences": &status.Local})
 		row, known := s.rows[status.Slot]
 		if e != nil || !known || seen[status.Slot] || !fields["online"] || !fields["paused"] || !validStationJobs(status.Jobs) {
 			return false
 		}
 		seen[status.Slot] = true
 		row.Online, row.Paused, row.Jobs = status.Online, status.Paused, status.Jobs
+		if !s.loadSettings(row, status.Local) {
+			return false
+		}
 		s.rows[row.Slot] = row
 	}
 	return true

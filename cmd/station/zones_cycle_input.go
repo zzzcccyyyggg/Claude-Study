@@ -85,6 +85,10 @@ func (z *zoneSession) loopEvent(ctx context.Context, q zoneInput) (row, error) {
 	return z.bridgeTick(ctx, q.Tick, nil)
 }
 
+func listFrame(q zoneInput) bool {
+	return q.Op == "bridge-tick" && q.Tick != nil && q.Tick.List != nil
+}
+
 type cycleSample struct {
 	collect          map[string]*bridgeCollection
 	frame            *chatFrame
@@ -142,7 +146,11 @@ func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
 		if e != nil {
 			return s, e
 		}
-		names, e := z.wechat.UnreadChats(img, l.Lines)
+		read := z.wechat.UnreadChats
+		if z.legacyListNames {
+			read = z.wechat.UnreadChatsLegacy
+		}
+		names, e := read(img, l.Lines)
 		if e != nil {
 			return s, e
 		}

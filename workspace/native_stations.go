@@ -28,10 +28,11 @@ type nativeStationRow struct {
 	Expired bool    `json:"expired"`
 }
 type nativeStationLive struct {
-	Slot   int      `json:"slot"`
-	Online bool     `json:"online"`
-	Paused bool     `json:"paused"`
-	Jobs   []string `json:"jobs,omitempty"`
+	Slot   int             `json:"slot"`
+	Online bool            `json:"online"`
+	Paused bool            `json:"paused"`
+	Jobs   []string        `json:"jobs,omitempty"`
+	Local  json.RawMessage `json:"localPreferences,omitempty"`
 }
 
 // A station's display label is the only free text. Accept synthetic labels,
@@ -81,7 +82,7 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 			if !validStationJobs(r.Jobs) {
 				return nil, ErrInvalid
 			}
-			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs})
+			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs, s.localSettings(n)})
 		}
 	}
 	docs := map[string]any{

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"wscompute/workspace"
 )
 
@@ -10,8 +11,13 @@ func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
 	if r == nil || c.State != "running" {
 		return nil
 	}
-	if r.loop.monitor.watch != nil {
-		return r.loop.monitor.read(z.now)
+	// Direct ticks also publish status.json. Use its original timestamp,
+	// including stale samples, without issuing a new observation on read.
+	// Before the first direct tick keep the simulated component view. Old
+	// mode changes included that view in their persisted pre-v15 replies.
+	m := &r.loop.monitor
+	if raw := m.read(z.now); m.watch != nil || raw != nil && !z.legacyMode {
+		return raw
 	}
 	state := "running"
 	switch {
@@ -108,7 +114,19 @@ func (z *zoneSession) panelItem(c workspace.Record, all []workspace.Record) row 
 					}
 				}
 			}
-			item["compute"] = row{"taskEnabled": len(pol.Set) > 0, "paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
+			info := row{"taskEnabled": len(pol.Set) > 0, "paired": true, "online": online > 0, "paused": online > 0 && paused == online, "waiting": false, "stations": list, "mode": mode}
+			// Keep the host-wide grant independent of a single owner's local choice.
+			var blocked []int
+			for _, st := range list {
+				d, err := z.manager.DesktopStation(c.ID, st.Slot)
+				if err == nil && d.Configured && !slices.Contains(d.Status.Mine, "task") {
+					blocked = append(blocked, st.Slot)
+				}
+			}
+			if len(blocked) > 0 {
+				info["localTaskDisabled"] = blocked
+			}
+			item["compute"] = info
 		}
 	}
 	return item

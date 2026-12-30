@@ -274,15 +274,19 @@ const groupSpace = `[\s\p{Z}\x0b\x1c-\x1f\x{85}]`
 
 var (
 	diagCount = regexp.MustCompile(`^(.*?)` + groupSpace + `*[(（\[]` + groupSpace + `*(\p{Nd}{1,4})` + groupSpace + `*[)）\]]$`)
-	diagTime  = regexp.MustCompile(`(?i)` + groupSpace + `*(?:\p{Nd}{1,2}:\p{Nd}{2}|前天|昨天|yesterday|(?:周|星期)[一二三四五六日天]|mon|tue|wed|thu|fri|sat|sun|\p{Nd}{2,4}/\p{Nd}{1,2}(?:/\p{Nd}{1,2})?)` + groupSpace + `*$`)
+	diagTime  = regexp.MustCompile(`(?i)` + groupSpace + `*(?:\p{Nd}{1,2}:\p{Nd}{2}|前天|昨天|yesterday|(?:周|星期)[一二三四五六日天]|mon|tue|wed|thu|fr[iİı]|sat|sun|\p{Nd}{2,4}/\p{Nd}{1,2}(?:/\p{Nd}{1,2})?)` + groupSpace + `*$`)
 )
 
-func groupCore(text string) string {
+func titleLabel(text string) string {
 	text = strings.TrimFunc(text, modelSpace)
 	for range 2 {
 		text = diagTime.ReplaceAllString(text, "")
 	}
-	return strings.TrimFunc(ComparisonText(text), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsNumber(c) })
+	return text
+}
+
+func groupCore(text string) string {
+	return strings.TrimFunc(ComparisonText(titleLabel(text)), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsNumber(c) })
 }
 
 func diagSplitTitle(text string) (string, *int) {
@@ -310,14 +314,7 @@ func diagPieces(text string) groupPieces {
 	if _, count := diagSplitTitle(text); count != nil {
 		return nil
 	}
-	pieces := strings.Split(text, "\n")
-	if len(pieces) > 1 {
-		pieces = append(pieces, strings.Join(pieces, " "))
-	}
-	for i, p := range pieces {
-		pieces[i] = groupCore(p)
-	}
-	return pieces
+	return titlePieces(text)
 }
 
 func (g groupPieces) matches(core string) bool {

@@ -19,6 +19,8 @@ const historyCount = 512
 const zoneRevision = 18
 
 type recordedJob struct {
+	// Original revision 18 cancellations had no terminal status line.
+	CancelLine  bool `json:"CancelLine,omitempty"`
 	Job         labTask
 	Failed      bool
 	Members     []labTask `json:"Members,omitempty"`
@@ -35,6 +37,8 @@ type zoneRecord struct {
 	// Older responses could enqueue a missing-file notice for an attachment
 	// carried by that same reply. Replay the historical queue as recorded.
 	ReturnedNames bool `json:"ReturnedNames,omitempty"`
+	// List extraction changed, but older screenshots must select the same chat.
+	ListNames bool `json:"ListNames,omitempty"`
 	// Revision 18 distinguishes download and staging failures and records detailed offer text.
 	// Revision 17 enforces installation policy and separates last seen from current station status.
 	// Revision 16 separates component selection from observed service application.
@@ -177,13 +181,14 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.close()
 			return nil, errRestore
 		}
-		if (rec.DispatchDetail || rec.AllSlots || rec.ReturnedNames) && rec.Revision < 18 {
+		if (rec.DispatchDetail || rec.AllSlots || rec.ReturnedNames || rec.ListNames) && rec.Revision < 18 || rec.ListNames && !listFrame(rec.Request) {
 			z.close()
 			return nil, errRestore
 		}
 		z.legacyDispatch, z.usedDispatchDetail = !rec.DispatchDetail, false
 		z.legacySlotList, z.usedSlotList = !rec.AllSlots, false
 		z.legacyMentions, z.usedReturnedNames = !rec.ReturnedNames, false
+		z.legacyListNames = !rec.ListNames
 		if !currentFiles && rec.Revision >= 14 {
 			z.upgradePendingFiles()
 			currentFiles = true
@@ -291,6 +296,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyDispatch, z.usedDispatchDetail = false, false
 	z.legacySlotList, z.usedSlotList = false, false
 	z.legacyMentions, z.usedReturnedNames = false, false
+	z.legacyListNames = false
 	z.legacyEvents = false
 	z.legacyDelivery = false
 	z.legacyModel = false
@@ -511,7 +517,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		if q.Op == "bridge-tick" && result["observed"] == false {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
-		z.history.append(zoneRecord{Dispatch: true, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames,
+		z.history.append(zoneRecord{Dispatch: true, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
 			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
 		z.pairs.recordRestart = false
 	}

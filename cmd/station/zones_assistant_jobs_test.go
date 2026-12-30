@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"wscompute/proto"
@@ -12,7 +13,21 @@ func expectAssistantJobs(f *collectionFlow, q zoneInput, slot int, ids ...string
 	n, stations := len(f.z.history.Events), len(f.z.slots)
 	got := f.send(q, "jobs")
 	jobs, ok := got["jobs"].([]proto.ActiveJob)
-	if !ok || jobs == nil || len(got) != 4 || got["work"] != "ws01" || got["slot"] != slot || len(jobs) != len(ids) {
+	fields := 4
+	if q.Op == "assistant-pc" {
+		fields += 2
+		var lines []string
+		for _, j := range jobs {
+			lines = append(lines, j.ID+"  "+j.Task+"  "+pcExecState(j.State))
+		}
+		if len(lines) == 0 {
+			lines = []string{"还没有任务"}
+		}
+		if got["stdout"] != strings.Join(lines, "\n") || got["exit_code"] != 0 {
+			f.t.Fatal("terminal differs from authorized list", got)
+		}
+	}
+	if !ok || jobs == nil || len(got) != fields || got["work"] != "ws01" || got["slot"] != slot || len(jobs) != len(ids) {
 		f.t.Fatalf("expected station %d jobs %v, got %v", slot, ids, got)
 	}
 	var found []string

@@ -25,6 +25,7 @@ type Replay struct {
 	localToolReceipts bool
 	localScripts      bool
 	localChecks       bool
+	localCapacity     []string
 }
 
 // AttachLocal is explicit test wiring. A station fixture stands in for the
@@ -35,7 +36,12 @@ func (r *Replay) AttachLocal(c net.Conn) error {
 			c.Close()
 		}
 	}()
-	n, err := proto.Handshake(c, proto.Hello{Role: "gate", Min: 1, Max: 1, Caps: r.State.Caps}, 5*time.Second)
+	caps := r.State.Caps
+	if r.control == nil && r.State.Paired && slices.Contains(caps, "workspace-region") &&
+		!slices.Contains(caps, "vm-exec") && !slices.Contains(caps, LocalPreferenceCapability) {
+		caps = append(slices.Clone(caps), LocalPreferenceCapability)
+	}
+	n, err := proto.Handshake(c, proto.Hello{Role: "gate", Min: 1, Max: 1, Caps: caps}, 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -63,6 +69,9 @@ func (r *Replay) AttachLocal(c net.Conn) error {
 	}
 	st.Tiers = clean(st.Tiers)
 	st.Workload = cleanWorkload(st.Workload)
+	if slices.Contains(n.Caps, LocalPreferenceCapability) {
+		r.localCapacity = slices.Clone(st.Tiers)
+	}
 	r.peer = &Gate{sess: s, status: &st, since: time.Now()}
 	go func() { _ = r.peer.stationLoop() }()
 	return nil
@@ -75,7 +84,7 @@ func (r *Replay) PublishLocalRegion(region proto.WorkspaceRegion) error {
 		return errors.New("local region policy unavailable")
 	}
 	tiers := []string{"task"}
-	if r.localScriptChannel() && slices.Contains(r.status().Effective, "script") {
+	if r.localScriptChannel() && slices.Contains(r.localServerSelection(r.status()), "script") {
 		tiers = append(tiers, "script")
 	}
 	msg, e := proto.NewMsg("policy", 0, proto.Policy{Allowed: tiers, Region: &region})

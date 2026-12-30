@@ -38,6 +38,15 @@ XIMAGE = {
 }
 XIMAGE_DIRS = {p.as_posix() for n in XIMAGE for p in Path(n).parents}
 REQUIRED = CATALOG | XIMAGE | {
+    "cmd/station/preferences_worker.go", "cmd/station/preferences_worker_test.go",
+    "cmd/station/zones_desktop.go", "cmd/station/zones_desktop_test.go",
+    "cmd/station/zones_list_names_test.go", "docs/BRIDGE-NAMES.md",
+    "docs/STATION-PREFERENCES.md", "gate/local_preferences.go",
+    "scripts/assistant_desktop.py", "station/preferences.go",
+    "station/preferences_test.go", "vmagent/preferences_test.go",
+    "workspace/desktop_station.go", "workspace/desktop_station_test.go",
+    "workspace/inventory_flow.go", "workspace/inventory_flow_test.go",
+    "wxbridge/names.go", "wxbridge/names_test.go",
     "cmd/station/zones_targets.go", "cmd/station/zones_targets_test.go",
     "orca/target_config.go", "orca/target_config_test.go", "orca/target_binding_test.go",
     "scripts/orca_targets.py", "docs/ORCA-TARGETS.md",

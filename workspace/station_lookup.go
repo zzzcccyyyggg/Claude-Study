@@ -1,7 +1,5 @@
 package workspace
 
-import "slices"
-
 // CanCollectStationJob checks a pinned, already submitted job. The desktop
 // can still own a result after the operator selected another station. New
 // submissions must go through RouteStation and its active-slot checks.
@@ -24,5 +22,5 @@ func (m *Manager) canCollectTier(comm, work string, slot int, tier string) bool 
 	}
 	set := m.records[work].stations
 	r, ok := set.rows[slot]
-	return ok && r.Ready() && slices.Contains(set.grant, tier)
+	return ok && r.Ready() && set.permitted(slot, tier)
 }

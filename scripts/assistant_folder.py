@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from assistant_pc import answer, pc, submit_message
+from assistant_pc import answer, pc, submit_message, unpacked_path
 from assistant_stations import output
 from bootstrap import check
 from chunks import PEER, station
@@ -189,7 +189,7 @@ def unpack(step, agent, name, data):
     key, paths = submit_message(step, agent, {name: buf.getvalue()}, "请解包并取回汇总")
     task = pc(step, key, [*SECOND, "run", "ZIP解包", *paths], "completed")
     check(task["task"] == "ZIP解包" and task["slot"] == 2 and "get" not in task["requests"], task)
-    base = "成果/unpacked-" + task["job"] + "/内层/"
+    base = unpacked_path(task, 1, len(data)) + "内层/"
     check(listing(step, key, base) == {"汇总.txt": len(data)}, base)
     usage(step, key, base, 1, 0, len(data))
     return key, task["job"], base + "汇总.txt", data

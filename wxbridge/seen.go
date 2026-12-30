@@ -61,7 +61,7 @@ func align(previous, current []bubble, same func(a, b bubble) bool) (string, int
 func (b *Bridge) Observe(now time.Time, title string, events []Event) (string, []Result) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.observe(now, title, events, b.selectRoute(title), false, nil)
+	return b.observe(now, title, events, b.ocrCandidate(title), false, nil)
 }
 
 // ObserveSelected uses a single exact chat identity for an entire screen.
@@ -200,6 +200,9 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			}
 		} else if i < cut {
 			continue
+		}
+		if !strict {
+			e.Sender = p.ocrSender(e.Sender)
 		}
 		if strict && p.group() {
 			member := p.members[fold(e.Sender)]

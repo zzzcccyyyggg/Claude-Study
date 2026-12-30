@@ -12,7 +12,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 from assistant_folder import SECOND, listing, usage
-from assistant_pc import pc, submit_message
+from assistant_pc import pc, submit_message, unpacked_path
 from bootstrap import check
 from bridge_files import tree
 from chunks import PEER
@@ -59,8 +59,8 @@ def select(step, checkpoint):
     key, paths = submit_message(step, "claude", {"资料.zip": data}, "请解包后取回摘要和明细")
     task = pc(step, key, [*SECOND, "run", "ZIP解包", *paths], "completed")
     check(task["slot"] == 2 and task["task"] == "ZIP解包" and "get" not in task["requests"], task)
-    base = "成果/unpacked-" + task["job"] + "/内层/"
     sizes = {k: len(v) for k, v in MEMBERS.items()}
+    base = unpacked_path(task, len(sizes), sum(sizes.values())) + "内层/"
     check(listing(step, key, base) == sizes, "解包内容不符")
     usage(step, key, base, len(sizes), 0, sum(sizes.values()))
     first, second = (base + name for name in SELECTED)

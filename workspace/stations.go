@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"wscompute/station"
 )
 
 // Each submitted row represents an already paired, simulated station.
@@ -24,6 +25,7 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
+	local     [4]*station.Settings
 	grant     []string
 	expiry    [4]time.Time
 	labels    map[int]string
@@ -121,9 +123,17 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	for slot := range s.rows {
 		if row, ok := rows[slot]; !ok {
 			s.expiry[slot] = time.Time{}
+			s.local[slot] = nil
 		} else if !s.expiry[slot].IsZero() {
 			row.Expired = s.rows[slot].Expired
 			rows[slot] = row
+		}
+	}
+	for slot, r := range rows {
+		if p := s.local[slot]; p != nil {
+			r.Online = r.Online && !p.Disconnected
+			r.Paused = p.Paused
+			rows[slot] = r
 		}
 	}
 	s.mode, s.rows = mode, rows
@@ -239,7 +249,7 @@ func (m *Manager) routeStation(commID, workID string, slot int, tier string) (St
 	if e != nil {
 		return Station{}, e
 	}
-	if !s.Ready() || !slices.Contains(m.records[c.Target].stations.grant, tier) {
+	if !s.Ready() || !m.records[c.Target].stations.permitted(s.Slot, tier) {
 		return Station{}, ErrStation
 	}
 	return s, nil

@@ -58,11 +58,12 @@ func (r *Replay) PublishLocalVMFileRegion(region proto.WorkspaceRegion) error {
 		return errors.New("local VM file policy unavailable")
 	}
 	st := r.status()
-	if !st.Online || !st.VMFilesSupported || !slices.Contains(st.Effective, "task") || !slices.Contains(st.Effective, "native") {
+	selected := r.localServerSelection(st)
+	if !st.Online || !st.VMFilesSupported || !slices.Contains(selected, "task") || !slices.Contains(selected, "native") {
 		return errors.New("local VM file policy denied")
 	}
 	tiers := []string{"task", "native"}
-	if r.localScriptChannel() && slices.Contains(st.Effective, "script") {
+	if r.localScriptChannel() && slices.Contains(selected, "script") {
 		tiers = []string{"task", "script", "native"}
 	}
 	msg, err := proto.NewMsg("policy", 0, proto.Policy{Allowed: tiers, Region: &region})
@@ -81,7 +82,11 @@ func (r *Replay) SetLocalVMFileTiers(tiers []string) error {
 	if r.localScriptChannel() {
 		supported = []string{"task", "script", "native"}
 	}
-	allowed := intersect(intersect(st.Server, st.Station), supported)
+	capacity := st.Station
+	if r.localPreferences() {
+		capacity = r.localCapacity
+	}
+	allowed := intersect(intersect(st.Server, capacity), supported)
 	if r.peer == nil || !st.Online || !st.VMFilesSupported ||
 		!slices.Equal(tiers, intersect(allowed, tiers)) || len(tiers) > 0 && tiers[0] != "task" {
 		return errors.New("local VM file policy denied")

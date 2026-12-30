@@ -35,6 +35,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 			caps = append(slices.Clone(caps), station.LiteralScriptCap, station.LocalChecksCap)
 		}
 	}
+	if observed != nil && (guest == nil || guest.policyApplied != nil) && !slices.Contains(caps, "vm-exec") {
+		caps = append(slices.Clone(caps), ownerSettingsCapability)
+	}
 	n, err := proto.Handshake(conn, proto.Hello{Role: "station", Min: 1, Max: 1, Caps: caps}, 30*time.Second)
 	if err != nil {
 		return err
@@ -51,6 +54,8 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		jobs.SetPermissions(true, false)
 	}
 	var serial sync.Mutex
+	var owner *station.Settings
+	localOwner := observed != nil && slices.Contains(n.Caps, ownerSettingsCapability) && slices.Contains(n.Caps, "workspace-region") && !slices.Contains(n.Caps, "vm-exec")
 	publish := func() error {
 		serial.Lock()
 		defer serial.Unlock()
@@ -70,6 +75,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		if guest != nil {
 			guest.overlay(&st)
 		}
+		projectOwnerStatus(owner, &st)
 		m, e := proto.NewMsg("station.status", 0, st)
 		if e != nil {
 			return e
@@ -81,6 +87,8 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	allowed := grants{task: true, native: guest != nil, scriptCap: scripts}
+	server := allowed
+	guestChanged := make(chan struct{}, 1)
 	authority := fileAuthority{session: ctx, nativeReady: guest != nil && guest.available()}
 	authority.setPolicy(allowed)
 	files := make(chan folderRequest, 16)
@@ -99,6 +107,10 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 			defer wg.Done()
 			notifyGuest := func() error {
 				authority.setNative(guest.available())
+				select {
+				case guestChanged <- struct{}{}:
+				default:
+				}
 				return publish()
 			}
 			if guest.pump(sess, notifyGuest, func() []proto.ActiveJob { return jobs.List(false) }) != nil {
@@ -145,13 +157,31 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		if e != nil {
 			return e
 		}
-		if m.T == "policy" {
-			p, err := allowed.apply(m)
-			if err != nil {
-				return err
+		changeOwner := m.T == ownerSettingsMessage && localOwner
+		if m.T == "policy" || changeOwner {
+			var p proto.Policy
+			if changeOwner {
+				cfg, err := station.ParsePreferences(m.Body, station.HostFacts{CPUCount: 8, MemoryMB: 4096}, nil)
+				if m.ID == 0 || err != nil {
+					if e = sendFailure(sess, m.ID, "invalid", "本机设置无效"); e != nil {
+						return e
+					}
+					continue
+				}
+				serial.Lock()
+				owner = &cfg
+				serial.Unlock()
+			} else {
+				p, err = server.apply(m)
+				if err != nil {
+					return err
+				}
 			}
+			allowed = ownerLimits(owner, server)
 			authority.setPolicy(allowed)
-			if scripts {
+			if owner != nil {
+				jobs.SetLocalPolicy(owner.MaxJobs, allowed.task, allowed.script)
+			} else if scripts {
 				jobs.SetPermissions(allowed.task, allowed.script)
 			} else if !allowed.task {
 				jobs.CancelTier("task")
@@ -164,13 +194,23 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 				}
 			}
 			if guest != nil {
-				if !allowed.native {
-					guest.mu.Lock()
-					guest.cancelLocked()
-					guest.mu.Unlock()
-				}
-				if err := guest.applyPolicy(m); err != nil {
+				if err := ownerGuestPolicy(ctx, guest, m, p, allowed, owner, guestChanged); err != nil {
 					guest.session.Close()
+					if changeOwner {
+						return err
+					}
+				}
+			}
+			if changeOwner {
+				if err = publish(); err != nil {
+					return err
+				}
+				reply, err := proto.NewMsg("reply", m.ID, map[string]bool{"applied": true})
+				if err != nil {
+					return err
+				}
+				if err = sess.Send(reply); err != nil {
+					return err
 				}
 			}
 			continue

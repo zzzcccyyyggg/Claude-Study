@@ -37,40 +37,21 @@ func (ui *VMUI) control(now time.Time, path string, body []byte) VMUIReply {
 		if !uiObject(body, map[string]any{"disconnected": &disconnected}) || disconnected == nil {
 			return uiError(400, "连接设置无效")
 		}
-		if !s.Paired {
-			return uiError(409, "还没有连接服务器")
+		next, status, err := cfg.SetConnection(*disconnected, s, now)
+		if err != nil {
+			return uiError(409, err.Error())
 		}
-		if cfg.Disconnected == *disconnected {
+		if cfg.Disconnected == next.Disconnected {
 			return ui.state()
 		}
 		epoch++
-		cfg.Disconnected = *disconnected
-		// A reconnect request is pending until the next explicit server event.
-		s.Online = false
-		s.Since = now
-		s.Problem = ""
-		s.Allowed = []string{}
-		s.Effective = []string{}
+		cfg, s = next, status
 	} else {
-		fields := map[string]any{"tiers": &cfg.Tiers, "paused": &cfg.Paused, "update_disabled": &cfg.UpdateDisabled,
-			"max_jobs": &cfg.MaxJobs, "cpu_percent": &cfg.CPUPercent, "memory_mb": &cfg.MemoryMB, "folder_gb": &cfg.FolderGB,
-			"vm_web_sharing": &cfg.VMWebSharing, "allow_task_sleep": &cfg.AllowTaskSleep}
-		if !uiObject(body, fields) {
-			return uiError(400, "设置参数无效")
+		next, err := cfg.SavePreferences(body, ui.Power.profile.Host, supported)
+		if err != nil {
+			return uiError(400, err.Error())
 		}
-		delete(fields, "vm_web_sharing")
-		delete(fields, "allow_task_sleep")
-		if len(fields) != 0 || !validControlTiers(cfg.Tiers, supported) {
-			return uiError(400, "设置不完整或包含不可用的档位")
-		}
-		h := ui.Power.profile.Host
-		limits := cfg.Limits(h.MemoryMB, h.CPUCount)
-		if cfg.FolderGB != limits.FolderGB {
-			return uiError(400, "上限要填 1 到 100000 之间的整数")
-		}
-		if cfg.CPUPercent != limits.CPUPercent || cfg.MaxJobs != limits.MaxJobs || cfg.MemoryMB != limits.MemoryMB {
-			return uiError(400, "资源上限超出范围")
-		}
+		cfg = next
 		s.Paused = cfg.Paused
 	}
 	return ui.commitControl(s, cfg, epoch)

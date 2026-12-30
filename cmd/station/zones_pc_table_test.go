@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -106,5 +109,161 @@ func TestPCTableWaitingStation(t *testing.T) {
 	f.inFlush(1)
 	if got := telemetryAdmin(f, ""); len(got.Stations) != 2 || f.z.history.Events[len(f.z.history.Events)-1].AllSlots {
 		t.Fatal(got)
+	}
+}
+
+func TestPCArchiveReceipts(t *testing.T) {
+	const body = "abc"
+	for _, kind := range []string{"ZIP打包", "ZIP解包", "文件校验"} {
+		for _, bg := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/bg=%t", kind, bg), func(t *testing.T) {
+				f := collectionStart(t, false)
+				name, data := "样本.txt", body
+				if kind == "ZIP解包" {
+					var buf bytes.Buffer
+					w := zip.NewWriter(&buf)
+					entry, e := w.Create(name)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if _, e = entry.Write([]byte(body)); e != nil {
+						t.Fatal(e)
+					}
+					if e = w.Close(); e != nil {
+						t.Fatal(e)
+					}
+					name, data = "样本.zip", buf.String()
+				}
+				sent := assistantFolderTurn(f, "codex", name, data)
+				args := []string{"run", kind, nativeInput + name}
+				if bg {
+					s := f.send(pcObservation(sent, append(args, "--bg")...), "submitted")
+					if s["exit_code"] != 0 || !strings.HasPrefix(s["stdout"].(string), s["job"].(string)+"  "+kind+"  ") {
+						t.Fatal(s)
+					}
+					args = []string{"wait", s["job"].(string)}
+				}
+				v := f.send(pcObservation(sent, args...), "completed")
+				job := v["job"].(string)
+				text, _ := v["stdout"].(string)
+				if v["exit_code"] != 0 || !strings.Contains(text, job+"  "+kind+"  已完成") || strings.HasSuffix(text, "\n") {
+					t.Fatal(v)
+				}
+				if bg {
+					f.reject(pcObservation(sent, args...))
+				}
+				last := f.z.history.Events[len(f.z.history.Events)-1]
+				if last.Outcome == nil || last.Outcome.Job.Table == nil || !last.validOutcome() {
+					t.Fatal("missing receipt")
+				}
+				switch kind {
+				case "ZIP打包":
+					src := "成果/packed-" + job + ".zip"
+					size := len(last.Outcome.Job.File.Data)
+					if v["path"] != src || v["size"] != int64(size) || !strings.HasSuffix(text, "ZIP："+src+"\n大小："+pcSize(float64(size))) {
+						t.Fatal(v)
+					}
+				case "ZIP解包":
+					src := "成果/unpacked-" + job
+					if v["path"] != src || v["size"] != int64(len(body)) || v["files"] != 1 || !strings.HasSuffix(text, "目录："+src+"\n文件：1 个，3 B") {
+						t.Fatal(v)
+					}
+					root := v["path"].(string)
+					assistantFolderLS(f, sent, 1, root, true, 1)
+					get := pcObservation(sent, "get", root+"/样本.txt")
+					collected := f.send(get, "pc-get")
+					if collected["sha256"] != digestFile([]byte(body)) {
+						t.Fatal(collected)
+					}
+					f.reject(get)
+				case "文件校验":
+					sum := digestFile([]byte(body))
+					if v["sha256"] != sum || v["size"] != int64(3) || !strings.HasSuffix(text, "SHA-256："+sum+"\n大小：3 字节") {
+						t.Fatal(v)
+					}
+				}
+				f.restart()
+				turn := f.z.turns[sent["id"].(string)]
+				if turn.stationAnswer != v["result"] || len(f.z.slots) > 0 {
+					t.Fatal("changed private reply or repeated run")
+				}
+			})
+		}
+	}
+}
+
+func TestPCArchiveFailedChecksum(t *testing.T) {
+	for _, bg := range []bool{false, true} {
+		f := collectionStart(t, false)
+		sent := assistantFolderTurn(f, "codex", "a.txt", "abc")
+		args := []string{"run", "文件校验", nativeInput + "a.txt", strings.Repeat("0", 64)}
+		if bg {
+			sub := f.send(pcObservation(sent, append(args, "--bg")...), "submitted")
+			if sub["exit_code"] != 0 {
+				t.Fatal(sub)
+			}
+			args = []string{"wait", sub["job"].(string)}
+		}
+		got := f.send(pcObservation(sent, args...), "failed")
+		text, _ := got["stdout"].(string)
+		if got["exit_code"] != 1 || !strings.Contains(text, "文件校验  失败") || !strings.Contains(text, "SHA-256") ||
+			got["sha256"] != nil || got["path"] != nil || got["size"] != nil {
+			t.Fatal(got)
+		}
+		f.restart()
+		if turn := f.z.turns[sent["id"].(string)]; turn.output != nil || turn.stationAnswer != got["result"] {
+			t.Fatal("published a failed checksum")
+		}
+	}
+}
+
+func TestPCArchiveValidation(t *testing.T) {
+	j := labTask{ID: "x", Task: "ZIP解包", State: "done", Trace: []string{"wait"}, Text: "解包完成，共 1 个文件，3 字节。"}
+	u := &station.UnpackedArchive{Path: "成果/unpacked-x", Files: 1, Bytes: 3}
+	r := &tableReceipt{Progress: []tableProgress{{State: "done"}}, Unpacked: u}
+	j.Table = r
+	if !j.tableOutput(nil, false) {
+		t.Fatal("valid extraction")
+	}
+	u.Bytes = 4
+	if j.tableOutput(nil, false) {
+		t.Fatal("summary disagreement")
+	}
+	for _, bad := range []station.UnpackedArchive{{Path: "成果/unpacked-y"}, {Path: u.Path, Files: 2049}, {Path: u.Path, Bytes: 1<<30 + 1}, {Path: u.Path, Files: -1}} {
+		r.Unpacked = &bad
+		if _, ok := r.stdout(j); ok {
+			t.Fatal("invalid directory", bad)
+		}
+	}
+	j.Task = "文件校验"
+	r.Unpacked = nil
+	sum := strings.Repeat("a", 64)
+	r.Checksum = &station.ArchiveDigest{SHA256: sum, Bytes: 3}
+	j.Text = "文件.txt 共 3 字节，SHA-256 为 " + sum
+	if !j.tableOutput(nil, false) {
+		t.Fatal("valid digest")
+	}
+	r.Checksum.SHA256 = strings.Repeat("b", 64)
+	if j.tableOutput(nil, false) {
+		t.Fatal("summary digest disagreement")
+	}
+	r.Checksum.SHA256 = strings.ToUpper(sum)
+	if _, ok := r.stdout(j); ok {
+		t.Fatal("uppercase digest")
+	}
+	r.Checksum.SHA256 = sum
+	r.Checksum.Bytes = 4<<30 + 1
+	if _, ok := r.stdout(j); ok {
+		t.Fatal("oversized digest input")
+	}
+	j.Task = "ZIP打包"
+	r.Output = &station.OutputFile{Path: "成果/packed-x.zip", Bytes: 5}
+	if _, ok := r.stdout(j); ok {
+		t.Fatal("mixed results")
+	}
+	r.Checksum = nil
+	r.Output.Path = "成果/packed-y.zip"
+	if _, ok := r.stdout(j); ok {
+		t.Fatal("wrong archive")
 	}
 }

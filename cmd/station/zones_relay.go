@@ -7,6 +7,7 @@ import (
 
 	"wscompute/gate"
 	"wscompute/proto"
+	"wscompute/station"
 )
 
 // This private exchange crosses two anonymous pipes only. It is above the
@@ -36,6 +37,7 @@ type stationLease struct {
 }
 
 type stationCall struct {
+	Preferences                  *station.Settings `json:",omitempty"`
 	Address                      stationAddress
 	Op, ID                       string
 	Region                       proto.WorkspaceRegion
@@ -98,6 +100,11 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 	ctx = context.WithValue(ctx, stationResultBudget{}, c.Budget)
 	switch c.Op {
 	case "open", "status":
+	case "preferences":
+		if c.Preferences == nil {
+			return stationReply{}, errRestore
+		}
+		err = s.applyPreferences(*c.Preferences)
 	case "configure":
 		err = s.configure(ctx, c.Region)
 	case "close":

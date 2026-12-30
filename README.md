@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 55 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 56 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [47 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,815 次交互、186 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [48 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,872 次交互、190 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -54,6 +54,7 @@ python scripts/three_zones.py --all
 | 53 | [两位助手在二号站复核表格，交回 CSV 和数值工作簿](docs/ASSISTANT-TABLES.md) |
 | 54 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 | 55 | [失败回执、超大预览和文件改名](docs/RETURNED-MENTIONS.md)，重启后核对原私聊收到的内容 |
+| 56 | [从空主机到原私聊取件](docs/STATION-PREFERENCES.md)，清点资源、分配分区、设置二号站并检查双向授权 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -121,6 +122,8 @@ python scripts/three_zones.py --all
 有 Go 和 Python 时，在仓库根目录运行 `python scripts/workers.py`。用一条私聊附件和一条群聊提问检查三次重启后的结果，包括同一请求是否再次提交、算力站是否重复计算和答复是否进入原会话。详细步骤见[跨进程交接](docs/WORKERS.md)。
 
 ## 打开本机面板
+
+**要试一台电脑的权限**，在工作区卡片中打开「本地算力站」，再选「2 号电脑设置」。暂停或取消固定任务只影响这台电脑。恢复后，电脑和工作区都允许的任务才可提交。详见[本机设置和队列](docs/STATION-PREFERENCES.md)。
 
 **首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再打包示例文件。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
 
@@ -236,6 +239,7 @@ flowchart LR
 | [私聊首段已确认，迁移其余正文与 ZIP 领取提示](docs/ASSISTANT-PARTIAL.md) | `python scripts/assistant_partial.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [表格失败与改名交付](docs/RETURNED-MENTIONS.md) | `python scripts/assistant_receipts.py` |
+| [从分配工作区到二号站打包](docs/STATION-PREFERENCES.md) | `python scripts/assistant_desktop.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
 | [上传、受理和下载时分别重启工作区，按原编号领取](docs/REATTACH.md) | `python scripts/reattach.py` |
@@ -281,5 +285,5 @@ flowchart LR
 - **20 个 `pc` 一级命令**均有[三区助手入口](docs/ASSISTANT-PC.md#原版对照范围)。`pc script` 限固定字符串校验。[`pc exec`](docs/ASSISTANT-EXEC.md) 仅在 `-offline-zones-vm` 使用临时子进程，文件核验限本轮同步的 `in` 项目。
 - `pc exec` 通过[参数解析](docs/ASSISTANT-EXEC-ARGS.md)后仍需核对权限和固定操作清单，不支持任意命令、Shell 或真实服务。
 - [算力协议帧](docs/COMPUTE-PROTO.md)的 298 项对照全部一致，另列 19 项类型边界。[配对与巡检](docs/PAIRING-LOOP.md)的 2,820 项观测中，2,802 项一致，18 项保留更严格的本地拒绝规则。两组均使用合成输入，未验证真实账号、服务日志或跨机握手。
-- [分区覆盖表](docs/ZONE-COVERAGE.md#按原模块盘点)按原模块统计。工作区控制面有 11 / 46 个模块、微信通信区有 18 / 36 个模块的主要离线规则已对照，合计 29 / 82 个，其余 53 个仅部分覆盖。源码级等价和整套生产部署尚未验证。
+- [分区覆盖表](docs/ZONE-COVERAGE.md#按原模块盘点)按原模块统计。工作区控制面有 12 / 46 个模块、微信通信区有 19 / 36 个模块的主要离线规则已对照，合计 31 / 82 个，其余 51 个仅部分覆盖。源码级等价和整套生产部署尚未验证。
 - 本仓库以 `main` 为维护分支。新增逻辑请附带可重复执行的合成测试。原始部署、反汇编文件、安装包、工具和模型、聊天数据与凭据保留在仓库之外。

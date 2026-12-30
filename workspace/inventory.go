@@ -50,12 +50,14 @@ type InventoryOccupied struct {
 }
 
 type InventoryReport struct {
-	Capacity     InventoryCapacity `json:"capacity"`
-	Occupied     InventoryOccupied `json:"occupied"`
-	firstPort    int
-	invalidPorts bool
-	extraIDs     []string
-	links        []string
+	Capacity         InventoryCapacity `json:"capacity"`
+	Occupied         InventoryOccupied `json:"occupied"`
+	firstPort        int
+	invalidPorts     bool
+	failedInspection bool
+	extraPorts       []int
+	extraIDs         []string
+	links            []string
 }
 
 var (
@@ -157,16 +159,22 @@ func inventoryListenPorts(text string, first int) []int {
 	return inventoryKeys(found)
 }
 
+const inventoryMarker = "# managed-by: workspace-mgr"
+
 func inventoryManaged(text string) bool {
 	for i, line := range inventoryLines(text) {
 		if i == 5 {
 			break
 		}
-		if strings.TrimSpace(line) == "# managed-by: workspace-mgr" {
+		if strings.TrimSpace(line) == inventoryMarker {
 			return true
 		}
 	}
 	return false
+}
+
+func inventoryBasename(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
 func inventoryDeclarations(items []InventoryDeclaration, first int, out *InventoryOccupied) error {
@@ -176,7 +184,7 @@ func inventoryDeclarations(items []InventoryDeclaration, first int, out *Invento
 		if item.NonRegular || item.Text == "" {
 			continue
 		}
-		if item.Name == "" || item.Name == "." || item.Name == ".." || strings.ContainsAny(item.Name, "/\\") || strings.IndexFunc(item.Name, unicode.IsControl) >= 0 {
+		if !inventoryBasename(item.Name) {
 			return ErrInvalid
 		}
 		var prefix string
@@ -220,6 +228,10 @@ func inventoryDeclarations(items []InventoryDeclaration, first int, out *Invento
 // SummarizeInventory only parses its arguments. A nil records slice denotes
 // an unavailable store. A non-nil empty slice represents a known empty store.
 func SummarizeInventory(s InventorySnapshot, records []Record) (InventoryReport, error) {
+	return summarizeInventory(s, records, inventoryListenPorts)
+}
+
+func summarizeInventory(s InventorySnapshot, records []Record, listenPorts func(string, int) []int) (InventoryReport, error) {
 	if s.PortGroup < 0 || s.PortGroup > 3 {
 		return InventoryReport{}, ErrInvalid
 	}
@@ -229,10 +241,10 @@ func SummarizeInventory(s InventorySnapshot, records []Record) (InventoryReport,
 	inventorySubnets(s.Routes, subnets)
 	out := InventoryOccupied{
 		NetNS: inventoryNames(s.NetNS), Subnets: inventoryKeys(subnets), Users: inventoryUsers(s.Users),
-		HostPorts: inventoryListenPorts(s.Listeners, first), NSPorts: map[string][]int{},
+		HostPorts: listenPorts(s.Listeners, first), NSPorts: map[string][]int{},
 	}
 	for _, name := range out.NetNS {
-		if ports := inventoryListenPorts(s.NSListeners[name], first); len(ports) > 0 {
+		if ports := listenPorts(s.NSListeners[name], first); len(ports) > 0 {
 			out.NSPorts[name] = ports
 		}
 	}
@@ -247,6 +259,9 @@ func SummarizeInventory(s InventorySnapshot, records []Record) (InventoryReport,
 // NextSlot projects the first free ID and the independently selected port.
 // This does not reserve resources. Pass a current snapshot before each use.
 func (r InventoryReport) NextSlot(records []Record) (string, int, error) {
+	if r.failedInspection {
+		return "", 0, &AllocationError{6, "清点资源", "这一步失败"}
+	}
 	if r.firstPort == 0 || r.invalidPorts {
 		return "", 0, ErrInvalid
 	}
@@ -262,7 +277,7 @@ func (r InventoryReport) NextSlot(records []Record) (string, int, error) {
 			ids[name] = true
 		}
 	}
-	for _, list := range [][]int{o.HostPorts, o.DeclaredPorts, r.Capacity.ReservedPorts} {
+	for _, list := range [][]int{o.HostPorts, o.DeclaredPorts, r.Capacity.ReservedPorts, r.extraPorts} {
 		for _, port := range list {
 			ports[port] = true
 		}

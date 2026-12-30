@@ -234,6 +234,61 @@ async function stationReport(rec){
     ...lines,...summary,line(spacer(),button("返回站点",()=>stations(rec))));
 }
 
+async function desktopPreferences(rec,slot){
+  const base="/api/workspaces/"+rec.id+"/stations/"+slot+"/";
+  const d=await request(base+"state");
+  const cfg=d.settings, status=d.status;
+  const ready=status.effective.includes("task");
+  const state=d.expired?"授权到期":cfg.disconnected?"连接已关闭":!status.online?"等待电脑上线":
+    cfg.paused?"已暂停":!status.allowed.includes("task")?"工作区未授权":!ready?"电脑未允许":"可接收任务";
+  const limits=[
+    ["max_jobs","并发任务数",1,d.jobs_max],
+    ["cpu_percent","CPU 上限 (%)",10,100],
+    ["memory_mb","内存上限 (MiB)",512,d.memory_max_mb],
+    ["folder_gb","共享目录上限 (GiB)",1,100000]
+  ].map(([key,label,min,max])=>{
+    const c=field(label,"number",cfg[key]);
+    Object.assign(c.el,{name:key,min,max,step:1,required:true});
+    return {key,...c};
+  });
+  const toggle=(label,checked)=>{
+    const c=field(label,"checkbox","");
+    c.el.checked=checked;
+    c.box.className="line";
+    return c;
+  };
+  const paused=toggle("暂停这台电脑",cfg.paused);
+  const auto=toggle("关闭自动更新",!!cfg.update_disabled);
+  const names={task:"固定任务",script:"脚本验证",native:"客机操作"};
+  const tiers=d.supported.map(k=>({key:k,...toggle(names[k]||k,cfg.tiers.includes(k))}));
+  const save=()=>{
+    const body={tiers:tiers.filter(t=>t.el.checked).map(t=>t.key),
+      paused:paused.el.checked,update_disabled:auto.el.checked};
+    for(const f of limits)body[f.key]=f.el.valueAsNumber;
+    return request(base+"settings",body);
+  };
+  const onConnection=()=>update(()=>request(base+"connection",{disconnected:!cfg.disconnected}));
+  const control=line(button(cfg.disconnected?"请求重连":"暂时离线",onConnection),
+    small("保留配对和本机设置"));
+  if(!cfg.disconnected&&!status.online){
+    control.append(button("模拟电脑上线",()=>update(async()=>{
+      const current=(await request("/api/workspaces")).find(w=>w.id===rec.id);
+      const rows=current?.compute?.stations;
+      if(!rows?.some(s=>s.slot===slot))throw Error("站点已移除，请重新加载。");
+      await eventCall("stations",{id:rec.id,mode:current.compute.mode||current.stationMode,
+        stations:rows.map(s=>s.slot===slot?{...s,online:true}:s)});
+    })));
+  }
+  const title=line(node("strong","",d.label||("电脑 "+slot)),small(rec.id),
+    spacer(),node("span","pill "+(ready?"running":""),state));
+  const tierNote=hint("工作区授权范围和本机勾选项同时生效。暂停或取消授权会停止对应的排队和运行中任务，恢复后需重新提交。");
+  const resources=node("div","pair",...limits.map(c=>c.box));
+  const info=hint("离线电脑模拟 "+d.host.cpu_count+" 核、"+d.host.memory_mb+" MiB。并发数控制任务队列，资源预算和更新开关不会修改宿主机。");
+  show(slot+" 号站 · 电脑设置",title,control,
+    form("保存电脑设置",save,line(paused.box,...tiers.map(t=>t.box)),tierNote,resources,auto.box,info),
+    line(button("返回站点",()=>stations(rec))));
+}
+
 function stations(rec){
   if(rec.computeDisabled){
     show("本地算力站 · "+rec.id,hint("导入的主机配置未启用算力站。当前分区无法登记站点或运行固定任务。"));
@@ -260,7 +315,7 @@ function stations(rec){
     for(const s of list){
       const disconnect=()=>show("断开算力站",hint("将清空「"+s.label+"」的临时目录，保留槽位备注。"),
         line(spacer(),button("取消",()=>stations(rec)),button("确认断开",()=>update(()=>change(rec,"compute/disconnect",{slot:s.slot})),"danger")));
-      nodes.push(line(s.label||("站点 "+s.slot),spacer(),button("断开 "+s.slot+" 号站",disconnect)));
+      nodes.push(line(s.label||("站点 "+s.slot),spacer(),button(s.slot+" 号电脑设置",()=>run(()=>desktopPreferences(rec,s.slot))),button("断开 "+s.slot+" 号站",disconnect)));
     }
   }
   if(selected.work===rec.id&&list.length){
@@ -694,7 +749,8 @@ async function refresh(){
   if(!comm)$("bridgeStatus").open=false;
   readBridgeStatus();
   const slot=work?.compute?.stations.find(s=>s.slot===status.slot);
-  const ready=slot?.online&&!slot.paused&&!slot.expired;
+  const ownerOff=work?.compute?.localTaskDisabled?.includes(status.slot);
+  const ready=slot?.online&&!slot.paused&&!slot.expired&&!ownerOff&&work.compute.taskEnabled;
   const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));
   $("route").replaceChildren(
     step("微信通讯区",comm?.name,comm?.wxbridge?.state==="running"),
@@ -707,7 +763,11 @@ async function refresh(){
     comm.wxbridge?.state!=="running"?"请检查通讯区的桌面和微信桥服务。":
     !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
     work?.computeDisabled?"当前主机配置未启用算力站。":
-    !ready?"请在工作区的「本地算力站」中勾选一台站点。":
+    !slot?"请在工作区的「本地算力站」中勾选一台站点。":
+    slot.expired?"当前站点已到期，请先续期。":
+    !slot.online?"当前电脑离线，请在「电脑设置」中重连并确认上线。":
+    slot.paused?"当前电脑已暂停，请在「电脑设置」中取消暂停。":
+    ownerOff?"请在「"+slot.slot+" 号电脑设置」中勾选「固定任务」。":
     !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));

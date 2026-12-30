@@ -212,10 +212,15 @@ func (z *zoneSession) stationView(id string) (workspace.ComputeStatus, error) {
 		has = true
 	}
 	if !has {
+		z.applyDesktopReport(&base)
 		return base, nil
 	}
 	if z.legacySlotList {
-		return z.manager.ComputeTelemetry(id, z.now, q)
+		view, err := z.manager.ComputeTelemetry(id, z.now, q)
+		if err == nil {
+			z.applyDesktopReport(&view)
+		}
+		return view, err
 	}
 	report, err := z.manager.ComputeTelemetryAllSlots(id, z.now, q)
 	if err == nil {
@@ -227,6 +232,9 @@ func (z *zoneSession) stationView(id string) (workspace.ComputeStatus, error) {
 				break
 			}
 		}
+	}
+	if err == nil {
+		z.applyDesktopReport(&report)
 	}
 	return report, err
 }

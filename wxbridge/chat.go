@@ -93,9 +93,9 @@ func GroupRows(group string, lines []OCRLine) []int {
 		return nil
 	}
 	var ids []int
-	want := core(group)
+	want := groupCore(group)
 	for i, line := range lines {
-		if matchesGroupHint(want, line.Text) {
+		if groupListHint(want, line.Text) {
 			ids = append(ids, i)
 		}
 	}
@@ -169,6 +169,16 @@ func mentionedNear(lines []OCRLine, row OCRLine) bool {
 // UnreadChats scans the cropped list, never the message panel. Private
 // candidates follow screen order. Mentioned groups follow roster order.
 func (b *Bridge) UnreadChats(img image.Image, lines []OCRLine) ([]string, error) {
+	return b.unreadChats(img, lines, false)
+}
+
+// UnreadChatsLegacy preserves recorded list decisions made before the
+// common title rules were shared by list recognition and diagnostics.
+func (b *Bridge) UnreadChatsLegacy(img image.Image, lines []OCRLine) ([]string, error) {
+	return b.unreadChats(img, lines, true)
+}
+
+func (b *Bridge) unreadChats(img image.Image, lines []OCRLine, legacy bool) ([]string, error) {
 	if img == nil || !validBounds(img.Bounds()) {
 		return nil, errChatLayout
 	}
@@ -179,19 +189,49 @@ func (b *Bridge) UnreadChats(img image.Image, lines []OCRLine) ([]string, error)
 	hasBadge := samplePanel(img, img.Bounds()).badges()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	candidate, groupHint := b.ocrCandidate, groupListHint
+	if legacy {
+		candidate, groupHint = b.selectRoute, matchesGroupHint
+	}
 	out := []string{}
 	for _, l := range lines {
-		p := b.selectRoute(l.Text)
-		if p != nil && !p.group() && !slices.Contains(out, p.name) && hasBadge(l) {
+		if !hasBadge(l) {
+			continue
+		}
+		p := candidate(l.Text)
+		if p != nil && !p.group() && !slices.Contains(out, p.name) {
 			out = append(out, p.name)
+		}
+	}
+	// Do not suggest two different groups that collapse to the same
+	// comparison key. Existing rosters remain loadable for exact peers.
+	var groups map[string]*route
+	if !legacy {
+		groups = make(map[string]*route)
+		for _, p := range b.routes {
+			if p.group() {
+				key := groupCore(p.name)
+				if _, found := groups[key]; found {
+					groups[key] = nil
+				} else {
+					groups[key] = p
+				}
+			}
 		}
 	}
 	for _, p := range b.routes {
 		if !p.group() {
 			continue
 		}
+		want := p.title
+		if !legacy {
+			want = groupCore(p.name)
+			if groups[want] != p {
+				continue
+			}
+		}
 		for _, l := range lines {
-			if matchesGroupHint(p.title, l.Text) && mentionedNear(lines, l) {
+			if groupHint(want, l.Text) && mentionedNear(lines, l) {
 				out = append(out, p.name)
 				break
 			}

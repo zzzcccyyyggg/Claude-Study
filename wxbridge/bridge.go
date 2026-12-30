@@ -339,7 +339,9 @@ func (r Result) reply(to, text string) Result {
 func (b *Bridge) Handle(now time.Time, e Event) Result {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.handle(now, b.selectRoute(e.Title), e)
+	p := b.ocrCandidate(e.Title)
+	e.Sender = p.ocrSender(e.Sender)
+	return b.handle(now, p, e)
 }
 
 // HandleSelected is the stricter entry point for a caller that already

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"reflect"
 	"strings"
 )
 
@@ -8,6 +9,8 @@ import (
 // service reports and input documents are supplied by the offline caller.
 type HostStatusSnapshot struct {
 	InventorySnapshot
+	Inventory *InventorySource `json:"inventory,omitempty"`
+
 	OSRelease            string         `json:"osRelease"`
 	Machine              string         `json:"machine"`
 	PAMInstalled         bool           `json:"pamInstalled"`
@@ -94,6 +97,16 @@ func ReadyHostStatusSnapshot() HostStatusSnapshot {
 func SummarizeHostStatus(s HostStatusSnapshot, records []Record) (HostStatusReport, error) {
 	if s.StoreError {
 		records = nil
+	}
+	if s.Inventory != nil {
+		if !reflect.ValueOf(s.InventorySnapshot).IsZero() {
+			return HostStatusReport{}, ErrInvalid
+		}
+		inv, err := s.Inventory.collect(records)
+		if err != nil {
+			return HostStatusReport{}, err
+		}
+		return statusWithInventory(s, inv, ParseHostFeatures(inventoryFileText(s.Inventory.Limits)))
 	}
 	inv, err := SummarizeInventory(s.InventorySnapshot, records)
 	if err != nil {

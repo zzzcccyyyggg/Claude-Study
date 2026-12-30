@@ -52,12 +52,20 @@ func (m *Manager) AllocateJSON(raw []byte) (Record, error) {
 }
 
 func (m *Manager) createJSON(raw []byte, provision bool) (Record, error) {
+	q, err := decodeCreateJSON(raw)
+	if err != nil {
+		return Record{}, err
+	}
+	return m.create(q, provision)
+}
+
+func decodeCreateJSON(raw []byte) (CreateRequest, error) {
 	// A blank input selects defaults before the JSON byte budget is tested.
 	if featureTrim(string(raw)) == "" {
-		return m.create(CreateRequest{}, provision)
+		return CreateRequest{}, nil
 	}
 	if len(raw) > 512 {
-		return Record{}, ErrInvalid
+		return CreateRequest{}, ErrInvalid
 	}
 	var q CreateRequest
 	keys, e := requestFields(raw, map[string]any{
@@ -68,9 +76,9 @@ func (m *Manager) createJSON(raw []byte, provision bool) (Record, error) {
 		keys["role"] && q.Role == "" || keys["contact"] && q.Contact == "" || keys["user"] && q.User == "" ||
 		keys["requireMihomo"] && !q.RequireMihomo ||
 		q.Role != Comm && (keys["target"] || keys["contact"]) {
-		return Record{}, ErrInvalid
+		return CreateRequest{}, ErrInvalid
 	}
-	return m.create(q, provision)
+	return q, nil
 }
 
 func (m *Manager) SetContactsJSON(id string, raw []byte) error {

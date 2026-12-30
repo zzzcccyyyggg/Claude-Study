@@ -31,6 +31,7 @@ type pcInventory struct {
 	host     workspace.ComputeStatus
 	observed [4]workspace.ComputeSlot
 	live     [4]*proto.PcStatus
+	local    [4]*workspace.DesktopStation
 }
 
 func (z *zoneSession) pcInventory(q zoneInput) (*pcInventory, error) {
@@ -83,6 +84,9 @@ func (z *zoneSession) pcInventory(q zoneInput) (*pcInventory, error) {
 		r := &p.Stations[v.Slot-1]
 		r.Paired, r.Label, r.Expires, r.Expired = true, v.Label, v.Expires, v.Expired
 		obs := p.observed[v.Slot]
+		if d, e := z.manager.DesktopStation(z.work, v.Slot); e == nil && d.Configured {
+			p.local[v.Slot] = &d
+		}
 		r.Online = v.Online && (!z.legacyStationPolicy || !v.Expired) && obs.Online
 		r.Paused = r.Online && (v.Paused || obs.Paused)
 		// A listing asks every existing gateway, but a status read probes
@@ -197,6 +201,16 @@ func (p *pcInventory) status(s pcStation) proto.PcStatus {
 		station = proto.StationStatus{Version: live.Version, Tiers: live.Station, Paused: s.Paused || live.Paused,
 			VMState: live.VMState, VMWebSharing: live.VMWebSharing, VMDesktopConnected: live.VMDesktopConnected,
 			Queue: live.Queue, UsedMB: live.UsedMB, LimitMB: live.LimitMB, Workload: live.Workload, UpdateTarget: live.UpdateTarget}
+	}
+	if d := p.local[s.Slot]; d != nil && live == nil {
+		station.Tiers = d.Status.Mine
+		station.LimitMB = int64(d.Settings.FolderGB) * 1024
+		if station.Workload == nil {
+			station.Workload = &proto.Workload{Running: []proto.ActiveJob{}}
+		}
+		w := *station.Workload
+		w.MaxJobs, w.CPUPercent, w.MemoryMB = d.Settings.MaxJobs, d.Settings.CPUPercent, d.Settings.MemoryMB
+		station.Workload = &w
 	}
 	base := gate.Snapshot{Policy: gate.PolicyFile{Server: p.host.Server, Set: p.host.Set}, Station: &station, Paired: true}
 	st := base.Status()

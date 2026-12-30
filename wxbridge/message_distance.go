@@ -91,8 +91,14 @@ type matchWord struct {
 // two bitsets. Each word processes 64 code points. Store only non-empty
 // character masks so a long message of distinct CJK runes uses linear space.
 func withinMessageDistance(text, pattern []rune, limit int) bool {
+	return boundedEditDistance(text, pattern, limit) <= limit
+}
+
+// boundedEditDistance returns the exact distance up to limit. Scores
+// above that threshold may stop early once no suffix could rescue them.
+func boundedEditDistance(text, pattern []rune, limit int) int {
 	if len(pattern) == 0 {
-		return len(text) <= limit
+		return len(text)
 	}
 	positions := make(map[rune][]matchWord)
 	for i, c := range pattern {
@@ -140,8 +146,8 @@ func withinMessageDistance(text, pattern []rune, limit int) bool {
 			negative[j] = plus & vertical
 		}
 		if score-(len(text)-1-i) > limit {
-			return false
+			return limit + 1
 		}
 	}
-	return score <= limit
+	return score
 }

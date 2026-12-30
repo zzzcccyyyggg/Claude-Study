@@ -13,14 +13,17 @@ import (
 )
 
 // Keep terminal observations separate from the short, private reply offered
-// to the chat. Old journals without observations retain their original rows.
+// to the chat. Archive tasks share the same transcript and opt-in history
+// field. Old journals without observations retain their original rows.
 type tableReceipt struct {
-	Progress []tableProgress      `json:"progress"`
-	CSV      *station.CSVOverview `json:"csv,omitempty"`
-	Stats    *station.CSVStats    `json:"stats,omitempty"`
-	Query    *station.CSVQuery    `json:"query,omitempty"`
-	Counts   *tableCounts         `json:"query_counts,omitempty"`
-	Output   *station.OutputFile  `json:"output,omitempty"`
+	Progress []tableProgress          `json:"progress"`
+	CSV      *station.CSVOverview     `json:"csv,omitempty"`
+	Stats    *station.CSVStats        `json:"stats,omitempty"`
+	Query    *station.CSVQuery        `json:"query,omitempty"`
+	Counts   *tableCounts             `json:"query_counts,omitempty"`
+	Output   *station.OutputFile      `json:"output,omitempty"`
+	Checksum *station.ArchiveDigest   `json:"checksum,omitempty"`
+	Unpacked *station.UnpackedArchive `json:"unpacked,omitempty"`
 }
 type tableProgress struct {
 	State   string `json:"state"`
@@ -35,6 +38,12 @@ func tableTask(name string) bool {
 	}
 	return false
 }
+
+func archiveTask(name string) bool {
+	return name == "ZIP打包" || name == "ZIP解包" || name == "文件校验"
+}
+
+var archiveDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // The original client uses JSON string quoting, then escapes every
 // nonprintable code point, including nonbreaking spaces and format marks.
@@ -182,11 +191,25 @@ func (r *tableReceipt) summary(j labTask) (string, bool) {
 	if (r.CSV != nil) != (done && j.Task == "表格概览") || (r.Stats != nil) != (done && j.Task == "表格统计") ||
 		(r.Query != nil || r.Counts != nil) != (done && j.Task == "表格查询") ||
 		r.Counts != nil && (r.Query != nil || !r.Counts.valid()) ||
-		(r.Output != nil) != (done && (j.Task == "表格查询" || j.Task == "表格转Excel")) {
+		(r.Checksum != nil) != (done && j.Task == "文件校验") ||
+		(r.Unpacked != nil) != (done && j.Task == "ZIP解包") ||
+		(r.Output != nil) != (done && (j.Task == "表格查询" || j.Task == "表格转Excel" || j.Task == "ZIP打包")) {
 		return "", false
 	}
 	if !done {
 		return "", true
+	}
+	if d := r.Checksum; d != nil {
+		if !archiveDigestPattern.MatchString(d.SHA256) || d.Bytes < 0 || d.Bytes > 4<<30 {
+			return "", false
+		}
+		return fmt.Sprintf("SHA-256：%s\n大小：%d 字节", d.SHA256, d.Bytes), true
+	}
+	if u := r.Unpacked; u != nil {
+		if u.Path != "成果/unpacked-"+j.ID || u.Files < 0 || u.Files > 2048 || u.Bytes < 0 || u.Bytes > 1<<30 {
+			return "", false
+		}
+		return fmt.Sprintf("目录：%s\n文件：%d 个，%s", u.Path, u.Files, pcSize(float64(u.Bytes))), true
 	}
 	if r.CSV != nil {
 		return tableOverview(r.CSV)
@@ -215,11 +238,17 @@ func (r *tableReceipt) summary(j labTask) (string, bool) {
 }
 
 func (r *tableReceipt) stdout(j labTask) (string, bool) {
-	if r == nil || !tableTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || len(r.Progress) == 0 ||
+	if r == nil || !tableTask(j.Task) && !archiveTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || len(r.Progress) == 0 ||
 		r.Progress[len(r.Progress)-1].State != j.State {
 		return "", false
 	}
-	if raw := nativeJSON(r); len(raw) > station.InlineBytes || restrictedJSON(raw) {
+	// Archives have no preview. Keep their trace inside the standard
+	// observation allowance, leaving room for station metadata and requests.
+	limit := station.InlineBytes
+	if archiveTask(j.Task) {
+		limit = 32 << 10
+	}
+	if raw := nativeJSON(r); len(raw) > limit || restrictedJSON(raw) {
 		return "", false
 	}
 	labels := map[string]string{"queued": "排队中", "running": "运行中", "cancelling": "正在取消", "done": "已完成", "cancelled": "已取消", "failed": "失败"}
@@ -251,14 +280,14 @@ func (r *tableReceipt) stdout(j labTask) (string, bool) {
 }
 
 func tableObservation(info station.JobInfo) *tableReceipt {
-	if !tableTask(info.Task) {
+	if !tableTask(info.Task) && !archiveTask(info.Task) {
 		return nil
 	}
 	visible := func(s string, n int) string {
 		r := []rune(pcVisible(s))
 		return string(r[:min(len(r), n)])
 	}
-	return &tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output,
+	return &tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Checksum: info.Checksum, Unpacked: info.Unpacked,
 		Progress: []tableProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
 }
 
@@ -293,6 +322,14 @@ func (j labTask) tableOutput(out row, background bool) bool {
 	} else if j.State == "done" {
 		var expected string
 		switch {
+		case r.Checksum != nil:
+			m := checksumSummary.FindStringSubmatch(j.Text)
+			if m == nil || !station.ValidSharedName(m[1]) {
+				return false
+			}
+			expected = fmt.Sprintf("%s 共 %d 字节，SHA-256 为 %s", m[1], r.Checksum.Bytes, r.Checksum.SHA256)
+		case r.Unpacked != nil:
+			expected = fmt.Sprintf("解包完成，共 %d 个文件，%d 字节。", r.Unpacked.Files, r.Unpacked.Bytes)
 		case r.CSV != nil:
 			expected = fmt.Sprintf("表格共 %d 行，%d 列。", r.CSV.Rows, len(r.CSV.Columns))
 		case r.Stats != nil:
@@ -312,6 +349,14 @@ func (j labTask) tableOutput(out row, background bool) bool {
 	}
 	if out != nil {
 		out["stdout"], out["exit_code"] = text, 0
+		switch {
+		case r.Checksum != nil:
+			out["sha256"], out["size"] = r.Checksum.SHA256, r.Checksum.Bytes
+		case r.Unpacked != nil:
+			out["path"], out["files"], out["size"] = r.Unpacked.Path, r.Unpacked.Files, r.Unpacked.Bytes
+		case j.Task == "ZIP打包" && r.Output != nil:
+			out["path"], out["size"] = r.Output.Path, r.Output.Bytes
+		}
 		if !background && j.State != "done" {
 			out["exit_code"] = 1
 		}

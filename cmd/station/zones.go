@@ -105,6 +105,7 @@ type zoneSession struct {
 	legacySlotList, usedSlotList bool
 	legacyMentions               bool
 	usedReturnedNames            bool
+	legacyListNames              bool
 	unboundModes                 map[string]pendingMode
 	legacyMessages, legacyReply  bool
 	legacyFileLink, legacyFiles  bool
@@ -1076,6 +1077,10 @@ func (z *zoneSession) prepareStation(ctx context.Context, slot int, region proto
 				s.close()
 				return nil, errNoTurn
 			}
+		}
+		if err := z.configureDesktop(s, slot); err != nil {
+			s.close()
+			return nil, errNoTurn
 		}
 		z.slots[slot] = s
 	}

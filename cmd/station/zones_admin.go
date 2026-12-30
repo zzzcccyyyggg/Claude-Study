@@ -88,6 +88,10 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 		if errors.As(err, &ports) {
 			return adminFailure(ports.Code, ports.Step, ports.Message)
 		}
+		var alloc *workspace.AllocationError
+		if errors.As(err, &alloc) {
+			return adminFailure(alloc.Code, alloc.Step, alloc.Message)
+		}
 		var se *workspace.SetupError
 		if errors.As(err, &se) {
 			failure := adminFailure(se.Code, se.Step, se.Message)
@@ -230,6 +234,15 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 		return workspace.CheckCommPackages(fixture), nil
 	case "allocate":
+		// A supplied pair of inventory samples stands in for two distinct
+		// reads. Keep the operator's original JSON intact through both scans.
+		var observed struct {
+			Request   json.RawMessage          `json:"request"`
+			Inventory *workspace.InventoryFlow `json:"inventory"`
+		}
+		if station.DecodeStrict(raw, &observed) == nil && observed.Inventory != nil && len(observed.Request) > 0 {
+			return m.AllocateInventoryJSON(observed.Request, *observed.Inventory)
+		}
 		return m.AllocateJSON(raw)
 	case "destroy":
 		return z.retireObserved(id, cmd.Option == "--keep-home", raw)

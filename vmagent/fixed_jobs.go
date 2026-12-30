@@ -246,6 +246,25 @@ func (j *FixedJobs) allowedLocked(script bool) bool {
 func (j *FixedJobs) SetPermissions(task, script bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	j.setPermissionsLocked(task, script)
+}
+
+// SetLocalPolicy serializes a synthetic owner's job ceiling and permissions
+// with queue admission and result publication. A lower limit drains existing
+// work; a withdrawn permission also cancels already admitted work.
+func (j *FixedJobs) SetLocalPolicy(limit int, task, script bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.setPermissionsLocked(task, script)
+	limit = min(max(limit, 1), 16)
+	if j.limit != limit {
+		j.limit = limit
+		j.scheduleLocked()
+		j.notify()
+	}
+}
+
+func (j *FixedJobs) setPermissionsLocked(task, script bool) {
 	if j.denyTask == !task && j.denyScript == !script {
 		return
 	}

@@ -10,7 +10,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 from assistant_folder import SECOND, deny, listing, usage
-from assistant_pc import pc, submit_message
+from assistant_pc import pc, submit_message, unpacked_path
 from assistant_policy import compute
 from assistant_put import put
 from bootstrap import check
@@ -48,8 +48,8 @@ def unpack(step, agent, name, samples, question):
     trace = item["requests"]
     check(item["slot"] == 2 and item["task"] == "ZIP解包" and trace[0] == "run"
           and set(trace[1:]) <= {"wait"}, item)
-    base = "成果/unpacked-" + item["job"] + "/"
     sizes = {path: len(text.encode()) for path, (text, _) in samples.items()}
+    base = unpacked_path(item, len(sizes), sum(sizes.values()))
     usage(step, key, base, len(samples), len(samples), sum(sizes.values()))
     for path, size in sizes.items():
         folder, leaf = path.split("/")

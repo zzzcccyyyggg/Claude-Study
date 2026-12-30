@@ -144,7 +144,7 @@ func (g *zoneVMGuest) serve(ms *mux.Session) {
 		if e != nil || g.handle(ctx, sess, m) != nil {
 			return
 		}
-		if m.T == "policy" && g.policyApplied != nil {
+		if (m.T == "policy" || m.T == ownerGuestPause) && g.policyApplied != nil {
 			select {
 			case g.policyApplied <- struct{}{}:
 			case <-ms.Done():
@@ -205,12 +205,22 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 	var states []string
 	var err error
 	var result any = struct{}{}
+	ownerStop := m.T == ownerGuestPause
+	if ownerStop {
+		if g.policyApplied == nil || m.ID != 0 {
+			return errors.New("unexpected owner event")
+		}
+		m.T = "policy"
+	}
 	switch m.T {
 	case "policy":
 		next := g.grants
 		p, e := next.apply(m)
 		if e != nil {
 			return e
+		}
+		if ownerStop && (next.native || p.Region != nil) {
+			return errors.New("invalid owner pause")
 		}
 		if !next.native {
 			g.grants = next
@@ -223,6 +233,9 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			if g.guest != nil {
 				g.guest.Close()
 				g.guest = nil
+			}
+			if ownerStop {
+				states, err = g.power.Stop(station.GuestActivity{})
 			}
 		}
 		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
