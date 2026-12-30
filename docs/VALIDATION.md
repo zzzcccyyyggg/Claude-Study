@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
-| `python scripts/three_zones.py --all` | [完整 68 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十七组流程 | 5156 | 240 |
+| `python scripts/three_zones.py --all` | [完整 69 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十八组流程 | 5201 | 242 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 60 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 68 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 61 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 69 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 68 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 69 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -68,6 +68,7 @@
 | 66 | [assistant_media_archive](ASSISTANT-MEDIA-ARCHIVE.md) | 50 | 3 |
 | 67 | [assistant_get_series](ASSISTANT-GET-SERIES.md) | 74 | 3 |
 | 68 | [assistant_get_tree](ASSISTANT-GET-TREE.md) | 57 | 3 |
+| 69 | [assistant_put_tree](ASSISTANT-PUT-TREE.md) | 45 | 2 |
 
 ### 分别复测
 
@@ -108,6 +109,7 @@ python scripts/assistant_claim_retry.py
 python scripts/assistant_media_archive.py
 python scripts/assistant_get_series.py
 python scripts/assistant_get_tree.py
+python scripts/assistant_put_tree.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -172,6 +174,7 @@ python scripts/package_source.py
 | [assistant_media_archive.py](../scripts/assistant_media_archive.py) | [微信桥恢复和同名打包](ASSISTANT-MEDIA-ARCHIVE.md)。结合开关故障、名单、图片复制重试、两次重启和原联系人的领取回执 |
 | [assistant_get_series.py](../scripts/assistant_get_series.py) | [同名文件分次取回](ASSISTANT-GET-SERIES.md)。同屏说明只交出一个请求，取件跨工作区重启，普通主机迁移后逐项核对交付和缺件。 |
 | [assistant_get_tree.py](../scripts/assistant_get_tree.py) | [解包后取整个目录](ASSISTANT-GET-TREE.md)。两种目标写法、保留或替换初稿、跳过空文件、普通主机迁移及顶层领取。 |
+| [assistant_put_tree.py](../scripts/assistant_put_tree.py) | [按目录上传入件](ASSISTANT-PUT-TREE.md)。两站暂存，核对同内容免传、第二站换序打包、原联系人领取。 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 138 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群内不能确认主控的私聊提示。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
 | [assistant_tables.py](../scripts/assistant_tables.py) | [表格交付](ASSISTANT-TABLES.md)核对助手终端与私聊收到的结果，检查 CSV 行和 Excel 单元格类型 |

@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 68 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 69 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [60 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,156 次交互、240 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [61 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,201 次交互、242 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -67,6 +67,7 @@ python scripts/three_zones.py --all
 | 66 | [微信桥恢复后按目录打包两张图片](docs/ASSISTANT-MEDIA-ARCHIVE.md)，隔离区只创建一个任务，主控领回 ZIP 后逐像素核对两份同名图片 |
 | 67 | [一份 ZIP 分批取回同名文件](docs/ASSISTANT-GET-SERIES.md)，图片重试时保留同屏说明，迁移后核对缺件提示和原私聊领取 |
 | 68 | [递归取回项目目录](docs/ASSISTANT-GET-TREE.md)，保留私有子目录，明确替换初稿后只交付顶层的汇总和明细 |
+| 69 | [按目录上传本轮微信附件](docs/ASSISTANT-PUT-TREE.md)，双站核对路径和大件去重，工作区重启后由二号站换序打包，原私聊领取 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。

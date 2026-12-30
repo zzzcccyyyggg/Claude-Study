@@ -78,7 +78,7 @@
 |---|---|---|
 | 站点 | `站`、`用`、`status` | [站点列表、选择和状态](ASSISTANT-STATIONS.md) |
 | 任务 | `tasks`、`run`、`jobs`、`wait`、`cancel` | [固定任务](COVERAGE.md)和原回合任务查询、收取与取消 |
-| 文件 | `put`、`mv`、`rm`、`ls`、`du`、`get` | [本轮上传区](ASSISTANT-PUT.md)、[目录和解包成果](ASSISTANT-FOLDER.md)、[多选取件](ASSISTANT-MULTI-GET.md) |
+| 文件 | `put`、`mv`、`rm`、`ls`、`du`、`get` | [本轮上传区](ASSISTANT-PUT.md)、[整批入件](ASSISTANT-PUT-TREE.md)、[目录和解包成果](ASSISTANT-FOLDER.md)、[多选取件](ASSISTANT-MULTI-GET.md) |
 | 临时客机 | `vm`、`sync`、`toolchain`、`port` | 仅限 `-offline-zones-vm`，要求 `task` 和 `native` 授权 |
 | 客机核验 | `exec` | 同样需要临时客机、`task` 和 `native` 授权，还需文件授权。[示例](ASSISTANT-EXEC.md)检查目录、摘要、字节数及后台取消 |
 | 受控程序 | `script` | 仅限临时入口显式授权的[单项与批次校验](ASSISTANT-SCRIPTS.md#与原客户端对照) |

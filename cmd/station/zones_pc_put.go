@@ -32,6 +32,7 @@ type pcStagedFile struct {
 	digest string
 }
 type pcPutReply struct {
+	Same     []bool
 	Sizes    []int64
 	Trace    []string
 	Messages []string
@@ -49,14 +50,20 @@ func pcRemoteName(p string) string {
 }
 
 func pcPutName(src, dst string) bool {
+	return station.ValidSharedName(src) && wxbridge.VisibleOutputName(path.Base(dst)) &&
+		strings.EqualFold(path.Ext(src), path.Ext(dst)) && !station.Protected(dst) && pcPutLocation(dst)
+}
+
+// Directory uploads may target 素材 or 项目 themselves, but a file cannot
+// replace either. Never let a remote name select a transfer or result tree.
+func pcPutLocation(dst string) bool {
 	clean, err := station.CleanRel(dst)
-	if err != nil || clean != dst || station.Protected(clean) || !station.ValidSharedName(src) ||
-		!wxbridge.VisibleOutputName(path.Base(dst)) || !strings.EqualFold(path.Ext(src), path.Ext(dst)) {
+	if err != nil || clean != dst || dst == "" {
 		return false
 	}
 	root, _, _ := strings.Cut(dst, "/")
 	if root == "成果" || root == "工具箱" || strings.HasPrefix(dst, "素材/批次-") ||
-		strings.HasPrefix(strings.ToLower(dst), "data/transfer/") {
+		strings.HasPrefix(strings.ToLower(dst+"/"), "data/transfer/") {
 		return false
 	}
 	_, err = station.CleanRel(batchDir(^uint64(0)) + dst)
@@ -72,8 +79,13 @@ func parsePCPut(c pcCommand, args []string, files []labFile) (pcCommand, error) 
 			switch {
 			case a == "--":
 				flags = false
-			case a == "--force" || strings.Trim(a[1:], "f") == "":
+			case a == "--force":
 				c.Force = true
+			case a == "--recursive":
+				c.Recursive = true
+			case strings.Trim(a[1:], "fr") == "":
+				c.Force = c.Force || strings.Contains(a, "f")
+				c.Recursive = c.Recursive || strings.Contains(a, "r")
 			default:
 				return bad()
 			}
@@ -82,7 +94,7 @@ func parsePCPut(c pcCommand, args []string, files []labFile) (pcCommand, error) 
 		rest = append(rest, a)
 	}
 	n := len(rest) - 1
-	if n < 1 || n > 5 || n > len(files) {
+	if n < 1 || n > 5 {
 		return bad()
 	}
 	dir := pcRemoteName(rest[n])
@@ -91,6 +103,12 @@ func parsePCPut(c pcCommand, args []string, files []labFile) (pcCommand, error) 
 		return bad()
 	}
 	c.Op = "pc-put"
+	if c.Recursive {
+		return parsePCPutTree(c, rest[:n], dir, files)
+	}
+	if n > len(files) {
+		return bad()
+	}
 	for _, src := range rest[:n] {
 		name, ok := strings.CutPrefix(src, nativeInput)
 		if !ok || !slices.ContainsFunc(files, func(f labFile) bool { return f.Name == name }) {
@@ -116,18 +134,15 @@ func parsePCPut(c pcCommand, args []string, files []labFile) (pcCommand, error) 
 func (z *zoneSession) pcPut(ctx context.Context, q zoneInput) (row, error) {
 	t, n, err := z.pcFolderOwner(q)
 	if err != nil || z.replaying || !t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" ||
-		len(q.Params) < 2 || len(q.Params)%2 != 0 || len(q.Params) > 10 || ctx.Err() != nil {
+		ctx.Err() != nil {
 		return nil, errNoTurn
 	}
-	var paths []string
-	var files []labFile
-	for i := 0; i < len(q.Params); i += 2 {
-		index := slices.IndexFunc(t.inputs, func(f labFile) bool { return f.Name == q.Params[i] })
-		if index < 0 {
-			return nil, errNoTurn
-		}
-		files = append(files, t.inputs[index])
-		paths = append(paths, q.Params[i+1])
+	batch, err := planPCPut(q, t.inputs)
+	if err != nil {
+		return nil, err
+	}
+	if len(batch.files) == 0 {
+		return batch.receipt(q, t.work, n, nil), nil
 	}
 	view, err := z.manager.LocaleStatus(t.work)
 	if err != nil {
@@ -139,13 +154,16 @@ func (z *zoneSession) pcPut(ctx context.Context, q zoneInput) (row, error) {
 	if err != nil {
 		return nil, errNoTurn
 	}
-	v, err := s.putPCFiles(run, t.id, files, paths, q.Mode == "f")
-	if err != nil || v == nil || len(v.Sizes) != len(files) || len(v.Messages) != len(files) {
-		return nil, errNoTurn
+	var replies []*pcPutReply
+	for range batch.count() {
+		v, err := s.putPCFiles(run, t.id, batch.files, batch.paths, batch.force)
+		if err != nil || v == nil || len(v.Sizes) != len(batch.files) ||
+			len(v.Messages) != len(batch.files) || len(v.Same) != len(batch.files) {
+			return nil, errNoTurn
+		}
+		replies = append(replies, v)
 	}
-	out := pcReply(q.Op, t.work, n, 0, strings.Join(v.Messages, "\n"))
-	out["id"], out["paths"], out["sizes"], out["requests"] = t.id, paths, v.Sizes, v.Trace
-	return out, nil
+	return batch.receipt(q, t.work, n, replies), nil
 }
 
 func (s *localSlot) rememberStage(st *pcStage) {
@@ -269,12 +287,15 @@ func (s *localSlot) putPCFiles(ctx context.Context, id string, files []labFile, 
 		if same {
 			text = "电脑上的 " + label + " 已经是同样的内容，没有再传"
 		} else if source, ok := strings.CutPrefix(from, stage.prefix); ok && stage.entries[source] == info {
+			// Only a source owned by this turn may affect the visible tally.
+			same = true
 			text = "电脑上已有同样内容的 「" + pcVisible(source) + "」，在电脑上复制了一份放到 " + label + "，没有再传"
 		}
 		stage.entries[dst] = info
 		for dir := path.Dir(dst); dir != "."; dir = path.Dir(dir) {
 			stage.dirs[dir] = true
 		}
+		out.Same = append(out.Same, same)
 		out.Sizes = append(out.Sizes, info.size)
 		out.Messages = append(out.Messages, text)
 	}

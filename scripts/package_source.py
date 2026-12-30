@@ -76,6 +76,8 @@ REQUIRED = CATALOG | XIMAGE | {
     "wxbridge/media_retry.go", "wxbridge/media_retry_test.go",
     "scripts/assistant_get_series.py", "docs/ASSISTANT-GET-SERIES.md",
     "scripts/assistant_get_tree.py", "docs/ASSISTANT-GET-TREE.md",
+    "scripts/assistant_put_tree.py", "docs/ASSISTANT-PUT-TREE.md",
+    "cmd/station/zones_pc_put_tree.go", "cmd/station/zones_pc_put_tree_test.go",
     "cmd/station/zones_pc_tree.go", "cmd/station/zones_pc_tree_get.go",
     "cmd/station/zones_pc_tree_get_test.go", "cmd/station/zones_pc_tree_walk.go",
     "cmd/station/zones_pc_tree_walk_test.go", "cmd/station/zones_native_tree.go",
