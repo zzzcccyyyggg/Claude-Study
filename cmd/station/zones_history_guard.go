@@ -249,7 +249,7 @@ func sensitiveJob(job labTask) bool {
 }
 
 func readOnlyZoneEvent(q zoneInput) bool {
-	if q.Op == "mode-status" || q.Op == "bridge-pause" && isPauseStatus(q.Params) {
+	if q.Op == "host-features" || q.Op == "mode-status" || q.Op == "bridge-pause" && isPauseStatus(q.Params) {
 		return true
 	}
 	if q.Op == "archive-list" || q.Op == "archive-read" || q.Op == "pair-status" {

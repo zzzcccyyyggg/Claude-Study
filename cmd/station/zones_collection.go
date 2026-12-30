@@ -18,6 +18,8 @@ func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
 		state = "off"
 	case !c.Components["desktop"]:
 		state = "no-window"
+	case !z.manager.BridgeEnabled(c.ID):
+		state = "not-ready"
 	case r.wechat.Mode() == "manual":
 		state = "paused"
 	case !z.runtimeReady(c.ID, r.work) || z.manager.Authorize(c.ID, r.work) != nil:

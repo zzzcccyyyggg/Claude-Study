@@ -44,8 +44,12 @@ func (u *unit) move(state string) {
 	switch state {
 	case "running":
 		u.serviceLive = true
+		u.pendingComponents = nil
 	case "stopped", "destroyed":
 		u.serviceLive = false
+		if state == "destroyed" {
+			u.pendingComponents = nil
+		}
 	}
 	u.history = append(u.history, state)
 }

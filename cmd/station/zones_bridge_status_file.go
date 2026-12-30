@@ -96,7 +96,7 @@ func (z *zoneSession) bridgeStatusFile() row {
 	s.lastIn, s.lastOut = z.dispatch.lastIn, z.dispatch.lastOut
 	s.sendq, s.notes, s.timing = z.sendCount(), z.delivery.problems, z.delivery.timing
 	c, ok := z.manager.Get(z.comm)
-	off := !ok || c.State != "running" || !c.Components["wxbridge"] || !c.Components["desktop"] || z.orcaRuntime.Down(z.comm)
+	off := !ok || c.State != "running" || !z.manager.BridgeEnabled(z.comm) || z.orcaRuntime.Down(z.comm)
 	blocked := z.loop.blocked || !off && (!z.runtimeReady(z.comm, z.work) || z.manager.Authorize(z.comm, z.work) != nil)
 	if blocked {
 		// Only one managed pairing is possible in this host. Do not treat

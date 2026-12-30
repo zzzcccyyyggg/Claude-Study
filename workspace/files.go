@@ -56,7 +56,7 @@ func fileObservation(u *unit) FileObservation {
 	if !u.Components["files"] || u.State == "allocating" || u.State == "provisioning" {
 		return FileObservation{}
 	}
-	if u.State == "running" && u.serviceLive {
+	if u.State == "running" && u.serviceLive && !u.pendingComponents["files"] {
 		return FileObservation{Active: "active", Sub: "running", Present: true, Listening: true}
 	}
 	return FileObservation{Active: "inactive", Sub: "dead", Present: true}

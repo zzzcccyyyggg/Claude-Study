@@ -48,7 +48,7 @@
 | `set-sshkey`、`clear-sshkey` | 用 1 至 99 的 `fixture` 编号登记或移除[模拟文件授权](../workspace/access_state.go)。清除时省略编号会清空该工作区的模拟操作员授权。无需密钥材料 |
 | `rdp-password` | 只预览桌面就绪状态。可用 `observed` 指定合成结果，不读取或返回实际口令 |
 | `port-group` | [批量切换端口组](PORTGROUP.md)，已完成的调整和故障位置可从本地会话恢复 |
-| `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、组件和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
+| `set-port`、`set-resources`、`set-component`、`set-contacts` | 更新端口、配额、[组件](COMPONENTS.md)和名单。关掉桌面或微信桥时暂停接收消息和聊天指令 |
 | `wxbridge-mode`、`wxbridge-status` | 写入指定通信区的[模式请求](ASSISTANT-MODE.md)或读取实际状态。停机也可写。模拟时钟按毫秒编号，同毫秒写入覆盖请求文件，已处理的序号不会再次执行 |
 | `orcalink`、`filelink` | 可以分别关闭、添加及配对。后一条链路只记录模拟就绪状态 |
 | `compute stations/status/set/remove/renew` | [站点配置及期限](STATIONS.md)。状态顶层字段对应一号站，完整列表含空槽位。用 `{"op":"status"}` 查看实际选中站 |

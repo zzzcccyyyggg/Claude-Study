@@ -93,8 +93,9 @@ func (r Record) clone() Record {
 
 type unit struct {
 	Record
-	native      nativeStateInfo
-	serviceLive bool
+	native            nativeStateInfo
+	serviceLive       bool
+	pendingComponents map[string]bool
 	// Bind to an allocation, not just a reusable display number.
 	generation, targetGeneration uint64
 	history                      []string
@@ -300,7 +301,8 @@ func (m *Manager) create(q CreateRequest, provision bool) (Record, error) {
 }
 func (u *unit) retired() bool { return u.State == "destroyed" || u.State == "destroying" }
 
-func (m *Manager) SetComponent(id, name string, enabled bool) error {
+// SetComponentLegacy reproduces the selection-only write in revisions through 15.
+func (m *Manager) SetComponentLegacy(id, name string, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.records[id]

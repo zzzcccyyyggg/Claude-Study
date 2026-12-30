@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -14,13 +13,15 @@ type HostProfile struct {
 	MaxStations                     int
 }
 
+// ParseHostProfile accepts only the original bounded, fixed-task transport.
+// The full installation file can be inspected with ParseHostFeatures.
 func ParseHostProfile(data []byte) (HostProfile, error) {
-	f := HostProfile{Comm: true, Private: true, Group: true, CommValid: true, ComputeValid: true, MaxStations: 3}
 	if len(data) > 4096 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
 		return HostProfile{}, ErrInvalid
 	}
-	vals := map[string][]string{}
-	for _, line := range strings.Split(string(data), "\n") {
+	text := string(data)
+	denied := false
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimLeft(line, " \t")
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -30,66 +31,30 @@ func ParseHostProfile(data []byte) (HostProfile, error) {
 		if !ok || k != "COMM" && k != "COMPUTE" && k != "COMPUTE_STATIONS" {
 			return HostProfile{}, ErrInvalid
 		}
-		vals[k] = append(vals[k], strings.TrimSpace(v))
-	}
-	if options := vals["COMM"]; len(options) > 0 {
-		f.Comm, f.Private, f.Group = false, false, false
-		f.CommValid = len(options) == 1
-		if f.CommValid && options[0] != "off" {
-			for _, p := range strings.Split(options[0], ",") {
-				switch strings.TrimSpace(p) {
-				case "private":
-					f.CommValid = f.CommValid && !f.Private
-					f.Private = true
-				case "group":
-					f.CommValid = f.CommValid && !f.Group
-					f.Group = true
-				default:
-					f.CommValid = false
-				}
-			}
-			f.Comm = f.CommValid
-			if !f.CommValid {
-				f.Private, f.Group = false, false
-			}
-		}
-	}
-	if options := vals["COMPUTE"]; len(options) > 0 {
-		for _, option := range options {
-			for _, part := range strings.Split(option, ",") {
-				if v := strings.TrimSpace(part); v == "script" || v == "native" {
-					return HostProfile{}, ErrDenied
+		if k == "COMPUTE" {
+			// Check every occurrence, including duplicate or malformed rows.
+			for part := range strings.SplitSeq(v, ",") {
+				if name := strings.TrimSpace(part); name == "script" || name == "native" {
+					denied = true
 				}
 			}
 		}
-		f.ComputeValid = len(options) == 1 && (options[0] == "task" || options[0] == "off")
-		f.Compute = f.ComputeValid && options[0] == "task"
 	}
-	if options := vals["COMPUTE_STATIONS"]; len(options) > 0 {
-		f.MaxStations = 1
-		if len(options) == 1 && (options[0] == "2" || options[0] == "3") {
-			f.MaxStations = int(options[0][0] - '0')
-		}
+	if denied {
+		return HostProfile{}, ErrDenied
 	}
-	return f, nil
+	// Keep the historical Go whitespace rules for replay of existing seeds.
+	f := scanFeatureLines(text).parse(strings.TrimSpace)
+	return HostProfile{Comm: f.Comm.Comm, Private: f.Comm.Private, Group: f.Comm.Group, CommValid: f.Comm.Valid,
+		Compute: f.Compute.Enabled, ComputeValid: f.Compute.Valid, MaxStations: f.MaxStations}, nil
 }
 
 func (f HostProfile) LimitsText() []byte {
-	var parts []string
-	if f.Comm && f.Private {
-		parts = append(parts, "private")
-	}
-	if f.Comm && f.Group {
-		parts = append(parts, "group")
-	}
-	if len(parts) == 0 {
-		parts = []string{"off"}
-	}
-	compute := "off"
-	if f.Compute {
-		compute = "task"
-	}
-	return fmt.Appendf(nil, "COMM=%s\nCOMPUTE=%s\nCOMPUTE_STATIONS=%d\n", strings.Join(parts, ","), compute, f.MaxStations)
+	return HostFeatures{
+		Comm:        CommFeatures{Comm: f.Comm, Private: f.Private, Group: f.Group},
+		Compute:     ComputeFeatures{Enabled: f.Compute, Tiers: []string{"task"}},
+		MaxStations: f.MaxStations,
+	}.LimitsText()
 }
 
 func (m *Manager) NativeLimits() []byte {

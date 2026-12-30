@@ -91,6 +91,7 @@ type zoneSession struct {
 	pairs                       pairClock
 	legacyConnection            bool
 	legacyMode                  bool
+	legacyComponents            bool
 	unboundModes                map[string]pendingMode
 	legacyMessages, legacyReply bool
 	legacyFileLink, legacyFiles bool
@@ -642,6 +643,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		// An intake can move time while the bridge mutex is held. Publish
 		// changed readiness after the callback has returned.
 		defer z.publishPairing()
+	}
+	if q.Op == "host-features" {
+		return z.hostFeatures(q)
 	}
 	if q.Op == "mode-status" || q.Op == "mode-poll" || q.Op == "bridge-pause" {
 		if z.legacyMode {

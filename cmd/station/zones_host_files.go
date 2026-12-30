@@ -117,6 +117,9 @@ func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool)
 // Replay the older rule as a whole when validating a backup made before
 // native target support. Those backups kept custom routes only in history.
 func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
+	if !backup && z.manager.HasPendingComponents() {
+		return nil, errHostTree
+	}
 	state, e := z.manager.NativeState()
 	if e != nil {
 		return nil, errHostTree

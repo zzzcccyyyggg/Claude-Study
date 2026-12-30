@@ -101,7 +101,7 @@ func (m *Manager) fileEndpoints(id string) (*unit, *unit, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if !w.Components["files"] {
+	if !w.Components["files"] || w.pendingComponents["files"] {
 		return nil, nil, ErrDenied
 	}
 	return c, w, nil
@@ -176,7 +176,7 @@ func (m *Manager) Resolve(commID, chat, sender string) (Route, error) {
 	if e != nil {
 		return Route{}, e
 	}
-	if !c.Components["wxbridge"] || !c.Components["desktop"] {
+	if !c.bridgeEnabled() {
 		return Route{}, ErrDenied
 	}
 	return m.rosterRoute(c, chat, sender)

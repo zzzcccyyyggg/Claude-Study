@@ -21,8 +21,7 @@ var errUnsupported = errors.New("离线管理入口未实现此操作")
 
 func (z *zoneSession) refreshBindings() {
 	for _, r := range z.routes {
-		record, ok := z.manager.Get(r.comm)
-		r.wechat.SetReady(ok && !r.yield.Blocked() && record.Components["desktop"] && record.Components["wxbridge"] && z.runtimeReady(r.comm, r.work) && z.manager.Authorize(r.comm, r.work) == nil)
+		r.wechat.SetReady(!r.yield.Blocked() && z.manager.BridgeEnabled(r.comm) && z.runtimeReady(r.comm, r.work) && z.manager.Authorize(r.comm, r.work) == nil)
 	}
 }
 
@@ -30,8 +29,7 @@ func (z *zoneSession) runtimeReady(comm, work string) bool {
 	return !z.orcaRuntime.Down(comm) && !z.orcaRuntime.Down(work)
 }
 func (z *zoneSession) ingressReady() bool {
-	c, ok := z.manager.Get(z.comm)
-	return !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && ok && c.Components["wxbridge"] && c.Components["desktop"] && z.manager.Authorize(z.comm, z.work) == nil
+	return !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && z.manager.BridgeEnabled(z.comm) && z.manager.Authorize(z.comm, z.work) == nil
 }
 
 // The administrator channel accepts an argument vector, never a shell string.
@@ -59,6 +57,9 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	var usage *workspace.UsageError
 	if errors.As(err, &usage) {
 		return adminFailure(usage.Code, usage.Step, usage.Message)
+	}
+	if err == nil && !z.legacyComponents && cmd.Name == "set-component" {
+		return z.changeComponent(cmd, a.Payload)
 	}
 	if err == nil && !z.legacyMode && cmd.Name == "wxbridge-mode" && len(a.Payload) == 0 {
 		return z.requestMode(cmd.ID, cmd.Option)
@@ -295,7 +296,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	case "set-resources":
 		return m.SetResourcesJSON(id, raw)
 	case "set-component":
-		err = m.SetComponent(id, cmd.Component, cmd.Option == "on")
+		err = m.SetComponentLegacy(id, cmd.Component, cmd.Option == "on")
 	case "set-contacts":
 		if r := z.routes[id]; r != nil {
 			prev := z.zoneRoute
@@ -322,7 +323,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			r.controlMode, r.controlSeq = cmd.Option, z.now.UnixMilli()
 		}
 		rec, _ := m.Get(id)
-		active := rec.Components["desktop"] && rec.Components["wxbridge"] && !r.yield.Blocked() && z.runtimeReady(id, r.work) && m.Authorize(id, r.work) == nil
+		active := m.BridgeEnabled(id) && !r.yield.Blocked() && z.runtimeReady(id, r.work) && m.Authorize(id, r.work) == nil
 		status, _ := m.WXBridgeStatus(id, z.bridgeObservation(rec), z.now.Unix())
 		return row{"id": id, "mode": r.wechat.Mode(), "ready": active, "status": status}, nil
 	case "orcalink":

@@ -55,7 +55,7 @@ func (z *zoneSession) applyControlMode(fault string) string {
 
 func (z *zoneSession) pollControlMode(fault string) string {
 	rec, ok := z.manager.Get(z.comm)
-	if !ok || rec.State != "running" || !rec.Components["wxbridge"] || !rec.Components["desktop"] || z.orcaRuntime.Down(z.comm) {
+	if !ok || rec.State != "running" || !z.manager.BridgeEnabled(z.comm) || z.orcaRuntime.Down(z.comm) {
 		return "off"
 	}
 	if z.connectionIdle() {

@@ -61,6 +61,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_image_batch", "二号站批量转图，跨目录逆序私聊领取", 56, 4, 1))
         cases.append(("assistant_webp", "二号站 WebP 入件与透明度核对", 50, 4, 1))
         cases.append(("assistant_mode", "二号站打包后暂停投递，迁移整机并由原联系人领回", 54, 4, 1))
+        cases.append(("assistant_components", "关停组件后两次迁移，原联系人领回二号站的 ZIP", 103, 5, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

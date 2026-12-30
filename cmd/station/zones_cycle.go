@@ -70,7 +70,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	c := &l.cycle
 	contacts := z.wechat.ChatState()
 	rec, ok := z.manager.Get(z.comm)
-	off := !ok || rec.State != "running" || !rec.Components["wxbridge"] || !rec.Components["desktop"] || z.orcaRuntime.Down(z.comm)
+	off := !ok || rec.State != "running" || !z.manager.BridgeEnabled(z.comm) || z.orcaRuntime.Down(z.comm)
 	ready := z.ingressReady()
 	boot := l.restart || l.told == nil
 	if boot {
