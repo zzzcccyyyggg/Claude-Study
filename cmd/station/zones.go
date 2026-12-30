@@ -148,6 +148,8 @@ type zoneRoute struct {
 	calibration    *wxbridge.Calibration
 	jobOwners      []stationOwner
 	inbox          *xfer.Server
+	inboxTimes     map[string]time.Time
+	inboxStamp     time.Time
 	modelsChanged  bool
 	terminalOwners map[string]string
 	terminalTrees  map[string]terminalTree

@@ -36,11 +36,22 @@ func (s zoneIntake) WaitForFile(ms int) time.Time {
 }
 
 func (s zoneIntake) PutInbound(peer string, f wxbridge.Attachment) string {
+	return s.put(peer, f, time.Time{})
+}
+
+// A nonzero stamp restores an already committed file. Only the dedicated
+// inbox sees this clock. It never advances time or emits a second receipt.
+func (s zoneIntake) put(peer string, f wxbridge.Attachment, stamp time.Time) string {
 	if !s.Configured() {
 		return "not-configured"
 	}
 	if s.route.inbox == nil {
-		server, e := s.z.newTransfer(func() time.Time { return s.z.now })
+		server, e := s.z.newTransfer(func() time.Time {
+			if !s.route.inboxStamp.IsZero() {
+				return s.route.inboxStamp
+			}
+			return s.z.now
+		})
 		if e != nil {
 			return "unreachable"
 		}
@@ -55,14 +66,29 @@ func (s zoneIntake) PutInbound(peer string, f wxbridge.Attachment) string {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := client.Put(ctx, f.Name, f.Data); err != nil {
+	s.route.inboxStamp = stamp
+	defer func() { s.route.inboxStamp = time.Time{} }()
+	result, err := client.Put(ctx, f.Name, f.Data)
+	if err != nil {
 		return err.Error()
+	}
+	if result == "stored" {
+		if s.route.inboxTimes == nil {
+			s.route.inboxTimes = map[string]time.Time{}
+		}
+		at := stamp
+		if at.IsZero() {
+			at = s.z.now
+		}
+		s.route.inboxTimes[f.Name] = at
 	}
 	got, err := server.Input(f.Name)
 	if err != nil || !bytes.Equal(got, f.Data) {
 		return "unreachable"
 	}
-	s.z.recordFile(peer, f.Name, "received", true)
+	if stamp.IsZero() {
+		s.z.recordFile(peer, f.Name, "received", true)
+	}
 	return ""
 }
 

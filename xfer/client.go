@@ -14,16 +14,23 @@ import (
 
 const clientLimit = 120 * time.Second
 
+// The local receiver and its private pipe implement the same exchange.
+// Bind it at construction so a caller cannot substitute another workspace.
+type clientExchange func(context.Context, string, []byte, bool, func() error) (fields, []byte, error)
+
 type Client struct {
-	server *Server
-	grant  func() error
+	exchange clientExchange
+	grant    func() error
 }
 
 // Client binds a communication-side handle to this workspace only. The
 // authorizer should check current ownership and file-channel permissions.
 // A nil authorizer disables the handle. It may be called multiple times.
 func (s *Server) Client(authorize func() error) *Client {
-	return &Client{server: s, grant: authorize}
+	if s == nil || s.now == nil {
+		return &Client{}
+	}
+	return &Client{exchange: s.exchange, grant: authorize}
 }
 
 type fields map[string]json.RawMessage
@@ -43,6 +50,11 @@ func readReply(in io.Reader, download bool) (fields, []byte, error) {
 	raw, err := r.ReadSlice('\n')
 	if err == bufio.ErrBufferFull {
 		return nil, nil, ErrBadReply
+	}
+	// The original header may end at EOF without a newline. A failed
+	// transport ending in the same bytes must not acknowledge an upload.
+	if err != nil && err != io.EOF {
+		return nil, nil, readFailure(err, ErrUnreachable)
 	}
 	if !utf8.Valid(raw) || !json.Valid(raw) {
 		return nil, nil, ErrUnreachable
@@ -69,45 +81,52 @@ func readReply(in io.Reader, download bool) (fields, []byte, error) {
 	}
 	data := make([]byte, n)
 	if _, err = io.ReadFull(r, data); err != nil {
-		return nil, nil, ErrBadReply
+		return nil, nil, readFailure(err, ErrBadReply)
 	}
 	if _, err = r.ReadByte(); err != io.EOF || digest(data) != want {
-		return nil, nil, ErrBadReply
+		return nil, nil, readFailure(err, ErrBadReply)
 	}
 	return obj, data, nil
 }
 
+func readFailure(err error, fallback Error) Error {
+	if err == ErrTimeout || err == context.DeadlineExceeded {
+		return ErrTimeout
+	}
+	return fallback
+}
+
+func (s *Server) exchange(ctx context.Context, command string, body []byte, download bool, grant func() error) (fields, []byte, error) {
+	if s.pipe != nil {
+		return s.pipeCall(ctx, pipeChannel, command, body, download, grant)
+	}
+	// The receiver may reject a duplicate without reading any input.
+	// Independent half-pipes let that reply pass while the sender is blocked.
+	in, send := io.Pipe()
+	receive, out := io.Pipe()
+	var group sync.WaitGroup
+	group.Go(func() {
+		defer send.Close()
+		_ = writeChunks(send, body)
+	})
+	group.Go(func() {
+		defer in.Close()
+		defer out.Close()
+		s.serve(ctx, grant, command, in, out)
+	})
+	obj, data, err := readReply(receive, download)
+	receive.Close()
+	group.Wait()
+	return obj, data, err
+}
+
 func (c *Client) call(ctx context.Context, command string, body []byte, download bool) (fields, []byte, error) {
-	if c == nil || c.server == nil || c.server.now == nil || c.grant == nil {
+	if c == nil || c.exchange == nil || c.grant == nil {
 		return nil, nil, ErrNotConfigured
 	}
 	ctx, cancel := context.WithTimeout(ctx, clientLimit)
 	defer cancel()
-
-	var obj fields
-	var data []byte
-	var err error
-	if c.server.pipe != nil {
-		obj, data, err = c.server.pipeCall(ctx, pipeChannel, command, body, download, c.grant)
-	} else {
-		// The receiver may reject a duplicate without reading any input.
-		// Independent half-pipes let that reply pass while the sender is blocked.
-		in, send := io.Pipe()
-		receive, out := io.Pipe()
-		var group sync.WaitGroup
-		group.Go(func() {
-			defer send.Close()
-			_ = writeChunks(send, body)
-		})
-		group.Go(func() {
-			defer in.Close()
-			defer out.Close()
-			c.server.serve(ctx, c.grant, command, in, out)
-		})
-		obj, data, err = readReply(receive, download)
-		receive.Close()
-		group.Wait()
-	}
+	obj, data, err := c.exchange(ctx, command, body, download, c.grant)
 	// Recheck access before disclosing names as well as bytes. A callback
 	// may itself cancel the request, so check ctx after the last callback.
 	if err == nil && ctx.Err() == nil && (download || strings.HasPrefix(command, "ls ")) && c.grant() != nil {
@@ -119,12 +138,26 @@ func (c *Client) call(ctx context.Context, command string, body []byte, download
 	if ctx.Err() != nil {
 		return nil, nil, ErrUnreachable
 	}
-	return obj, data, err
+	if err != nil {
+		// Never send a receiver's diagnostic or partially read body back
+		// across the client boundary.
+		if code, ok := err.(Error); ok {
+			switch code {
+			case ErrUnreachable, ErrNotConfigured:
+				return nil, nil, code
+			}
+			return nil, nil, serverError(code)
+		}
+		return nil, nil, readFailure(err, ErrUnreachable)
+	}
+	return obj, data, nil
 }
 
-// List returns the first ListLimit valid entries in name order.
+// List follows the original ls client, which selects conforming rows in
+// reply order without requiring a completeness flag. Use ListPage whenever
+// a missing name must be distinguished from an incomplete listing.
 func (c *Client) List(ctx context.Context, which string) ([]Item, error) {
-	page, err := c.ListPage(ctx, which)
+	page, err := c.list(ctx, which, false)
 	return page.Items, err
 }
 
@@ -136,6 +169,10 @@ type Listing struct {
 
 // ListPage includes the completeness indicator returned by the receiver.
 func (c *Client) ListPage(ctx context.Context, which string) (Listing, error) {
+	return c.list(ctx, which, true)
+}
+
+func (c *Client) list(ctx context.Context, which string, requireFlag bool) (Listing, error) {
 	if which != "in" && which != "out" {
 		return Listing{}, ErrBadRequest
 	}
@@ -145,7 +182,7 @@ func (c *Client) ListPage(ctx context.Context, which string) (Listing, error) {
 	}
 	entries, ok := field[[]json.RawMessage](obj, "items")
 	truncated, hasFlag := field[bool](obj, "truncated")
-	if !ok || !hasFlag || len(entries) > ListLimit {
+	if !ok || requireFlag && !hasFlag || len(entries) > ListLimit {
 		return Listing{}, ErrBadReply
 	}
 	result := make([]Item, 0, len(entries))

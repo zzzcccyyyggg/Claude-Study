@@ -9,6 +9,7 @@ import (
 // under the bridge lock, so implementations must never call back into it.
 type Intake interface {
 	Configured() bool
+	// A zero interval returns the current synthetic time without advancing it.
 	WaitForFile(elapsedMS int) time.Time
 	PutInbound(peer string, file Attachment) string
 }
@@ -64,7 +65,8 @@ func (b *Bridge) receiveFile(at time.Time, p *route, r Result, e Event) Result {
 	}
 	info.Polls, info.ElapsedMS = got.Polls, got.ElapsedMS
 	if b.intake == nil {
-		return reject("not-configured")
+		r.Reason = "not-configured"
+		return r.reply(p.name, "收到了图片或文件，但这个微信桥没有接上文件通道，没有转过去")
 	}
 	now := b.intake.WaitForFile(got.ElapsedMS)
 	if got.Reason != "" {
@@ -103,6 +105,10 @@ func (b *Bridge) receiveFile(at time.Time, p *route, r Result, e Event) Result {
 			return reject(PutFailure(code))
 		}
 		info.Name, info.Kind = file.Name, check.Kind
+		// The clipboard sequence/name is chosen before upload, but the
+		// caption window starts only after the successful put, including
+		// time spent retrying names on conflicts.
+		now = b.intake.WaitForFile(0)
 		if now.After(at) {
 			at = now
 		}

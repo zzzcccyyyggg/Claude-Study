@@ -212,6 +212,7 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 	if cal := z.activeCalibration(); cal != nil {
 		tree[nativeRoot+"layout.json"] = nativeJSON(cal)
 	}
+	meta := newNativeIndex(z.now)
 	for _, p := range b.PeerSlots() {
 		route, ok := b.SavedRoute(p.Name, p.Group)
 		if !ok {
@@ -247,10 +248,12 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 			if err != nil || !bytes.Equal(raw, f.Data) {
 				return nil, errNative
 			}
+			if !backup && includeFiles && z.saveReceipt(meta, p.Slot, f.Name, raw, true) != nil {
+				return nil, errNative
+			}
 			tree[nativeInput+f.Name] = raw
 		}
 	}
-	meta := newNativeIndex(z.now)
 	if !backup {
 		if e := z.exportReplyArchives(tree, meta); e != nil {
 			return nil, e
@@ -371,7 +374,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			if !valid {
 				return errNative
 			}
-			attachments, e := z.restoreNativeInputs(tree, staged, p.Name, names)
+			attachments, e := z.restoreNativeInputs(tree, meta, staged, p, names, true)
 			if e != nil {
 				return e
 			}
@@ -393,6 +396,9 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	}
 	if e = z.loadNativeQueues(tree, peers, meta, staged, user); e != nil {
 		return e
+	}
+	if meta.Version == 2 && len(staged) != len(meta.Receipts) {
+		return errNative
 	}
 	if e = z.loadReplyArchives(tree, peers, meta); e != nil {
 		return e

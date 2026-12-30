@@ -12,6 +12,7 @@ import (
 // Original queues refer to files indirectly through a prompt. Preserve the
 // actual binding on our exports. Never parse a prompt as a list of paths.
 type nativeIndex struct {
+	Receipts      map[string]nativeReceipt      `json:"input_receipts,omitempty"`
 	resultFiles   map[string]nativeResultFile   // validated files reserved for a submitted or completed turn
 	Version       int                           `json:"version"`
 	At            time.Time                     `json:"at"`
@@ -72,7 +73,7 @@ func readNativeIndex(tree wxbridge.BridgeTree) (*nativeIndex, error) {
 		return &nativeIndex{}, nil
 	}
 	var m nativeIndex
-	if station.DecodeStrict(raw, &m) != nil || m.Version != 1 || m.At.IsZero() || m.At.Unix() < 0 || m.At.Year() > 9998 || len(m.Hashes) != len(tree)-1 {
+	if station.DecodeStrict(raw, &m) != nil || !(m.Version == 1 && m.Receipts == nil || m.Version == 2 && len(m.Receipts) > 0) || m.At.IsZero() || m.At.Unix() < 0 || m.At.Year() > 9998 || len(m.Hashes) != len(tree)-1 {
 		return nil, errNative
 	}
 	for k, v := range tree {
@@ -81,28 +82,4 @@ func readNativeIndex(tree wxbridge.BridgeTree) (*nativeIndex, error) {
 		}
 	}
 	return &m, nil
-}
-
-func (z *zoneSession) restoreNativeInputs(tree wxbridge.BridgeTree, staged map[string]string, peer string, names []string) ([]wxbridge.Attachment, error) {
-	if len(names) > 5 {
-		return nil, errNative
-	}
-	files := make([]wxbridge.Attachment, 0, len(names))
-	for _, name := range names {
-		file := wxbridge.Attachment{Name: name, Data: tree[nativeInput+name]}
-		if len(file.Data) == 0 {
-			return nil, errNative
-		}
-		if owner := staged[name]; owner != "" && owner != peer {
-			return nil, errNative
-		}
-		if staged[name] == "" {
-			if (zoneIntake{z, z.zoneRoute}).PutInbound(peer, file) != "" {
-				return nil, errNative
-			}
-			staged[name] = peer
-		}
-		files = append(files, file)
-	}
-	return files, nil
 }

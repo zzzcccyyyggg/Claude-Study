@@ -74,6 +74,7 @@ func (r *zoneRoute) close() {
 	if r.inbox != nil {
 		_ = r.inbox.Close()
 		r.inbox = nil
+		r.inboxTimes = nil
 	}
 	if r.xferWorker != nil {
 		_ = r.xferWorker.Close()

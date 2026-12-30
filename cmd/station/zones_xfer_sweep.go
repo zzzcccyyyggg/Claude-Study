@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wscompute/wxbridge"
+	"wscompute/xfer"
 )
 
 // The inbox belongs to one allocation. It is never swept implicitly, even
@@ -50,6 +51,22 @@ func (z *zoneSession) xferSweep(ctx context.Context, q zoneInput) (row, error) {
 				return nil, err
 			}
 			out["removed"] = n
+			cutoff := z.now.Add(-time.Duration(q.Days) * 24 * time.Hour)
+			var expired []string
+			for name, stamp := range z.inboxTimes {
+				if stamp.Before(cutoff) {
+					expired = append(expired, name)
+				}
+			}
+			for _, name := range expired {
+				// A disk sweep may fail to unlink one of the candidates.
+				if n != len(expired) {
+					if _, e := z.inbox.Input(name); e != xfer.ErrNotFound {
+						continue
+					}
+				}
+				delete(z.inboxTimes, name)
+			}
 		}
 	default:
 		return nil, errNoTurn

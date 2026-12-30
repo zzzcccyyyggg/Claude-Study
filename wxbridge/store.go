@@ -24,6 +24,7 @@ type Store struct {
 	guard       *os.File
 	marker, tmp string
 	created     bool
+	bridgeFiles bool
 }
 
 // Created reports whether this handle initialized an empty directory.
@@ -33,11 +34,15 @@ func (s *Store) Created() bool { return s.created }
 // OpenStore creates a private directory or reopens a marked store.
 // It never searches an account directory or consults environment settings.
 func OpenStore(dir string) (*Store, error) {
+	return openStore(dir, false)
+}
+
+func openStore(dir string, bridgeFiles bool) (*Store, error) {
 	root, err := openStoreDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: root}
+	s := &Store{root: root, bridgeFiles: bridgeFiles}
 	if err = s.prepare(); err != nil {
 		s.Close()
 		return nil, err

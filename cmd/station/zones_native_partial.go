@@ -26,7 +26,7 @@ type nativePartial struct {
 // Resolve the attachment from the recorded file ledger. Never look up
 // ownership by parsing a human-readable claim prompt.
 func (z *zoneSession) partialBinding(tree wxbridge.BridgeTree, m *nativeIndex, p nativePartial, rows []nativeReply) (string, error) {
-	if m.Version != 1 || p.Start < 0 || p.Count < 1 || p.Count > 3 || p.Start >= len(rows)-p.Count {
+	if m.Version == 0 || p.Start < 0 || p.Count < 1 || p.Count > 3 || p.Start >= len(rows)-p.Count {
 		return "", errNative
 	}
 	suffix := rows[p.Start : p.Start+p.Count+1]

@@ -108,6 +108,13 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			if err := links.storeInputs(z, t, tree); err != nil {
 				return err
 			}
+			if !backup && includeFiles {
+				for _, f := range t.inputs {
+					if err := z.saveReceipt(meta, links.Slot, f.Name, f.Data, false); err != nil {
+						return err
+					}
+				}
+			}
 			meta.Tasks[item.ID] = links
 		}
 		if item.State == "sent" {
@@ -346,7 +353,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 							return errNative
 						}
 					}
-					files, err := z.restoreNativeInputs(tree, staged, p.Name, links.Names)
+					files, err := z.restoreNativeInputs(tree, meta, staged, p, links.Names, false)
 					if err != nil {
 						return err
 					}
@@ -362,6 +369,17 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 					return errNative
 				}
 				turn := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender, thread: r.Thread, agent: r.Agent}
+				if meta.Version == 2 && len(r.Attachments) > 0 {
+					// The original task has already consumed these verified
+					// bytes, including any whose inbox copy has expired.
+					if _, err := z.transport(turn); err != nil {
+						return errNative
+					}
+					for _, file := range r.Attachments {
+						turn.inputs = append(turn.inputs, labFile{Name: file.Name, Data: bytes.Clone(file.Data)})
+					}
+					r.Attachments, r.Staged = nil, nil
+				}
 				out := z.recordForward(turn, r, "", row{"action": "forward"})
 				id, ok := out["id"].(string)
 				if !ok || out["action"] != "forward" {

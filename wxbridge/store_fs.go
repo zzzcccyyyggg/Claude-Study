@@ -169,10 +169,14 @@ func (s *Store) prepare() error {
 	if err = storeLock(s.guard); err != nil {
 		return err
 	}
+	magic := storeMagic
+	if s.bridgeFiles {
+		magic = "wxbridge offline files v1\n"
+	}
 	if fresh {
 		var id [16]byte
 		rand.Read(id[:])
-		s.marker = storeMagic + hex.EncodeToString(id[:])
+		s.marker = magic + hex.EncodeToString(id[:])
 		if _, err = s.guard.WriteString(s.marker); err != nil {
 			return err
 		}
@@ -188,14 +192,14 @@ func (s *Store) prepare() error {
 			return err
 		}
 		s.marker = string(raw)
-		if !strings.HasPrefix(s.marker, storeMagic) || len(s.marker) != len(storeMagic)+32 {
+		if !strings.HasPrefix(s.marker, magic) || len(s.marker) != len(magic)+32 {
 			return ErrStoreUnsafe
 		}
-		if _, err := hex.DecodeString(s.marker[len(storeMagic):]); err != nil {
+		if _, err := hex.DecodeString(s.marker[len(magic):]); err != nil {
 			return ErrStoreUnsafe
 		}
 	}
-	s.tmp = ".pending-" + s.marker[len(storeMagic):]
+	s.tmp = ".pending-" + s.marker[len(magic):]
 	_, err = s.inspect(true)
 	return err
 }
@@ -223,6 +227,9 @@ func (s *Store) inspect(recoverTemp bool) (storeManifest, error) {
 	raw, err := s.contents(storeMarker, 256)
 	if err != nil || string(raw) != s.marker {
 		return index, ErrStoreUnsafe
+	}
+	if s.bridgeFiles {
+		return s.inspectBridgeFiles(recoverTemp)
 	}
 
 	raw, err = s.contents(storeIndex, indexLimit)
