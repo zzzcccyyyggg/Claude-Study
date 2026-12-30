@@ -58,6 +58,16 @@ func (z *zoneSession) loopStatus(state string, at time.Time) row {
 	if z.loop.blocked {
 		why = "not-ready"
 	}
+	if z.connectionDown() {
+		why = z.loop.connection.active.Why
+		current = ""
+		queued = map[string]int{}
+		if z.connectionIdle() {
+			return row{"action": "bridge-status", "version": "D5", "state": "not-ready", "why": why,
+				"updated_at": unix(at), "manual": z.wechat.Mode() == "manual", "contacts": 0, "groups": 0, "contacts_bad": false,
+				"queued": 0, "current": "", "sendq": 0, "last_in": int64(0), "last_out": int64(0), "notes": []string{}, "timing": nil}
+		}
+	}
 	return row{"action": "bridge-status", "version": "D5", "state": state, "why": why,
 		"updated_at": unix(at), "manual": z.wechat.Mode() == "manual", "contacts": contacts, "groups": len(peers) - contacts, "contacts_bad": false,
 		"queued": queued, "current": current, "sendq": z.sendCount(), "last_in": unix(z.dispatch.lastIn), "last_out": unix(z.dispatch.lastOut),

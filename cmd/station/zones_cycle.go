@@ -38,6 +38,9 @@ func (r *cycleRound) finish(b wxbridge.CycleStep) (row, error) {
 		l.status = z.loopStatus(b.State, z.now)
 	}
 	out := r.out
+	if l.connection != nil {
+		out["why"] = l.connection.active.Why
+	}
 	out["items"], out["state"], out["result"] = r.items, b.State, b.Result
 	out["read"], out["exit_code"], out["wait_ms"] = b.Read, b.ExitCode, b.WaitMS
 	out["prepared"], out["settle_ms"], out["recheck"] = b.Prepared, b.SettleMS, b.Recheck
@@ -61,6 +64,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	z.manager.ExpireStations(z.now)
 	z.expireOffers()
 	l := &z.loop
+	z.observeConnection(t.Connection)
 	l.serial++
 	r := cycleRound{z: z, input: t, sample: s, items: []row{}, out: row{"action": "bridge-tick", "selection": "idle", "to": ""}}
 	c := &l.cycle
@@ -68,7 +72,8 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	rec, ok := z.manager.Get(z.comm)
 	off := !ok || rec.State != "running" || !rec.Components["wxbridge"] || !rec.Components["desktop"] || z.orcaRuntime.Down(z.comm)
 	ready := z.ingressReady()
-	if l.restart || l.told == nil {
+	boot := l.restart || l.told == nil
+	if boot {
 		if l.restart && !z.legacyModel {
 			z.resetModels()
 		}
@@ -81,9 +86,20 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		l.current = ""
 		l.snapshot = nil
 		l.retryAt = time.Time{}
+		if x := l.connection; x != nil {
+			*x = bridgeConnectionState{sample: x.sample, groups: map[string]time.Time{}}
+			z.setConnection(z.probeConnection(ready))
+		}
 	}
-	if !off && !z.yield.Blocked() && !ready {
-		l.blocked = true
+	if z.connectionIdle() && !(boot && z.yield.Blocked() && !off) {
+		return r.finish(z.idleConnection(off))
+	}
+	if !off && !z.yield.Blocked() && !ready && !l.blocked {
+		if l.connection != nil {
+			z.setConnection(z.probeConnection(false))
+		} else {
+			l.blocked = true
+		}
 	}
 	if !off && !z.yield.Blocked() && z.now.Before(l.retryAt) {
 		return r.finish(wxbridge.CycleStep{State: c.State(), Result: "backoff", WaitMS: (l.retryAt.Sub(z.now) + time.Millisecond - 1).Milliseconds()})
@@ -93,18 +109,31 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	changed := s.frame != nil && (s.digest != l.screen || l.snapshot.Changed(s.frame.snap, false))
 	waiting := slices.ContainsFunc(contacts, func(p wxbridge.ChatPeer) bool { return p.Waiting })
 	manual := z.wechat.Mode() == "manual"
+	restored := ready
+	var candidate wxbridge.Connection
+	if l.connection != nil && l.blocked && !off && !z.yield.Blocked() && c.RecheckDue(z.now) {
+		candidate = z.probeConnection(ready)
+		restored = candidate.Ready
+	}
 	b := c.Begin(z.now, wxbridge.CycleInput{
-		Off: off, Yield: z.yield.Blocked(), Manual: manual, Blocked: l.blocked, Restored: ready, ConfigChanged: l.roster != z.roster,
+		Off: off, Yield: z.yield.Blocked(), Manual: manual, Blocked: l.blocked, Restored: restored, ConfigChanged: l.roster != z.roster || l.connection != nil && l.connection.sample.NoPeers,
 		Waiting: waiting, Changed: changed, SnapshotError: t.Fault == "snapshot", Moved: t.Moved, Window: t.Window,
 	})
+	if b.Recheck && l.connection != nil && !restored && candidate.Why != "no-peers" {
+		z.setConnection(candidate)
+	}
 	if b.FlushBefore {
 		r.flush(false, b.HoldBefore)
 	}
 	if b.Done {
-		if b.Recheck && b.Result == "reload" && ready {
+		if b.Recheck && b.Result == "reload" && restored {
+			text := "工作区已重新连通，离线期间的消息请重新发送。"
+			if l.connection != nil {
+				text = "微信桥已经连上工作区，可以发了。没连上那段时间发的话没有转过去，要的话请重发"
+			}
 			for _, p := range contacts {
-				if member, told := l.told[p.Name]; told && p.Group == (member != "") && z.permitted(&zoneTurn{peer: p.Name, work: z.work, member: member}) {
-					z.bridgeNotice("connected", "工作区已重新连通，离线期间的消息请重新发送。", p.Name, p.Name, member, p.Agent, false)
+				if member, told := l.told[p.Name]; told && (l.connection == nil || !p.Group) && p.Group == (member != "") && z.permitted(&zoneTurn{peer: p.Name, work: z.work, member: member}) {
+					z.bridgeNotice("connected", text, p.Name, p.Name, member, p.Agent, false)
 				}
 			}
 		}
@@ -166,7 +195,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		return r.finish(c.Finish(z.now))
 	}
 	if s.frame == nil {
-		if !manual && !l.blocked {
+		if !manual && (!l.blocked || l.connection != nil) {
 			r.drain()
 		}
 		z.housekeep(r.out, t.FreeMB)
@@ -213,7 +242,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	if b.FlushAfter {
 		r.flush(false, b.HoldAfter)
 	}
-	if b.Drain && !l.blocked {
+	if b.Drain && (!l.blocked || l.connection != nil) {
 		r.drain()
 	}
 	if b.Housekeep {

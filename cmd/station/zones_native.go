@@ -164,6 +164,11 @@ func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.B
 }
 
 func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, includeTurns bool) (wxbridge.BridgeTree, error) {
+	// The native subset cannot preserve a suspended connection or a custom
+	// terminal table. Avoid silently resuming on a different workspace tree.
+	if x := z.loop.connection; x != nil && (!x.active.Ready || x.customTargets) {
+		return nil, errNative
+	}
 	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
 		return nil, errNative
 	}

@@ -131,6 +131,7 @@ type zoneRoute struct {
 	inbox          *xfer.Server
 	modelsChanged  bool
 	terminalOwners map[string]string
+	terminalTrees  map[string]terminalTree
 	fixture        orca.Fixture
 	loop           bridgeLoop
 	delivery       bridgeDelivery
@@ -215,7 +216,7 @@ func newZonesLaunch(vm bool, config orcaLaunch) (*zoneSession, error) {
 var errNoTurn = errors.New("该会话当前不可处理")
 
 func (z *zoneSession) authorized(t *zoneTurn) bool {
-	return !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && z.wechat.Mode() == "auto" && z.permitted(t)
+	return !z.connectionDown() && !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && z.wechat.Mode() == "auto" && z.permitted(t)
 }
 
 // A batch closed by /pause may wait in the queue. Acting on it or
@@ -632,7 +633,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	if q.Op == "assistant" || q.Op == "assistant-status" || q.Assistant != nil {
 		return z.assistantEvent(q)
 	}
-	if q.Op == "bridge-tick" || q.Op == "bridge-status" {
+	if q.Op == "bridge-tick" || q.Op == "bridge-status" || q.Op == "bridge-status-file" {
 		return z.loopEvent(ctx, q)
 	}
 	if q.Tick != nil || q.Interrupted != nil && q.Op != "lost-input" || q.Index != 0 && q.Op != "drain" && q.Op != "unsent" || q.Op != "workspace-output" && q.Output != nil || q.Op != "yield" && q.Yield != nil || q.Op != "stations" && q.Stations != nil || q.Op != "diagnose" && q.Diagnostic != nil || q.Op != "verify-delivery" && q.Op != "drain" && q.Delivery != nil || q.Op != "panel-api" && q.API != nil || q.Op != "admin" && q.Admin != nil || q.Op != "backend" && q.Backend != nil || q.Op != "observe" && q.Panel != nil {
@@ -785,7 +786,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if q.Op == "message" && (q.Message == nil || q.Message.ID == "" || len(q.Message.ID) > 96) || q.Op == "observe" && q.Message != nil || q.Task != "" || q.Answer != "" || len(q.Params) != 0 {
 			return nil, errors.New("无效的消息事件")
 		}
-		if !z.ingressReady() {
+		if !z.ingressReady() || z.connectionIdle() {
 			return row{"action": "drop", "reason": "unavailable"}, nil
 		}
 		raw, err := z.manager.ControlJSON(z.comm)
@@ -797,6 +798,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 				return nil, errNoTurn
 			}
 			z.roster = string(raw)
+			if x := z.loop.connection; x != nil {
+				z.wechat.SetConnection(x.active)
+			}
 		}
 		if q.Op == "observe" {
 			return z.panel(q.ID, q.Panel)

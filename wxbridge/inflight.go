@@ -95,7 +95,7 @@ func (b *Bridge) MarkInflight(now time.Time, e Event) (InflightMark, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.selected(e.Title)
-	if p == nil || b.blocked || slices.Contains(p.seen, e.ID) {
+	if p == nil || b.blocked || b.connectionBlocked || slices.Contains(p.seen, e.ID) {
 		return InflightMark{}, false
 	}
 	m := InflightMark{Peer: p.name, Sender: e.Sender, Group: p.group(), T: now.Unix()}
@@ -124,7 +124,7 @@ func (b *Bridge) ConsumeInflight(m InflightMark, id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.inflightRoute(m)
-	if p == nil || b.blocked || slices.Contains(p.seen, id) {
+	if p == nil || b.blocked || b.connectionBlocked || slices.Contains(p.seen, id) {
 		return false
 	}
 	if len(p.seen) >= 50 {

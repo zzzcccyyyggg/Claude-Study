@@ -69,9 +69,17 @@ type submission struct {
 	digest                         [32]byte
 }
 
+// A worker belongs to one workspace. Within that workspace each session
+// retains its own selector and route, even between submitted turns.
+type offlineBinding struct {
+	owner             route
+	worktree, current string
+}
+
 type OfflineTerminals struct {
 	workspace string
-	worktree  string
+	bindings  map[string]offlineBinding
+	handles   map[string]string
 	sent      map[string]submission
 	stats     TerminalStats
 }
@@ -173,8 +181,22 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 		return Frame{}, ErrInvalid
 	}
 	worktree, e := ResolveWorktree(p.Workspace, "", q.Worktree)
-	if e != nil || r.worktree != "" && worktree != r.worktree {
+	if e != nil {
 		return Frame{}, ErrInvalid
+	}
+	if bound, ok := r.bindings[p.Session]; ok {
+		if bound.worktree != worktree {
+			return Frame{}, ErrInvalid
+		}
+		if bound.owner != p.route() || q.State.Handle != "" && bound.current != q.State.Handle {
+			return Frame{}, ErrConflict
+		}
+	} else {
+		for _, bound := range r.bindings {
+			if bound.owner == p.route() {
+				return Frame{}, ErrConflict
+			}
+		}
 	}
 	expected, e := CLIPlanForWorktree(p, n, command, worktree)
 	if e != nil || !slices.Equal(expected.Args, args) || expected.TimeoutMS != q.Plan.TimeoutMS {
@@ -186,6 +208,9 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 	for _, prev := range q.State.Previous {
 		if !terminalID.MatchString(prev) || prev == q.State.Handle {
 			return Frame{}, ErrInvalid
+		}
+		if session := r.handles[prev]; session != "" && session != p.Session {
+			return Frame{}, ErrConflict
 		}
 	}
 
@@ -235,8 +260,25 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 	if e != nil {
 		return Frame{}, e
 	}
+	// Commit only after validating the rendered pane. A newly allocated
+	// handle must not collide with a live or retired terminal, including
+	// when the controller supplies a stale serial after a model change.
+	current := render.panes[p.Session].current
+	if session := r.handles[current]; session != "" && (session != p.Session || q.State.Handle == "") {
+		return Frame{}, ErrConflict
+	}
+	if r.bindings == nil {
+		r.bindings = make(map[string]offlineBinding)
+		r.handles = make(map[string]string)
+	}
 	r.workspace = p.Workspace
-	r.worktree = worktree
+	r.bindings[p.Session] = offlineBinding{owner: p.route(), worktree: worktree, current: current}
+	if current != "" {
+		r.handles[current] = p.Session
+	}
+	for _, previous := range q.State.Previous {
+		r.handles[previous] = p.Session
+	}
 	r.stats.Calls++
 	if n.Next == "send" && !active || restoring {
 		if r.sent == nil {

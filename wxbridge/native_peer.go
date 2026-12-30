@@ -83,4 +83,15 @@ func (b *Bridge) RestoreMode(m SavedMode) {
 	b.modeSeq, b.haveSeq, b.inline = m.Sequence, m.HaveSequence, m.Inline
 }
 
-func (o *Outbound) Automatic() bool { return o.auto }
+func (o *Outbound) Automatic() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.auto
+}
+
+// SetAutomatic changes discovery without replacing outstanding receipts.
+func (o *Outbound) SetAutomatic(enabled bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.auto = enabled
+}

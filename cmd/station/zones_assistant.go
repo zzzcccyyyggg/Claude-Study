@@ -57,6 +57,14 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 			z.terminalOwners = map[string]string{}
 		}
 		z.terminalOwners[t.session] = t.peer
+		if z.cli == nil {
+			if selector, _, err := z.assistantTarget(t.agent, t.thread); err == nil {
+				if z.terminalTrees == nil {
+					z.terminalTrees = make(map[string]terminalTree)
+				}
+				z.terminalTrees[t.session] = terminalTree{t.agent, t.thread, selector}
+			}
+		}
 	}
 	z.fixture.ObserveTerminal(&z.backend, &t.terminal, f.Kind, next)
 	z.backendProgress(t, f.Kind, next, collecting)

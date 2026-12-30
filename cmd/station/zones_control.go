@@ -97,6 +97,9 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 		return nil, errors.Join(err, z.manager.SetContacts(z.comm, prev.Contacts, prev.Groups))
 	}
 	z.roster = string(raw)
+	if x := z.loop.connection; x != nil {
+		z.wechat.SetConnection(x.active)
+	}
 	next, _ := z.manager.Get(z.comm)
 	z.revokeProgress(prev, next)
 	discarded, files := z.discardWithdrawn(prev, next)

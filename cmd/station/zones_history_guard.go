@@ -244,7 +244,7 @@ func readOnlyZoneEvent(q zoneInput) bool {
 	if q.Op == "archive-list" || q.Op == "archive-read" || q.Op == "pair-status" {
 		return true
 	}
-	if q.Op == "seen-export" || q.Op == "runtime-status" || q.Op == "calibration" || q.Op == "jobs" || q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "unsent" || q.Op == "delivery-status" {
+	if q.Op == "seen-export" || q.Op == "runtime-status" || q.Op == "calibration" || q.Op == "jobs" || q.Op == "assistant-status" || q.Op == "bridge-status" || q.Op == "bridge-status-file" || q.Op == "unsent" || q.Op == "delivery-status" {
 		return true
 	}
 	if q.Op == "workspace-output" && q.Output != nil && q.Output.Action == "list" {

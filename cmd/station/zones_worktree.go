@@ -78,6 +78,17 @@ func (z *zoneSession) assistantTarget(agent, thread string) (selector, source st
 		}
 		return z.cli.selector, z.cli.source, nil
 	}
+	if x := z.loop.connection; x != nil {
+		if !x.active.Ready || x.active.Workspace != z.work || !z.manager.ValidTarget(z.comm) {
+			return "", "", errNoTurn
+		}
+		c := x.active.Targets
+		if thread == "" {
+			return "", "", errNoTurn
+		}
+		tree, e := c.Select(agent, thread)
+		return tree, c.Source(agent, thread), e
+	}
 	return z.resolveAssistantTarget("")
 }
 

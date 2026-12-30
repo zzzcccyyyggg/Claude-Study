@@ -277,7 +277,7 @@ func (b *Bridge) FlushPending(now time.Time, force, hold bool) []Result {
 	return b.flush(now, force, hold)
 }
 func (b *Bridge) flush(now time.Time, force, hold bool) []Result {
-	if b.mode == "manual" || b.blocked {
+	if b.mode == "manual" || b.blocked || b.connectionBlocked {
 		return nil
 	}
 	var out []Result

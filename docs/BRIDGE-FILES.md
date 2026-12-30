@@ -59,7 +59,7 @@ python -B scripts/bridge_files.py
 |---|---|
 | `control/contacts.json` | 必需的私聊、群聊、成员与默认智能体名单。 |
 | `.wxbridge/peers.json`、`.wxbridge/group-slots.json` | 私聊、群聊各自的[固定编号](PEER-SLOTS.md)。私聊 1 号使用 `.wxbridge/`，其他私聊使用 `.wxbridge/peers/2/` 等，群聊使用 `.wxbridge/peers/g1/` 等。首位私聊联系人随名单顺序确定。 |
-| `.wxbridge/config.json` | 支持 `contact`、`quote`、`outAuto`。实际授权按名单核对。 |
+| `.wxbridge/config.json` | 支持 `contact`、`quote`、`outAuto`。实际授权按名单核对。使用[连接观察](BRIDGE-CONNECTION.md)后，断连或自定义工作树、目标表生效时拒绝有损导出。请保留 `-offline-zones-store` 会话。 |
 | `.wxbridge/pause`、`.wxbridge/modeseq.json` | 空的暂停标记与独立的控制序号。重复或过旧的模式请求不能覆盖现有选择。 |
 | `.wxbridge/layout.json` | 可选的窗口尺寸和[五点校准](CALIBRATION.md)。 |
 | `.wxbridge/status.json` | [状态快照](BRIDGE-STATUS-FILE.md)，供查看计数、时间和最近问题。它不决定授权、当前目标或恢复时钟。 |

@@ -39,6 +39,11 @@ func (z *zoneSession) fetchOutput(ctx context.Context, peer string, e *outputEnt
 }
 
 func (z *zoneSession) pollOutputs(ctx context.Context) {
+	// Explicit polls and clock advances share the bridge's connection.
+	// Do not consume a fetch retry while no download can be attempted.
+	if z.connectionDown() {
+		return
+	}
 	d := z.outputs
 	if !d.poller.Due(z.now) {
 		return

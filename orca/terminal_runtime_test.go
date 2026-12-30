@@ -101,3 +101,128 @@ func TestTerminalWorkerContract(t *testing.T) {
 		t.Fatal("bad counters")
 	}
 }
+
+func TestOfflineTerminalsIndependentSelectors(t *testing.T) {
+	var worker, restored OfflineTerminals
+	var f Fixture
+	type target struct {
+		p            Receipt
+		tree, handle string
+	}
+	entries := []target{
+		{Receipt{ID: "req-a", Session: "a", Workspace: "ws01", Agent: "claude", Sender: "ext-claude", Position: 1, Text: "问题甲"}, "branch:演示", ""},
+		{Receipt{ID: "req-b", Session: "b", Workspace: "ws01", Agent: "codex", Sender: "ext-codex", Position: 1, Text: "问题乙"}, "name:资料 二", ""},
+		{Receipt{ID: "req-g", Session: "g", Workspace: "ws01", Agent: "codex", Sender: "ext-codex-g1", Position: 1, Text: "组内问题"}, "path:/home/team", ""},
+	}
+	prepare := func(v target, kind string, recover bool) TerminalRequest {
+		t.Helper()
+		n := Transition{Next: kind}
+		if kind != "list" && kind != "create" {
+			n.Handle = v.handle
+		}
+		q, err := f.PrepareCLIAt(v.p, n, v.p.Agent, v.tree, AssistantInput{Answer: "收到"}, recover)
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+		return q
+	}
+	call := func(w *OfflineTerminals, q TerminalRequest) Frame {
+		t.Helper()
+		got, e := w.Call(q)
+		if e != nil {
+			t.Fatalf("%s %s: %v", q.Route.Sender, q.Need.Next, e)
+		}
+		return got
+	}
+	reject := func(w *OfflineTerminals, q TerminalRequest) {
+		t.Helper()
+		before := w.Stats()
+		if _, e := w.Call(q); e == nil || w.Stats() != before {
+			t.Fatalf("accepted modified %s on %s", q.Need.Next, q.Route.Sender)
+		}
+	}
+	for i := range entries {
+		v := &entries[i]
+		call(&worker, prepare(*v, "list", false))
+		frame := call(&worker, prepare(*v, "create", false))
+		if e := f.BindCreated(v.p, frame); e != nil {
+			t.Fatal(e)
+		}
+		v.handle = DecodeEnvelope("create", frame.Envelope).Handle
+		call(&worker, prepare(*v, "before", false))
+		call(&worker, prepare(*v, "send", false))
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		v := entries[i]
+		call(&restored, prepare(v, "wait", true))
+		for _, w := range []*OfflineTerminals{&worker, &restored} {
+			bad := prepare(v, "wait", false)
+			bad.Worktree = entries[(i+1)%len(entries)].tree
+			reject(w, bad)
+			call(w, prepare(v, "wait", false))
+			call(w, prepare(v, "after", false))
+			if !w.Release(v.p.Session, v.p.ID) {
+				t.Fatal("release", v.p.Sender)
+			}
+			bad = prepare(v, "list", false)
+			bad.Worktree = "path:/home/else"
+			reject(w, bad)
+		}
+	}
+	if worker.Stats().Sends != 3 || restored.Stats().Recovered != 3 || restored.Stats().Sends != 0 {
+		t.Fatal(worker.Stats(), restored.Stats())
+	}
+	for _, v := range entries {
+		v.p.ID += "-next"
+		frame := call(&worker, prepare(v, "list", false))
+		items := DecodeEnvelope("list", frame.Envelope).Terminals
+		path, _ := strings.CutPrefix(v.tree, "path:")
+		if !strings.HasPrefix(v.tree, "path:") {
+			path = ""
+		}
+		if len(items) != 1 || items[0].Handle != v.handle || items[0].Worktree != path {
+			t.Fatal("incorrect terminal listing", items)
+		}
+		call(&worker, prepare(v, "send", false))
+		if !worker.Release(v.p.Session, v.p.ID) {
+			t.Fatal("new turn release")
+		}
+	}
+	// No outstanding sends remain. The session, route and terminal are
+	// still bound until the controller starts a replacement worker.
+	a, b := entries[0], entries[1]
+	bad := prepare(a, "list", false)
+	bad.State.Handle = b.handle
+	reject(&worker, bad)
+	bad = prepare(a, "list", false)
+	bad.State.Previous = []string{b.handle}
+	reject(&worker, bad)
+	bad = prepare(a, "list", false)
+	bad.Route.Session = "new-session"
+	bad.State.Handle = ""
+	reject(&worker, bad)
+	bad = prepare(b, "list", false)
+	bad.Route.Session = a.p.Session
+	bad.Worktree = a.tree
+	bad.State.Handle = ""
+	reject(&worker, bad)
+	other := a
+	other.p.Workspace, other.p.Session = "ws02", "another"
+	reject(&worker, prepare(other, "list", false))
+
+	// A model change can leave the previous terminal in the list. A new
+	// terminal on that same route and selector remains valid.
+	f.Relaunch(a.p.Session, false)
+	call(&worker, prepare(a, "list", false))
+	frame := call(&worker, prepare(a, "create", false))
+	if err := f.BindCreated(a.p, frame); err != nil {
+		t.Fatal(err)
+	}
+	listing := call(&worker, prepare(a, "list", false))
+	if got := DecodeEnvelope("list", listing.Envelope).Terminals; len(got) != 2 || got[0].Handle != a.handle || got[1].Handle == a.handle {
+		t.Fatal("replacement", got)
+	}
+	bad = prepare(b, "list", false)
+	bad.State.Handle = a.handle
+	reject(&worker, bad)
+}

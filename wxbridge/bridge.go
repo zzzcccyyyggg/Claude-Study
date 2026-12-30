@@ -115,6 +115,7 @@ type Bridge struct {
 	mode                     string
 	modeSeq                  uint64
 	haveSeq, inline, blocked bool
+	connectionBlocked        bool
 	busy                     map[string]bool
 	names                    map[string][32]byte
 	serial                   uint64
@@ -254,6 +255,37 @@ func (b *Bridge) SetMode(mode string, seq uint64) bool {
 	b.mode, b.modeSeq, b.haveSeq = mode, seq, true
 	return true
 }
+
+// SetConnection separates the sampled workspace connection from temporary
+// holds and link changes. A grant alone cannot clear a failed probe.
+func (b *Bridge) SetConnection(c Connection) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.connectionBlocked, b.inline = !c.Ready, c.Quote == "inline"
+	if !c.Ready {
+		return
+	}
+	// Only private slot 1 inherits the explicit target table. Do not
+	// overwrite the roster preference or carry a model to another agent.
+	for _, p := range b.routes {
+		if p.group() || p.suffix != "" {
+			continue
+		}
+		p.targets = nil
+		for _, a := range []string{"claude", "codex"} {
+			if c.Targets.HasPrimaryTarget(a) {
+				p.targets = append(p.targets, a)
+			}
+		}
+		if !slices.Contains(p.targets, p.current) {
+			p.current = c.Targets.Default()
+		}
+		if p.pending != nil && p.pending.peer == p && !slices.Contains(p.targets, p.pending.target) {
+			p.pending = nil
+		}
+	}
+}
+
 func (b *Bridge) SetReady(ready bool) { b.mu.Lock(); defer b.mu.Unlock(); b.blocked = !ready }
 func (b *Bridge) SetBusy(thread string, busy bool) bool {
 	b.mu.Lock()
@@ -371,6 +403,9 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 			return r.drop("paused")
 		}
 		e.Notified = ""
+	}
+	if b.connectionBlocked && b.mode != "manual" {
+		return r.drop("not-ready")
 	}
 	if b.blocked && b.mode != "manual" {
 		return b.notice(now, r, "not-ready", "工作区尚未连接，请稍后重发。")

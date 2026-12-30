@@ -13,21 +13,22 @@ import (
 // One tick consumes only supplied evidence. A switch is a request for
 // the next sample, never authority to read a chat under a different name.
 type bridgeTickInput struct {
-	Collect   []bridgeCollection `json:"collect,omitempty"`
-	Dispatch  bool               `json:"dispatch,omitempty"`
-	ElapsedMS int                `json:"elapsed_ms,omitempty"`
-	Screen    *bridgeView        `json:"screen,omitempty"`
-	Panel     *panelInput        `json:"panel,omitempty"`
-	List      *bridgeList        `json:"list,omitempty"`
-	Unread    []string           `json:"unread,omitempty"`
-	Mentions  []string           `json:"mentions,omitempty"`
-	Failed    []string           `json:"failed,omitempty"`
-	Receipt   *bridgeReceipt     `json:"receipt,omitempty"`
-	Window    string             `json:"window,omitempty"`
-	Moved     bool               `json:"moved,omitempty"`
-	Moving    bool               `json:"moving,omitempty"`
-	Fault     string             `json:"fault,omitempty"`
-	FreeMB    *int64             `json:"free_mb,omitempty"`
+	Connection *bridgeConnectionInput `json:"connection,omitempty"`
+	Collect    []bridgeCollection     `json:"collect,omitempty"`
+	Dispatch   bool                   `json:"dispatch,omitempty"`
+	ElapsedMS  int                    `json:"elapsed_ms,omitempty"`
+	Screen     *bridgeView            `json:"screen,omitempty"`
+	Panel      *panelInput            `json:"panel,omitempty"`
+	List       *bridgeList            `json:"list,omitempty"`
+	Unread     []string               `json:"unread,omitempty"`
+	Mentions   []string               `json:"mentions,omitempty"`
+	Failed     []string               `json:"failed,omitempty"`
+	Receipt    *bridgeReceipt         `json:"receipt,omitempty"`
+	Window     string                 `json:"window,omitempty"`
+	Moved      bool                   `json:"moved,omitempty"`
+	Moving     bool                   `json:"moving,omitempty"`
+	Fault      string                 `json:"fault,omitempty"`
+	FreeMB     *int64                 `json:"free_mb,omitempty"`
 }
 type bridgeView struct {
 	Title string           `json:"title"`
@@ -45,6 +46,7 @@ type bridgeReceipt struct {
 }
 
 type bridgeLoop struct {
+	connection       *bridgeConnectionState
 	cycle            wxbridge.Cycle
 	visits           wxbridge.Visits
 	house            wxbridge.Housekeeper
@@ -61,6 +63,11 @@ type bridgeLoop struct {
 func (z *zoneSession) loopEvent(ctx context.Context, q zoneInput) (row, error) {
 	if !reflect.DeepEqual(q, zoneInput{Op: q.Op, Tick: q.Tick}) || z.legacyDelivery {
 		return nil, errNoTurn
+	}
+	if q.Op == "bridge-status-file" && q.Tick == nil {
+		out := z.bridgeStatusFile()
+		out["action"] = "bridge-status-file"
+		return out, nil
 	}
 	if q.Op == "bridge-status" && q.Tick == nil {
 		if z.wechat == nil {
@@ -87,7 +94,7 @@ type cycleSample struct {
 
 func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
 	var s cycleSample
-	if t == nil || t.ElapsedMS < 0 || t.ElapsedMS > 3600000 || t.Screen != nil && t.Panel != nil ||
+	if t == nil || !z.validConnection(t.Connection) || t.ElapsedMS < 0 || t.ElapsedMS > 3600000 || t.Screen != nil && t.Panel != nil ||
 		t.List != nil && (t.Unread != nil || t.Mentions != nil) || t.FreeMB != nil && *t.FreeMB < 0 ||
 		t.Receipt != nil && (t.Receipt.ID == "" || t.Receipt.Index < 0) ||
 		!slices.Contains([]string{"", "ok", "wrong-chat", "no-window", "logged-out", "needs-calibration"}, t.Window) ||

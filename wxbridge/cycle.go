@@ -99,6 +99,10 @@ func (c *Cycle) State() string {
 
 func (c *Cycle) HasSnapshot() bool { return c.snapshot }
 
+// RecheckDue lets the owner defer computing a new connection until Begin
+// can consume the observation. Only Begin advances the probe timer.
+func (c *Cycle) RecheckDue(now time.Time) bool { return c.checked.due(now, 30*time.Second) }
+
 func (c *Cycle) healthy() bool {
 	return c.state == "running" || c.state == "paused" || c.state == "not-ready"
 }
@@ -157,7 +161,7 @@ func (c *Cycle) Begin(now time.Time, in CycleInput) CycleStep {
 	}
 	c.step.FlushBefore = true
 	c.step.HoldBefore = c.Unsettled(in.Waiting, in.Changed, in.SnapshotError)
-	if in.Blocked && c.checked.due(now, 30*time.Second) {
+	if in.Blocked && c.RecheckDue(now) {
 		c.checked.stamp(now)
 		c.step.Recheck = true
 		if in.Restored {

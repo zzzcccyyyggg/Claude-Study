@@ -224,6 +224,9 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 
 // dispatchFront applies ordering and authorization to all delivery APIs.
 func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
+	if z.connectionDown() {
+		return z.connectionNotice()
+	}
 	d := &z.dispatch
 	var note *dispatchNote
 	// A paused file link must not starve later text acknowledgments.
@@ -317,6 +320,18 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 			}
 		}
 		return true
+	}
+	if x := z.loop.connection; x != nil {
+		for name := range z.loop.told {
+			if withdrawn(dispatchNote{peer: name, to: name}) {
+				delete(z.loop.told, name)
+			}
+		}
+		for name := range x.groups {
+			if !slices.ContainsFunc(next.Groups, func(g workspace.Group) bool { return g.Name == name }) {
+				delete(x.groups, name)
+			}
+		}
 	}
 	d.notes = slices.DeleteFunc(d.notes, withdrawn)
 	z.archive.withdraw(withdrawn)

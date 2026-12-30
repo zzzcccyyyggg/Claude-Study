@@ -102,6 +102,13 @@ func (z *zoneSession) bridgeStatusFile() row {
 		// Only one managed pairing is possible in this host. Do not treat
 		// a missing environment as a corrupt user configuration.
 		s.why = "no-orca"
+		if x := z.loop.connection; x != nil && z.loop.blocked {
+			s.why = x.active.Why
+			if z.connectionIdle() {
+				s.state = "not-ready"
+				return s.document()
+			}
+		}
 	}
 	s.state = z.loop.cycle.State()
 	switch {

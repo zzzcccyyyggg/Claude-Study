@@ -28,6 +28,7 @@ type panelEvidence struct {
 }
 
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
+	z.connectionMessage(&r)
 	if r.Action != "drop" {
 		z.dispatch.lastIn = z.now
 	}
@@ -182,7 +183,7 @@ func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.
 		if !z.legacyDelivery {
 			index = r.BubbleIndex
 		}
-		if tick != nil && r.Reason == "not-ready" && r.Reply != "" {
+		if tick != nil && z.loop.connection == nil && r.Reason == "not-ready" && r.Reply != "" {
 			z.loop.told[r.Peer] = r.Sender
 		}
 		out = append(out, z.receive(r, fmt.Sprintf("screen-%s-%d", id, index)))
