@@ -56,6 +56,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	used := map[string]bool{}
 	for _, t := range z.turns {
 		used[t.nativeID] = true
+		for _, id := range t.finalIDs {
+			used[id] = true
+		}
 	}
 	for _, n := range z.dispatch.notes {
 		used[n.nativeID] = true
@@ -140,6 +143,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		reply  nativeReply
 	}
 	pending := []envelope{}
+	unscannedTurns := map[string]*zoneTurn{}
 	for _, n := range z.dispatch.notes {
 		if n.cursor.started || n.to != n.peer {
 			return errNative
@@ -167,7 +171,8 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		}
 		r, ok := z.queue.PendingReply(t.id)
 		withFile := t.output != nil || t.decision != nil
-		if withFile && (!includeFiles || !t.presented || t.decision == nil || t.member != "" ||
+		unscanned := includeFiles && !backup && !t.presented && t.output != nil && t.decision == nil && t.member == ""
+		if withFile && !unscanned && (!includeFiles || !t.presented || t.decision == nil || t.member != "" ||
 			(t.decision.Status != "offered" && t.decision.Status != "queued")) {
 			return errNative
 		}
@@ -191,13 +196,24 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			if i < c.index {
 				continue
 			}
-			reply := nativeReply{ID: allocate(fmt.Sprintf("%s-%d", r.ID, i)), Text: part, To: t.peer, Target: t.agent, Kind: "answer"}
+			reply := nativeReply{Text: part, To: t.peer, Target: t.agent, Kind: "answer"}
+			if unscanned && len(t.finalIDs) == len(parts) {
+				reply.ID = t.finalIDs[i]
+			} else {
+				reply.ID = allocate(fmt.Sprintf("%s-%d", r.ID, i))
+			}
+			if unscanned {
+				reply.Kind = ""
+				if i == 0 {
+					unscannedTurns[reply.ID] = t
+				}
+			}
 			if i == 0 {
 				reply.Times = nativeMarks(t.dispatch.carried)
 			}
 			pending = append(pending, envelope{t.dispatch.completed, reply})
 		}
-		if withFile && !t.spentOffer {
+		if withFile && !unscanned && !t.spentOffer {
 			if t.decision.Status == "offered" {
 				pending = append(pending, envelope{t.dispatch.completed, nativeReply{ID: allocate(r.ID + "-offer"), Kind: "output", To: t.peer, Text: "如需领取文件，请回复 /取 " + t.decision.Name}})
 			} else {
@@ -214,6 +230,13 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	replies := make([]nativeReply, len(pending))
 	for i, v := range pending {
 		replies[i] = v.reply
+	}
+	for i, item := range replies {
+		if t := unscannedTurns[item.ID]; t != nil {
+			if err := z.storeFinal(tree, meta, t, peers[t.peer], replies, i); err != nil {
+				return err
+			}
+		}
 	}
 	if !backup {
 		_, parts, err := z.groupReplyParts(replies, z.wechat.PeerSlots())
@@ -390,7 +413,8 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if err != nil {
 		return err
 	}
-	for _, item := range replies {
+	end, restored := 0, 0
+	for i, item := range replies {
 		if item.To == "" {
 			if item.Kind == "file" && len(peers) != 1 {
 				return errNative
@@ -401,6 +425,17 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			return errNative
 		}
 		seenIDs[item.ID] = true
+		if f, found := meta.Finals[item.ID]; found {
+			if i < end || z.restoreFinal(tree, meta, peers, f, replies, i) != nil {
+				return errNative
+			}
+			end = i + f.Count
+			restored++
+			continue
+		}
+		if i < end {
+			continue
+		}
 		if item.Kind == "file" {
 			if e = z.loadStage(tree, meta, user, item, peers); e != nil {
 				return e
@@ -443,21 +478,11 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if head := heads[thread]; item.Kind == "ack" && head != nil && head.member == member {
 			n.request = head.id
 		}
-		if item.Times != nil {
-			var ok bool
-			if n.marks.Seen, ok = wxbridge.NativeTime(item.Times.Seen); !ok {
-				return errNative
-			}
-			if n.marks.Started, ok = wxbridge.NativeTime(item.Times.Started); !ok {
-				return errNative
-			}
-			if n.marks.Queued, ok = wxbridge.NativeTime(item.Times.Queued); !ok {
-				return errNative
-			}
-			n.marks.Early = item.Times.Early
+		if n.marks, e = item.Times.marks(); e != nil {
+			return e
 		}
 	}
-	if len(meta.Stages) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

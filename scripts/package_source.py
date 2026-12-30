@@ -72,6 +72,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "scripts/assistant_messages.py", "docs/ASSISTANT-MESSAGES.md",
     "scripts/assistant_replies.py", "docs/ASSISTANT-REPLIES.md",
     "scripts/assistant_deferred.py", "docs/ASSISTANT-DEFERRED.md",
+    "scripts/assistant_completed.py", "docs/ASSISTANT-COMPLETED.md",
     "scripts/assistant_handoff.py", "docs/ASSISTANT-HANDOFF.md",
     "scripts/assistant_policy.py", "docs/ASSISTANT-POLICY.md",
     "scripts/assistant_components.py", "docs/ASSISTANT-COMPONENTS.md", "docs/COMPONENTS.md", "docs/HOST-FEATURES.md",

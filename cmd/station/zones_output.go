@@ -113,7 +113,9 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 			return nil, errNoTurn
 		}
 	case "seed", "put":
-		if v.Fault != "" || z.pcMemberReserved(v.Name) || !wxbridge.VisibleOutputName(v.Name) || len(v.Data) > station.InlineBytes || v.Data == nil || restrictedAttachment(v.Name, v.Data) || orca.ScreenSensitive(v.Name) {
+		// Previous histories may already contain an overlapping single
+		// file. Preserve those exact records, but refuse new collisions.
+		if v.Fault != "" || z.stationNameReserved(v.Name, !z.replaying) || !wxbridge.VisibleOutputName(v.Name) || len(v.Data) > station.InlineBytes || v.Data == nil || restrictedAttachment(v.Name, v.Data) || orca.ScreenSensitive(v.Name) {
 			return nil, errNoTurn
 		}
 	default:

@@ -95,7 +95,7 @@ func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
 }
 
 func (z *zoneSession) publish(t *zoneTurn, f *labFile) error {
-	if z.pcMemberReserved(f.Name) {
+	if z.stationNameReserved(f.Name, false) {
 		return errNoTurn
 	}
 	c, e := z.transport(t)

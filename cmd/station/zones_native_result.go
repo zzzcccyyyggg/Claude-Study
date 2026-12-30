@@ -201,6 +201,10 @@ func (z *zoneSession) checkResult(tree wxbridge.BridgeTree, meta *nativeIndex, t
 	if !ok || sent.IsZero() || t.member != "" || !z.storedFiles(t.peer) {
 		return errNative
 	}
+	return z.checkResultFiles(tree, meta, r, sent)
+}
+
+func (z *zoneSession) checkResultFiles(tree wxbridge.BridgeTree, meta *nativeIndex, r *nativeResult, sent time.Time) error {
 	if meta.resultFiles == nil {
 		meta.resultFiles = map[string]nativeResultFile{}
 	}
@@ -227,6 +231,15 @@ func (z *zoneSession) storeResult(tree wxbridge.BridgeTree, meta *nativeIndex, t
 		return errNative
 	}
 	r := &nativeResult{Source: t.stationSource, Answer: t.stationAnswer, Task: t.stationTask, Slot: t.stationSlot, Batch: t.members != nil}
+	if e := z.copyResultFiles(tree, t, r); e != nil {
+		return e
+	}
+	links.Result = r
+	r.Binding = z.resultBinding(t, item, *links)
+	return z.checkResult(tree, meta, t, item, *links)
+}
+
+func (z *zoneSession) copyResultFiles(tree wxbridge.BridgeTree, t *zoneTurn, r *nativeResult) error {
 	if t.output != nil {
 		if t.channel == nil || len(t.output.Data) != 0 || !z.storedFiles(t.peer) {
 			return errNative
@@ -259,9 +272,7 @@ func (z *zoneSession) storeResult(tree wxbridge.BridgeTree, meta *nativeIndex, t
 			r.Files = append(r.Files, nativeResultFile{f.Name, f.Size, f.ModifiedNS, part.digest})
 		}
 	}
-	links.Result = r
-	r.Binding = z.resultBinding(t, item, *links)
-	return z.checkResult(tree, meta, t, item, *links)
+	return nil
 }
 
 func (z *zoneSession) restoreResult(tree wxbridge.BridgeTree, meta *nativeIndex, t *zoneTurn, item nativeRequest, links nativeLinks) error {
@@ -269,6 +280,14 @@ func (z *zoneSession) restoreResult(tree wxbridge.BridgeTree, meta *nativeIndex,
 		return e
 	}
 	r := links.Result
+	if e := z.installResultFiles(tree, t, r, false); e != nil {
+		return e
+	}
+	t.stationAnswer, t.stationSlot, t.stationTask, t.stationSource = r.Answer, r.Slot, r.Task, r.Source
+	return nil
+}
+
+func (z *zoneSession) installResultFiles(tree wxbridge.BridgeTree, t *zoneTurn, r *nativeResult, fresh bool) error {
 	if len(r.Files) > 0 {
 		at := time.Unix(0, r.Files[0].MTimeNS).UTC()
 		c, e := z.newTurnFilesAt(t, func() time.Time { return at })
@@ -292,9 +311,12 @@ func (z *zoneSession) restoreResult(tree wxbridge.BridgeTree, meta *nativeIndex,
 			t.fileMeta, t.digest = files[0], r.Files[0].SHA256
 		}
 		t.channel = c
-		t.scanner.Scan(at, files)
+		seen := at
+		if fresh {
+			seen = z.now
+		}
+		t.scanner.Scan(seen, files)
 	}
-	t.stationAnswer, t.stationSlot, t.stationTask, t.stationSource = r.Answer, r.Slot, r.Task, r.Source
 	return nil
 }
 

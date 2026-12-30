@@ -49,6 +49,13 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 		for _, r := range d.poller.Ledger() {
 			sent = append(sent, wxbridge.NativeSent{Name: r.Name, Size: r.Size, MTimeNS: r.ModifiedNS, SHA256: r.SHA256})
 		}
+	}
+	// A missing baseline initializes the poller from the current directory.
+	// Keep even an empty ledger so fresh results are still eligible.
+	if len(meta.Finals) > 0 || z.outputs != nil && z.outputs.started {
+		if d := z.outputs; d != nil && !d.started && len(d.entries) > 0 {
+			return errNative
+		}
 		v, e := wxbridge.EncodeNativeSent(sent)
 		if e != nil {
 			return errNative
@@ -107,6 +114,9 @@ func (z *zoneSession) loadNativeFiles(tree wxbridge.BridgeTree, peers []wxbridge
 	}
 	var sent []wxbridge.NativeSent
 	raw, present := tree[nativeRoot+"sent.json"]
+	if !present && len(meta.Finals) != 0 {
+		return errNative
+	}
 	if present {
 		rows, err := wxbridge.DecodeNativeSent(raw)
 		if err != nil || z.outbound.LoadNativeSent(rows) != nil {

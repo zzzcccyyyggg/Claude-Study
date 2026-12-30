@@ -2,13 +2,13 @@
 
 从一条带附件的微信消息开始，跟踪它如何进入指定工作区，交给选定的电脑处理，再把结果交还给原会话。这个仓库集中维护三个区域的 Go 实现、接口、合成测试和验证记录。
 
-**[运行联调](#运行联调) · [打开本机面板](#打开本机面板) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
+**[三区协作图](#三个区域如何协作) · [运行联调](#运行联调) · [打开本机面板](#打开本机面板) · [构建 Windows 体验包](#打包到另一台-windows-电脑) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
 本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器默认在主进程运行，也可以[独立重启并接回原站任务](docs/REATTACH.md)。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。默认助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 42 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 43 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，预期 **2,857 次交互、136 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **2,956 次交互、143 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -40,10 +40,11 @@ python scripts/three_zones.py --all
 | 39 | [二号站到期后续期，恢复任务授权并从原私聊领取 ZIP](docs/ASSISTANT-POLICY.md) |
 | 40 | [取回 ZIP 后、助手答复前迁移整机](docs/ASSISTANT-HANDOFF.md)，原私聊只领取一次 |
 | 41 | [二号站先等待、再取件](docs/ASSISTANT-DEFERRED.md)，核对取件权限和迁移后的交付 |
-| 42 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 42 | [助手答复后迁移整机](docs/ASSISTANT-COMPLETED.md)，分别验证微信桥首次检查文件前后如何领取 |
+| 43 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
-- **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
+- **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
 
 ### 单独复测某个流程
 
@@ -60,6 +61,8 @@ python scripts/three_zones.py --all
 **检查消息落在哪个工作目录**可运行 `python scripts/orca_worktree.py`。同一个工作区可以有不同于编号的账号名。示例核对默认家目录、自定义账号、路径、名称和分支，并验证换模型时只关闭该会话自己的终端。[查看目录优先级与查询方法](docs/ORCA-WORKTREE.md)。
 
 **核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 39 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
+
+**核对答复后的文件交付**可用 `python scripts/assistant_completed.py`。脚本把同一份 ZIP 在三个时点分别迁移，确认原私聊只能领取一次。参见[答复后的迁移](docs/ASSISTANT-COMPLETED.md)。
 
 **分开运行等待和取件**可用 `python scripts/assistant_deferred.py`。等待完成时只有成果路径。取件时再核对站点、请求、文件权限与内容，成功后才允许迁移和领取。参见[分步取件](docs/ASSISTANT-DEFERRED.md)。
 
@@ -187,6 +190,7 @@ flowchart LR
 | [二号站批量转图并分别领取](docs/ASSISTANT-IMAGE-BATCH.md) | `python scripts/assistant_image_batch.py` |
 | [成果已取回，助手答复前迁移整机](docs/ASSISTANT-HANDOFF.md) | `python scripts/assistant_handoff.py` |
 | [先等待，再显式取回二号站成果](docs/ASSISTANT-DEFERRED.md) | `python scripts/assistant_deferred.py` |
+| [助手答复后，在微信桥检查文件前后迁移](docs/ASSISTANT-COMPLETED.md) | `python scripts/assistant_completed.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |

@@ -38,11 +38,17 @@ func takeOutputFiles(target workspace.Record, route, rest wxbridge.BridgeTree) e
 		if station.DecodeStrict(raw, &index) != nil {
 			return errHostTree
 		}
+		var results []nativeResult
 		for _, links := range index.Tasks {
-			if links.Result == nil {
-				continue
+			if links.Result != nil {
+				results = append(results, *links.Result)
 			}
-			for _, f := range links.Result.Files {
+		}
+		for _, f := range index.Finals {
+			results = append(results, f.Result)
+		}
+		for _, r := range results {
+			for _, f := range r.Files {
 				if !station.ValidSharedName(f.Name) || names[f.Name] {
 					return errHostTree
 				}

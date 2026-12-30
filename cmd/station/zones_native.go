@@ -100,7 +100,7 @@ func nativeUnique(d *json.Decoder, depth int, exactKeys bool) bool {
 			if !exactKeys {
 				// encoding/json also accepts case variants of tagged fields.
 				field = strings.ToUpper(field)
-				childMap = depth == 0 && (field == "SLOTS" || field == "TASKS" || field == "SHA256" || field == "STAGES")
+				childMap = depth == 0 && (field == "SLOTS" || field == "TASKS" || field == "FINALS" || field == "SHA256" || field == "STAGES")
 			}
 			if e != nil || !ok || keys[field] {
 				return false

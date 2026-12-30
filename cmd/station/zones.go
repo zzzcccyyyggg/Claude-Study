@@ -70,7 +70,8 @@ type zoneTurn struct {
 	manualBackend, synthetic, viaCLI      bool
 	choice                                wxbridge.ModelChoice
 	chat                                  *terminalTree
-	stationAnswer                         string
+	stationAnswer, stationReceipt         string
+	finalIDs                              []string
 	dispatch                              turnDispatch
 	canCompute                            bool
 	channel                               *turnFiles
@@ -552,6 +553,9 @@ func (z *zoneSession) finishStationTurn(t *zoneTurn, viaBackend bool, out row, t
 	}
 	if e := completionErr; e != nil {
 		return nil, e
+	}
+	if t.output != nil {
+		t.stationReceipt = text
 	}
 	z.completed(t, true)
 	t.inputs = nil

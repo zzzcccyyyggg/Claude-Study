@@ -125,6 +125,7 @@ go test -count=1 -run 'TestNative(RemainingText|KeepUncertain)' ./cmd/station
 
 | 字段 | 恢复用途 |
 |---|---|
+| `finals` | [助手答复后的迁移](ASSISTANT-COMPLETED.md)用首段消息编号关联连续答复、线程与待检查文件。无需重新提交请求。 |
 | `tasks` | 按请求编号绑定会话槽号、线程、入件名和算力使用状态。 |
 | `tasks[请求编号].result` | 保存已收取的答复、任务名、受理站号及可选文件清单。按顺序核对文件名、大小、修改时间与摘要。`binding` 检查队首、终端和原收件人的对应关系。 |
 | `stages` | 按队列编号绑定收件人、槽号、暂存时间和内容摘要。 |

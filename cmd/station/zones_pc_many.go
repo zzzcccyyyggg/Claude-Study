@@ -343,15 +343,19 @@ func (z *zoneSession) downloadPCMembers(ctx context.Context, t *zoneTurn, items 
 	return true, nil
 }
 
-// Native output trees and /取 use a basename. A later single-file operation
-// must not make an earlier batch ambiguous, even after a cold import.
-func (z *zoneSession) pcMemberReserved(name string) bool {
+// Native output trees and /取 use a basename. Batch members reserve it
+// across all channels. Directory writes must also respect single-file
+// turns, including restored answers and offers awaiting a private claim.
+func (z *zoneSession) stationNameReserved(name string, includeSingles bool) bool {
 	if z.zoneRoute == nil {
 		return false
 	}
 	for _, t := range z.turns {
 		if t.output == nil {
 			continue
+		}
+		if includeSingles && strings.EqualFold(t.output.Name, name) {
+			return true
 		}
 		for _, m := range t.members {
 			if strings.EqualFold(m.item.Name, name) {
@@ -360,7 +364,7 @@ func (z *zoneSession) pcMemberReserved(name string) bool {
 		}
 	}
 	for _, a := range z.offers {
-		if a.multi && z.now.Sub(a.at) < 24*time.Hour && strings.EqualFold(a.file.Name, name) {
+		if (includeSingles || a.multi) && z.now.Sub(a.at) < 24*time.Hour && strings.EqualFold(a.file.Name, name) {
 			return true
 		}
 	}
