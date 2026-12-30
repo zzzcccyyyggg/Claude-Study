@@ -67,7 +67,7 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 		}
 		owners := z.outputOwners(e)
 		// Preserve the stable candidate set, including throughout fetch retries.
-		e.owners, e.fixed = owners, true
+		e.owners, e.fixed, e.legacyPending = owners, true, false
 		if len(owners) == 0 {
 			e.state = "unclaimed"
 			_ = d.poller.Skip(meta)
@@ -227,7 +227,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 				z.outputFailure(t.id, t.peer, d.Name)
 				continue
 			}
-			e.owners, e.fixed = z.outputOwners(e), true
+			e.owners, e.fixed, e.legacyPending = z.outputOwners(e), true, false
 			_ = z.outputs.poller.Remember(e.meta(), data)
 			z.sendOutput(t.id, t.peer, e, data, "mention")
 		case d.Reason == "many":

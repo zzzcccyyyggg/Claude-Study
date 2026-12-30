@@ -243,3 +243,100 @@ func TestNativeTurnsNoQueueAndBadFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingCandidatesAcrossImports(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(turnsRoster("主控", "乙方"), "roster")
+	answerTurn(f, "乙方", "first")
+	scanOutputs(f, 1)
+	f.send(directoryPut("未定.txt", "pending"), "workspace-output")
+	tree := turnsSnapshot(f)
+	meta, err := readNativeIndex(tree)
+	if err != nil || len(meta.Outputs) != 1 || len(meta.Outputs[0].Candidates) != 2 || meta.Outputs[0].Owners != nil {
+		t.Fatal("export settled a pending file", err)
+	}
+	for _, g := range []*collectionFlow{nativeStoreFlow(t, nativeFresh(t, tree)), hostCycle(t, f, false), hostCycle(t, f, true), f} {
+		g.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")
+		answerTurn(g, "主控", "second")
+		scanOutputs(g, 2)
+		outputState(g, "未定.txt", "ambiguous")
+		for _, peer := range []string{"主控", "乙方"} {
+			n := g.send(zoneInput{Op: "dispatch-peek"}, "notice")
+			if n["to"] != peer || n["attachment"] != nil || n["file"].(wxbridge.FileDecision).Status != "ambiguous" {
+				t.Fatal(n)
+			}
+			g.send(zoneInput{Op: "ack", ID: n["id"].(string)}, "ack")
+		}
+		g.restart()
+		g.reject(zoneInput{Op: "dispatch-peek"})
+	}
+}
+
+func TestPendingCandidateRosterIsFrozen(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(turnsRoster("主控", "乙方"), "roster")
+	f.send(directoryPut("未定.txt", "draft"), "workspace-output")
+	f.send(turnsRoster("丙方", "乙方", "主控"), "roster")
+	g := hostCycle(t, f, false)
+	answerTurn(g, "丙方", "later")
+	scanOutputs(g, 2)
+	outputState(g, "未定.txt", "unclaimed")
+	g.reject(zoneInput{Op: "dispatch-peek"})
+	h := hostCycle(t, f, false)
+	h.send(turnsRoster("主控", "丙方"), "roster")
+	h.send(turnsRoster("主控", "乙方", "丙方"), "roster")
+	answerTurn(h, "主控", "later")
+	scanOutputs(h, 2)
+	outputState(h, "未定.txt", "revoked")
+	h.reject(zoneInput{Op: "dispatch-peek"})
+}
+
+func TestPendingIndexRejectsConflicts(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(turnsRoster("主控", "乙方"), "roster")
+	answerTurn(f, "乙方", "first")
+	f.send(directoryPut("未定.txt", "synthetic"), "workspace-output")
+	original := turnsSnapshot(f)
+	for _, edit := range []func(*nativeOutput){
+		func(v *nativeOutput) { v.Candidates = []string{"主控", "主控"} },
+		func(v *nativeOutput) { v.Candidates = []string{"其他"} },
+		func(v *nativeOutput) { v.Candidates = []string{"项目组"} },
+		func(v *nativeOutput) { v.Owners = []string{"乙方"} },
+		func(v *nativeOutput) { v.State = "sent" },
+		func(v *nativeOutput) { v.Once = true },
+		func(v *nativeOutput) { v.Claim = "claim-1-file-1" },
+		func(v *nativeOutput) { v.ModifiedNS++ },
+	} {
+		tree := maps.Clone(original)
+		idx, err := readNativeIndex(tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit(&idx.Outputs[0])
+		tree["snapshot.json"] = nativeJSON(idx)
+		b := collectionStart(t, false)
+		if b.z.loadBridgeSeed(&bridgeSeed{Files: tree}) == nil {
+			t.Fatal("invalid candidates accepted", idx.Outputs[0])
+		}
+	}
+}
+
+func TestLegacyPendingOwnerCannotExpand(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(turnsRoster("主控", "乙方"), "roster")
+	answerTurn(f, "乙方", "first")
+	f.send(directoryPut("旧版.txt", "legacy"), "workspace-output")
+	tree := turnsSnapshot(f)
+	idx, err := readNativeIndex(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.Outputs[0].Candidates = nil
+	idx.Outputs[0].Owners = []string{"乙方"}
+	tree["snapshot.json"] = nativeJSON(idx)
+	g := nativeStoreFlow(t, nativeFresh(t, tree))
+	answerTurn(g, "主控", "late")
+	scanOutputs(g, 2)
+	outputState(g, "旧版.txt", "unclaimed")
+	g.reject(zoneInput{Op: "dispatch-peek"})
+}

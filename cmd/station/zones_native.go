@@ -240,7 +240,7 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 		}
 	}
 	if includeFiles {
-		if e := z.storeNativeFiles(tree, meta); e != nil {
+		if e := z.storeNativeFiles(tree, meta, !backup); e != nil {
 			return nil, e
 		}
 	}

@@ -17,7 +17,7 @@ type nativeClaim struct {
 
 var claimPattern = regexp.MustCompile("^claim-[0-9a-f]+-(file-([1-9][0-9]*))$")
 
-func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeIndex) error {
+func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeIndex, standalone bool) error {
 	meta.Sequence = z.outbound.Sequence()
 	for _, p := range z.wechat.PeerSlots() {
 		if j := z.fileJournals[p.Name]; j != nil {
@@ -55,7 +55,7 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 		}
 		tree[nativeRoot+"sent.json"] = v
 	}
-	return z.storeOutputDirectory(tree, meta)
+	return z.storeOutputDirectory(tree, meta, standalone)
 }
 
 func (z *zoneSession) loadNativeFiles(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex) error {

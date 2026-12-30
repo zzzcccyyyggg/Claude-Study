@@ -149,6 +149,50 @@ def revoke(step):
     unavailable(step, A, "恢复后.txt")
 
 
+def pending_migration(lab):
+    name = "待归属.txt"
+    restored = {}
+    results = {}
+
+    def resume(store):
+        with lab.session(NORMAL, store) as step:
+            states(step, {name: "pending"})
+            step("advance", "flushed", seconds=1)
+            finish(step, A, answer="甲已核对。")
+            for _ in range(2):
+                step("advance", "flushed", seconds=10)
+            item, = step("workspace-output", output=dict(action="list"))["items"]
+            check(item["name"] == name, item)
+            notices = []
+            for _ in range(2 if item["state"] == "ambiguous" else 1):
+                note = step("dispatch-peek", "notice")
+                check(note["kind"] == "output" and note["file"]["name"] == name, note)
+                notices.append((note["to"], note["file"]["status"], "attachment" in note))
+                step("ack", id=note["id"])
+            step("dispatch-peek", "error")
+            return item["state"], sorted(notices)
+
+    with tempfile.TemporaryDirectory(prefix="pending-", dir=lab.cwd) as tmp:
+        source = Path(tmp) / "source"
+        with lab.session(NORMAL, source) as step:
+            step("roster", roster=dict(contacts=CONTACTS))
+            finish(step, B, answer="乙已核对。")
+            step("advance", "flushed", seconds=10)
+            publish(step, name)
+        for mode in ("bridge", "host"):
+            directory = Path(tmp) / mode
+            count = transfer(lab, mode + "-export", source, directory)
+            check(HISTORY not in tree(directory), "待归属文件迁移意外带入完整历史")
+            restored[mode] = lab.cwd / f"{mode}-pending"
+            check(transfer(lab, mode + "-import", directory, restored[mode]) == count, mode)
+        results["source"] = resume(source)
+    # The same next turn can change ownership before the second stable scan.
+    for mode, store in restored.items():
+        results[mode] = resume(store)
+    expected = ("ambiguous", sorted((peer, "ambiguous", False) for peer in (A, B)))
+    check(all(result == expected for result in results.values()), results)
+
+
 def exercise(exe, root):
     lab = Lab(exe, root)
     cases = []
@@ -179,6 +223,8 @@ def exercise(exe, root):
                 step("dispatch-peek", "error")
     print("2. 两种迁移后，第 59、60 秒的文件均只交给自检发起人，第 61 秒无人匹配。重启未重发。")
     print("3. 会话重叠时两人只收到提醒。移除联系人再加回，旧文件和旧回合均未恢复授权。")
+    pending_migration(lab)
+    print("4. 迁移前放入的文件在甲开始前 1 秒生成。原会话和两种迁移均只提醒甲乙，无附件。")
     return lab.count, lab.sessions
 
 

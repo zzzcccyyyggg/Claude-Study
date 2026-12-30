@@ -24,6 +24,7 @@ type outputEntry struct {
 	digest, state, fileID string
 	contacts, owners      []string
 	fixed                 bool
+	legacyPending         bool
 }
 type outputDirectory struct {
 	clock   time.Time
@@ -42,6 +43,16 @@ func (e *outputEntry) meta() orca.FileMeta {
 // Freeze the publication roster. A new contact cannot inherit old outputs.
 func (z *zoneSession) outputOwners(e *outputEntry) []string {
 	if e.fixed {
+		if e.legacyPending && len(e.owners) == 1 {
+			// A pre-candidates export cannot prove who else was eligible.
+			// A competing interval can veto delivery but cannot claim it.
+			c, _ := z.manager.Get(z.comm)
+			for _, p := range c.Contacts {
+				if p.Name != e.owners[0] && z.activity.ActiveAt(p.Name, e.item.MTimeNS, z.now) {
+					return nil
+				}
+			}
+		}
 		return e.owners
 	}
 	return z.activity.Owners(e.contacts, e.item.MTimeNS, z.now)

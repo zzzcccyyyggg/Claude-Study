@@ -18,6 +18,7 @@ import (
 type nativeOutput struct {
 	Name       string   `json:"name"`
 	Owners     []string `json:"owners"`
+	Candidates []string `json:"candidates,omitempty"`
 	ModifiedNS int64    `json:"mtime_ns"`
 	SHA256     string   `json:"sha256"`
 	State      string   `json:"state"`
@@ -64,7 +65,7 @@ func takeOutputFiles(target workspace.Record, route, rest wxbridge.BridgeTree) e
 	return nil
 }
 
-func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativeIndex) error {
+func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativeIndex, standalone bool) error {
 	if d := z.outputs; d != nil && len(d.entries) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -91,13 +92,20 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 					return errNative
 				}
 			}
-			v := nativeOutput{Name: name, ModifiedNS: entry.item.MTimeNS, SHA256: entry.digest, State: entry.state, Owners: slices.Clone(z.outputOwners(entry))}
+			v := nativeOutput{Name: name, ModifiedNS: entry.item.MTimeNS, SHA256: entry.digest, State: entry.state}
+			// Only a standalone import reconstructs entries from this index.
+			// Full backups replay the original roster and both stability polls.
+			if standalone && !entry.fixed {
+				v.Candidates = slices.Clone(entry.contacts)
+			} else {
+				v.Owners = slices.Clone(z.outputOwners(entry))
+			}
 			for _, c := range z.claims {
 				if c.fileID == entry.fileID && c.name == name && z.now.Sub(c.at) < 24*time.Hour {
 					v.Claim = c.id
 				}
 			}
-			for _, owner := range v.Owners {
+			for _, owner := range slices.Concat(v.Owners, v.Candidates) {
 				if !z.storedFiles(owner) {
 					return errNative
 				}
@@ -200,8 +208,15 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 			return errNative
 		}
 		consumed[v.Name] = true
-		for i, peer := range v.Owners {
-			if !z.storedFiles(peer) || slices.Contains(v.Owners[:i], peer) {
+		if v.Candidates != nil && (len(v.Candidates) == 0 || v.Owners != nil || v.State != "pending" && v.State != "baseline" || v.Once || v.Claim != "" || time.Unix(0, v.ModifiedNS).After(z.now)) {
+			return errNative
+		}
+		contacts := v.Owners
+		if v.Candidates != nil {
+			contacts = v.Candidates
+		}
+		for i, peer := range contacts {
+			if !z.storedFiles(peer) || slices.Contains(contacts[:i], peer) {
 				return errNative
 			}
 		}
@@ -233,6 +248,14 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 		}
 		entry := &outputEntry{item: xfer.Item{Name: v.Name, Size: int64(len(data)), MTimeNS: v.ModifiedNS}, digest: v.SHA256,
 			contacts: slices.Clone(v.Owners), owners: slices.Clone(v.Owners), fixed: true, state: v.State}
+		if v.Candidates != nil {
+			entry.contacts = slices.Clone(v.Candidates)
+			entry.fixed = false
+		} else if v.State == "pending" && len(v.Owners) == 1 {
+			// Older indexes recorded a provisional owner only. Never widen
+			// the grant, even if a different peer subsequently becomes active.
+			entry.legacyPending = true
+		}
 		if v.Claim != "" {
 			for _, c := range z.claims {
 				if c.id == v.Claim && c.name == v.Name && slices.Contains(v.Owners, c.peer) {

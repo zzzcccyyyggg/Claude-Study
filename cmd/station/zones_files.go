@@ -136,7 +136,7 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 	if err != nil {
 		return failed, available
 	}
-	e.owners, e.fixed = z.outputOwners(e), true
+	e.owners, e.fixed, e.legacyPending = z.outputOwners(e), true, false
 	if z.outputs.poller.Remember(e.meta(), data) != nil {
 		return failed, available
 	}
