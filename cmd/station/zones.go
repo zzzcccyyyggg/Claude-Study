@@ -62,7 +62,7 @@ type zoneTurn struct {
 	withheld                              bool
 	legacySplit                           bool
 	job                                   *pendingStationJob
-	stationJobID                          string
+	stationJobID, stationTask             string
 	stationSlot                           int
 	manualBackend, synthetic, viaCLI      bool
 	choice                                wxbridge.ModelChoice
@@ -677,6 +677,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	switch q.Op {
+	case "pc-get":
+		return z.pcGet(ctx, q)
 	case "archive-list", "archive-read":
 		return z.archiveEvent(q)
 	case "drain", "unsent", "delivery-status":

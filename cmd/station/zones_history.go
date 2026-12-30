@@ -238,6 +238,9 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "pc-get" {
+		return nil, errNoTurn
+	}
 	var queryOwner *zoneTurn
 	var choice *pcInventory
 	if q.PC != nil || q.Op == "assistant-pc" {
@@ -251,6 +254,8 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errNoTurn
 		}
 		switch q.Op {
+		case "pc-ls", "pc-du":
+			return z.pcFolder(ctx, q)
 		case "pc-status", "pc-stations":
 			return z.pcInspection(q)
 		case "select":
@@ -304,7 +309,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if z.store != nil && sensitiveEvent(q) {
 		return nil, errHistorySensitive
 	}
-	resultEvent := q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
+	resultEvent := q.Op == "pc-get" || q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
 	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || resultEvent || q.Mode == "background" || z.tracksStationJobs()) {
 		budget, ok := z.eventBudget(q)
 		if !ok {

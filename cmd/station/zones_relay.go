@@ -47,6 +47,7 @@ type stationCall struct {
 	Resuming, Restarted          bool
 	Batch                        uint64
 	First                        int
+	Folder                       *pcFolderRequest
 }
 
 type stationReply struct {
@@ -56,6 +57,7 @@ type stationReply struct {
 	Failed, Disconnected, Busy bool
 	Jobs                       []proto.ActiveJob
 	Job                        labTask
+	Folder                     *pcFolderReply
 }
 
 // No station channel or connection identifier appears in a saved transcript.
@@ -94,6 +96,11 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		delete(p.stations, a)
 		s.close()
 		return out, nil
+	case "folder":
+		if c.Folder == nil {
+			return stationReply{}, errRestore
+		}
+		out.Folder, err = s.readPCFolder(ctx, *c.Folder)
 	case "list":
 		out.Jobs, err = s.list(ctx)
 	case "forget":
@@ -114,7 +121,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		} else if c.Batch != s.seq+1 || c.First != 0 {
 			return stationReply{}, errRestore
 		}
-		attempt := &uploadAttempt{batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
+		attempt := &uploadAttempt{request: c.ID, batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
 		if c.Claim {
 			attempt.begin = begin
 		}

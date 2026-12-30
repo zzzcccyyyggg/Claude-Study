@@ -350,6 +350,8 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 			size += 2 * (observation + 1024)
 		}
 		reserveResult(q.Op == "compute")
+	case q.Op == "pc-get":
+		reserveResult(true)
 	case q.Op == "cancel":
 		size += observation + 1024
 	}

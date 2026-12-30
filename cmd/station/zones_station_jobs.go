@@ -113,6 +113,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 		}
 	}
 	s.checks[job.ID] = ref
+	s.recordFolder(job.ID, attempt, paths)
 	t.ID, t.State = job.ID, job.State
 	return t, nil
 }
@@ -269,12 +270,17 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 			return t, err
 		}
 		t.File = &labFile{Name: name, Data: data}
+		s.folderResult(job.ID, job.Output.Path, false)
 		t.Text = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", kind, len(data))
 	case job.CSV != nil:
 		t.Text = fmt.Sprintf("表格共 %d 行，%d 列。", job.CSV.Rows, len(job.CSV.Columns))
 	case job.Stats != nil:
 		t.Text = fmt.Sprintf("统计完成，共 %d 行，%d 列。", job.Stats.Rows, len(job.Stats.Columns))
 	case job.Unpacked != nil:
+		if kind != "ZIP解包" || job.Unpacked.Path != "成果/unpacked-"+job.ID || job.Unpacked.Files < 0 || job.Unpacked.Bytes < 0 {
+			return t, errSlotJob
+		}
+		s.folderResult(job.ID, job.Unpacked.Path, true)
 		t.Text = fmt.Sprintf("解包完成，共 %d 个文件，%d 字节。", job.Unpacked.Files, job.Unpacked.Bytes)
 	case job.Query != nil:
 		t.Text = fmt.Sprintf("查询完成，共 %d 行，%d 列。", job.Query.Rows, len(job.Query.Columns))

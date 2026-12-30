@@ -1,0 +1,141 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"reflect"
+	"strings"
+
+	"wscompute/gate"
+	"wscompute/station"
+	"wscompute/wxbridge"
+)
+
+const pcOutDir = "data/transfer/out/"
+
+func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
+	bad := func() (pcCommand, error) { return pcCommand{}, errNoTurn }
+	c.Op = "pc-" + args[0]
+	get := c.Op == "pc-get"
+	var rest []string
+	flags := true
+	for _, a := range args[1:] {
+		if flags && a != "-" && strings.HasPrefix(a, "-") {
+			switch {
+			case a == "--":
+				flags = false
+			case !get && a == "--json":
+				c.JSON = true
+			case get && (a == "--force" || a == "--yes" || strings.Trim(a[1:], "fy") == ""):
+				// Only a new, empty outbox is eligible even with --force.
+			default:
+				return bad()
+			}
+			continue
+		}
+		rest = append(rest, a)
+	}
+	if !get && len(rest) > 1 || get && (len(rest) < 1 || len(rest) > 2) {
+		return bad()
+	}
+	p := ""
+	if len(rest) > 0 {
+		p = rest[0]
+	}
+	for strings.HasPrefix(p, "./") {
+		p = p[2:]
+	}
+	p = strings.TrimLeft(p, "/")
+	if p == "." {
+		p = ""
+	}
+	rel, e := station.CleanRel(p)
+	if e != nil {
+		return bad()
+	}
+	c.Params = []string{p}
+	if get {
+		dest := path.Base(rel)
+		if len(rest) == 2 && rest[1] != pcOutDir {
+			if !strings.HasPrefix(rest[1], pcOutDir) {
+				return bad()
+			}
+			dest = strings.TrimPrefix(rest[1], pcOutDir)
+		}
+		if p != rel || !validPCNames(rel, dest) {
+			return bad()
+		}
+		c.Params = append(c.Params, dest)
+	}
+	return c, nil
+}
+
+func validPCNames(rel, dest string) bool {
+	clean, e := station.CleanRel(rel)
+	base := path.Base(rel)
+	return e == nil && clean == rel && strings.HasPrefix(rel, "成果/unpacked-") &&
+		station.ValidSharedName(dest) && !station.InternalLeaf(dest) && wxbridge.VisibleOutputName(dest) && wxbridge.VisibleOutputName(base) &&
+		path.Ext(base) != "" && strings.EqualFold(path.Ext(base), path.Ext(dest))
+}
+
+func validPCMember(q zoneInput, j labTask) bool {
+	if len(q.Params) != 2 || !validPCNames(q.Params[0], q.Params[1]) || !slotJobID.MatchString(j.ID) ||
+		!strings.HasPrefix(q.Params[0], "成果/unpacked-"+j.ID+"/") || j.File == nil || j.File.Name != path.Base(q.Params[0]) ||
+		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: "ZIP解包", State: "done", Trace: j.Trace, File: j.File, ReceiverProcess: j.ReceiverProcess}) ||
+		len(j.Trace) == 0 || j.Trace[0] != "get" || !wxbridge.EligibleOutput(wxbridge.Attachment{Name: q.Params[1], Data: j.File.Data}) {
+		return false
+	}
+	size := int64(len(j.File.Data))
+	if size <= station.InlineBytes {
+		return len(j.Trace) == 1 && !j.ReceiverProcess
+	}
+	if size > gate.LocalAttachmentLimit {
+		return false
+	}
+	n := 0
+	for _, op := range j.Trace[1:] {
+		if op != "xfer.pc" {
+			break
+		}
+		n++
+	}
+	return n > 0 && n <= station.MaxConnections && validReceiveTrace(gate.DownloadGrant{Size: size, Lanes: n}, receiveResult{OK: true, Trace: j.Trace[1:]})
+}
+
+func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
+	if !reflect.DeepEqual(q, zoneInput{Op: "pc-get", ID: q.ID, Slot: q.Slot, Params: q.Params}) || len(q.Params) != 2 || !validPCNames(q.Params[0], q.Params[1]) {
+		return nil, errNoTurn
+	}
+	t, n, err := z.pcFolderOwner(q)
+	if err != nil || t.stationSlot != n || t.stationTask != "ZIP解包" || t.stationJobID == "" || t.stationAnswer == "" || t.canCompute || t.job != nil ||
+		t.output != nil || t.decision != nil || !strings.HasPrefix(q.Params[0], "成果/unpacked-"+t.stationJobID+"/") {
+		return nil, errNoTurn
+	}
+	var o *recordedJob
+	if z.replaying {
+		o, z.outcome = z.outcome, nil
+	} else {
+		v, e := z.slots[n].readPCFolder(ctx, pcFolderRequest{q.Op, t.stationJobID, t.id, q.Params[0]})
+		if e != nil || v == nil || v.Member == nil {
+			return nil, errNoTurn
+		}
+		o = &recordedJob{Job: *v.Member}
+	}
+	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
+	if !rec.validOutcome() || o.Job.ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
+		return nil, errNoTurn
+	}
+	f := labFile{Name: q.Params[1], Data: o.Job.File.Data}
+	if err := z.publish(t, &f); err != nil {
+		return nil, errNoTurn
+	}
+	if !z.replaying && z.history != nil {
+		z.outcome = o
+	}
+	text := fmt.Sprintf("已取到 %s（%s）", pcVisible(pcOutDir+f.Name), pcSize(float64(len(f.Data))))
+	out := pcReply(q.Op, t.work, n, 0, text)
+	out["path"], out["sha256"] = q.Params[0], t.digest
+	out["id"], out["job"], out["name"], out["size"], out["requests"] = t.id, t.stationJobID, f.Name, len(f.Data), o.Job.Trace
+	return out, nil
+}

@@ -107,3 +107,13 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 	}
 	return "file", "", kind == "zip" || kind == "docx" || kind == "xlsx" || kind == "pptx"
 }
+
+// EligibleOutput screens a candidate before staging. Delivery still checks
+// peer permissions, confirmation, quotas and the final attachment bytes.
+func EligibleOutput(f Attachment) bool {
+	if !VisibleOutputName(f.Name) {
+		return false
+	}
+	_, reason, _ := checkOutput(f)
+	return reason == ""
+}

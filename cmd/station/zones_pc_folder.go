@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"wscompute/gate"
+	"wscompute/station"
+)
+
+// A slot can serve several conversations. Track just the actual input
+// bindings, then add a result only after collection. The supervisor keeps
+// these grants with the live folder, never in a workspace snapshot.
+type stationFolder struct {
+	job, request, batch string
+	inputs              []string
+	result              string
+	tree                bool
+}
+
+func (s *localSlot) recordFolder(id string, a *uploadAttempt, paths []string) {
+	if a.request == "" {
+		return
+	}
+	f := stationFolder{job: id, request: a.request, inputs: slices.Clone(paths)}
+	if len(paths) > 0 {
+		f.batch = strings.TrimSuffix(batchDir(a.batch), "/")
+	}
+	if len(s.folders) >= station.FixedHistory {
+		s.folders = slices.Delete(s.folders, 0, 1)
+	}
+	s.folders = append(s.folders, f)
+}
+
+func (s *localSlot) folderResult(id, name string, tree bool) {
+	for i := len(s.folders) - 1; i >= 0; i-- {
+		if f := &s.folders[i]; f.job == id {
+			f.result, f.tree = name, tree
+			return
+		}
+	}
+}
+
+type pcFolderRequest struct {
+	Op, Job, Request, Path string
+}
+type pcFolderReply struct {
+	List   *station.LsReply
+	Usage  *station.DuReply
+	Member *labTask
+}
+
+func (f stationFolder) contains(rel string) bool {
+	return rel == "" || f.batch != "" && (rel == "素材" || rel == f.batch || slices.Contains(f.inputs, rel)) ||
+		f.result != "" && (rel == "成果" || rel == f.result || f.tree && strings.HasPrefix(rel, f.result+"/"))
+}
+
+func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFolderReply, error) {
+	rel, err := station.CleanRel(q.Path)
+	if err != nil || rel != q.Path || ctx.Err() != nil || q.Request == "" {
+		return nil, errNoTurn
+	}
+	if s != nil && s.proxy != nil {
+		budget, _ := ctx.Value(stationResultBudget{}).(int64)
+		v, e := s.remote(stationCall{Op: "folder", Folder: &q, Budget: budget}, nil)
+		return v.Folder, e
+	}
+	var f stationFolder
+	if s != nil && q.Job != "" {
+		for _, v := range s.folders {
+			if v.job == q.Job && v.request == q.Request {
+				f = v
+				break
+			}
+		}
+	}
+	if !f.contains(rel) {
+		return nil, errNoTurn
+	}
+	switch q.Op {
+	case "pc-du":
+		u, err := s.folderUsage(ctx, f, rel)
+		if err != nil {
+			return nil, err
+		}
+		return &pcFolderReply{Usage: &u}, nil
+	case "pc-ls", "pc-get":
+		if q.Op == "pc-get" && (!f.tree || !strings.HasPrefix(rel, f.result+"/")) {
+			return nil, errNoTurn
+		}
+		list := station.LsReply{Path: rel, Dir: true, Entries: []station.Entry{}}
+		if f.batch != "" || f.result != "" {
+			if err := s.call(&labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
+				return nil, errNoTurn
+			}
+			if list.Dir {
+				list.Entries = slices.DeleteFunc(list.Entries, func(e station.Entry) bool {
+					return !station.ValidSharedName(e.Name) || station.InternalLeaf(e.Name) || !f.contains(path.Join(rel, e.Name))
+				})
+				if rel == "" || rel == "素材" || rel == "成果" || rel == f.batch {
+					list.Truncated = false
+				}
+			} else if len(list.Entries) != 1 || list.Entries[0].Name != path.Base(rel) {
+				return nil, errNoTurn
+			}
+		}
+		if q.Op == "pc-ls" {
+			return &pcFolderReply{List: &list}, nil
+		}
+		if list.Dir || list.Truncated {
+			return nil, errNoTurn
+		}
+		e := list.Entries[0]
+		if e.Other || e.Dir || e.Size < 0 || e.Size > gate.LocalAttachmentLimit || ctx.Err() != nil {
+			return nil, errNoTurn
+		}
+		task := labTask{ID: f.job, Task: "ZIP解包", State: "done"}
+		data, err := s.fetchOutput(ctx, &task, station.OutputFile{Path: rel, Bytes: e.Size}, true)
+		if err != nil {
+			s.clearReceiver(f.job)
+			return nil, err
+		}
+		task.File = &labFile{Name: e.Name, Data: data}
+		return &pcFolderReply{Member: &task}, nil
+	}
+	return nil, errNoTurn
+}
+
+// The shared ancestors are virtual. Never expose an aggregate for someone
+// else's inputs, even if a sibling is added to this batch later.
+func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string) (station.DuReply, error) {
+	u := station.DuReply{Path: rel}
+	var paths []string
+	if rel == "" || rel == "素材" || rel == "成果" || rel == f.batch {
+		if f.batch != "" && rel != "成果" {
+			// The batch is flat. A single listing avoids spending one
+			// gateway request per input when several were submitted.
+			var files station.LsReply
+			if ctx.Err() != nil || s.call(&labTask{}, "ls", station.PathReq{Path: f.batch}, &files) != nil ||
+				files.Path != f.batch || !files.Dir || files.Truncated {
+				return u, errNoTurn
+			}
+			for _, entry := range files.Entries {
+				if !slices.Contains(f.inputs, f.batch+"/"+entry.Name) {
+					continue
+				}
+				if entry.Dir || entry.Other || entry.Size < 0 {
+					return u, errNoTurn
+				}
+				u.Files++
+				u.Bytes += entry.Size
+			}
+			if u.Files != int64(len(f.inputs)) {
+				return u, errNoTurn
+			}
+			if rel != f.batch {
+				u.Dirs++
+			}
+			if rel == "" {
+				u.Dirs++
+			}
+		}
+		if f.result != "" && (rel == "" || rel == "成果") {
+			paths = append(paths, f.result)
+			if f.tree {
+				u.Dirs++
+			}
+			if rel == "" {
+				u.Dirs++
+			}
+		}
+	} else {
+		paths = []string{rel}
+	}
+	for _, p := range paths {
+		var v station.DuReply
+		if ctx.Err() != nil || s.call(&labTask{}, "du", station.PathReq{Path: p}, &v) != nil || v.Path != p || v.Bytes < 0 || v.Files < 0 || v.Dirs < 0 {
+			return u, errNoTurn
+		}
+		u.Files += v.Files
+		u.Dirs += v.Dirs
+		u.Bytes += v.Bytes
+		u.Truncated = u.Truncated || v.Truncated
+	}
+	return u, nil
+}
+
+func (z *zoneSession) pcFolderOwner(q zoneInput) (*zoneTurn, int, error) {
+	t := z.turns[q.ID]
+	if t == nil || !t.managed() || !z.canInspect(t) || t.manualBackend || t.guest != nil || t.upload != nil ||
+		!z.ingressReady() || z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+		return nil, 0, errNoTurn
+	}
+	slot, e := z.manager.RouteStation(z.comm, t.work, q.Slot)
+	if e != nil {
+		return nil, 0, errNoTurn
+	}
+	return t, slot.Slot, nil
+}
+
+func (z *zoneSession) pcFolder(ctx context.Context, q zoneInput) (row, error) {
+	t, n, err := z.pcFolderOwner(q)
+	if err != nil || z.replaying || len(q.Params) != 1 {
+		return nil, errNoTurn
+	}
+	rel, err := station.CleanRel(q.Params[0])
+	if err != nil {
+		return nil, errNoTurn
+	}
+	var s *localSlot
+	if t.stationSlot == n && t.stationJobID != "" {
+		s = z.slots[n]
+	}
+	v, err := s.readPCFolder(ctx, pcFolderRequest{q.Op, t.stationJobID, t.id, rel})
+	if err != nil || v == nil {
+		return nil, errNoTurn
+	}
+	var out string
+	switch {
+	case q.Op == "pc-ls" && v.List != nil:
+		if q.Mode == "json" {
+			out = pcOutputJSON(v.List)
+		} else {
+			view, e := z.manager.LocaleStatus(t.work)
+			if e != nil {
+				return nil, errNoTurn
+			}
+			loc, e := time.LoadLocation(view.Identity.Timezone)
+			if e != nil {
+				return nil, errNoTurn
+			}
+			out = pcListText(v.List, loc)
+		}
+	case q.Op == "pc-du" && v.Usage != nil:
+		u := v.Usage
+		if q.Mode == "json" {
+			out = pcOutputJSON(u)
+		} else {
+			label := "算力站文件夹"
+			if q.Params[0] != "" {
+				label = "「" + pcVisible(q.Params[0]) + "」"
+			}
+			out = fmt.Sprintf("%s：%d 个文件，%d 个文件夹，共 %s（%d 字节）", label, u.Files, u.Dirs, pcSize(float64(u.Bytes)), u.Bytes)
+			if u.Truncated {
+				out += "\n（文件太多或统计太久，只统计了一部分）"
+			}
+		}
+	default:
+		return nil, errNoTurn
+	}
+	return pcReply(q.Op, z.work, n, 0, out), nil
+}
+
+func pcListText(list *station.LsReply, loc *time.Location) string {
+	var lines []string
+	if len(list.Entries) == 0 && list.Dir {
+		lines = append(lines, "（空文件夹）")
+	}
+	for _, e := range list.Entries {
+		name, size := pcVisible(e.Name), "-"
+		switch {
+		case e.Other:
+			name += "  （链接或特殊文件，不处理）"
+		case e.Dir:
+			name += "/"
+		default:
+			size = pcSize(float64(e.Size))
+		}
+		lines = append(lines, fmt.Sprintf("%s  %10s  %s", e.MTime.In(loc).Format("2006-01-02 15:04"), size, name))
+	}
+	if list.Truncated {
+		lines = append(lines, fmt.Sprintf("……只列出了前 %d 个（文件太多）", len(list.Entries)))
+	}
+	return strings.Join(lines, "\n")
+}

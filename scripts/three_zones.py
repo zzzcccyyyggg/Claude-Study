@@ -49,6 +49,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("connection", "空名单、断连提醒、恢复重发和新附件校验", 44, 3, 1))
         cases.append(("assistant_pc", "双助手分站查单与多附件后台领取", 70, 3, 1))
         cases.append(("assistant_stations", "助手列站和选站，换进程后领取二号站任务", 57, 3, 1))
+        cases.append(("assistant_folder", "同站分回合查看目录、按成员取件并交还原私聊", 150, 4, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

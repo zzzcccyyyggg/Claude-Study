@@ -110,7 +110,7 @@ func (z *zoneSession) remember(t *zoneTurn, n int, j labTask) {
 	if !validSlotJob(j.ID, j.Task, j.State) {
 		return
 	}
-	t.stationSlot, t.stationJobID = n, j.ID
+	t.stationSlot, t.stationJobID, t.stationTask = n, j.ID, j.Task
 	z.jobOwners = append(z.jobOwners, stationOwner{n, j.ID, j.Task, t.peer, t.member, len(t.inputs) != 0})
 	count := 0
 	for i := len(z.jobOwners) - 1; i >= 0; i-- {
@@ -377,6 +377,9 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if q.Op == "pc-get" {
+		return rec.Revision >= 9 && rec.Outcome != nil && !rec.Outcome.Failed && validPCMember(q, rec.Outcome.Job)
+	}
 	if o := rec.Outcome; o != nil && o.Job.Upload != nil && (rec.Revision < 9 || q.Op != "act" && q.Op != "compute") {
 		return false
 	}

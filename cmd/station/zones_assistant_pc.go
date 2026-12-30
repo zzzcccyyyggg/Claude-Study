@@ -66,6 +66,12 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
+		case "pc-ls", "pc-du", "pc-get":
+			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.JSON {
+				out.Mode = "json"
+			}
+			return out, nil
 		case "compute":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
 				return bad()

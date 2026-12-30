@@ -35,6 +35,8 @@ func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
 		args = args[2:]
 	}
 	switch args[0] {
+	case "ls", "du", "get":
+		return parsePCFileCommand(c, args)
 	case "站":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--json" {
 			return pcCommand{}, errNoTurn

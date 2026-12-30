@@ -8,13 +8,22 @@
 
 ## 运行联调
 
-在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 26 组联调**。
+在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 27 组联调**。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。随后在上传中断、提交后和下载中断时分别重启工作区，检查原私聊能否领到同一份 ZIP。接着模拟微信桥断连、重启和恢复。两位助手用不同的算力站处理三份附件，核对分站查单、后台领取和前台校验。再让助手选定二号站，重启后临时查询一号站，验证默认站没有改变。最后在两位助手等待答复时迁移工作目录，重启后由原私聊领取 ZIP。通过时共 **1544 次交互、78 个有效会话**。脚本只使用合成数据和临时目录。
+完整联调使用合成数据和临时目录，预期 **1,694 次交互、82 个外层会话**。
+
+| 组别 | 核对什么 |
+|---|---|
+| 1–9 | 从未读私聊、配对授权到附件领取、双向续传和客机文件往返 |
+| 10–21 | 本地测试助手的两种 ZIP 交接、七种工作树和三种多目标配置 |
+| 22–23 | 上传、提交和下载时重启工作区，微信桥断开后恢复 |
+| 24–25 | 两位助手分站打包和校验，重启后临时查询一号站，默认仍选二号站 |
+| 26 | [同站解包取件](docs/ASSISTANT-FOLDER.md)，两份 ZIP 包含同名文本，重启后分别核对领到的字节 |
+| 27 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -136,6 +145,7 @@ flowchart LR
 | [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
 | [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
 | [从私聊选站、打包和领取结果](docs/ASSISTANT-STATIONS.md) | `python scripts/assistant_stations.py` |
+| [同站查询目录、解包并取回单个文件](docs/ASSISTANT-FOLDER.md) | `python scripts/assistant_folder.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
