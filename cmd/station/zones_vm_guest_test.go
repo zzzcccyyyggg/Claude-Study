@@ -25,7 +25,7 @@ func zoneGuestTestLink(t *testing.T) (*nativeLink, func()) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeGuest)
-	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-files"}) {
+	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-project-sync", "vm-files"}) {
 		t.Fatal(n.state, n.session.Caps)
 	}
 	return n, closeGuest
@@ -87,7 +87,8 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "")
 	set(true, &proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"})
 	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "", "configuring", "running")
-	for _, op := range []string{"exec", "exec.read", "toolchain", "sync.project", "vm.desktop.open"} {
+	zoneGuestControl(t, n, "sync.project", struct{}{}, "bad_request")
+	for _, op := range []string{"exec", "exec.read", "toolchain", "vm.desktop.open"} {
 		zoneGuestControl(t, n, op, struct{}{}, "disabled")
 	}
 	for _, bad := range []string{"put.atomic:1:/home/dev/../x", "get.sized:/home/dev/.pc/private", "put.atomic:1:/tmp/a", "other"} {

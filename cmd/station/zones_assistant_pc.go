@@ -72,11 +72,17 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
-		case "pc-put", "pc-mv", "pc-rm", "pc-vm-put", "pc-vm-get", "pc-vm-stop":
+		case "pc-sync", "pc-put", "pc-mv", "pc-rm", "pc-vm-put", "pc-vm-get", "pc-vm-stop":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" || t.stationJobID != "" {
 				return bad()
 			}
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.DryRun {
+				out.Mode = "dry"
+			}
+			if cmd.WithGit {
+				out.Mode += "git"
+			}
 			if cmd.Yes {
 				out.Mode = "yes"
 			}

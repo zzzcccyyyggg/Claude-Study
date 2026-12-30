@@ -16,19 +16,20 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
-	proxy     *slotProxy
-	vmEnabled bool
-	receivers map[string]receiverScratch
-	worker    *os.Process
-	observed  chan proto.WorkspaceRegion
-	region    proto.WorkspaceRegion
-	gateway   gate.Replay
-	done      chan error
-	cleanup   func()
-	seq       uint64
-	checks    map[string]slotJobCheck
-	folders   []stationFolder
-	stages    []*pcStage
+	proxy      *slotProxy
+	vmEnabled  bool
+	receivers  map[string]receiverScratch
+	worker     *os.Process
+	observed   chan proto.WorkspaceRegion
+	region     proto.WorkspaceRegion
+	gateway    gate.Replay
+	done       chan error
+	cleanup    func()
+	seq        uint64
+	checks     map[string]slotJobCheck
+	folders    []stationFolder
+	stages     []*pcStage
+	unfinished *pcSyncSession
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }

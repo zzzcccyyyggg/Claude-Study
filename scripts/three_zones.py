@@ -53,6 +53,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_put", "双站独立上传，复用站端文件并按指定顺序打包", 105, 3, 1))
         cases.append(("assistant_vm", "查任务并用两个助手分别存取同名客机文件", 84, 2, 1))
         cases.append(("assistant_alias", "同站点两个自定义助手分队列办理附件，重启后原私聊领取", 58, 2, 1))
+        cases.append(("assistant_sync", "微信附件经隔离区同步到虚拟机，检查去重、冲突备份与跨会话隔离", 81, 1, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

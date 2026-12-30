@@ -155,10 +155,20 @@ func (r *Replay) syncOp(ctx context.Context, id uint64, q vmproto.ProjectSyncReq
 	return r.peer.forwardContext(ctx, req)
 }
 func (r *Replay) forwardXfer(ctx context.Context, m proto.Msg, st proto.PcStatus) (proto.Msg, error) {
+	if r.control == nil {
+		return proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "disabled", Msg: "当前不允许项目同步"})
+	}
+	return r.registerProjectTransfer(ctx, m, st)
+}
+
+// The control service and an explicit in-process transfer have different
+// admission checks. Both must obtain the same want receipt before reserving
+// a token for the requested digest, project and transaction.
+func (r *Replay) registerProjectTransfer(ctx context.Context, m proto.Msg, st proto.PcStatus) (proto.Msg, error) {
 	fail := func(code, text string) (proto.Msg, error) {
 		return proto.NewMsg("error", m.ID, proto.ErrorBody{Code: code, Msg: text})
 	}
-	if r.peer == nil || r.control == nil || !st.VMSyncSupported || !slices.Contains(st.Effective, "native") {
+	if r.peer == nil || !st.VMSyncSupported || !slices.Contains(st.Effective, "native") {
 		return fail("disabled", "当前不允许项目同步")
 	}
 	var q uploadRequest

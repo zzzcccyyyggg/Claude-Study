@@ -18,7 +18,7 @@ type zoneVMFiles struct{}
 
 func (s *localSlot) enableVMFiles() {
 	s.vmEnabled = true
-	s.gateway.State.Caps = append(s.gateway.State.Caps, "vm-files")
+	s.gateway.State.Caps = zoneVMFileCapabilities()
 	s.gateway.State.Policy = gate.PolicyFile{Server: []string{"task", "native"}, Set: []string{"task", "native"}}
 }
 

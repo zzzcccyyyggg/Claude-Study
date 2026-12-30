@@ -53,6 +53,17 @@ func parsePCVM(c pcCommand, args []string) (pcCommand, error) {
 		c.Op = "pc-vm-put"
 	}
 	guest, err := vmCopyPath(rest[i], put)
+	if err != nil && !put {
+		// Only the exact receipt of a previously committed backup can be
+		// used below. Other VM routes retain the blanket .pc restriction.
+		candidate := rest[i]
+		if !strings.HasPrefix(candidate, "/") {
+			candidate = "/home/dev/" + candidate
+		}
+		if _, ok := station.GuestFilePath(candidate, false); ok && strings.HasPrefix(candidate, pcBackupPrefix) {
+			guest, err = candidate, nil
+		}
+	}
 	if err != nil || !wxbridge.VisibleOutputName(path.Base(guest)) || put && !strings.EqualFold(path.Ext(guest), path.Ext(rest[0])) {
 		return bad()
 	}
@@ -67,6 +78,23 @@ func parsePCVM(c pcCommand, args []string) (pcCommand, error) {
 type pcVMFile struct {
 	private string
 	meta    pcStagedFile
+}
+
+// File and directory aliases must have the same meaning on Windows and Linux.
+func (st *pcStage) canAddGuest(name string) bool {
+	a := strings.Split(name, "/")
+	for existing := range st.guests {
+		b := strings.Split(existing, "/")
+		for i := 0; i < min(len(a), len(b)); i++ {
+			if !strings.EqualFold(a[i], b[i]) {
+				break
+			}
+			if a[i] != b[i] || i+1 == min(len(a), len(b)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (z *zoneSession) canStopGuest(t *zoneTurn, s *localSlot) bool {
@@ -134,10 +162,18 @@ func (s *localSlot) copyPCVM(ctx context.Context, work string, n int, st *pcStag
 	}
 	logical := q.Params[len(q.Params)-1]
 	f, found := st.guests[logical]
+	if !put && strings.HasPrefix(logical, pcBackupPrefix) {
+		for _, batch := range st.backups {
+			if f, found = batch[logical]; found {
+				break
+			}
+		}
+	}
 	var id [16]byte
 	rand.Read(id[:])
 	req := station.VMFileRequest{ID: hex.EncodeToString(id[:]), Yes: q.Mode == "yes"}
 	kind := "vm.files.get"
+	project := st.project
 	if put {
 		src, meta, ok := st.source(q.Params[0])
 		req.Path = src
@@ -145,12 +181,17 @@ func (s *localSlot) copyPCVM(ctx context.Context, work string, n int, st *pcStag
 			return nil, errNoTurn
 		}
 		if !found {
-			for name := range st.guests {
-				if strings.HasPrefix(logical, name+"/") || strings.HasPrefix(name, logical+"/") {
-					return nil, errNoTurn
-				}
+			if !st.canAddGuest(logical) {
+				return nil, errNoTurn
 			}
-			f.private = "/home/dev/" + rand.Text() + "/" + path.Base(logical)
+			if rel, ok := strings.CutPrefix(logical, pcSyncDir+"/"); ok {
+				if project == "" {
+					project = rand.Text()
+				}
+				f.private = syncGuestPath(project, rel)
+			} else {
+				f.private = "/home/dev/" + rand.Text() + "/" + path.Base(logical)
+			}
 		}
 		f.meta = meta
 		kind = "vm.files.put"
@@ -180,6 +221,7 @@ func (s *localSlot) copyPCVM(ctx context.Context, work string, n int, st *pcStag
 			st.guests = make(map[string]pcVMFile)
 		}
 		st.guests[logical] = f
+		st.project = project
 	} else {
 		if !vmResultMatches(req.Guest, receipt) {
 			return nil, errNoTurn

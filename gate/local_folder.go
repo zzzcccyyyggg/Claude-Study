@@ -155,23 +155,8 @@ func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, dat
 	send := func(ctx context.Context, c net.Conn, i int) error {
 		start := i * station.ChunkSize
 		block := data[start : start+station.FolderChunk(size, i)]
-		header := proto.ChunkHdr{I: i, Sha256: fmt.Sprintf("%x", sha256.Sum256(block))}
-		payload := block
-		if compress {
-			if encoded := compressChunk(block); encoded != nil {
-				payload = encoded
-				header.Z, header.N = "zlib", len(encoded)
-			}
-		}
-		reply, e := localFolderExchange(ctx, c, "chunk", header, payload, "ok")
-		if e != nil {
-			return e
-		}
-		var ack struct {
-			I *int `json:"i"`
-		}
-		if station.DecodeStrict(reply.Body, &ack) != nil || ack.I == nil || *ack.I != i {
-			return errors.New("分块回执序号不一致")
+		if err := sendLocalChunk(ctx, c, i, block, compress); err != nil {
+			return err
 		}
 		confirmed.Lock()
 		progress.SavedBlocks++
@@ -325,4 +310,27 @@ func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any,
 		return reply, localFolderError(reply)
 	}
 	return reply, writeErr
+}
+
+// Folder uploads and project transfers use the same frame and block receipt.
+func sendLocalChunk(ctx context.Context, c net.Conn, i int, block []byte, compress bool) error {
+	header := proto.ChunkHdr{I: i, Sha256: fmt.Sprintf("%x", sha256.Sum256(block))}
+	payload := block
+	if compress {
+		if encoded := compressChunk(block); encoded != nil {
+			payload = encoded
+			header.Z, header.N = "zlib", len(encoded)
+		}
+	}
+	reply, e := localFolderExchange(ctx, c, "chunk", header, payload, "ok")
+	if e != nil {
+		return e
+	}
+	var ack struct {
+		I *int `json:"i"`
+	}
+	if station.DecodeStrict(reply.Body, &ack) != nil || ack.I == nil || *ack.I != i {
+		return errors.New("分块回执序号不一致")
+	}
+	return nil
 }

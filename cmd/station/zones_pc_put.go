@@ -19,9 +19,12 @@ import (
 // Each live station keeps a separate directory per turn, outside history.
 type pcStage struct {
 	request, prefix, job string
+	hasUploads           bool
 	entries              map[string]pcStagedFile
 	dirs                 map[string]bool
 	guests               map[string]pcVMFile
+	project              string
+	backups              []map[string]pcVMFile
 	results              map[string]pcStagedFile
 }
 type pcStagedFile struct {
@@ -145,6 +148,15 @@ func (z *zoneSession) pcPut(ctx context.Context, q zoneInput) (row, error) {
 	return out, nil
 }
 
+func (s *localSlot) rememberStage(st *pcStage) {
+	if s.pcStageFor(st.request) == nil {
+		if len(s.stages) >= station.FixedHistory {
+			s.stages = slices.Delete(s.stages, 0, 1)
+		}
+		s.stages = append(s.stages, st)
+	}
+}
+
 func (s *localSlot) pcStageFor(id string) *pcStage {
 	if s != nil && id != "" {
 		for _, v := range s.stages {
@@ -250,12 +262,8 @@ func (s *localSlot) putPCFiles(ctx context.Context, id string, files []labFile, 
 			out.Trace = append(out.Trace, trace...)
 			same, from = v.Same, v.From
 		}
-		if s.pcStageFor(id) == nil {
-			if len(s.stages) >= station.FixedHistory {
-				s.stages = slices.Delete(s.stages, 0, 1)
-			}
-			s.stages = append(s.stages, stage)
-		}
+		stage.hasUploads = true
+		s.rememberStage(stage)
 		label := "「" + pcVisible(dst) + "」"
 		text := fmt.Sprintf("已放好 %s（%s）", label, pcSize(float64(info.size)))
 		if same {

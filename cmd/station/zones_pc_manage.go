@@ -101,7 +101,7 @@ func (s *localSlot) managePC(ctx context.Context, c stationCall) (*pcChange, err
 		return v.Change, e
 	}
 	st := s.pcStageFor(c.ID)
-	if st == nil || st.job != "" {
+	if st == nil || !st.hasUploads || st.job != "" {
 		return nil, errNoTurn
 	}
 	switch c.Op {

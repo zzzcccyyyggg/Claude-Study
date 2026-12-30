@@ -23,6 +23,9 @@ func (s *localSlot) stagedFolder(ctx context.Context, st *pcStage, q pcFolderReq
 	}
 	switch q.Op {
 	case "pc-ls":
+		if rel == "" && len(st.dirs) == 0 && len(st.entries) == 0 {
+			return &pcFolderReply{List: &station.LsReply{Dir: true, Entries: []station.Entry{}}}, nil
+		}
 		physical := strings.TrimSuffix(st.prefix+rel, "/")
 		var list station.LsReply
 		if err := s.call(&labTask{}, "ls", station.PathReq{Path: physical}, &list); err != nil ||

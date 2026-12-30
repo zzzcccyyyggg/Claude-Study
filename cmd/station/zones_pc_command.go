@@ -19,6 +19,8 @@ type pcCommand struct {
 	Force      bool
 	Yes        bool
 	Recursive  bool
+	DryRun     bool
+	WithGit    bool
 }
 
 // parsePCCommand reads an already tokenized workspace request. Station
@@ -49,6 +51,8 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		}
 		c.Op = "pc-tasks"
 		return c, nil
+	case "sync":
+		return parsePCSync(c, args[1:], files)
 	case "vm":
 		return parsePCVM(c, args[1:])
 	case "mv", "rm":

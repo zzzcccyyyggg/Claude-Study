@@ -21,6 +21,7 @@ import (
 // The only two endpoints are the control connection and mux file streams.
 type zoneVMGuest struct {
 	area   *vmagent.FileArea
+	disk   *vmagent.DiskProjects
 	jobs   *vmagent.LocalJobs
 	guest  *vmagent.GuestSession
 	power  *station.Power
@@ -29,6 +30,10 @@ type zoneVMGuest struct {
 
 	mu     sync.Mutex
 	copies map[uint32]context.CancelFunc
+}
+
+func zoneVMFileCapabilities() []string {
+	return []string{"stream", "workspace-region", "vm-project-sync", "vm-files"}
 }
 
 func openZoneVMGuest() (*nativeLink, func(), error) {
@@ -60,7 +65,7 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 		Region: proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"},
 	}
 	initial := proto.StationStatus{VMState: "off", Tiers: []string{"native"}, Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048}}
-	g := &zoneVMGuest{area: area, jobs: jobs, region: profile.Region, grants: grants{native: true},
+	g := &zoneVMGuest{area: area, disk: disk, jobs: jobs, region: profile.Region, grants: grants{native: true},
 		power: station.NewPower(profile, initial, time.Now()), copies: make(map[uint32]context.CancelFunc)}
 
 	left, right := net.Pipe()
@@ -101,7 +106,7 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 func (g *zoneVMGuest) serve(ms *mux.Session) {
 	control := ms.ControlConn()
 	defer control.Close()
-	hello := proto.Hello{Role: "station", Min: 1, Max: 1, Caps: []string{"stream", "workspace-region", "vm-files"}}
+	hello := proto.Hello{Role: "station", Min: 1, Max: 1, Caps: zoneVMFileCapabilities()}
 	n, err := proto.Handshake(control, hello, 5*time.Second)
 	if err != nil || n.Peer.Role != "gate" {
 		return
@@ -139,8 +144,8 @@ func (g *zoneVMGuest) publish(s *proto.Session, state string) error {
 	return s.Send(m)
 }
 
-// Only these internally constructed setup and shutdown operations enter
-// the VM agent. Never forward a caller's operation or payload to its jobs.
+// Only the adapter constructs setup and shutdown operations. Project
+// sync is admitted separately and never forwarded as a job.
 func (g *zoneVMGuest) configure(ctx context.Context, state string) error {
 	if state == "off" && g.guest != nil {
 		_, err := g.guest.Handle(ctx, vmproto.Msg{T: "shutdown"})
@@ -192,6 +197,12 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			for _, cancel := range g.copies {
 				cancel()
 			}
+			// Discard an incomplete project on revocation. A future grant
+			// cannot use a previous transaction ID to finish the commit.
+			if g.guest != nil {
+				g.guest.Close()
+				g.guest = nil
+			}
 		}
 		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
 			return nil
@@ -204,6 +215,9 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			}
 			g.region = *p.Region
 		}
+		if next.native && g.guest == nil && g.power.State() == "running" && len(states) == 0 {
+			return g.configure(ctx, "running")
+		}
 	case "vm.ensure", "vm.stop":
 		if !g.grants.native {
 			return sendFailure(s, m.ID, "disabled", "虚拟机文件功能未启用")
@@ -214,7 +228,41 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		if m.T == "vm.ensure" {
 			states, err = g.power.Ensure(time.Now())
 		} else {
+			if g.disk.SyncActive() {
+				return sendFailure(s, m.ID, "busy", "项目同步尚未结束")
+			}
 			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies)})
+		}
+	case "sync.project":
+		if !g.grants.native {
+			return sendFailure(s, m.ID, "disabled", "当前不允许项目同步")
+		}
+		if g.guest == nil || g.power.State() != "running" {
+			return sendFailure(s, m.ID, "vm_off", "虚拟机尚未就绪")
+		}
+		var q vmproto.ProjectSyncRequest
+		if m.ID == 0 || station.DecodeStrict(m.Body, &q) != nil || q.Validate() != nil || !station.ValidSharedName(q.Project) {
+			return sendFailure(s, m.ID, "bad_request", "项目同步请求无效")
+		}
+		// These projects share the temporary disk used by vm.files.
+		// Accept only ordinary portable paths that round-trip via that API.
+		for _, e := range q.Entries {
+			guest := "/home/dev/项目/" + q.Project + "/" + e.Path
+			_, valid := station.GuestFilePath(guest, true)
+			if name, e2 := station.CleanRel(e.Path); e2 != nil || name != e.Path || !valid || e.Kind == "link" {
+				return sendFailure(s, m.ID, "bad_request", "项目路径无效")
+			}
+		}
+		if len(g.copies) > 0 && (q.Op == "plan" || q.Op == "commit") {
+			return sendFailure(s, m.ID, "busy", "文件传输尚未结束")
+		}
+		result, err = g.guest.Handle(ctx, vmproto.Msg{T: "sync.project", ID: m.ID, Body: m.Body})
+		if err != nil {
+			var fault *vmproto.Error
+			if errors.As(err, &fault) {
+				return sendFailure(s, m.ID, fault.Code, fault.Msg)
+			}
+			return sendFailure(s, m.ID, "sync", "项目同步失败")
 		}
 	case "jobs":
 		// nativeLink.pump adds the station's fixed jobs. This guest never runs jobs.

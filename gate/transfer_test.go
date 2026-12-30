@@ -9,6 +9,42 @@ import (
 	"time"
 )
 
+func TestLocalProjectAbandonment(t *testing.T) {
+	var slots transfers
+	now := time.Now()
+	first := uploadRequest{ID: "tx", Project: "a", Size: transferChunk + 1, Hash: fmt.Sprintf("%064x", 1)}
+	second := first
+	second.Hash = fmt.Sprintf("%064x", 2)
+	one, err := slots.newXfer(first, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := slots.newXfer(second, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.abandonProject(one)
+	if slots.slots[one] != nil || slots.slots[two] == nil {
+		t.Fatal("cancellation released the wrong project reservation")
+	}
+	if _, code := slots.attach(two, 0, now); code != "" {
+		t.Fatal(code)
+	}
+	defer slots.endXfer(two, 0)
+	slots.abandonProject(two)
+	if slots.slots[two] == nil {
+		t.Fatal("active project lane lost its reservation")
+	}
+	token, err := slots.newXfer(uploadRequest{folder: "put", lanes: 1}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.abandonProject(token)
+	if slots.slots[token] == nil {
+		t.Fatal("released a station folder reservation")
+	}
+}
+
 func TestUploadSlots(t *testing.T) {
 	var slots transfers
 	now := time.Unix(100, 0)
