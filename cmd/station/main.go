@@ -32,7 +32,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	if guest != nil {
 		caps = guest.session.Caps
 		if observed != nil && guest.policyApplied != nil {
-			caps = append(slices.Clone(caps), station.LiteralScriptCap)
+			caps = append(slices.Clone(caps), station.LiteralScriptCap, station.LocalChecksCap)
 		}
 	}
 	n, err := proto.Handshake(conn, proto.Hello{Role: "station", Min: 1, Max: 1, Caps: caps}, 30*time.Second)
@@ -350,7 +350,17 @@ func run() error {
 	defer a.Close()
 	return serve(a, f, link)
 }
+
+// The guest starts this same binary with a fixed operation name. File
+// contents arrive on stdin. The child never interprets command lines.
+func runCheckWorker() {
+	if len(os.Args) == 3 && os.Args[1] == "-offline-worker" {
+		os.Exit(vmagent.OfflineWorker(os.Args[2], os.Stdin, os.Stdout))
+	}
+}
+
 func main() {
+	runCheckWorker()
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)

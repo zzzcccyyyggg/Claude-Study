@@ -10,7 +10,7 @@ import (
 // Each allocation gets an independent queue, OCR baseline, station scratch
 // space and outbound offers. The manager and simulated clock belong to the host.
 func newZoneHost(m *workspace.Manager) *zoneSession {
-	return &zoneSession{zoneRoute: &zoneRoute{}, now: time.Now().UTC(), manager: m, routes: map[string]*zoneRoute{}, names: map[string]string{}}
+	return &zoneSession{zoneRoute: &zoneRoute{}, now: time.Now().UTC().Truncate(time.Second), manager: m, routes: map[string]*zoneRoute{}, names: map[string]string{}}
 }
 func (z *zoneSession) routeFor(id string) (*zoneRoute, error) {
 	c, ok := z.manager.Get(id)
@@ -39,6 +39,9 @@ func (z *zoneSession) routeFor(id string) (*zoneRoute, error) {
 		allocation: z.serial,
 		comm:       id, work: c.Target, wechat: w, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}, stationMode: mode,
 		outbound: wxbridge.NewOutbound(true), queue: orca.NewForAllocation(func() time.Time { return z.now }, z.serial),
+	}
+	if z.legacyClock {
+		r.activity = orca.LegacyActivityLedger()
 	}
 	z.serial++
 	if req, ok := z.unboundModes[id]; ok {

@@ -29,12 +29,18 @@ func TestActivityBounds(t *testing.T) {
 	l.End("甲", "a", at(150))
 	check(175, 0, 500, true)
 	check(175, 1, 500, false)
-	// At modern epoch values the original seconds conversion rounds
-	// adjacent nanoseconds to the same number.
-	l.Start("乙", "b", at(1700000000))
+	// Here file times just below and at the nominal boundary round
+	// down to the same float. The new turn clock retains exactly .25.
+	now := at(1700000000)
 	bound := at(1699999995).UnixNano()
-	if !l.ActiveAt("乙", bound-1, at(1700000000)) || l.ActiveAt("乙", bound-1000, at(1700000000)) {
-		t.Fatal("unexpected epoch rounding")
+	l.Start("乙", "b", now)
+	if l.ActiveAt("乙", bound-1, now) || l.ActiveAt("乙", bound, now) || !l.ActiveAt("乙", bound+1, now) {
+		t.Fatal("file vs wall clock at lead boundary")
+	}
+	old := LegacyActivityLedger()
+	old.Start("乙", "b", now)
+	if !old.ActiveAt("乙", bound-1, now) || old.ActiveAt("乙", bound-1000, now) {
+		t.Fatal("legacy epoch rounding")
 	}
 }
 

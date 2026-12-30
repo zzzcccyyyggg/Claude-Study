@@ -9,18 +9,17 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"wscompute/proto"
-	"wscompute/station"
 	"wscompute/vmproto"
 )
 
 const pcToolTask = "虚拟机工具链"
 
 type pcToolReceipt struct {
-	turn string
-	job  proto.ActiveJob
+	turn  string
+	job   proto.ActiveJob
+	check pcCheckResult
 }
 
 func pcToolID(id string) bool {
@@ -110,10 +109,15 @@ func (z *zoneSession) pcToolJobs(ctx context.Context, t *zoneTurn, n int) []prot
 		return nil
 	}
 	var out []proto.ActiveJob
-	for _, r := range slices.Backward(s.toolJobs) {
-		if r.turn == t.id {
-			out = append(out, r.job)
+	for i := len(s.toolJobs) - 1; i >= 0; i-- {
+		r := &s.toolJobs[i]
+		if r.turn != t.id {
+			continue
 		}
+		if r.liveCheck() && s.checkStatus(ctx, new(labTask), r, "wait") != nil {
+			continue
+		}
+		out = append(out, r.job)
 	}
 	return out
 }
@@ -125,7 +129,7 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 	}
 	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if q.Op == "pc-tool-wait" {
+	if q.Op == "pc-tool-wait" || q.Op == "pc-exec-cancel" {
 		if len(q.Params) != 1 || !pcToolID(q.Params[0]) {
 			return nil, errNoTurn
 		}
@@ -138,10 +142,26 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 			}
 		}
 		for _, slot := range order {
-			for _, job := range z.pcToolJobs(run, t, slot) {
-				if job.ID == q.Params[0] {
-					return z.slots[slot].toolOutput(run, t, slot, q.Op, job, new(labTask))
+			s := z.slots[slot]
+			if s == nil || !s.vmEnabled || s.proxy != nil || !vmFilesAllowed(s.gateway.LocalStatus()) {
+				continue
+			}
+			for i := range s.toolJobs {
+				r := &s.toolJobs[i]
+				if r.turn != t.id || r.job.ID != q.Params[0] {
+					continue
 				}
+				owner, actual, err := z.pcGuestOwner(run, zoneInput{Op: "pc-tool-wait", ID: t.id, Slot: slot})
+				if err != nil || actual != slot || owner != t {
+					return nil, errNoTurn
+				}
+				if r.job.Task == pcExecTask {
+					return s.collectCheck(run, t, slot, q.Op, r, new(labTask))
+				}
+				if r.job.Task != pcToolTask || q.Op != "pc-tool-wait" {
+					return nil, errNoTurn
+				}
+				return s.toolOutput(run, t, slot, q.Op, r.job, new(labTask))
 			}
 		}
 		return nil, errNoTurn
@@ -160,7 +180,7 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 	}
 	defer func() { status := s.gateway.LocalStatus(); z.captureStation(t.work, n, &status) }()
 	task := new(labTask)
-	if err = s.toolReady(run, task, req.Op == "add" || req.Op == "apt"); err != nil {
+	if err = s.pcGuestReady(run, task, req.Op == "add" || req.Op == "apt", false); err != nil {
 		return nil, errNoTurn
 	}
 	var job proto.ActiveJob
@@ -178,10 +198,7 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 	if !pcToolID(job.ID) || job.Task != pcToolTask || job.State != "done" && job.State != "failed" || slices.ContainsFunc(s.toolJobs, func(r pcToolReceipt) bool { return r.job.ID == job.ID }) {
 		return nil, errNoTurn
 	}
-	s.toolJobs = append(s.toolJobs, pcToolReceipt{turn: t.id, job: job})
-	if len(s.toolJobs) > station.FixedHistory {
-		s.toolJobs = slices.Delete(s.toolJobs, 0, 1)
-	}
+	s.rememberPCReceipt(pcToolReceipt{turn: t.id, job: job})
 	out, err := s.toolOutput(run, t, n, q.Op, job, task)
 	if err != nil {
 		return nil, err
@@ -190,13 +207,19 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 	return out, nil
 }
 
-func (s *localSlot) toolReady(ctx context.Context, t *labTask, needsStream bool) error {
+func (s *localSlot) pcGuestReady(ctx context.Context, t *labTask, needsStream, check bool) error {
+	capable := func(st proto.PcStatus) bool {
+		if check {
+			return st.StreamSupported && st.VMSyncSupported && !st.VMExecSupported
+		}
+		return st.VMToolchainSupported
+	}
 	var st proto.PcStatus
 	if err := s.call(t, "status", struct{}{}, &st); err != nil {
 		return err
 	}
 	ensure, err := vmFileStartup(st)
-	if err != nil || !st.VMToolchainSupported {
+	if err != nil || !capable(st) {
 		return errNoTurn
 	}
 	if ensure {
@@ -211,7 +234,7 @@ func (s *localSlot) toolReady(ctx context.Context, t *labTask, needsStream bool)
 					return err
 				}
 				pending, err := vmFileStartup(st)
-				if err != nil || !st.VMToolchainSupported {
+				if err != nil || !capable(st) {
 					return errNoTurn
 				}
 				if !pending || !time.Now().Before(deadline) {
@@ -229,7 +252,7 @@ func (s *localSlot) toolReady(ctx context.Context, t *labTask, needsStream bool)
 	}
 	// This guest supplies a local receipt channel only. No external proxy is
 	// started and no connection is advertised to other modes.
-	if !vmFilesAllowed(st) || st.VMState != "running" || !st.VMToolchainSupported || ctx.Err() != nil {
+	if !vmFilesAllowed(st) || st.VMState != "running" || !capable(st) || ctx.Err() != nil {
 		return errNoTurn
 	}
 	return nil
@@ -272,11 +295,12 @@ type pcReadOutput struct {
 	Data   pcOutputBytes `json:"data"`
 	Done   pcOutputFlag  `json:"done"`
 	Exit   *struct {
-		ID        string       `json:"id"`
-		Code      *int         `json:"code"`
-		Duration  *int64       `json:"durationMs"`
-		TimedOut  pcOutputFlag `json:"timedOut"`
-		Cancelled pcOutputFlag `json:"cancelled"`
+		ID        string          `json:"id"`
+		Code      *int            `json:"code"`
+		Duration  *int64          `json:"durationMs"`
+		TimedOut  pcOutputFlag    `json:"timedOut"`
+		Cancelled pcOutputFlag    `json:"cancelled"`
+		Tracked   json.RawMessage `json:"trackedChanges"`
 	} `json:"exit"`
 }
 
@@ -292,6 +316,9 @@ func (s *localSlot) toolOutput(ctx context.Context, t *zoneTurn, n int, op strin
 func pcReadToolOutput(t *zoneTurn, n int, op string, job proto.ActiveJob, task *labTask, read func(vmproto.ExecRead, *pcReadOutput) error) (row, error) {
 	q := vmproto.ExecRead{ID: job.ID, Max: vmproto.MaxRead, WaitMs: 10000}
 	var lines []string
+	if op == "pc-exec" {
+		lines = append(lines, pcExecLine(job))
+	}
 	if op == "pc-toolchain" {
 		state := "已完成"
 		if job.State == "failed" {
@@ -301,6 +328,9 @@ func pcReadToolOutput(t *zoneTurn, n int, op string, job proto.ActiveJob, task *
 	}
 	var raw []byte
 	var text strings.Builder
+	// An idle child can outlive an exec.read long poll. It has produced
+	// no data yet, so continue from exactly the same byte offset.
+	emptyPolls := 0
 	for {
 		var r pcReadOutput
 		if err := read(q, &r); err != nil || r.Offset == nil || r.Next == nil || *r.Offset < q.Offset || *r.Next < *r.Offset ||
@@ -309,22 +339,21 @@ func pcReadToolOutput(t *zoneTurn, n int, op string, job proto.ActiveJob, task *
 		}
 		if *r.Offset > q.Offset {
 			lines = append(lines, fmt.Sprintf("较早的 %d 字节输出已轮换", *r.Offset-q.Offset))
-			// A partial UTF-8 character cannot span a gap in the retained log.
-			for i := len(raw) - 1; i >= 0 && i >= len(raw)-utf8.UTFMax; i-- {
-				if utf8.RuneStart(raw[i]) {
-					if !utf8.FullRune(raw[i:]) {
-						raw = raw[:i]
-					}
-					break
-				}
-			}
-			text.Write(raw)
+			pcAppendDecoded(&text, raw, false)
 			raw = nil
 		}
 		raw = append(raw, r.Data...)
 		if !r.Done {
-			if r.Exit != nil || *r.Next == q.Offset {
+			if r.Exit != nil {
 				return nil, errNoTurn
+			}
+			if *r.Next == q.Offset {
+				emptyPolls++
+				if job.Task != pcExecTask || emptyPolls > 4 {
+					return nil, errNoTurn
+				}
+			} else {
+				emptyPolls = 0
 			}
 			q.Offset = *r.Next
 			continue
@@ -343,11 +372,23 @@ func pcReadToolOutput(t *zoneTurn, n int, op string, job proto.ActiveJob, task *
 		if *x.Code != 0 || reason != "" {
 			code = 1
 		}
-		if (code == 0) != (job.State == "done") {
+		if job.Task == pcExecTask {
+			state := "done"
+			if x.Cancelled {
+				state = "cancelled"
+			} else if code != 0 {
+				state = "failed"
+			}
+			if job.State != "queued" && job.State != "running" && job.State != "cancelling" && job.State != state {
+				return nil, errNoTurn
+			}
+			job.State = state
+		} else if (code == 0) != (job.State == "done") {
 			return nil, errNoTurn
 		}
 		lines = append(lines, fmt.Sprintf("任务 %s 退出码 %d%s，用时 %.2f 秒", job.ID, *x.Code, reason, float64(*x.Duration)/1000))
-		text.Write(raw)
+		lines = append(lines, pcTrackedChanges(x.Tracked)...)
+		pcAppendDecoded(&text, raw, true)
 		stdout := strings.Split(strings.TrimSuffix(text.String(), "\n"), "\n")
 		for i, line := range stdout {
 			stdout[i] = pcVisible(strings.ReplaceAll(line, "\t", "    "))

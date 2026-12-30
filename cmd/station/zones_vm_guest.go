@@ -255,8 +255,20 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			if g.disk.SyncActive() {
 				return sendFailure(s, m.ID, "busy", "项目同步尚未结束")
 			}
-			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies)})
+			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies), Jobs: len(g.jobs.List(true))})
 		}
+	case "exec", "wait", "cancel":
+		if !g.grants.native || !g.checkRequest(m) {
+			return sendFailure(s, m.ID, "disabled", "此操作不属于本机离线验收")
+		}
+		if g.guest == nil || g.power.State() != "running" {
+			return sendFailure(s, m.ID, "vm_off", "虚拟机尚未就绪")
+		}
+		reply, e := g.jobs.StationRequest(ctx, vmproto.Msg(m), nil)
+		if e != nil {
+			return sendFailure(s, m.ID, "internal", "离线任务回执不可用")
+		}
+		return s.Send(proto.Msg(reply))
 	case "toolchain", "exec.read":
 		if !g.grants.native {
 			return sendFailure(s, m.ID, "disabled", "当前不允许查询离线工具链")
@@ -279,12 +291,12 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			if station.DecodeStrict(m.Body, &q) != nil || q.Validate() != nil {
 				return sendFailure(s, m.ID, "bad_request", "工具链输出参数无效")
 			}
-			if !g.hasToolReceipt(q.ID) {
+			if !g.hasToolReceipt(q.ID) && !g.hasCheck(q.ID) {
 				return sendFailure(s, m.ID, "not_found", "没有这个工具链回执")
 			}
 		}
-		// The local adapter creates a completed receipt synchronously.
-		// Never forward arbitrary command, signal, or owner operations.
+		// The two kinds of output share the original offset protocol.
+		// Only IDs issued by this disposable guest are eligible.
 		reply, e := g.jobs.StationRequest(ctx, vmproto.Msg(m), nil)
 		if e != nil {
 			return sendFailure(s, m.ID, "internal", "离线工具链回执不可用")
@@ -351,6 +363,30 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		return err
 	}
 	return s.Send(reply)
+}
+
+func (g *zoneVMGuest) hasCheck(id string) bool {
+	if !pcToolID(id) {
+		return false
+	}
+	for _, job := range g.jobs.List(false) {
+		if job.ID == id && job.Task == pcExecTask {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *zoneVMGuest) checkRequest(m proto.Msg) bool {
+	if m.ID == 0 {
+		return false
+	}
+	if m.T == "exec" {
+		var cmd station.NativeCommand
+		return station.DecodeStrict(m.Body, &cmd) == nil && station.ValidLocalCheck(cmd)
+	}
+	var action station.TaskAction
+	return (m.T == "wait" || m.T == "cancel") && station.DecodeStrict(m.Body, &action) == nil && g.hasCheck(action.ID)
 }
 
 func (g *zoneVMGuest) hasToolReceipt(id string) bool {

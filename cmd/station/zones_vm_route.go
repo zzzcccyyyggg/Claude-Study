@@ -20,6 +20,7 @@ func (s *localSlot) enableVMFiles() {
 	s.vmEnabled = true
 	s.gateway.State.Caps = zoneVMFileCapabilities()
 	s.gateway.EnableLocalToolReceipts()
+	s.gateway.EnableLocalChecks()
 	s.gateway.State.Policy = gate.PolicyFile{Server: []string{"task", "native"}, Set: []string{"task", "native"}}
 	s.gateway.EnableLocalScripts()
 }

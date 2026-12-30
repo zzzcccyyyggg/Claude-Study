@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"wscompute/orca"
 	"wscompute/station"
 	"wscompute/workspace"
 	"wscompute/wxbridge"
@@ -57,6 +58,8 @@ type zoneHistory struct {
 	Bridge *bridgeSeed `json:"Bridge,omitempty"`
 	// Native seeds precede the first event. In particular a history can
 	// contain a configured bridge with no events at all.
+	// Unmarked histories must retain their original turn projection.
+	QueueClock   bool  `json:"QueueClock,omitempty"`
 	SeedRevision uint8 `json:"SeedRevision,omitempty"`
 	Empty        bool  `json:"Empty,omitempty"`
 	Version      int
@@ -121,7 +124,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		var e error
-		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10, h.SeedRevision < 14, h.SeedRevision < 15)
+		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10, h.SeedRevision < 14, h.SeedRevision < 15, !h.QueueClock)
 		if e != nil {
 			return nil, errRestore
 		}
@@ -136,6 +139,12 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	}
 	z.processes = ctx.Value(stationProcesses{}) == true
 	z.now = h.Epoch
+	if !h.QueueClock && h.Host == nil {
+		z.legacyClock = true
+		for _, r := range z.routes {
+			r.activity = orca.LegacyActivityLedger()
+		}
+	}
 	z.replaying = true
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
@@ -346,7 +355,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Answer = ""
 		}
 	}
-	if q.Mode == deferredMode || q.Op == "pc-script" || q.Op == "pc-port" || q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
+	if q.Mode == deferredMode || q.Op == "pc-exec" || q.Op == "pc-exec-cancel" || q.Op == "pc-script" || q.Op == "pc-port" || q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
 		q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
 		return nil, errNoTurn
 	}
@@ -365,6 +374,8 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		switch q.Op {
 		case "pc-tasks":
 			return z.pcTasks(q)
+		case "pc-exec":
+			return z.pcExec(ctx, q)
 		case "pc-script":
 			return z.pcScript(ctx, q)
 		case "wait", "cancel":
@@ -373,7 +384,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			}
 		case "pc-port":
 			return z.pcPort(ctx, q)
-		case "pc-toolchain", "pc-tool-wait":
+		case "pc-toolchain", "pc-tool-wait", "pc-exec-cancel":
 			return z.pcToolchain(ctx, q)
 		case "pc-sync":
 			return z.pcSync(ctx, q)

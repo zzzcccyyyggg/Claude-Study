@@ -111,7 +111,7 @@ func readStoredHost(ctx context.Context, s zoneStorage, newDir, empty, export bo
 			}
 		}
 		z.now = z.now.UTC()
-		z.history = &zoneHistory{Version: 1, Epoch: z.now, Empty: empty}
+		z.history = &zoneHistory{Version: 1, QueueClock: true, Epoch: z.now, Empty: empty}
 		if e := z.save(s, ""); e != nil {
 			z.close()
 			return nil, e

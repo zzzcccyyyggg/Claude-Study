@@ -497,7 +497,7 @@ func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) erro
 			z.now = meta.At.UTC()
 		}
 		seed := &bridgeSeed{Files: tree, ImportID: freshImportID()}
-		z.history = &zoneHistory{Version: 1, SeedRevision: zoneRevision, Epoch: z.now, Bridge: seed, used: len(nativeJSON(seed)) + 16}
+		z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Epoch: z.now, Bridge: seed, used: len(nativeJSON(seed)) + 16}
 		if e = z.loadBridgeSeed(seed); e != nil {
 			return e
 		}

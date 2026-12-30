@@ -96,6 +96,7 @@ type zoneSession struct {
 	pairs                       pairClock
 	legacyConnection            bool
 	legacyMode                  bool
+	legacyClock                 bool
 	legacyComponents            bool
 	legacyStationPolicy         bool
 	legacyOutput                bool
@@ -962,7 +963,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 	}
 	defer func() { z.close() }()
 	if history {
-		z.history = &zoneHistory{Version: 1, Epoch: z.now.UTC(), Empty: empty}
+		z.history = &zoneHistory{Version: 1, QueueClock: true, Epoch: z.now.UTC(), Empty: empty}
 		z.now = z.history.Epoch
 	}
 	z.processes = ctx.Value(stationProcesses{}) == true

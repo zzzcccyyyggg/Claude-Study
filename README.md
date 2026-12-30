@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 50 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 51 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [42 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,468 次交互、165 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [43 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,574 次交互、166 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -48,7 +48,8 @@ python scripts/three_zones.py --all
 | 47 | [二号站核对受控程序样本](docs/ASSISTANT-SCRIPTS.md)，后台逆序收取，原私聊按提交顺序收到汇总 |
 | 48 | [微信桥让出与重载](docs/BRIDGE-WATCH.md)，恢复后只校验新增的私聊附件 |
 | 49 | [正文已送达，附件继续领取](docs/ASSISTANT-TAIL.md)，连续迁移主机和通信区目录 |
-| 50 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 50 | [两位助手核对同名项目中的各自附件](docs/ASSISTANT-EXEC.md)，检查摘要、字节数和后台取消 |
+| 51 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -213,6 +214,7 @@ flowchart LR
 | [受控程序单项与后台批次，逆序收取并答复原私聊](docs/ASSISTANT-SCRIPTS.md) | `python scripts/assistant_scripts.py` |
 | [正文已确认后的附件迁移与领取](docs/ASSISTANT-TAIL.md) | `python scripts/assistant_tail.py` |
 | [微信桥让出、重载与原私聊校验答复](docs/BRIDGE-WATCH.md) | `python scripts/bridge_watch.py` |
+| [核验本轮项目文件，原私聊收到摘要和字节数](docs/ASSISTANT-EXEC.md) | `python scripts/assistant_exec.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
@@ -253,6 +255,7 @@ flowchart LR
 ## 如何理解验证结果
 
 - 目前对照的 20 个 `pc` 一级命令、34 项固定任务均已在本机原版客户端验收中至少成功一次。18 条电脑端设置路径在离线回放中均收到过成功响应。详细条件见[逐项对照](docs/COVERAGE.md)。
-- [三区助手入口](docs/ASSISTANT-PC.md#原版对照范围)已接入其中 **19/20** 个一级命令，尚缺 `pc exec`。`pc script` 限临时会话中的固定字符串校验。命令接入数不代表能运行任意程序。
+- **20 个 `pc` 一级命令**均有[三区助手入口](docs/ASSISTANT-PC.md#原版对照范围)。`pc script` 限固定字符串校验。[`pc exec`](docs/ASSISTANT-EXEC.md) 仅在 `-offline-zones-vm` 使用临时子进程，文件核验限本轮同步的 `in` 项目。
+- `pc exec` 通过[参数解析](docs/ASSISTANT-EXEC-ARGS.md)后仍需核对权限和固定操作清单，不支持任意命令、Shell 或真实服务。
 - 这些数字只统计对应样本和接口。原版管理面板、运行服务与真实客户端的覆盖范围单列在[分区覆盖表](docs/ZONE-COVERAGE.md)。源码级等价和整套生产部署尚未验证。
 - 本仓库以 `main` 为维护分支。新增逻辑请附带可重复执行的合成测试。原始部署、反汇编文件、安装包、工具和模型、聊天数据与凭据保留在仓库之外。

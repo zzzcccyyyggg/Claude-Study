@@ -6,7 +6,7 @@ import (
 )
 
 // A local observation from an already submitted assistant turn. No command
-// string is parsed from the chat, and argv never launches a process.
+// string is parsed from the chat, and argv can only select predefined operations.
 type assistantPCInput struct {
 	DeferGet bool     `json:"defer_get,omitempty"`
 	Handle   string   `json:"handle"`
@@ -80,7 +80,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
-		case "pc-script":
+		case "pc-script", "pc-exec", "pc-exec-cancel":
 			return zoneInput{Op: cmd.Op, ID: t.id, Slot: cmd.Slot, Params: cmd.Params}, nil
 		case "pc-ls", "pc-du", "pc-get", "pc-tool-wait":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}

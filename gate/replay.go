@@ -24,6 +24,7 @@ type Replay struct {
 	transfers         transfers
 	localToolReceipts bool
 	localScripts      bool
+	localChecks       bool
 }
 
 // AttachLocal is explicit test wiring. A station fixture stands in for the
@@ -233,6 +234,9 @@ func (r *Replay) dispatch(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 			}
 			return r.peer.forwardContext(ctx, m)
 		}
+		if r.localChecks {
+			return r.forwardLocalCheck(ctx, st, m)
+		}
 		if r.peer == nil || !st.VMExecSupported || !slices.Contains(st.Effective, "native") {
 			return fail("disabled", "当前不允许虚拟机命令")
 		}
@@ -267,6 +271,9 @@ func (r *Replay) dispatch(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 		}
 		return r.peer.forwardContext(ctx, m)
 	case "exec.read":
+		if r.localChecks && (r.localCheckChannel(st) || !r.localToolChannel(st)) {
+			return r.forwardLocalCheck(ctx, st, m)
+		}
 		local := r.localToolChannel(st) && slices.Contains(st.Effective, "task") && st.VMState == "running"
 		if r.peer == nil || !slices.Contains(st.Effective, "native") || !(st.VMExecSupported || local) {
 			return fail("denied", "没有可读取的虚拟机任务")

@@ -53,6 +53,12 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		}
 		c.Op = "pc-tasks"
 		return c, nil
+	case "exec":
+		if !staged {
+			return pcCommand{}, errNoTurn
+		}
+		c.Op, c.Params = "pc-exec", args[1:]
+		return c, nil
 	case "script":
 		if !staged {
 			return pcCommand{}, errNoTurn
@@ -106,9 +112,12 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		c.Op = "jobs"
 		return c, nil
 	case "wait", "cancel":
-		// The temporary guest exposes only this turn's toolchain receipts.
-		if staged && args[0] == "wait" && len(args) == 2 && pcToolID(args[1]) {
+		// Toolchain and offline check receipts are private to one turn.
+		if staged && len(args) == 2 && pcToolID(args[1]) {
 			c.Op, c.Params = "pc-tool-wait", args[1:]
+			if args[0] == "cancel" {
+				c.Op = "pc-exec-cancel"
+			}
 			return c, nil
 		}
 		if len(args) != 2 || !slotJobID.MatchString(args[1]) || args[1] == "--bg" || strings.HasPrefix(args[1], "vm-") {

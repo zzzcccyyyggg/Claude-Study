@@ -2,6 +2,7 @@ package orca
 
 import (
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -17,8 +18,9 @@ const (
 // as the dispatch queue. Groups have their own histories but must not be
 // included in the private contact list supplied to Owners.
 type ActivityLedger struct {
-	mu    sync.RWMutex
-	peers map[string][]activityTurn
+	legacyClock bool
+	mu          sync.RWMutex
+	peers       map[string][]activityTurn
 }
 
 type activityTurn struct {
@@ -27,14 +29,53 @@ type activityTurn struct {
 	closed     bool
 }
 
-// Use wall-clock seconds, including the original float rounding at modern
-// epoch values. File observations follow the same mtime_ns / 1e9 conversion.
-func activitySeconds(t time.Time) float64 {
-	ns := t.UnixNano()
-	if time.Unix(0, ns).Unix() != t.Unix() {
-		return float64(t.Unix()) + float64(t.Nanosecond())/1e9
+// LegacyActivityLedger is only used to replay histories written before
+// queue and turn timestamps shared a clock. Never switch a live ledger.
+func LegacyActivityLedger() ActivityLedger { return ActivityLedger{legacyClock: true} }
+
+// The dispatcher records the same instant in sentAt and turns.json.
+// Round decimal seconds once, as a JSON reader would. Converting the
+// entire nanosecond count to float first can move a boundary by one ULP.
+// Only file mtimes and legacy replay use that two-step conversion.
+func (l *ActivityLedger) seconds(t time.Time) float64 {
+	if l.legacyClock {
+		if ns := t.UnixNano(); time.Unix(0, ns).Unix() == t.Unix() {
+			return float64(ns) / 1e9
+		}
 	}
-	return float64(ns) / 1e9
+	sec, ns := t.Unix(), t.Nanosecond()
+	if sec < 0 || ns == 0 {
+		return float64(sec) + float64(ns)/1e9
+	}
+	fraction := strconv.Itoa(1_000_000_000 + ns)[1:]
+	v, _ := strconv.ParseFloat(strconv.FormatInt(sec, 10)+"."+fraction, 64)
+	return v
+}
+
+// A plain directory can contain the previous projection of exactly
+// this instant. Keep the saved value when closing or reopening a turn
+// at that tick. Never accept a generic tolerance for future turns.
+func (l *ActivityLedger) turnTime(turns []activityTurn, now time.Time) float64 {
+	at := l.seconds(now)
+	if l.legacyClock {
+		return at
+	}
+	old := LegacyActivityLedger()
+	prev := old.seconds(now)
+	if prev <= at {
+		return at
+	}
+	useOld := false
+	for _, t := range turns {
+		if t.start > at && t.start != prev || t.closed && t.end > at && t.end != prev {
+			return at
+		}
+		useOld = useOld || t.start == prev || t.closed && t.end == prev
+	}
+	if useOld {
+		return prev
+	}
+	return at
 }
 
 func closeActivity(turns []activityTurn, thread string, at float64) {
@@ -51,13 +92,13 @@ func (l *ActivityLedger) Start(peer, thread string, now time.Time) {
 	if !label(peer) || !label(thread) {
 		return
 	}
-	at := activitySeconds(now)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.peers == nil {
 		l.peers = make(map[string][]activityTurn)
 	}
 	turns := l.peers[peer]
+	at := l.turnTime(turns, now)
 	closeActivity(turns, thread, at)
 	if len(turns) == activityKeep {
 		turns = slices.Delete(turns, 0, 1)
@@ -70,15 +111,15 @@ func (l *ActivityLedger) Start(peer, thread string, now time.Time) {
 func (l *ActivityLedger) End(peer, thread string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	closeActivity(l.peers[peer], thread, activitySeconds(now))
+	closeActivity(l.peers[peer], thread, l.turnTime(l.peers[peer], now))
 }
 
 // Restart reconciles a peer's replayed history with its configured threads.
 // Only threads with a sent request still awaiting collection may stay open.
 // No interval is synthesized from the pending queue.
 func (l *ActivityLedger) Restart(peer string, targets, waiting []string, now time.Time) {
-	at := activitySeconds(now)
 	l.mu.Lock()
+	at := l.turnTime(l.peers[peer], now)
 	defer l.mu.Unlock()
 	turns := slices.DeleteFunc(l.peers[peer], func(t activityTurn) bool {
 		return !slices.Contains(targets, t.thread)
@@ -132,7 +173,7 @@ func (l *ActivityLedger) activeAt(peer string, when, now float64) bool {
 func (l *ActivityLedger) ActiveAt(peer string, modifiedNS int64, now time.Time) bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.activeAt(peer, float64(modifiedNS)/1e9, activitySeconds(now))
+	return l.activeAt(peer, float64(modifiedNS)/1e9, l.seconds(now))
 }
 
 // Owners considers only the caller's current private contacts in input order.
@@ -142,7 +183,7 @@ func (l *ActivityLedger) Owners(peers []string, modifiedNS int64, now time.Time)
 	if len(peers) == 1 {
 		return slices.Clone(peers)
 	}
-	when, at := float64(modifiedNS)/1e9, activitySeconds(now)
+	when, at := float64(modifiedNS)/1e9, l.seconds(now)
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	owners := make([]string, 0, len(peers))

@@ -140,7 +140,7 @@ func readTurn(d *json.Decoder, targets map[string]string) (activityTurn, error) 
 // A sent queue does not manufacture a missing interval.
 func (l *ActivityLedger) ImportTurns(peer string, raw []byte, targets map[string]string, waiting []string, now time.Time) error {
 	byThread, err := turnBindings(peer, targets)
-	at := activitySeconds(now)
+	at := l.seconds(now)
 	if err != nil || len(raw) > 128<<10 || !utf8.Valid(raw) || at < 0 || at >= turnTimeLimit {
 		return ErrInvalid
 	}
@@ -173,6 +173,7 @@ func (l *ActivityLedger) ImportTurns(peer string, raw []byte, targets map[string
 	if _, err := d.Token(); err != io.EOF {
 		return ErrInvalid
 	}
+	at = l.turnTime(turns, now)
 	if !validTurns(turns, at) {
 		return ErrInvalid
 	}

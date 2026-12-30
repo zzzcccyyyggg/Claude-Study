@@ -14,7 +14,7 @@ import (
 
 // Load the primary records first. Controls, homes and station choices are
 // located by allocation, never by a username from an incoming request.
-func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection, legacyFiles, legacyMode bool) (*zoneSession, error) {
+func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection, legacyFiles, legacyMode, legacyClock bool) (*zoneSession, error) {
 	if seed.ImportID != "" && !validImportID(seed.ImportID) {
 		return nil, errHostTree
 	}
@@ -42,6 +42,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 	z.legacyConnection = legacyConnection
 	z.legacyFiles = legacyFiles
 	z.legacyMode = legacyMode
+	z.legacyClock = legacyClock
 	z.now = epoch.UTC()
 	z.processes = ctx.Value(stationProcesses{}) == true
 	complete := false
@@ -220,11 +221,11 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 	if used > historyLimit-64*1024 {
 		return nil, errHistoryCapacity
 	}
-	z, e := restoreNativeHost(ctx, seed, epoch, false, false, false)
+	z, e := restoreNativeHost(ctx, seed, epoch, false, false, false, false)
 	if e != nil {
 		return nil, e
 	}
-	z.history = &zoneHistory{Version: 1, SeedRevision: zoneRevision, Host: seed, Epoch: z.now, used: used}
+	z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Host: seed, Epoch: z.now, used: used}
 	if !z.roomForRecovery("") {
 		z.close()
 		return nil, errHistoryCapacity

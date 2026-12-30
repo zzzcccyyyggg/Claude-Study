@@ -25,12 +25,14 @@
 ```
 
 - 普通单文件后台任务可以[先 `wait` 再 `get`](ASSISTANT-DEFERRED.md)。在等待事件中设 `pc.defer_get=true`，成功后由原助手显式取到 `data/transfer/out/`。省略这个字段时保留自动取件行为。
-- 仅接受已提交、处在等待阶段的队首助手回合。请求编号、会话线程和终端句柄必须同时匹配。冷导入的会话若带有 `origin`，将该值原样放在 `pc.origin`。在启动后台任务之前保存这些字段。后台期间，`assistant-status` 显示 `wait-station` 和任务号。图片批量和受控程序批次的 `jobs` 列出仍需 `wait` 的编号，`pc jobs` 则查询所选站保留的本轮任务。
+- 仅接受已提交、处在等待阶段的队首助手回合。请求编号、会话线程和终端句柄必须同时匹配。冷导入的会话若带有 `origin`，将该值原样放在 `pc.origin`。在启动后台任务之前保存这些字段。
+- 固定任务在后台运行时，`assistant-status` 显示 `wait-station` 和任务号。图片批量和受控程序批次的 `jobs` 列出仍需 `wait` 的编号，`pc jobs` 则查询所选站保留的本轮任务。
 - `argv` 从单独的 `pc` 开始。前置 `--站 1`、`--站 2`、`--站 3` 选择本次查询或提交的首站，省略使用当前选择。单站模式不能显式指定其他站点。未配对站点会被拒绝。选择首站不会改变之后的默认站点。
 - [客机端口](ASSISTANT-VM-PORTS.md)在 `-offline-zones-vm` 下支持 `pc port` 的登记、查询与关闭。仅使用内存控制帧，不创建监听器或网络转发。
 - [受控程序](ASSISTANT-SCRIPTS.md)在 `-offline-zones-vm` 下需显式授权 `task` 和 `script`。同一私聊回合先在选定站完成 ZIP 解包，再提交单项或后台批次。只校验固定字符串，收齐所有任务的回执后才能用 `use_result=true` 答复。
 - [工具链](ASSISTANT-TOOLCHAIN.md)在临时客机中查询、核对和移除合成回执。支持 `list`、`add`、`rm` 与 `apt`。可用 `jobs` 查询或用 `wait` 重读本轮工具链任务输出，不支持取消这类任务。
 - [项目同步](ASSISTANT-SYNC.md)在临时客机入口接受 `sync data/transfer/in`。支持试运行、内容去重和冲突备份。目录只包含本轮收到的附件。
+- [项目核验](ASSISTANT-EXEC.md)仅在 `-offline-zones-vm` 使用固定子进程。文件核验限本轮已同步的 `in` 项目。前台 `pc exec` 直接返回输出，后台用 `pc wait` 读取。取消后仍要等待终态。助手用 `answer` 答复原私聊，回执不写入持久历史。
 - [查询任务和客机取件](ASSISTANT-VM.md)使用 `tasks` 与 `vm`。前者返回 34 个任务的客户端清单。后者仅在临时客机入口支持 `放`、`取`、`stop`。`vm 取` 把文件写入算力站，另用 `get` 交到本轮发件目录。
 - `run` 后传[固定任务](COVERAGE.md)和参数。`--bg` 可以放在 `--` 之前的任意任务参数位置，重复设置效果相同。分隔符之后仅保留位置参数。前台成功返回 `completed`，后台受理返回 `submitted`。即使受理时任务已经完成，也要通过 `wait` 领取。
 - `jobs` 不带参数。它只读所选站上原回合的任务记录，不触发站端启动或跨站查找，不改变后续领取状态。
@@ -57,7 +59,7 @@
 
 ## 原版对照范围
 
-三区 `assistant-pc` 入口已接入原客户端 **19/20 个一级命令**，尚缺 `pc exec`。下表按使用场景列出权限和入口，命令的具体参数范围以各自说明为准。
+原客户端的 **20 个一级命令**均有 `assistant-pc` 离线入口。下表按使用场景列出权限和限制。即使通过 [`pc exec` 参数解析](ASSISTANT-EXEC-ARGS.md)，临时客机仍会拒绝环境变量和清单外的操作，不提供通用 Shell 或真实服务。
 
 | 场景 | 一级命令 | 范围 |
 |---|---|---|
@@ -65,6 +67,7 @@
 | 任务 | `tasks`、`run`、`jobs`、`wait`、`cancel` | [固定任务](COVERAGE.md)和原回合任务查询、收取与取消 |
 | 文件 | `put`、`mv`、`rm`、`ls`、`du`、`get` | [本轮上传区](ASSISTANT-PUT.md)、[目录和解包成果](ASSISTANT-FOLDER.md)、[多选取件](ASSISTANT-MULTI-GET.md) |
 | 临时客机 | `vm`、`sync`、`toolchain`、`port` | 仅限 `-offline-zones-vm`，要求 `task` 和 `native` 授权 |
+| 客机核验 | `exec` | 同样需要临时客机、`task` 和 `native` 授权，还需文件授权。[示例](ASSISTANT-EXEC.md)检查目录、摘要、字节数及后台取消 |
 | 受控程序 | `script` | 仅限临时入口显式授权的[单项与批次校验](ASSISTANT-SCRIPTS.md#与原客户端对照) |
 
 另用 157 组查单参数核对 `pc jobs`，双方均接受 8 组、拒绝 149 组。还有 20 组更换或省略程序名的输入，原客户端忽略 `argv[0]`，离线助手要求程序名精确为 `pc`。此处只比较参数解析，回合隔离由上面的联调单独检查。

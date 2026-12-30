@@ -133,7 +133,7 @@ func (z *zoneSession) pcGuestOwner(ctx context.Context, q zoneInput) (*zoneTurn,
 	}
 	// Reading an existing receipt must not depend on being able to start
 	// another job. Ownership and both current permissions still apply.
-	if q.Op != "pc-tool-wait" && (!t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" || t.output != nil || t.decision != nil) {
+	if q.Op != "pc-tool-wait" && q.Op != "pc-exec-cancel" && (!t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" || t.output != nil || t.decision != nil) {
 		return nil, 0, errNoTurn
 	}
 	slot, err := z.manager.RouteVMFiles(z.comm, t.work, q.Slot)
