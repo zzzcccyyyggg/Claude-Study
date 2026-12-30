@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 57 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 58 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [49 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,924 次交互、193 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [50 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,976 次交互、197 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -56,6 +56,7 @@ python scripts/three_zones.py --all
 | 55 | [失败回执、超大预览和文件改名](docs/RETURNED-MENTIONS.md)，重启后核对原私聊收到的内容 |
 | 56 | [从空主机到原私聊取件](docs/STATION-PREFERENCES.md)，清点资源、分配分区、设置二号站并检查双向授权 |
 | 57 | [跨表查询和重启后交付](docs/ASSISTANT-JOIN.md)，两个助手分别汇总区域和门店，按原任务领取 CSV |
+| 58 | [大结果只发摘要，恢复授权后交付统计表](docs/ASSISTANT-LIMITS.md)，撤权清理失败后重启仍保持关闭 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -242,6 +243,7 @@ flowchart LR
 | [表格失败与改名交付](docs/RETURNED-MENTIONS.md) | `python scripts/assistant_receipts.py` |
 | [从分配工作区到二号站打包](docs/STATION-PREFERENCES.md) | `python scripts/assistant_desktop.py` |
 | [两份附件合表，选用固定版 DuckDB](docs/ASSISTANT-JOIN.md) | `python scripts/assistant_join.py` |
+| [大文件摘要与撤权恢复](docs/ASSISTANT-LIMITS.md) | `python scripts/assistant_limits.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
 | [上传、受理和下载时分别重启工作区，按原编号领取](docs/REATTACH.md) | `python scripts/reattach.py` |

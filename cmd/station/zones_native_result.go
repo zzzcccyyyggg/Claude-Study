@@ -107,6 +107,10 @@ func (r nativeResult) validSummary() bool {
 		return false
 	}
 	if len(r.Files) == 0 && !r.Batch && r.Source == "" {
+		var size int64
+		if (r.Task == "表格查询" || r.Task == "表格转Excel") && summaryNumbers(r.Answer, limitedTableFormat(r.Task), &size) && limitedTableSize(r.Task, size) {
+			return true
+		}
 		switch r.Answer {
 		case "算力任务已取消。", "算力任务未完成，请检查输入和算力站状态。", "算力站已完成任务，但本次会话的剩余容量不足，未下载成果。", "文件未能发布到当前会话。":
 			return true

@@ -351,11 +351,26 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 		}
 		name := path.Base(job.Output.Path)
 		ext := path.Ext(name)
-		if job.Output.Bytes < 0 || job.Output.Bytes > gate.LocalAttachmentLimit ||
+		if job.Output.Bytes < 0 ||
 			job.Output.Path != "成果/"+name || !station.ValidSharedName(name) ||
 			ext == "" || !strings.HasSuffix(strings.TrimSuffix(name, ext), "-"+job.ID) ||
 			job.Frame != nil && job.Frame.Path != job.Output.Path {
 			return t, errors.New("成果超出演示下载范围")
+		}
+		if job.Output.Bytes > gate.LocalAttachmentLimit {
+			// A completed table can outgrow this bridge's download lane.
+			// Preserve the terminal observation, never a get or folder grant.
+			if !limitedTableSize(kind, job.Output.Bytes) || job.Frame != nil || ref.imageBatch {
+				return t, errors.New("成果超出演示下载范围")
+			}
+			t.Table = tableObservation(job)
+			t.Table.TransferLimited = true
+			t.Table.limitPreview()
+			t.Text = fmt.Sprintf(limitedTableFormat(kind), job.Output.Bytes)
+			if !t.tableOutput(nil, false) {
+				return labTask{}, errSlotJob
+			}
+			return t, nil
 		}
 		if deferred {
 			file := *job.Output

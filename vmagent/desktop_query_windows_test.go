@@ -4,6 +4,7 @@ package vmagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -146,5 +147,61 @@ func TestWindowsQueryTools(t *testing.T) {
 	cancel()
 	if _, err = f.query(stop, "cancel", []string{a, "SELECT * FROM 表"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// Verify the size guard against the real COPY writer, including its default
+// comment marker, embedded quotes, Unicode, CR, LF, empty strings and NULL.
+func TestWindowsQueryCSVLimit(t *testing.T) {
+	f := newTestFolder(t, 64<<20)
+	if err := f.UseWindowsTableTool(os.Getenv("WSCOMPUTE_TABLE_TOOLS")); err != nil {
+		t.Fatal(err)
+	}
+	w, err := f.workspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if err = w.root.WriteFile("empty.sql", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const setup = duckLimits + "'output.csv'" + duckLock
+	const values = "SELECT v0 FROM (VALUES ('a#b'), ('a,\"b'), ('中'), (' x'), (chr(13)), (chr(10)), (''), (NULL)) t(v0)"
+	raw, err := w.duck(t.Context(), setup+"COPY ("+values+") TO 'output.csv' (HEADER false, DELIMITER ',');\n"+
+		"SELECT sum("+duckCSVSize(0)+" + 1)::BIGINT AS n FROM ("+values+");\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.root.Stat("output.csv")
+	var sizes []struct{ N int64 }
+	if err != nil || json.Unmarshal(raw, &sizes) != nil || len(sizes) != 1 || sizes[0].N != info.Size() {
+		t.Fatal("CSV byte estimate", info, err, string(raw))
+	}
+	if err := w.root.Remove("output.csv"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 16384 rows of 2048 bytes, with two bytes reserved for the Go header.
+	m := selectRE.FindStringSubmatch("SELECT * FROM 表")
+	sql, _, err := duckPlan(t.Context(), []relation{{columns: []string{"v"}}}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generate := func(first string) error {
+		_, err := w.duck(t.Context(), setup+"CREATE TEMP VIEW a AS SELECT repeat('x',IF(i=0,"+first+",2047)) AS v FROM range(16384) t(i);\n"+sql)
+		return err
+	}
+	if err := generate("2046"); !errors.Is(err, errTooLarge) {
+		t.Fatalf("expected rejection one byte over limit, got %v", err)
+	}
+	if _, err := w.root.Stat("output.csv"); !os.IsNotExist(err) {
+		t.Fatal("unexpected COPY before the size check", err)
+	}
+	if err := generate("2045"); err != nil {
+		t.Fatal(err)
+	}
+	info, err = w.root.Stat("output.csv")
+	if err != nil || info.Size()+2 != queryOutputBytes {
+		t.Fatal(info, err)
 	}
 }

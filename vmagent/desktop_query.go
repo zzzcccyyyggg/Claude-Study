@@ -50,10 +50,10 @@ func (w *taskDir) duckInput(ctx context.Context, name, logical string) (duckInpu
 	if ext == ".parquet" {
 		d.file = name + ".parquet"
 		d.view = "read_parquet('" + d.file + "')"
-		_, err := w.copyIn(ctx, logical, d.file, 32<<20)
+		_, err := w.copyIn(ctx, logical, d.file, queryInputBytes)
 		return d, err
 	}
-	b, err := w.readSmall(ctx, logical, 32<<20)
+	b, err := w.readSmall(ctx, logical, queryInputBytes)
 	if err != nil {
 		return d, err
 	}
@@ -126,7 +126,9 @@ func (w *taskDir) duckSchema(ctx context.Context, inputs []duckInput) (string, [
 	var paths, views, describe []string
 	for i, d := range inputs {
 		name := []string{"a", "b"}[i]
-		paths = append(paths, "'"+d.file+"'")
+		if i == 0 || d.file != inputs[0].file {
+			paths = append(paths, "'"+d.file+"'")
+		}
 		views = append(views, "CREATE TEMP VIEW "+name+" AS SELECT * FROM "+d.view+";\n")
 		describe = append(describe, fmt.Sprintf("SELECT count(*) AS n, (SELECT list(column_name) FROM (SELECT column_name FROM (DESCRIBE %s) LIMIT 65)) AS cols FROM (SELECT 1 FROM %s LIMIT %d)", name, name, queryRows+1))
 	}
@@ -166,6 +168,29 @@ func duckFields(prefix string, n int) []string {
 
 // Resolve every identifier to an ordinal first. Only numeric ordinals,
 // enumerated operations and a bounded integer limit enter the generated SQL.
+const queryOutputBytes = 32 << 20
+
+// The header is written by Go. Only its encoded byte count goes into the plan.
+func queryHeader(names []string) ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	if err := w.Write(names); err != nil {
+		return nil, err
+	}
+	w.Flush()
+	return buf.Bytes(), w.Error()
+}
+
+// Match the pinned COPY writer. Empty strings are quoted, NULL is not.
+// A quote, comma, comment marker, CR or LF forces quoting of the entire value.
+// The argument is an internal ordinal, never a string supplied by the user.
+func duckCSVSize(i int) string {
+	v := "v" + strconv.Itoa(i) + "::VARCHAR"
+	return fmt.Sprintf(`CASE WHEN %[1]s IS NULL THEN 0
+  WHEN %[1]s = '' OR regexp_matches(%[1]s, '[",#\r\n]') THEN strlen(replace(%[1]s, chr(34), chr(34)||chr(34))) + 2
+  ELSE strlen(%[1]s) END`, v)
+}
+
 func duckPlan(ctx context.Context, tables []relation, m []string) (string, []string, error) {
 	r := tables[0]
 	fields := duckFields("l", len(r.columns))
@@ -211,12 +236,14 @@ func duckPlan(ctx context.Context, tables []relation, m []string) (string, []str
 		}
 		alias := "v" + strconv.Itoa(i)
 		items[i] = value + " AS " + alias
-		// Bound CSV expansion before COPY. Account for doubled quotes,
-		// surrounding quotes and the following separator or line break.
-		sizes[i] = "coalesce(strlen(replace(" + alias + "::VARCHAR, chr(34), chr(34)||chr(34)))+2,0)"
+		sizes[i] = duckCSVSize(i)
 	}
 	if !(relation{columns: names}).headerOK() {
 		return "", nil, errQuery
+	}
+	header, err := queryHeader(names)
+	if err != nil {
+		return "", nil, err
 	}
 	var sql strings.Builder
 	if len(tables) == 2 {
@@ -237,7 +264,7 @@ func duckPlan(ctx context.Context, tables []relation, m []string) (string, []str
 		}
 		fmt.Fprintf(&sql, " LIMIT %d", min(limit, queryRows))
 	}
-	fmt.Fprintf(&sql, ";\nCREATE TEMP TABLE rlimit AS SELECT IF(count(*)>%d OR sum(%s+%d)>%d,error('result limit exceeded'),1) FROM r;\n", min(queryRows, queryFields/len(names)), strings.Join(sizes, "+"), len(names), 32<<20)
+	fmt.Fprintf(&sql, ";\nCREATE TEMP TABLE rlimit AS SELECT IF(count(*)>%d OR sum(%s+%d)>%d,error('result limit exceeded'),1) FROM r;\n", min(queryRows, queryFields/len(names)), strings.Join(sizes, "+"), len(names), queryOutputBytes-len(header))
 	sql.WriteString(`COPY r TO 'output.csv' (HEADER false, DELIMITER ',');
 SELECT count(*) AS n FROM r;
 WITH s AS (SELECT left(COLUMNS(*)::VARCHAR,64) FROM r LIMIT 20) SELECT [*COLUMNS(*)] AS v FROM s;
@@ -281,6 +308,10 @@ func (f *FolderService) desktopQuery(ctx context.Context, id string, files []str
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
+	namesIn, err := querySources(files, m)
+	if err != nil {
+		return out, err
+	}
 	w, err := f.workspace()
 	if err != nil {
 		return out, err
@@ -290,18 +321,12 @@ func (f *FolderService) desktopQuery(ctx context.Context, id string, files []str
 		return out, err
 	}
 	var inputs []duckInput
-	for i, name := range []string{"a", "b"} {
-		if i == 1 && m[3] == "" {
-			break
+	for i, logical := range namesIn {
+		if i == 1 && logical == namesIn[0] {
+			inputs = append(inputs, inputs[0])
+			continue
 		}
-		n := 1
-		if m[i+2] != "" {
-			n, _ = strconv.Atoi(m[i+2])
-		}
-		if n < 1 || n > len(files) {
-			return out, errQuery
-		}
-		d, err := w.duckInput(ctx, name, files[n-1])
+		d, err := w.duckInput(ctx, []string{"a", "b"}[i], logical)
 		if err != nil {
 			return out, err
 		}
@@ -328,19 +353,18 @@ func (f *FolderService) desktopQuery(ctx context.Context, id string, files []str
 		return out, err
 	}
 	defer src.Close()
-	if st.Size() > 32<<20 {
+	header, err := queryHeader(names)
+	if err != nil {
+		return out, err
+	}
+	if st.Size() > int64(queryOutputBytes-len(header)) {
 		return out, errTooLarge
 	}
 	if (st.Size() == 0) != (preview.Rows == 0) {
 		return out, errTable
 	}
-	out, err = f.stageResult(ctx, "成果/query-"+id+".csv", 32<<20, func(dst io.Writer) error {
-		z := csv.NewWriter(dst)
-		if e := z.Write(names); e != nil {
-			return e
-		}
-		z.Flush()
-		if e := z.Error(); e != nil {
+	out, err = f.stageResult(ctx, "成果/query-"+id+".csv", queryOutputBytes, func(dst io.Writer) error {
+		if _, e := dst.Write(header); e != nil {
 			return e
 		}
 		_, e := io.CopyN(dst, src, st.Size())

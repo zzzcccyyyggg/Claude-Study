@@ -89,10 +89,14 @@ func (r relation) selections(list, group string) ([]selection, int, bool, error)
 	return cols, key, aggregated, nil
 }
 
+// Each subtotal belongs to one operator in one group. Keep a floating
+// result from the first row in case a later value requires mixed arithmetic.
 type subtotal struct {
-	n             int
-	sum, min, max float64
-	intSum        *big.Int
+	n        int
+	mixed    bool
+	floating float64
+	extreme  int64
+	intSum   *big.Int
 }
 
 func (a *subtotal) add(v string, op string) error {
@@ -107,24 +111,38 @@ func (a *subtotal) add(v string, op string) error {
 	if e != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return errQuery
 	}
-	// Keep the running float total for mixed or fractional groups. Only
-	// all-integer SUM uses the exact total, which can exceed int64.
-	if op == "sum" && (a.n == 1 || a.intSum != nil) {
-		vInt, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
+	var integer int64
+	if !a.mixed {
+		integer, e = strconv.ParseInt(v, 10, 64)
+		if e != nil {
+			a.mixed = true
 			a.intSum = nil
-		} else if a.n == 1 {
-			a.intSum = big.NewInt(vInt)
-		} else {
-			a.intSum.Add(a.intSum, big.NewInt(vInt))
 		}
 	}
-	a.sum += n
-	if a.n == 1 || n < a.min {
-		a.min = n
-	}
-	if a.n == 1 || n > a.max {
-		a.max = n
+	switch op {
+	case "min":
+		if a.n == 1 || n < a.floating {
+			a.floating = n
+		}
+		if !a.mixed && (a.n == 1 || integer < a.extreme) {
+			a.extreme = integer
+		}
+	case "max":
+		if a.n == 1 || n > a.floating {
+			a.floating = n
+		}
+		if !a.mixed && (a.n == 1 || integer > a.extreme) {
+			a.extreme = integer
+		}
+	case "sum", "avg":
+		a.floating += n
+		if !a.mixed {
+			if a.intSum == nil {
+				a.intSum = big.NewInt(integer)
+			} else {
+				a.intSum.Add(a.intSum, big.NewInt(integer))
+			}
+		}
 	}
 	return nil
 }
@@ -135,19 +153,24 @@ func (a subtotal) value(op string) string {
 	if a.n == 0 {
 		return ""
 	}
-	var v float64
+	v := a.floating
 	switch op {
 	case "sum":
 		if a.intSum != nil {
 			return a.intSum.String()
 		}
-		v = a.sum
 	case "avg":
-		v = a.sum / float64(a.n)
-	case "min":
-		v = a.min
-	case "max":
-		v = a.max
+		if a.intSum != nil {
+			// As in table statistics, round once, after division. The sum
+			// itself can exceed int64 or include cancelling opposite signs.
+			v, _ = new(big.Rat).SetFrac(a.intSum, big.NewInt(int64(a.n))).Float64()
+		} else {
+			v /= float64(a.n)
+		}
+	case "min", "max":
+		if !a.mixed {
+			return strconv.FormatInt(a.extreme, 10)
+		}
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
@@ -242,31 +265,31 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 	if m == nil {
 		return out, errQuery
 	}
-	if f.tools != nil {
-		if (station.TaskRequest{Task: "表格查询", Args: args}).Validate() != nil {
-			return out, errQuery
-		}
-		return f.desktopQuery(ctx, id, args[:len(args)-1], m)
+	if (station.TaskRequest{Task: "表格查询", Args: args}).Validate() != nil {
+		return out, errQuery
 	}
 	inputs := args[:len(args)-1]
-	load := func(idx string) (relation, error) {
-		n := 1
-		if idx != "" {
-			n, _ = strconv.Atoi(idx)
-		}
-		if n < 1 || n > len(inputs) {
-			return relation{}, errQuery
-		}
-		return f.loadTable(ctx, inputs[n-1])
+	if err := f.probeQueryInputs(ctx, inputs); err != nil {
+		return out, err
 	}
-	r, e := load(m[2])
+	if f.tools != nil {
+		return f.desktopQuery(ctx, id, inputs, m)
+	}
+	names, e := querySources(inputs, m)
 	if e != nil {
 		return out, e
 	}
-	if m[3] != "" {
-		other, e := load(m[3])
-		if e != nil {
-			return out, e
+	r, e := f.loadTable(ctx, names[0])
+	if e != nil {
+		return out, e
+	}
+	if len(names) == 2 {
+		other := r
+		if names[1] != names[0] {
+			other, e = f.loadTable(ctx, names[1])
+			if e != nil {
+				return out, e
+			}
 		}
 		r, e = r.join(ctx, other, m[4])
 		if e != nil {
@@ -291,7 +314,7 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 		}
 		preview.Preview = append(preview.Preview, values)
 	}
-	out, e = f.stageResult(ctx, "成果/query-"+id+".csv", 32<<20, func(w io.Writer) error {
+	out, e = f.stageResult(ctx, "成果/query-"+id+".csv", queryOutputBytes, func(w io.Writer) error {
 		z := csv.NewWriter(w)
 		if err := z.Write(result.columns); err != nil {
 			return err

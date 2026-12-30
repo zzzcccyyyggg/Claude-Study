@@ -16,14 +16,15 @@ import (
 // to the chat. Archive tasks share the same transcript and opt-in history
 // field. Old journals without observations retain their original rows.
 type tableReceipt struct {
-	Progress []tableProgress          `json:"progress"`
-	CSV      *station.CSVOverview     `json:"csv,omitempty"`
-	Stats    *station.CSVStats        `json:"stats,omitempty"`
-	Query    *station.CSVQuery        `json:"query,omitempty"`
-	Counts   *tableCounts             `json:"query_counts,omitempty"`
-	Output   *station.OutputFile      `json:"output,omitempty"`
-	Checksum *station.ArchiveDigest   `json:"checksum,omitempty"`
-	Unpacked *station.UnpackedArchive `json:"unpacked,omitempty"`
+	TransferLimited bool                     `json:"transfer_limited,omitempty"`
+	Progress        []tableProgress          `json:"progress"`
+	CSV             *station.CSVOverview     `json:"csv,omitempty"`
+	Stats           *station.CSVStats        `json:"stats,omitempty"`
+	Query           *station.CSVQuery        `json:"query,omitempty"`
+	Counts          *tableCounts             `json:"query_counts,omitempty"`
+	Output          *station.OutputFile      `json:"output,omitempty"`
+	Checksum        *station.ArchiveDigest   `json:"checksum,omitempty"`
+	Unpacked        *station.UnpackedArchive `json:"unpacked,omitempty"`
 }
 type tableProgress struct {
 	State   string `json:"state"`
@@ -315,7 +316,11 @@ func (j labTask) tableOutput(out row, background bool) bool {
 	if n != len(r.Progress) {
 		return false
 	}
-	if background {
+	if r.TransferLimited {
+		if background || !j.validLimitedTable() {
+			return false
+		}
+	} else if background {
 		if n != 1 || j.Text != "" || j.File != nil {
 			return false
 		}
@@ -350,6 +355,9 @@ func (j labTask) tableOutput(out row, background bool) bool {
 	if out != nil {
 		out["stdout"], out["exit_code"] = text, 0
 		switch {
+		case r.TransferLimited:
+			out["state"], out["reason"] = "done", "result-transfer-limit"
+			out["path"], out["size"] = r.Output.Path, r.Output.Bytes
 		case r.Checksum != nil:
 			out["sha256"], out["size"] = r.Checksum.SHA256, r.Checksum.Bytes
 		case r.Unpacked != nil:

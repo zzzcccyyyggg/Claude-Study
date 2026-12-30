@@ -512,6 +512,10 @@ func (rec zoneRecord) validOutcome() bool {
 		if o.Job.Table != nil && (rec.Revision < 18 || o.Failed || q.Op != "act" && q.Op != "compute" && q.Op != "wait" || !o.Job.tableOutput(nil, q.Mode == "background")) {
 			return false
 		}
+		if o.Job.Table != nil && o.Job.Table.TransferLimited && (o.Job.Status == nil || o.Job.Region == nil ||
+			(q.Op == "wait") != (o.Job.Trace[0] == "wait")) {
+			return false
+		}
 	}
 	if q.Mode == deferredMode {
 		return rec.validDeferred()

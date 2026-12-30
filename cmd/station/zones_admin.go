@@ -70,6 +70,16 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	if err == nil && !z.legacyMode && cmd.Name == "wxbridge-mode" && len(a.Payload) == 0 {
 		return z.requestMode(cmd.ID, cmd.Option)
 	}
+	// The explicit fault payload is an offline fixture, never part of
+	// ordinary filelink commands or pre-v18 journal rows.
+	if err == nil && cmd.Name == "filelink" && len(a.Payload) != 0 && !z.legacyOutput {
+		changed, failure := z.manager.ObserveFileLinkFailure(cmd.ID, cmd.Option, a.Payload)
+		r := adminFailure(failure.Code, failure.Step, failure.Message)
+		if changed {
+			r["changed"] = true // Persist the revocation even when cleanup failed.
+		}
+		return r
+	}
 	var data any
 	if err == nil {
 		var before workspace.SetupView

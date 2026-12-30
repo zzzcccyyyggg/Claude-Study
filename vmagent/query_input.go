@@ -8,6 +8,7 @@ import (
 	"io"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,9 +16,53 @@ import (
 var errQuery = fileFailure("query", "当前离线查询支持选列、分组统计、等值连接和 LIMIT")
 
 const (
-	queryRows   = 100000
-	queryFields = 1000000
+	queryRows       = 100000
+	queryFields     = 1000000
+	queryInputBytes = 32 << 20
 )
+
+// Probe every declared input before choosing tables. A repeated position
+// references the same file, but distinct names must pass independently.
+// Only the selected sources are subsequently read and decoded.
+func (f *FolderService) probeQueryInputs(ctx context.Context, inputs []string) error {
+	for i, name := range inputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if slices.Contains(inputs[:i], name) {
+			continue
+		}
+		fd, st, err := f.input(name, queryInputBytes)
+		if err != nil {
+			return err
+		}
+		if err = checkedClose(fd, st); err != nil {
+			return err
+		}
+		if st.Size() <= 0 {
+			return fileFailure("query", "查询输入文件不能为空")
+		}
+	}
+	return ctx.Err()
+}
+
+func querySources(inputs []string, m []string) ([]string, error) {
+	var names []string
+	for i, raw := range m[2:4] {
+		if i == 1 && raw == "" {
+			break
+		}
+		n := 1
+		if raw != "" {
+			n, _ = strconv.Atoi(raw)
+		}
+		if n < 1 || n > len(inputs) {
+			return nil, errQuery
+		}
+		names = append(names, inputs[n-1])
+	}
+	return names, nil
+}
 
 type relation struct {
 	columns []string
@@ -25,7 +70,17 @@ type relation struct {
 }
 
 func (r relation) field(name string) (int, error) {
-	i := slices.IndexFunc(r.columns, func(s string) bool { return strings.EqualFold(s, name) })
+	i := -1
+	for pos, s := range r.columns {
+		if !strings.EqualFold(s, name) {
+			continue
+		}
+		// An unqualified name must have a unique source.
+		if i >= 0 {
+			return -1, errQuery
+		}
+		i = pos
+	}
 	if i < 0 {
 		return -1, errQuery
 	}
@@ -144,7 +199,7 @@ func (f *FolderService) loadTable(ctx context.Context, name string) (r relation,
 	if ext == ".parquet" {
 		return r, fileFailure("unsupported", "离线查询未接入 Parquet 解码器")
 	}
-	in, st, e := f.input(name, 32<<20)
+	in, st, e := f.input(name, queryInputBytes)
 	if e != nil {
 		return r, e
 	}
@@ -197,6 +252,9 @@ func parseQueryTable(ctx context.Context, b []byte, ext string) (r relation, err
 	}
 }
 func (r relation) join(ctx context.Context, b relation, key string) (out relation, err error) {
+	if !r.headerOK() || !b.headerOK() {
+		return out, errQuery
+	}
 	left, e := r.field(key)
 	if e != nil {
 		return out, e
@@ -211,9 +269,10 @@ func (r relation) join(ctx context.Context, b relation, key string) (out relatio
 			out.columns = append(out.columns, v)
 		}
 	}
-	if !out.headerOK() {
-		return out, errQuery
-	}
+	// USING merges only the key. The remaining names may overlap, or
+	// the intermediate row may be wider than the 64-column result.
+	// Validate names at lookup and final projection, and keep charging
+	// the complete intermediate width against queryFields in add.
 	index := map[string][][]string{}
 	for _, v := range b.rows {
 		if v[right] != "" {

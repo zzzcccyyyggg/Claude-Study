@@ -27,13 +27,16 @@ func canDeferStation(t *zoneTurn) bool {
 
 func validDeferredWait(j labTask, failed bool) bool {
 	if !fixedFileTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || j.Status == nil || j.Region == nil ||
-		j.Table != nil && (failed || !j.tableFailure() || !j.tableOutput(nil, false)) ||
+		j.Table != nil && (failed || !j.tableFailure() && !j.Table.TransferLimited || !j.tableOutput(nil, false)) ||
 		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: j.Task, State: j.State, Trace: j.Trace, Status: j.Status, Region: j.Region, Text: j.Text, Deferred: j.Deferred, WaitInfo: j.WaitInfo, Table: j.Table}) ||
 		slices.ContainsFunc(j.Trace, func(op string) bool { return op != "wait" }) {
 		return false
 	}
 	if failed || j.State != "done" {
 		return (j.State == "failed" || j.State == "cancelled" && !failed) && j.Deferred == nil && j.WaitInfo == nil && j.Text == ""
+	}
+	if j.Table != nil && j.Table.TransferLimited {
+		return true // validated terminal details, no pending download
 	}
 	return j.WaitInfo.validStates(j) && j.WaitInfo.valid(j) && j.Deferred != nil && j.Text == j.Deferred.Path && validDeferredOutput(j.ID, j.Task, *j.Deferred)
 }

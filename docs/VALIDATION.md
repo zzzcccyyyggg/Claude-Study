@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 57 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十六组流程 | 3924 | 193 |
+| `python scripts/three_zones.py --all` | [完整 58 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十七组流程 | 3976 | 197 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 49 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 57 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 50 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 58 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 57 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 58 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -57,6 +57,7 @@
 | 55 | [assistant_receipts](RETURNED-MENTIONS.md) | 58 | 6 |
 | 56 | [assistant_desktop](STATION-PREFERENCES.md) | 57 | 4 |
 | 57 | [assistant_join](ASSISTANT-JOIN.md) | 52 | 3 |
+| 58 | [assistant_limits](ASSISTANT-LIMITS.md) | 52 | 4 |
 
 ### 分别复测
 
@@ -86,6 +87,7 @@ python scripts/assistant_tables.py
 python scripts/assistant_receipts.py
 python scripts/assistant_desktop.py
 python scripts/assistant_join.py
+python scripts/assistant_limits.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -256,7 +258,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,465 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,478 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 18 版记录，覆盖过期、离线、重启和解除配对 |
 | [原版读取部分答复](ASSISTANT-PARTIAL.md) | 6 / 6 项，88 次交互 | 分别读取普通整机与通信区目录。每确认一段就再导出一次，逐项对照原版待发队列，核对收件人和最终空队列 |
@@ -267,6 +269,9 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | [按区域和门店合表](ASSISTANT-JOIN.md) | 52 次交互、3 个会话 | 内置实现和固定版 DuckDB 分别实跑。助手从两个不同回合提交，管理进程重启后继续等待。冷启动不带工具仍可取件。|
 | [合表，断网 Linux 客机](ASSISTANT-JOIN.md) | 346 项专项测试 | 第 36 至 53 组和第 55 至 57 组合计 1,485 次交互、82 个会话。使用内置 Go 实现。|
 | [表格命令参数](ASSISTANT-JOIN.md) | 327 / 343 | 16 个额外拒绝，含文件来源、当前回合归属、数量和名称限制。单独核对一至八个不同输入的请求格式。|
+| [大表回执与文件授权，断网 Linux 客机](ASSISTANT-LIMITS.md) | 365 项专项测试 | 覆盖查询、传输摘要、授权失败和撤权后领取。含 Windows 跳过的目录链接与符号链接测试。|
+| [查询限额与精度](ASSISTANT-LIMITS.md) | 36 / 36 | 两个站端分别核对整型、联表同名列、未引用文件和 CSV 长度。对 32 MiB 少一字节、正好达到上限和多一字节逐项验证。其中四个大文件通过站内分块接口读回。|
+| [文件授权失败与恢复](ASSISTANT-LIMITS.md) | 18 / 18 | 306 次交互、54 个会话。三种授权状态、两种目标组件状态和三种故障。核对错误回执、重启状态及恢复，原部署侧使用隔离的函数和模拟存储。|
 | [站端数据库工具](ASSISTANT-JOIN.md) | 24 / 24 | 实际读写 16 份输入和 10 份输出，分别核对有工具和无工具分支。含 12 组错误输入。|
 | [面板合表](PANEL.md) | 6 次 CSV 下载 | 桌面和窄屏分别运行演示、启用数据库的持久面板及无工具重开。已复测自检和 ZIP 演示。|
 | [ZIP 与表格类型检查](FILEGUARD.md) | 133 / 133 | 21 个旧会话另做 153 步升级检查。15 个正常恢复，6 个因旧记录曾接收或发出不合规提示而停在校验阶段。|

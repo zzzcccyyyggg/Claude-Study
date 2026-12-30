@@ -38,6 +38,11 @@ XIMAGE = {
 }
 XIMAGE_DIRS = {p.as_posix() for n in XIMAGE for p in Path(n).parents}
 REQUIRED = CATALOG | XIMAGE | {
+    "cmd/station/zones_filelink_fault_test.go", "workspace/filelink_fault_test.go",
+    "workspace/filelink_fault.go", "cmd/station/zones_table_transfer.go",
+    "cmd/station/zones_table_transfer_test.go", "vmagent/query_integer_test.go",
+    "vmagent/query_inputs_test.go", "vmagent/query_inputs_windows_test.go",
+    "scripts/assistant_limits.py", "docs/ASSISTANT-LIMITS.md",
     "cmd/station/panel_join_test.go", "cmd/station/zones_pc_tasks_query.go",
     "cmd/station/zones_pc_tasks_query_test.go", "station/tasks_query_test.go",
     "vmagent/desktop_query.go", "vmagent/desktop_query_windows_test.go",
