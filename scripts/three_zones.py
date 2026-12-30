@@ -91,6 +91,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_claim_retry", "二号站 ZIP 发送失败或状态不明，原私聊明确补取并确认", 158, 12, 1))
         cases.append(("assistant_media_archive", "名单同步后取回重试图片，二号站按目录打包并交给原私聊", 50, 3, 1))
         cases.append(("assistant_get_series", "同屏说明跟随 ZIP，二号站分次取件，目录迁移后原私聊领取", 74, 3, 1))
+        cases.append(("assistant_get_tree", "工作区分层取回目录，二号站保留同名文件，原私聊只收顶层成果", 57, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

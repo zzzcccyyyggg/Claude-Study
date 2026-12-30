@@ -247,6 +247,12 @@ func sensitiveRecord(rec zoneRecord) bool {
 	if rec.Outcome == nil {
 		return false
 	}
+	if rec.Outcome.Tree != nil {
+		raw, err := json.Marshal(rec.Outcome.Tree)
+		if err != nil || restrictedJSON(raw) {
+			return true
+		}
+	}
 	for _, job := range rec.Outcome.Members {
 		if sensitiveJob(job) {
 			return true
@@ -318,6 +324,10 @@ type stationResultBudget struct{}
 // wait, an optional assistant reply and the final peek/ack on each active
 // station request. Unrelated operations must not consume those slots.
 func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
+	return z.eventMemberBudget(q, 0)
+}
+
+func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) {
 	h := z.history
 	if h == nil || h.full {
 		return 0, false
@@ -429,7 +439,11 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 				size += 4096 * len(t.zipSources)
 			}
 		}
-		if q.Mode != "" && q.Mode != deferredMode {
+		if pcTreeMode(q.Mode) {
+			// Recalculate after each complete listing, before touching its files.
+			events += 2 * max(0, members-1)
+			size += members * 8192
+		} else if q.Mode != "" && q.Mode != deferredMode {
 			// One durable outcome contains the whole batch. Reserve enough
 			// room for each transfer trace and the following notices.
 			events += 2 * (len(q.Params) - 1)

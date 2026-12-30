@@ -12,8 +12,17 @@ import (
 // station path separately from the flat delivery name. The former can be
 // reused by a different job, the latter is the only key available to /取.
 func (z *zoneSession) canSelectZIP(t *zoneTurn, sources []string, alias string) bool {
-	if t.decision != nil || t.presented || len(sources) == 0 || len(t.zipSources)+len(sources) > maxPCMembers {
+	if t.decision != nil || t.presented || t.treeDetached || len(sources) == 0 || len(t.zipSources)+len(t.treeFiles)+len(sources) > maxPCMembers {
 		return false
+	}
+	for _, src := range sources {
+		name := path.Base(src)
+		if alias != "" {
+			name = alias
+		}
+		if pcTreeShadows(t.treeFiles, name) {
+			return false
+		}
 	}
 	if t.output == nil {
 		return len(t.zipSources) == 0

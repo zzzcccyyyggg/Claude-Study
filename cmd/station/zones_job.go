@@ -513,6 +513,9 @@ func (rec zoneRecord) validOutcome() bool {
 		rec.Outcome = &body
 	}
 	if o := rec.Outcome; o != nil {
+		if o.Tree != nil {
+			return rec.Revision >= 28 && validTreeOutcome(q, o)
+		}
 		if o.CancelLine && (rec.Revision < 18 || q.Op != "cancel") {
 			return false
 		}

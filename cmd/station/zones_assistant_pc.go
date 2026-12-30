@@ -84,6 +84,19 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return zoneInput{Op: cmd.Op, ID: t.id, Slot: cmd.Slot, Params: cmd.Params}, nil
 		case "pc-ls", "pc-du", "pc-get", "pc-tool-wait":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.Recursive {
+				if t.deferred != nil {
+					return bad()
+				}
+				out.Mode = "tree"
+				if cmd.Force {
+					out.Mode += "-f"
+				}
+				if cmd.Yes {
+					out.Mode += "-yes"
+				}
+				return out, nil
+			}
 			if cmd.Op == "pc-get" && t.deferred != nil {
 				if !cmd.ExplicitOut || cmd.Many || len(cmd.Params) != 2 || cmd.Params[0] != t.deferred.Path {
 					return bad()

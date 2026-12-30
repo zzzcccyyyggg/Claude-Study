@@ -27,9 +27,16 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 				flags = false
 			case !get && a == "--json":
 				c.JSON = true
-			case get && (a == "--force" || a == "--yes" || strings.Trim(a[1:], "fy") == ""):
-				// Only a new, empty outbox is eligible even with --force.
-				c.Yes = c.Yes || a == "--yes" || strings.Contains(a, "y")
+			case get && a == "--recursive":
+				c.Recursive = true
+			case get && a == "--force":
+				c.Force = true
+			case get && a == "--yes":
+				c.Yes = true
+			case get && strings.Trim(a[1:], "rfy") == "":
+				c.Recursive = c.Recursive || strings.Contains(a, "r")
+				c.Force = c.Force || strings.Contains(a, "f")
+				c.Yes = c.Yes || strings.Contains(a, "y")
 			default:
 				return bad()
 			}
@@ -37,6 +44,11 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 		}
 		rest = append(rest, a)
 	}
+	if c.Recursive {
+		return parsePCTree(c, rest)
+	}
+	// A flat get never overwrites a previously selected file.
+	c.Force = false
 	if get && len(rest) > 2 {
 		dir := rest[len(rest)-1]
 		if dir != pcOutDir && dir != strings.TrimSuffix(pcOutDir, "/") {
@@ -68,7 +80,7 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 	if get {
 		c.ExplicitOut = len(rest) == 2
 		dest := path.Base(rel)
-		if len(rest) == 2 && rest[1] != pcOutDir {
+		if len(rest) == 2 && rest[1] != pcOutDir && rest[1] != strings.TrimSuffix(pcOutDir, "/") {
 			if !strings.HasPrefix(rest[1], pcOutDir) {
 				return bad()
 			}

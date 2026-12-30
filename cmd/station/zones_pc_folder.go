@@ -119,6 +119,11 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 		return v.Folder, e
 	}
 	f := s.folderFor(q)
+	if q.Op == "pc-tree-ls" {
+		// Recursive downloads must see a complete, authorized page.
+		// Do not merge staged files or filter entries as for a visible ls.
+		return s.readPCTreeFolder(ctx, f, q)
+	}
 	var staged *pcFolderReply
 	var st *pcStage
 	if q.Op == "pc-get-fixed" {
@@ -292,7 +297,7 @@ func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string
 
 func (z *zoneSession) pcFolderOwner(q zoneInput) (*zoneTurn, int, error) {
 	t := z.turns[q.ID]
-	if t == nil || !t.managed() || !z.canInspect(t) || t.manualBackend || t.guest != nil || t.upload != nil ||
+	if t == nil || t.treeDetached || !t.managed() || !z.canInspect(t) || t.manualBackend || t.guest != nil || t.upload != nil ||
 		!z.ingressReady() || z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 		return nil, 0, errNoTurn
 	}

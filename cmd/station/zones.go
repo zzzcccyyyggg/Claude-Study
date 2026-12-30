@@ -90,6 +90,8 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 	members                               []pcMemberMeta
 	zipSources                            []string
+	treeFiles                             map[string]pcTreeFile
+	treeDetached                          bool
 }
 type zoneSession struct {
 	cli                          *zoneCLI
@@ -110,6 +112,7 @@ type zoneSession struct {
 	legacyV24                    bool
 	legacyV25                    bool
 	legacyV26                    bool
+	legacyV27                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -799,6 +802,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	}
 	switch q.Op {
 	case "pc-get":
+		if pcTreeMode(q.Mode) {
+			return z.pcGetTree(ctx, q)
+		}
 		return z.pcGet(ctx, q)
 	case "archive-list", "archive-read":
 		return z.archiveEvent(q)

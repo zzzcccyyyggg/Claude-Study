@@ -24,6 +24,7 @@ type nativeResult struct {
 	Task    string             `json:"task"`
 	Slot    int                `json:"slot"`
 	Files   []nativeResultFile `json:"files,omitempty"`
+	Tree    *nativePCTree      `json:"tree,omitempty"`
 	Batch   bool               `json:"batch,omitempty"`
 	Binding string             `json:"binding"`
 }
@@ -98,12 +99,18 @@ func validNativeOutputName(task, name string) bool {
 	return ok && match && path.Ext(pattern) == ext && validSlotJob(id, task, "done")
 }
 
-func (r nativeResult) validSummary() bool {
+func (r nativeResult) validHeader() bool {
 	if r.Slot < 1 || r.Slot > 3 || r.Answer == "" || len(r.Answer) > 65536 || strings.ContainsRune(r.Answer, 0) || (orca.AssistantInput{Answer: r.Answer}).Validate() != nil {
 		return false
 	}
 	known := slices.ContainsFunc(pcTaskExamples[:], func(s string) bool { task, _, _ := strings.Cut(s, " "); return task == r.Task })
-	if !known || r.Task == "图片批量" || len(r.Files) > maxPCMembers || len(r.Files) == 0 && r.Files != nil {
+	return known && r.Task != "图片批量" && len(r.Files) <= maxPCMembers && (len(r.Files) > 0 || r.Files == nil)
+}
+
+func (r nativeResult) validSummary() bool {
+	// Only an unfinished assistant may retain a private tree. A final
+	// delivery or a regular result is always a flat projection.
+	if r.Tree != nil || !r.validHeader() {
 		return false
 	}
 	if len(r.Files) == 0 && !r.Batch && r.Source == "" {
@@ -194,11 +201,11 @@ func (m *nativeIndex) reservedOutput(name string) bool {
 // to the waiting turn or in the general outbox, never both.
 func (z *zoneSession) checkResult(tree wxbridge.BridgeTree, meta *nativeIndex, t *zoneTurn, item nativeRequest, links nativeLinks) error {
 	r := links.Result
-	if r == nil || !r.validSummary() || r.Binding != z.resultBinding(t, item, links) || links.CanCompute || len(links.Names) != 0 ||
+	if r == nil || !z.validHandoffSummary(*r) || r.Binding != z.resultBinding(t, item, links) || links.CanCompute || len(links.Names) != 0 ||
 		item.State != "sent" || item.Before == nil || t.work != z.work || !z.manager.StoredPeer(z.comm, z.work, t.peer, t.member) {
 		return errNative
 	}
-	if len(r.Files) == 0 {
+	if len(r.Files) == 0 && r.Tree == nil {
 		return nil
 	}
 	sent, ok := wxbridge.NativeTime(item.SentAt)
@@ -241,6 +248,9 @@ func (z *zoneSession) storeResult(tree wxbridge.BridgeTree, meta *nativeIndex, t
 	}
 	r := &nativeResult{Source: t.stationSource, Answer: t.stationAnswer, Task: t.stationTask, Slot: t.stationSlot, Batch: t.members != nil}
 	if e := z.copyResultFiles(tree, t, r); e != nil {
+		return e
+	}
+	if e := r.storePCTree(t); e != nil {
 		return e
 	}
 	links.Result = r
@@ -293,6 +303,10 @@ func (z *zoneSession) restoreResult(tree wxbridge.BridgeTree, meta *nativeIndex,
 		return e
 	}
 	t.stationAnswer, t.stationSlot, t.stationTask, t.stationSource = r.Answer, r.Slot, r.Task, r.Source
+	if r.Tree != nil && !r.Tree.restore(t) {
+		t.closeTransfer()
+		return errNative
+	}
 	return nil
 }
 

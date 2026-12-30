@@ -135,7 +135,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			item.Before = &before
 			item.SentAt = wxbridge.NativeStamp(t.dispatch.sent)
 		}
-		if t.stationAnswer != "" || t.output != nil {
+		if t.stationAnswer != "" || t.output != nil || len(t.treeFiles) != 0 {
 			links := meta.Tasks[item.ID]
 			links.Slot, links.Thread = peers[t.peer].Slot, t.thread
 			if err := z.storeResult(tree, meta, t, item, &links); err != nil {

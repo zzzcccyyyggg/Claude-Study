@@ -223,7 +223,7 @@ func (z *zoneSession) publishPCSeries(ctx context.Context, t *zoneTurn, files []
 		return errNoTurn
 	}
 	t.closeTransfer()
-	if len(prior) > 0 {
+	if t.output != nil {
 		// All files must be stable together, even if the previous group
 		// has already been waiting longer than the scan interval.
 		t.scanner.Scan(z.now, nil)

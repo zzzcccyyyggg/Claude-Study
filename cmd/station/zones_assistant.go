@@ -122,7 +122,7 @@ func (z *zoneSession) canInspect(t *zoneTurn) bool {
 		!z.manager.CanCollectScriptJob(z.comm, t.work, t.stationSlot)) {
 		return false
 	}
-	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil && t.deferred == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
+	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && len(t.treeFiles) == 0 && t.decision == nil && t.deferred == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
 }
 
 func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
