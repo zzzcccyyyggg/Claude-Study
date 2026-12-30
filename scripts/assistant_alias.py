@@ -80,7 +80,7 @@ def prepare(step):
     check(ready["state"] == "running" and not ready["why"], ready)
     directories(step)
     command(step, "default", "/列表", "Writer")
-    check("无法识别" in command(step, "unknown", "/切换 Analyst", "Writer"), "识别了未知指令")
+    check("没有这个命令：/切换。" in command(step, "unknown", "/切换 Analyst", "Writer"), "识别了未知指令")
     check("没有" in command(step, "strength", "/模型 Luna ultra", "Writer"), "Claude 接受了错误的强度")
     writer, inputs, first = submit(step, "Writer", dict(agent="claude"), {"核对.txt": CONTENT}, "核对附件")
     check("正在处理" in command(step, "busy", "/模型 Luna high", "Writer"), "忙碌时更换了模型")

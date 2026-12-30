@@ -148,7 +148,7 @@ func TestEvidenceConfirmationAndRetry(t *testing.T) {
 	for i, s := range []string{"第一", "第二"} {
 		ev.ID = fmt.Sprint(i)
 		ev.OCR = s
-		if r := b.Handle(epoch, ev); r.Action != "reply" || i > 0 && !strings.Contains(r.Reply, "覆盖") {
+		if r := b.Handle(epoch, ev); r.Action != "reply" || i > 0 && !strings.HasSuffix(r.Reply, "（替换了上一条等确认的）") {
 			t.Fatal(r)
 		}
 	}

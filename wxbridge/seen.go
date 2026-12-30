@@ -232,13 +232,28 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 				}
 			}
 		}
-		advance(i)
 		e.Title = title
 		arrived := now
 		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {
 			arrived = guard.at
 		}
 		item := b.handle(arrived, p, e)
+		if item.Action == "retry" && !b.legacyMessages {
+			if how != "lost" {
+				// Keep this bubble and everything after it uncommitted.
+				// A second frame can supply the retried copy in order.
+				if guard != nil {
+					item.BubbleIndex = i
+				}
+				out = append(out, item)
+				break
+			}
+			// A lost group frame is already committed. With no second
+			// copy available, request confirmation instead of losing it.
+			e.Copied, e.Retried = "", true
+			item = b.handle(arrived, p, e)
+		}
+		advance(i)
 		for _, v := range item.Before {
 			reserve(v)
 		}

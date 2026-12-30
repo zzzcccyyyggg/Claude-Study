@@ -49,7 +49,7 @@ func (b *Bridge) groupNamed(s string) *route {
 }
 
 func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, auto bool) Result {
-	body, ok := withoutMention(body, p.self)
+	body, ok := withoutMention(body, p.self, b.legacyMessages)
 	if !ok {
 		return r.drop("no-at")
 	}
@@ -69,11 +69,17 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 			return r
 		}
 		limiter.toldUntil = now.Add(time.Minute)
-		return r.reply(p.name, who+"，请等一分钟再发。")
+		if b.legacyMessages {
+			return r.reply(p.name, who+"，请等一分钟再发。")
+		}
+		return r.reply(p.name, who+"：说得太快了，这条没收，过一分钟再发")
 	}
 	limiter.times = append(limiter.times, now)
 	if strings.HasPrefix(body, "/") || strings.HasPrefix(body, "／") {
-		return r.reply(p.name, who+"，管理指令仅限私聊。")
+		if b.legacyMessages {
+			return r.reply(p.name, who+"，管理指令仅限私聊。")
+		}
+		return r.reply(p.name, who+"：群里不能用命令")
 	}
 	body = who + "：" + body
 	if !auto {
@@ -89,17 +95,25 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 func (b *Bridge) confirmLater(now time.Time, owner, p *route, r Result, body string) Result {
 	note := ""
 	if owner.pending != nil && now.Before(owner.pending.until) {
-		note = "（已覆盖先前的待确认内容）"
+		note = "（替换了上一条等确认的）"
+		if b.legacyMessages {
+			note = "（已覆盖先前的待确认内容）"
+		}
 	}
 	owner.pending = &confirmation{peer: p, target: r.Agent, text: body, sender: r.Sender, until: now.Add(10 * time.Minute)}
 	r.Reason = "pending"
+	if !b.legacyMessages {
+		if p.group() {
+			message := strings.TrimPrefix(body, r.Sender+"：")
+			return r.reply(owner.name, "群「"+p.name+"」里 "+r.Sender+" 的这句话没能复制到原文，我认出来的是：\n"+message+"\n回 /确认 才交给这个群的智能体，10 分钟内有效"+note)
+		}
+		return r.reply(owner.name, "我识别到的是：\n"+body+"\n回 /确认 才发给 "+r.Agent+"，10 分钟内有效"+note)
+	}
 	return r.reply(owner.name, "核对 "+p.name+" 的识别结果"+note+"\n"+body+"\n请在 10 分钟内回复 /确认 或 /取消。")
 }
 
-func (b *Bridge) privateMessage(now time.Time, p *route, r Result, body string, auto bool) Result {
-	if p.pending != nil && !now.Before(p.pending.until) {
-		p.pending = nil
-	}
+// Records through revision 10 used Go simple folding and different replies.
+func (b *Bridge) legacyPrivateMessage(now time.Time, p *route, r Result, body string, auto bool) Result {
 	if strings.HasPrefix(body, "／") {
 		body = "/" + strings.TrimPrefix(body, "／")
 	}
@@ -181,8 +195,14 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 	r.Command, r.Arg, r.ReplyTo = name, arg, p.name
 	switch name {
 	case "help":
+		if !b.legacyMessages {
+			return r.reply(p.name, privateHelp+"\n"+p.targetList())
+		}
 		return r.reply(p.name, "/列表 /状态 /停 /新 /模型 /确认 /取消 /暂停 /继续 /桥 /取 /文件。用 @目标 选择助手。")
 	case "new":
+		if !b.legacyMessages {
+			return b.selectTarget(p, r, arg)
+		}
 		target := canonical(p.targets, arg)
 		if target == "" {
 			return r.reply(p.name, "请选择 "+strings.Join(p.targets, "、"))
@@ -195,15 +215,24 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 		q := p.pending
 		p.pending = nil
 		if q == nil {
+			if !b.legacyMessages {
+				return r.reply(p.name, noConfirmation)
+			}
 			return r.reply(p.name, "当前没有有效的待确认消息。")
 		}
 		if name == "cancel" {
+			if !b.legacyMessages {
+				return r.reply(p.name, "已取消等确认的消息")
+			}
 			return r.reply(p.name, "已撤销。")
 		}
 		if q.peer.group() {
 			r = b.result(q.peer, q.peer.current, "forward")
 			r.Sender, r.Body = q.sender, forAgent(q.peer.engine(r.Agent), q.text)
-			r.ReplyTo, r.Reply = p.name, "已转给 "+q.peer.name+" 的助手。"
+			r.ReplyTo, r.Reply = p.name, "已交给群「"+q.peer.name+"」的智能体，答复会发到群里"
+			if b.legacyMessages {
+				r.Reply = "已转给 " + q.peer.name + " 的助手。"
+			}
 			return r
 		}
 		p.current = q.target
@@ -218,6 +247,14 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 			b.mode = "auto"
 		}
 		r.Mode = b.mode
+		if !b.legacyMessages {
+			if name == "pause" {
+				return r.reply(p.name, "已暂停：微信桥只看不动，发 /继续 恢复")
+			}
+			if !b.blocked && !b.connectionBlocked {
+				return r.reply(p.name, "已恢复，微信桥接着工作")
+			}
+		}
 		return r.reply(p.name, "当前模式 "+r.Mode)
 	case "list":
 		return r.reply(p.name, "可用助手 "+strings.Join(p.targets, "、")+"，当前 "+p.current)

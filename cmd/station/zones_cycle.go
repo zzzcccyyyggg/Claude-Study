@@ -227,6 +227,12 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		items := frame["items"].([]row)
 		r.items = append(r.items, items...)
 		handled := len(items) > 0
+		if !z.legacyMessages && handled && items[len(items)-1]["action"] == "retry" {
+			// A corrected copy changes neither the PNG nor its OCR lines.
+			// Read the uncommitted suffix again on the next stable tick.
+			c.Primed()
+			b.HoldAfter = true
+		}
 		after, _ := l.visits.AfterRead(z.now, l.current, handled, t.Failed)
 		if after.Action == "switch-back" {
 			r.out["selection"], r.out["to"] = after.Action, after.Peer

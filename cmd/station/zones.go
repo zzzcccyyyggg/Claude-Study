@@ -87,6 +87,7 @@ type zoneSession struct {
 	vmEnabled               bool
 	pairs                   pairClock
 	legacyConnection        bool
+	legacyMessages          bool
 	legacyPair              bool
 	legacyHost, workerFault bool
 	archiveFault            bool
@@ -351,6 +352,9 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 	out["session"] = receipt.Session
 	out["position"] = receipt.Position
 	out["body"] = receipt.Text
+	if !z.legacyMessages && r.Reply != "" && r.ReplyTo != "" && r.Sender != "" && r.ReplyTo == z.wechat.PrimaryContact() {
+		out["text"], out["to"] = r.Reply, r.ReplyTo
+	}
 	out["attachments"] = len(t.inputs)
 	if len(t.inputs) > 0 {
 		out["uploaded"] = len(t.inputs)

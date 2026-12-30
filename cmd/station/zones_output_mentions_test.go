@@ -74,7 +74,7 @@ func TestWorkspaceOutputBackendMentions(t *testing.T) {
 					t.Fatalf("another contact received the private result: %#v", got)
 				}
 				denied := f.send(group("claim", "/取 "+name), "reply")
-				if denied["to"] != "项目组" || denied["attachment"] != nil || denied["file"] != nil || !strings.Contains(fmt.Sprint(denied["text"]), "仅限私聊") {
+				if denied["to"] != "项目组" || denied["attachment"] != nil || denied["file"] != nil || denied["receipt"] != nil || denied["text"] != "张三：群里不能用命令" {
 					t.Fatalf("group file request: %#v", denied)
 				}
 				f.reject(peek)

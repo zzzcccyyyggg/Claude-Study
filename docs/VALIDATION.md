@@ -11,11 +11,11 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | 九组基础流程、十二组助手联调、工作区重启、微信桥重连、多站任务、选站、同站目录与解包取件、分步上传与文件管理、任务清单与客机文件、助手别名、同步与备份取回、工具链与回执、目标配置迁移 | 2101 | 91 |
+| `python scripts/three_zones.py --all` | 九组基础流程、十二组助手联调、工作区重启、微信桥重连、多站任务、选站、同站目录与解包取件、分步上传与文件管理、任务清单与客机文件、助手别名、同步与备份取回、工具链与回执、微信消息来源与群确认、目标配置迁移 | 2210 | 92 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 24 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 32 组。[assistant_toolchain](ASSISTANT-TOOLCHAIN.md) 使用一个会话，计 79 次交互。[assistant_sync](ASSISTANT-SYNC.md) 使用一个会话，计 81 次交互。[assistant_alias](ASSISTANT-ALIAS.md) 使用两个会话，计 58 次交互。[assistant_vm](ASSISTANT-VM.md) 使用两个会话，计 84 次交互。[assistant_put](ASSISTANT-PUT.md) 使用三个会话，计 105 次交互。[assistant_folder](ASSISTANT-FOLDER.md) 使用四个会话，计 150 次交互。[assistant_stations](ASSISTANT-STATIONS.md) 使用三个会话，计 57 次交互。[native_targets](NATIVE-TARGETS.md) 使用八个会话，计 98 次交互。[assistant_pc](ASSISTANT-PC.md) 使用三个会话，计 70 次交互。[connection](BRIDGE-CONNECTION.md) 使用三个会话，计 44 次交互。 [reattach](REATTACH.md) 使用两个外层会话，计 46 次交互。三次管理子进程替换不另计会话。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 25 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 33 组。[assistant_messages](ASSISTANT-MESSAGES.md) 使用一个会话，计 109 次交互。[assistant_toolchain](ASSISTANT-TOOLCHAIN.md) 使用一个会话，计 79 次交互。[assistant_sync](ASSISTANT-SYNC.md) 使用一个会话，计 81 次交互。[assistant_alias](ASSISTANT-ALIAS.md) 使用两个会话，计 58 次交互。[assistant_vm](ASSISTANT-VM.md) 使用两个会话，计 84 次交互。[assistant_put](ASSISTANT-PUT.md) 使用三个会话，计 105 次交互。[assistant_folder](ASSISTANT-FOLDER.md) 使用四个会话，计 150 次交互。[assistant_stations](ASSISTANT-STATIONS.md) 使用三个会话，计 57 次交互。[native_targets](NATIVE-TARGETS.md) 使用八个会话，计 98 次交互。[assistant_pc](ASSISTANT-PC.md) 使用三个会话，计 70 次交互。[connection](BRIDGE-CONNECTION.md) 使用三个会话，计 44 次交互。 [reattach](REATTACH.md) 使用两个外层会话，计 46 次交互。三次管理子进程替换不另计会话。默认九组的 JSON 字段保持不变。
 
 ### 分别复测
 

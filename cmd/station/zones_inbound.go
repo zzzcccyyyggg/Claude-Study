@@ -134,7 +134,7 @@ func (q zoneInput) carriesFile() bool {
 // snapshot or text, and cannot represent both at the same time.
 func (q zoneInput) ambiguousSnapshot() bool {
 	mixed := func(e wxbridge.Event) bool {
-		return e.Attachment != nil && (e.Copied != "" || e.Notified != "")
+		return e.RetryCopy != nil && !e.ValidTextEvidence() || e.Attachment != nil && (e.Copied != "" || e.Notified != "")
 	}
 	if q.Message != nil && mixed(*q.Message) {
 		return true

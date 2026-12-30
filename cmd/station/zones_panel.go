@@ -21,10 +21,12 @@ type panelInput struct {
 	Evidence []panelEvidence    `json:"evidence,omitempty"`
 }
 type panelEvidence struct {
-	Fetch    *wxbridge.FetchInput `json:"fetch,omitempty"`
-	Index    int                  `json:"index"`
-	Copied   string               `json:"copied,omitempty"`
-	Notified string               `json:"notified,omitempty"`
+	Fetch     *wxbridge.FetchInput `json:"fetch,omitempty"`
+	Index     int                  `json:"index"`
+	Copied    string               `json:"copied,omitempty"`
+	RetryCopy *string              `json:"retry_copy,omitempty"`
+	Retried   bool                 `json:"retried,omitempty"`
+	Notified  string               `json:"notified,omitempty"`
 }
 
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
@@ -114,13 +116,18 @@ func (z *zoneSession) decodePanel(id string, p *panelInput) (*chatFrame, error) 
 		if v.Index < 0 || v.Index >= len(items) || used[v.Index] || events[v.Index].Side != "L" {
 			return nil, invalid
 		}
-		if v.Fetch != nil && (v.Copied != "" || v.Notified != "") {
+		if v.Fetch != nil && (v.Copied != "" || v.Notified != "" || v.RetryCopy != nil || v.Retried) {
 			return nil, invalid
 		}
 		used[v.Index] = true
 		events[v.Index].Fetch = v.Fetch
 		events[v.Index].Copied = v.Copied
 		events[v.Index].Notified = v.Notified
+		events[v.Index].Retried = v.Retried
+		events[v.Index].RetryCopy = v.RetryCopy
+		if !events[v.Index].ValidTextEvidence() {
+			return nil, invalid
+		}
 	}
 
 	snap, _ := wxbridge.NewChatSnapshot(img)

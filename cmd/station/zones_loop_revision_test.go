@@ -92,7 +92,7 @@ func TestZoneConnectionRevision9PendingAndClock(t *testing.T) {
 		t.Fatal(r)
 	}
 	f.restart()
-	if f.z.history.Events[8].Revision != 9 || f.z.history.Events[9].Revision != 10 {
+	if f.z.history.Events[8].Revision != 9 || f.z.history.Events[9].Revision != zoneRevision {
 		t.Fatal("incorrect event version across upgrade")
 	}
 	h.Events[2].Result[0] ^= 1

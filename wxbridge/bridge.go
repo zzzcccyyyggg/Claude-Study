@@ -48,6 +48,7 @@ type Event struct {
 	OCR        string      `json:"ocr,omitempty"`
 	Copied     string      `json:"copied,omitempty"`
 	Notified   string      `json:"notified,omitempty"`
+	RetryCopy  *string     `json:"retry_copy,omitempty"`
 	Retried    bool        `json:"retried,omitempty"`
 	Media      bool        `json:"media,omitempty"`
 	Fetch      *FetchInput `json:"fetch,omitempty"`
@@ -118,6 +119,7 @@ type rate struct {
 type Bridge struct {
 	intake                   Intake
 	legacyModel              bool
+	legacyMessages           bool
 	legacyConnection         bool
 	mu                       sync.Mutex
 	routes                   []*route
@@ -377,8 +379,7 @@ func (b *Bridge) handle(now time.Time, p *route, e Event) Result {
 	if e.Side != "L" {
 		return r.drop("own")
 	}
-	if len(e.ID) > 256 || len(e.Sender) > 1024 || len(e.Text)+len(e.OCR)+len(e.Copied)+len(e.Notified) > 128<<10 ||
-		!utf8.ValidString(e.Text) || !utf8.ValidString(e.OCR) || !utf8.ValidString(e.Copied) || !utf8.ValidString(e.Notified) {
+	if len(e.ID) > 256 || len(e.Sender) > 1024 || !e.ValidTextEvidence() || b.legacyMessages && e.RetryCopy != nil {
 		return r.drop("invalid-event")
 	}
 	if e.ID != "" && slices.Contains(p.seen, e.ID) {
@@ -440,9 +441,12 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 		if b.mode == "manual" {
 			return r.drop("paused")
 		}
-		return r.reply(p.name, "未取得附件内容，请重新发送。")
+		if b.legacyMessages {
+			return r.reply(p.name, "未取得附件内容，请重新发送。")
+		}
+		return r.reply(p.name, "这个图片或文件没取到，没有转过去，请重发")
 	}
-	text, auto, retry := b.comparison.choose(e)
+	text, auto, retry := b.incomingText(e)
 	if retry {
 		r.Action = "retry"
 		return r
@@ -451,17 +455,24 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 		if p.group() || b.mode == "manual" {
 			return r.drop("no-text")
 		}
-		return b.notice(now, r, "no-text", "没有读到文字，请重新发送。")
+		if b.legacyMessages {
+			return b.notice(now, r, "no-text", "没有读到文字，请重新发送。")
+		}
+		return b.notice(now, r, "no-text", "收到一条认不出内容的消息（表情、语音、名片之类），没有转给智能体。要转的话请发文字、图片或文件")
 	}
-	body, unsupported := clean(text, b.inline && !p.group())
-	if unsupported {
+	cleaned := cleanMessage(text, b.inline && !p.group(), b.legacyMessages)
+	body := cleaned.Text
+	if cleaned.Status == "unsupported" {
 		if p.group() {
 			return r.drop("group-media")
 		}
 		if b.mode == "manual" {
 			return r.drop("paused")
 		}
-		return r.reply(p.name, "此消息类型无法作为文字处理。")
+		if b.legacyMessages {
+			return r.reply(p.name, "此消息类型无法作为文字处理。")
+		}
+		return r.reply(p.name, "暂不支持图片、文件、语音这类消息，只收文字")
 	}
 	if body == "" {
 		return r.drop("empty")
@@ -474,6 +485,9 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result) Result {
 
 func (b *Bridge) notice(now time.Time, r Result, reason, text string) Result {
 	k := reason + "|" + r.Peer
+	if reason == "no-text" && !b.legacyMessages {
+		k = reason
+	}
 	if now.Before(b.notices[k]) {
 		return r.drop(reason)
 	}

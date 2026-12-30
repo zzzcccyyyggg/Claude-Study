@@ -278,15 +278,19 @@ func (m comparisonMode) choose(e Event) (text string, auto, retry bool) {
 	return o, false, false
 }
 
-func clean(text string, inline bool) (string, bool) {
-	text = norm(text)
-	if placeholder.MatchString(text) {
-		return "", true
+func cleanMessage(text string, inline, legacy bool) CleanedText {
+	normalize, space, media := normalizeBody, outputSpace, isPlaceholder
+	if legacy {
+		normalize, space, media = norm, unicode.IsSpace, placeholder.MatchString
+	}
+	text = normalize(text)
+	if media(text) {
+		return CleanedText{Status: "unsupported"}
 	}
 	lines := strings.Split(text, "\n")
 	quoted := ""
 	for i := len(lines) - 1; i >= 0; i-- {
-		fields := strings.Fields(lines[i])
+		fields := strings.FieldsFunc(lines[i], space)
 		if len(fields) < 4 {
 			continue
 		}
@@ -298,31 +302,43 @@ func clean(text string, inline bool) (string, bool) {
 			}
 		}
 		if divider {
-			quoted = strings.TrimSpace(strings.Join(lines[:i], "\n"))
+			quoted = strings.TrimFunc(strings.Join(lines[:i], "\n"), space)
 			text = strings.Join(lines[i+1:], "\n")
 			break
 		}
 	}
-	body := norm(emojiCodes.Replace(text))
+	body := normalize(StripEmoji(text))
 	if inline && body != "" && quoted != "" {
 		q := quoted
 		if prefix := quoteAuthor.FindStringIndex(quoted); prefix != nil {
 			q = strings.TrimSuffix(quoted[prefix[1]:], "」")
 		}
-		if q = norm(emojiCodes.Replace(q)); q != "" {
+		if q = normalize(StripEmoji(q)); q != "" {
 			body = "上一条你说的：" + q + "\n" + body
 		}
 	}
-	return body, false
+	if body == "" {
+		return CleanedText{Status: "empty", Quoted: quoted != ""}
+	}
+	return CleanedText{Status: "ok", Text: body, Quoted: quoted != ""}
 }
 
-func withoutMention(body, self string) (string, bool) {
+func withoutMention(body, self string, legacy bool) (string, bool) {
 	gap := "[\\p{Zs}\\t]*"
-	re := regexp.MustCompile("(?i)" + gap + "[@＠]" + gap + regexp.QuoteMeta(self) + gap)
+	normalize := norm
+	name := regexp.QuoteMeta(self)
+	if !legacy {
+		// Python's case-insensitive literal match includes both dotted
+		// and dotless I. This is only for the bot mention, never identity.
+		name = strings.NewReplacer("I", "[iİı]", "i", "[iİı]", "ı", "[iİı]", "İ", "[iİı]").Replace(name)
+		gap = `[\p{Z}\t\v\f\r\x1c-\x1f\x85]*`
+		normalize = normalizeBody
+	}
+	re := regexp.MustCompile("(?i)" + gap + "[@＠]" + gap + name + gap)
 	if !re.MatchString(body) {
 		return "", false
 	}
-	return norm(re.ReplaceAllString(body, " ")), true
+	return normalize(re.ReplaceAllString(body, " ")), true
 }
 
 func forAgent(agent, body string) string {

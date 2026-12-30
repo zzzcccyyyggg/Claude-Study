@@ -8,13 +8,13 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 32 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 33 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-完整联调使用合成数据和临时目录，预期 **2,101 次交互、91 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **2,210 次交互、92 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -28,7 +28,8 @@ python scripts/three_zones.py --all
 | 29 | [微信里按名称选择助手](docs/ASSISTANT-ALIAS.md)，Writer 校验文件，Analyst 打包附件，重启后分别收取 |
 | 30 | [把微信附件同步到客机](docs/ASSISTANT-SYNC.md)，试运行并核对原件和覆盖前的备份 |
 | 31 | [核对两台站的工具链](docs/ASSISTANT-TOOLCHAIN.md)，检查版本差异、独立查单和重启后的记录 |
-| 32 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
+| 32 | [选择消息来源并核对收件人](docs/ASSISTANT-MESSAGES.md)，私聊重试、群消息确认、打包附件并在原私聊领取 |
+| 33 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -151,6 +152,7 @@ flowchart LR
 | [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
 | [从私聊选站、打包和领取结果](docs/ASSISTANT-STATIONS.md) | `python scripts/assistant_stations.py` |
 | [双站工具链清单、任务输出和附件交付](docs/ASSISTANT-TOOLCHAIN.md) | `python scripts/assistant_toolchain.py` |
+| [微信消息、群确认与附件取回](docs/ASSISTANT-MESSAGES.md) | `python scripts/assistant_messages.py` |
 | [批量同步、去重和冲突备份](docs/ASSISTANT-SYNC.md) | `python scripts/assistant_sync.py` |
 | [按名称选择助手并核对重启后的答复](docs/ASSISTANT-ALIAS.md) | `python scripts/assistant_alias.py` |
 | [查任务、停机再恢复、取回同名文件](docs/ASSISTANT-VM.md) | `python scripts/assistant_vm.py` |

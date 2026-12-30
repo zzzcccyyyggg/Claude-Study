@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 10
+const zoneRevision = 11
 
 type recordedJob struct {
 	Job    labTask
@@ -153,6 +153,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyHost = rec.Revision < 8
 		z.legacyPair = rec.Revision < 9
 		z.legacyConnection = rec.Revision < 10
+		z.legacyMessages = rec.Revision < 11
 		if rec.PairRestart {
 			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
 				z.close()
@@ -166,6 +167,9 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.wechat.SetLegacyComparison(true)
 		}
 		current := z.wechat
+		if rec.Revision < 11 && current != nil {
+			current.SetLegacyMessages(true)
+		}
 		if current != nil && z.legacyModel {
 			current.SetLegacyModel(true)
 		}
@@ -177,6 +181,9 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			}
 		}
 		result, e := z.step(ctx, rec.Request)
+		if rec.Revision < 11 && current != nil {
+			current.SetLegacyMessages(false)
+		}
 		if z.legacyConnection && route != nil {
 			route.loop.cycle.SetLegacyClock(false)
 			if current != nil {
@@ -211,6 +218,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyHost = false
 	z.legacyPair = false
 	z.legacyConnection = false
+	z.legacyMessages = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

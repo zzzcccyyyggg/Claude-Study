@@ -119,7 +119,7 @@ func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
 		}
 		events := slices.Clone(v.Rows)
 		for i, r := range events {
-			if r.Title != "" || r.ID != "" || r.Side != "L" && r.Side != "R" || len(r.OCR)+len(r.Text)+len(r.Copied)+len(r.Notified) > 128<<10 || len(r.Sender) > 1024 {
+			if r.Title != "" || r.ID != "" || r.Side != "L" && r.Side != "R" || !r.ValidTextEvidence() || len(r.Sender) > 1024 {
 				return s, errNoTurn
 			}
 			events[i].Title = v.Title

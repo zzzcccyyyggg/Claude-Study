@@ -81,11 +81,11 @@ def resume(step, calibration):
     check(reply["to"] == ADMIN and reply["parts"] == ["[claude] 旧记录已经核对。"], reply)
     verify(step, reply, ADMIN, True)
     wrong = message(step, "former", "/确认")
-    check(wrong["agent"] == "codex" and "没有有效" in wrong["text"], wrong)
+    check(wrong["agent"] == "codex" and "没有等确认的消息" in wrong["text"], wrong)
     group = message(step, "accept", "/确认", ADMIN, "forward")
     check(group["body"] == "张三：核对一下" and group["thread"] == "ext-codex-g1"
           and group["peer"] == GROUP and not group["attachments"], group)
-    check("没有有效" in message(step, "again", "/确认", ADMIN)["text"], "重复接受群消息")
+    check("没有等确认的消息" in message(step, "again", "/确认", ADMIN)["text"], "重复接受群消息")
     second = upload(step, "second", SAMPLES["日报-2.txt"])
     check(second["name"] == "日报-2.txt" and second["attempts"] == 2, second)
     message(step, "caption", "打包这两份日报", action="buffer")
