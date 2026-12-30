@@ -66,7 +66,7 @@ func (z *zoneSession) loadStage(tree wxbridge.BridgeTree, meta *nativeIndex, use
 	if i < 0 || item.Times != nil || item.Target != "" || !z.storedFiles(item.To) {
 		return errNative
 	}
-	f, err := wxbridge.ReadNativeStage(tree, user, item.Path, item.Text, item.Media)
+	f, err := wxbridge.ReadRecordedStage(tree, user, item.Path, item.Text, item.Media, z.legacyFiles)
 	if err != nil || !z.outputSpace(1, int64(len(f.Data))) {
 		return errNative
 	}

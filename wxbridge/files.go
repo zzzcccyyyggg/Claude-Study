@@ -32,13 +32,26 @@ type batch struct {
 }
 
 func fileKind(data []byte) string {
-	kind, _ := inspectAttachment(data)
-	return kind
+	return inboundType(data)
 }
 
 // Return the decoded inspection view alongside a text classification so
 // that outgoing filters never need to inspect undecoded fallback bytes.
 func inspectAttachment(data []byte) (string, []byte) {
+	kind := inboundType(data)
+	if kind != "text" {
+		return kind, nil
+	}
+	text, ok := DecodeAttachmentText(data)
+	if !ok {
+		return "", nil
+	}
+	return kind, text
+}
+
+// Replay only. Earlier snapshots chose the last Office prefix and
+// rejected ZIP directories with more than 20,000 entries.
+func legacyAttachment(data []byte) (string, []byte) {
 	switch {
 	case bytes.HasPrefix(data, []byte("%PDF-")):
 		return "pdf", nil
@@ -126,8 +139,49 @@ func cleanStem(stem string) string {
 	return name
 }
 
+// SetLegacyFiles is used only while replaying saved pre-14 events.
+func (b *Bridge) SetLegacyFiles(enabled bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.legacyFiles = enabled
+}
+
 func (b *Bridge) prepare(now time.Time, in Attachment) (Attachment, string) {
 	b.serial++
+	if b.legacyFiles {
+		return b.prepareLegacy(now, in)
+	}
+	if !utf8.ValidString(in.Name) || len(in.Name) > 1024 || strings.ContainsAny(in.Name, "/\\\\") {
+		return Attachment{}, "name"
+	}
+	check := CheckInbound(now, b.serial, in)
+	if check.Reason != "" {
+		return Attachment{}, check.Reason
+	}
+	var data []byte
+	if check.Kind == "image" {
+		data, _ = PreparePicture(in.Data, check.Ext)
+		if data == nil {
+			return Attachment{}, "image"
+		}
+	} else {
+		data = bytes.Clone(in.Data)
+	}
+	digest := sha256.Sum256(data)
+	for n := 1; n <= InboundRenameMax; n++ {
+		name := InboundCandidate(check.Name, n)
+		if name == "" {
+			return Attachment{}, "name"
+		}
+		if old, exists := b.names[name]; !exists || old == digest {
+			b.names[name] = digest
+			return Attachment{Name: name, Data: data}, ""
+		}
+	}
+	return Attachment{}, "name-taken"
+}
+
+func (b *Bridge) prepareLegacy(now time.Time, in Attachment) (Attachment, string) {
 	size := len(in.Data)
 	if size == 0 {
 		return Attachment{}, "empty"
@@ -135,7 +189,7 @@ func (b *Bridge) prepare(now time.Time, in Attachment) (Attachment, string) {
 	if size > 20<<20 {
 		return Attachment{}, "too-big"
 	}
-	kind := fileKind(in.Data)
+	kind, _ := legacyAttachment(in.Data)
 	picture := kind == "png" || kind == "jpg" || kind == "gif"
 	if kind == "" || in.Name == "" && !picture {
 		return Attachment{}, "type"

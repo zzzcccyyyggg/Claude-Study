@@ -40,8 +40,12 @@ type hostManifest struct {
 func hostTime(at time.Time) bool { return !at.IsZero() && at.Unix() >= 0 && at.Year() < 9999 }
 
 func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
+	return checkRecordedHostFiles(tree, false)
+}
+
+func checkRecordedHostFiles(tree wxbridge.BridgeTree, legacy bool) (hostManifest, error) {
 	var m hostManifest
-	if wxbridge.ValidateHostTree(tree) != nil {
+	if wxbridge.ValidateRecordedHostTree(tree, legacy) != nil {
 		return m, errHostTree
 	}
 	for key, raw := range tree {

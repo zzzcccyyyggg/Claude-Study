@@ -88,5 +88,11 @@ func hostEntry(dir, leaf string, folder bool) bool {
 // ValidateHostTree also covers an in-memory tree during transcript replay.
 func ValidateHostTree(tree BridgeTree) error { return hostLayout.validate(tree) }
 
+// ValidateRecordedHostTree checks embedded seed bytes only. New directory
+// imports and all disk writes always use the current classifier.
+func ValidateRecordedHostTree(tree BridgeTree, legacy bool) error {
+	return hostLayout.validateRecorded(tree, legacy)
+}
+
 func ReadHostTree(dir string) (BridgeTree, error)     { return hostLayout.read(dir) }
 func (tree BridgeTree) WriteHostNew(dir string) error { return hostLayout.write(dir, tree) }

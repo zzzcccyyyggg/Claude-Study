@@ -87,9 +87,9 @@ func (q TaskRequest) Validate() error {
 			return bad
 		}
 		switch strings.ToLower(path.Ext(args[0])) {
-		case ".jpg", ".jpeg", ".png":
+		case ".jpg", ".jpeg", ".png", ".webp", ".bmp":
 		default:
-			return errors.New("离线图片处理支持 PNG、JPEG")
+			return errors.New("图片处理支持 JPEG、PNG、WebP 和 BMP")
 		}
 		if q.Task == "图片转格式" {
 			switch strings.ToLower(args[1]) {

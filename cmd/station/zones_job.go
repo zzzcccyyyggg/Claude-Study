@@ -416,10 +416,10 @@ func (rec zoneRecord) validOutcome() bool {
 		return false
 	}
 	if rec.Outcome != nil && rec.Outcome.Members != nil {
-		return rec.Revision >= 13 && q.Op == "pc-get" && validPCBatch(q, rec.Outcome)
+		return rec.Revision >= 13 && q.Op == "pc-get" && validPCBatch(q, rec.Outcome, rec.Revision < 14)
 	}
 	if q.Op == "pc-get" {
-		return q.Mode == "" && rec.Revision >= 9 && rec.Outcome != nil && !rec.Outcome.Failed && validPCMember(q, rec.Outcome.Job)
+		return q.Mode == "" && rec.Revision >= 9 && rec.Outcome != nil && !rec.Outcome.Failed && validPCMember(q, rec.Outcome.Job, rec.Revision < 14)
 	}
 	if o := rec.Outcome; o != nil && o.Job.Upload != nil && (rec.Revision < 9 || q.Op != "act" && q.Op != "compute") {
 		return false

@@ -11,10 +11,25 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"path"
+
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/webp"
 	"strconv"
 	"strings"
 	"wscompute/station"
 )
+
+func matchesImageFormat(name, kind string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	switch kind {
+	case "png", "bmp", "webp":
+		return ext == "."+kind
+	case "jpeg":
+		return ext == ".jpg" || ext == ".jpeg"
+	}
+	return false
+}
 
 // Read just the IFD0 orientation. The encoders omit the source metadata.
 func exifOrientation(b []byte) int {
@@ -119,8 +134,13 @@ func (f *FolderService) imageTask(ctx context.Context, id string, q station.Task
 		return result, errImage
 	}
 	cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
-	if e != nil || format != "png" && format != "jpeg" || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 16777216/cfg.Height {
+	if e != nil || !matchesImageFormat(q.Args[0], format) || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 16777216/cfg.Height {
 		return result, errImage
+	}
+	// The client defaults to PNG for all non-JPEG inputs. An explicit
+	// conversion below may override this, including conversion to JPEG.
+	if format != "jpeg" {
+		format = "png"
 	}
 	orientation := exifOrientation(b)
 	iw, ih := cfg.Width, cfg.Height
@@ -149,9 +169,12 @@ func (f *FolderService) imageTask(ctx context.Context, id string, q station.Task
 	if format == "jpeg" {
 		format = "jpg"
 	}
-	src, _, e := image.Decode(bytes.NewReader(b))
-	if e != nil {
+	src, decoded, e := image.Decode(bytes.NewReader(b))
+	if e != nil || !matchesImageFormat(q.Args[0], decoded) || src.Bounds().Dx() != cfg.Width || src.Bounds().Dy() != cfg.Height {
 		return result, errImage
+	}
+	if decoded == "webp" {
+		src = webpImage(src)
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	resize := q.Task == "图片改尺寸" && (w != iw || h != ih)

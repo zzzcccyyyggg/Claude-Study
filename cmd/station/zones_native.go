@@ -385,7 +385,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 		}
 		user = comm.User
 	}
-	if wxbridge.ValidateNativeStages(tree, user) != nil {
+	if wxbridge.ValidateRecordedStages(tree, user, z.legacyFiles) != nil {
 		return errNative
 	}
 	if e = z.loadNativeQueues(tree, peers, meta, staged, user); e != nil {

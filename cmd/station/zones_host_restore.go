@@ -14,12 +14,12 @@ import (
 
 // Load the primary records first. Controls, homes and station choices are
 // located by allocation, never by a username from an incoming request.
-func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection bool) (*zoneSession, error) {
+func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, legacyConnection, legacyFiles bool) (*zoneSession, error) {
 	if seed.ImportID != "" && !validImportID(seed.ImportID) {
 		return nil, errHostTree
 	}
 	tree := seed.Files
-	index, e := checkHostFiles(tree)
+	index, e := checkRecordedHostFiles(tree, legacyFiles)
 	if e != nil {
 		return nil, e
 	}
@@ -40,6 +40,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 	delete(rest, wxbridge.HostIndexFile)
 	z := newZoneHost(m)
 	z.legacyConnection = legacyConnection
+	z.legacyFiles = legacyFiles
 	z.now = epoch.UTC()
 	z.processes = ctx.Value(stationProcesses{}) == true
 	complete := false
@@ -213,7 +214,7 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 	if used > historyLimit-64*1024 {
 		return nil, errHistoryCapacity
 	}
-	z, e := restoreNativeHost(ctx, seed, epoch, false)
+	z, e := restoreNativeHost(ctx, seed, epoch, false, false)
 	if e != nil {
 		return nil, e
 	}

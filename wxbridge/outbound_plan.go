@@ -12,13 +12,13 @@ func (o *Outbound) PlanAutomatic(file Attachment) string {
 	if !VisibleOutputName(file.Name) {
 		return "held"
 	}
-	_, reason, confirm := checkOutput(file)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, reason, confirm := checkOutputVersion(file, o.legacyFiles)
 	if reason != "" {
 		return "held"
 	}
 	stamp := fileStamp{file.Name, sha256.Sum256(file.Data)}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	if slices.Contains(o.seen, stamp) {
 		return "drop"
 	}

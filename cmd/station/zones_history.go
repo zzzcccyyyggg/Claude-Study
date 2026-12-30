@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 13
+const zoneRevision = 14
 
 type recordedJob struct {
 	Job         labTask
@@ -26,6 +26,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 14 rechecks pending attachments under the unified file rules.
 	// Revision 13 preserves a file grant when its link is enabled again.
 	// Revision 12 cleans direct replies and uses the poller's duplicate ledger.
 	// Revision 11 aligns message sources, commands and retry ordering.
@@ -115,7 +116,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		var e error
-		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10)
+		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10, h.SeedRevision < 14)
 		if e != nil {
 			return nil, errRestore
 		}
@@ -133,20 +134,26 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.replaying = true
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
+		z.legacyFiles = h.SeedRevision < 14
 		h.used = len(nativeJSON(h.Bridge)) + 16
 		if h.Empty || h.used > historyLimit-64*1024 || z.loadBridgeSeed(h.Bridge) != nil {
 			z.close()
 			return nil, errRestore
 		}
 	}
+	currentFiles := h.SeedRevision >= 14
 	for _, rec := range h.Events {
 		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || !rec.validOutcome() {
 			z.close()
 			return nil, errRestore
 		}
-		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || rec.Revision != 0 && !rec.Dispatch {
+		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || currentFiles && rec.Revision < 14 || rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
+		}
+		if !currentFiles && rec.Revision >= 14 {
+			z.upgradePendingFiles()
+			currentFiles = true
 		}
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
@@ -161,6 +168,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyMessages = rec.Revision < 11
 		z.legacyReply = rec.Revision < 12
 		z.legacyFileLink = rec.Revision < 13
+		z.legacyFiles = rec.Revision < 14
 		if rec.PairRestart {
 			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
 				z.close()
@@ -187,7 +195,23 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 				current.SetLegacyConnection(true)
 			}
 		}
+		if z.legacyFiles {
+			if current != nil {
+				current.SetLegacyFiles(true)
+			}
+			if route != nil && route.outbound != nil {
+				route.outbound.SetLegacyFiles(true)
+			}
+		}
 		result, e := z.step(ctx, rec.Request)
+		if z.legacyFiles {
+			if current != nil {
+				current.SetLegacyFiles(false)
+			}
+			if route != nil && route.outbound != nil {
+				route.outbound.SetLegacyFiles(false)
+			}
+		}
 		if rec.Revision < 11 && current != nil {
 			current.SetLegacyMessages(false)
 		}
@@ -215,6 +239,9 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		}
 		h.used += len(eventBytes) + 1
 	}
+	if !currentFiles {
+		z.upgradePendingFiles()
+	}
 	z.legacyCommands = false
 	z.legacyEvents = false
 	z.legacyDelivery = false
@@ -228,6 +255,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyMessages = false
 	z.legacyReply = false
 	z.legacyFileLink = false
+	z.legacyFiles = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

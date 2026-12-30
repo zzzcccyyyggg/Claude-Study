@@ -44,7 +44,7 @@ func splitPCImageArgs(task string, params []string) (options, paths []string, er
 	}
 	options, paths = params[:n:n], params[n:]
 	for _, src := range paths {
-		// The offline station supports JPEG and PNG inputs. Its validator
+		// The same validator is used for every single-image job. It
 		// also enforces the canonical decimal and crop coordinate bounds.
 		q := station.TaskRequest{Task: task, Args: append([]string{src}, options...)}
 		if q.Validate() != nil {

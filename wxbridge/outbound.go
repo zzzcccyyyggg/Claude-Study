@@ -40,12 +40,20 @@ type staged struct {
 // Outbound belongs to one synthetic workspace. Its owner supplies the
 // intended recipient after authorization. IDs only identify in-memory items.
 type Outbound struct {
-	mu      sync.Mutex
-	auto    bool
-	seq     uint64
-	pending map[string]staged
-	seen    []fileStamp
-	recent  map[string][]remembered
+	mu          sync.Mutex
+	auto        bool
+	legacyFiles bool
+	seq         uint64
+	pending     map[string]staged
+	seen        []fileStamp
+	recent      map[string][]remembered
+}
+
+// SetLegacyFiles only affects events replayed from pre-14 snapshots.
+func (o *Outbound) SetLegacyFiles(value bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.legacyFiles = value
 }
 
 func NewOutbound(auto bool) *Outbound {
@@ -90,7 +98,7 @@ func (o *Outbound) inspect(now time.Time, peer, how string, file Attachment, pol
 		return d
 	}
 	d.Name, d.Size = file.Name, len(file.Data)
-	media, reason, confirm := checkOutput(file)
+	media, reason, confirm := checkOutputVersion(file, o.legacyFiles)
 	if reason != "" {
 		d.Status, d.Reason = "held", reason
 		return d

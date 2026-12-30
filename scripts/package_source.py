@@ -12,7 +12,32 @@ ARCHIVE = "Claude-Study-source.zip"
 CHECKSUM = ARCHIVE + ".sha256"
 GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
-REQUIRED = CATALOG | {
+XIMAGE = {
+    "third_party/ximage/LICENSE",
+    "third_party/ximage/PATENTS",
+    "third_party/ximage/README.md",
+    "third_party/ximage/SHA256SUMS",
+    "third_party/ximage/bmp/reader.go",
+    "third_party/ximage/go.mod",
+    "third_party/ximage/internal/safemath/safemath.go",
+    "third_party/ximage/riff/riff.go",
+    "third_party/ximage/vp8/decode.go",
+    "third_party/ximage/vp8/filter.go",
+    "third_party/ximage/vp8/idct.go",
+    "third_party/ximage/vp8/partition.go",
+    "third_party/ximage/vp8/pred.go",
+    "third_party/ximage/vp8/predfunc.go",
+    "third_party/ximage/vp8/quant.go",
+    "third_party/ximage/vp8/reconstruct.go",
+    "third_party/ximage/vp8/token.go",
+    "third_party/ximage/vp8l/decode.go",
+    "third_party/ximage/vp8l/huffman.go",
+    "third_party/ximage/vp8l/transform.go",
+    "third_party/ximage/webp/decode.go",
+    "third_party/ximage/webp/doc.go",
+}
+XIMAGE_DIRS = {p.as_posix() for n in XIMAGE for p in Path(n).parents}
+REQUIRED = CATALOG | XIMAGE | {
     "cmd/station/zones_targets.go", "cmd/station/zones_targets_test.go",
     "orca/target_config.go", "orca/target_config_test.go", "orca/target_binding_test.go",
     "scripts/orca_targets.py", "docs/ORCA-TARGETS.md",
@@ -46,6 +71,7 @@ REQUIRED = CATALOG | {
     "cmd/station/zones_vm_toolchain_test.go", "vmproto/toolchain_client.go", "vmproto/toolchain_client_test.go",
     "scripts/assistant_messages.py", "docs/ASSISTANT-MESSAGES.md",
     "scripts/assistant_replies.py", "docs/ASSISTANT-REPLIES.md",
+    "scripts/assistant_webp.py", "docs/ASSISTANT-WEBP.md",
     "scripts/assistant_image_batch.py", "docs/ASSISTANT-IMAGE-BATCH.md",
     "cmd/station/zones_pc_image_folder_test.go",
     "cmd/station/zones_pc_images.go", "cmd/station/zones_pc_images_test.go",
@@ -206,7 +232,7 @@ def sources(directory):
             raise SystemExit(f"Unexpected path {name}")
         top = rel.parts[0]
         if stat.S_ISDIR(info.st_mode):
-            if top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "scripts/testdata", "scripts/testdata/orca"}:
+            if name in XIMAGE_DIRS or top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "scripts/testdata", "scripts/testdata/orca"}:
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):

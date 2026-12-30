@@ -91,7 +91,7 @@ type zoneSession struct {
 	pairs                       pairClock
 	legacyConnection            bool
 	legacyMessages, legacyReply bool
-	legacyFileLink              bool
+	legacyFileLink, legacyFiles bool
 	legacyPair                  bool
 	legacyHost, workerFault     bool
 	archiveFault                bool

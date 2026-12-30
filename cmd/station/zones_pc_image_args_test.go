@@ -133,7 +133,7 @@ func TestPCImageArgsValidation(t *testing.T) {
 		"项目/a.png", "工具箱/a.png", "成果/b.jpeg", "data/transfer/out/a.png", "data/transfer/in/子/a.png",
 		"素材/批次-1/a.png", "素材/子.传输中/a.png", "素材/CON .png", "素材/COM¹.jpg", "素材/AUX/图.jpg",
 		"素材/a.*.jpg", "素材/dir./a.png", "素材/dir /a.png", "素材/a\nb.png", "素材/C:\\a.png",
-		"素材/a.txt", "素材/a.png.exe", "素材/a.gif", "素材/a.webp", "素材/a.bmp",
+		"素材/a.txt", "素材/a.png.exe", "素材/a.gif", "素材/a.tiff", "素材/a.svg",
 		"素材/" + strings.Repeat("深", 86) + "/a.png", "素材/" + strings.Repeat("d/", 31) + "b.jpeg",
 	} {
 		reject("转格式", "jpg", a, bad)

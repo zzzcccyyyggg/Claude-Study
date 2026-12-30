@@ -34,28 +34,57 @@ func heldName(name string) bool {
 // only, never a matching substring, and never inspect archive members.
 var sensitiveHeader = regexp.MustCompile("(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY|orca://\\S+|[a-z][a-z0-9+.-]*://[^\\s/@:]+:[^\\s/@]{3,}@)")
 var sensitiveValue = regexp.MustCompile("(^|[^a-zA-Z0-9])(?:sk-[-\\w]{16,}|gh[pours]_[a-zA-Z0-9]{20,}|github_pat_\\w{20,}|xox[abposr]-[-a-zA-Z0-9]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|glpat-[-\\w]{20,}|AIza[-\\w]{35}|eyJ[-\\w]{8,}\\.eyJ[-\\w]{8,}\\.[-\\w]{8,})")
-var secretLabel = regexp.MustCompile("(?i)(?:^|[^a-z0-9])(pass(?:word|wd|phrase)|pwd|token|secret|(?:api|access|private)[_-]?key|client[_-]?secret|密码|口令|令牌|密钥|秘钥)[\"']?\\s*[:=：为是]\\s*[\"'“「]?")
+
+// The Chinese assignment rule can follow an ASCII letter. Keep separate
+// captures so the English placeholder exemptions never hide a Chinese value.
+// Preserve the extra quote after the key for JSON fields.
+const (
+	englishLabel = `pass(?:word|wd|phrase)|pwd|token|secret|(?:api|access|private)[_-]?key|client[_-]?secret`
+	chineseLabel = `密码|口令|令牌|密钥|秘钥`
+	// Python's Unicode whitespace also includes the four information separators.
+	labelSpace = `[\x09-\x0d\x1c-\x20\x85\p{Z}]*`
+)
+
+var (
+	legacySecretLabel = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(` + englishLabel + `|` + chineseLabel + `)["']?\s*[:=：为是]\s*["'“「]?`)
+	secretLabel       = regexp.MustCompile(`(?i)(?:(?:^|[^a-z0-9])(` + englishLabel + `)|(` + chineseLabel + `))["']?` + labelSpace + `[:=：为是]` + labelSpace + `["'“「]?`)
+)
 
 // SensitiveAttachmentText applies the outbound policy to decoded UTF-8 text.
 func SensitiveAttachmentText(data []byte) bool {
+	return sensitiveAttachmentText(data, false)
+}
+
+func sensitiveAttachmentText(data []byte, legacy bool) bool {
 	if sensitiveHeader.Match(data) || sensitiveValue.Match(data) {
 		return true
 	}
+	labels := secretLabel
+	if legacy {
+		labels = legacySecretLabel
+	}
 	for len(data) > 0 {
-		index := secretLabel.FindSubmatchIndex(data)
+		index := labels.FindSubmatchIndex(data)
 		if index == nil {
 			return false
 		}
-		label := strings.ToLower(string(data[index[2]:index[3]]))
+		chinese := index[2] < 0
+		label := ""
+		if !chinese {
+			label = strings.ToLower(string(data[index[2]:index[3]]))
+		}
 		data = data[index[1]:]
 		value := data
 		if i := bytes.IndexFunc(value, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune("\"'”」*", c) }); i >= 0 {
 			value = value[:i]
 		}
-		if len(value) == 0 || bytes.IndexByte([]byte("<[{$"), value[0]) >= 0 || bytes.HasPrefix(value, []byte("...")) || len(value) >= 4 && bytes.EqualFold(value[:4], []byte("xxxx")) {
+		if len(value) == 0 || bytes.IndexByte([]byte("<[{"), value[0]) >= 0 || bytes.HasPrefix(value, []byte("...")) {
 			continue
 		}
-		if label[0] >= 128 || label == "pwd" || strings.HasPrefix(label, "pass") {
+		if !chinese && (value[0] == '$' || len(value) >= 4 && bytes.EqualFold(value[:4], []byte("xxxx"))) {
+			continue
+		}
+		if chinese || label[0] >= 128 || label == "pwd" || strings.HasPrefix(label, "pass") {
 			if utf8.RuneCount(value) >= 4 {
 				return true
 			}
@@ -67,15 +96,25 @@ func SensitiveAttachmentText(data []byte) bool {
 }
 
 func checkOutput(f Attachment) (media, reason string, confirm bool) {
+	return checkOutputVersion(f, false)
+}
+
+func checkOutputVersion(f Attachment, legacy bool) (media, reason string, confirm bool) {
 	if len(f.Data) == 0 {
 		return "", "empty", false
 	}
 	if len(f.Data) > 20<<20 {
 		return "", "too-big", false
 	}
-	kind, text := inspectAttachment(f.Data)
-	if len(f.Data) >= 12 && string(f.Data[:4]) == "RIFF" && string(f.Data[8:12]) == "WEBP" {
-		kind = "webp"
+	var kind string
+	var text []byte
+	if legacy {
+		kind, text = legacyAttachment(f.Data)
+		if len(f.Data) >= 12 && string(f.Data[:4]) == "RIFF" && string(f.Data[8:12]) == "WEBP" {
+			kind = "webp"
+		}
+	} else {
+		kind, text = inspectAttachment(f.Data)
 	}
 	if kind == "" {
 		return "", "type", false
@@ -88,6 +127,9 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 	if i <= 0 {
 		return "", "name-ext-mismatch", false
 	}
+	if !legacy && !asciiFileExtension(f.Name[i+1:]) {
+		return "", "name-ext-mismatch", false
+	}
 	ext := strings.ToLower(f.Name[i+1:])
 	if ext == "jpeg" || ext == "jpe" {
 		ext = "jpg"
@@ -96,7 +138,7 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 		if !TextAttachmentExtension(ext) {
 			return "", "name-ext-mismatch", false
 		}
-		if SensitiveAttachmentText(text) {
+		if sensitiveAttachmentText(text, legacy) {
 			return "", "secret", false
 		}
 	} else if kind != ext {
@@ -111,9 +153,15 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 // EligibleOutput screens a candidate before staging. Delivery still checks
 // peer permissions, confirmation, quotas and the final attachment bytes.
 func EligibleOutput(f Attachment) bool {
+	return EligibleRecordedOutput(f, false)
+}
+
+// EligibleRecordedOutput restores the original classifier for existing
+// receipts. Outbound delivery still checks the live policy.
+func EligibleRecordedOutput(f Attachment, legacy bool) bool {
 	if !VisibleOutputName(f.Name) {
 		return false
 	}
-	_, reason, _ := checkOutput(f)
+	_, reason, _ := checkOutputVersion(f, legacy)
 	return reason == ""
 }

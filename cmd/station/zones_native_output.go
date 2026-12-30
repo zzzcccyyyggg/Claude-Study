@@ -227,7 +227,9 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 				return errNative
 			}
 			f := wxbridge.Attachment{Name: v.Name, Data: slices.Clone(data)}
-			decision := wxbridge.NewOutbound(false).Check(z.now, v.Owners[0], "auto", f)
+			classifier := wxbridge.NewOutbound(false)
+			classifier.SetLegacyFiles(z.legacyFiles)
+			decision := classifier.Check(z.now, v.Owners[0], "auto", f)
 			if decision.Status != "offered" {
 				return errNative
 			}

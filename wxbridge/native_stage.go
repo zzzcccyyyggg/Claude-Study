@@ -30,10 +30,14 @@ func stageUser(user string) bool {
 // ValidateNativeMedia repeats the ordinary outbound name, content and
 // media checks. A queued path or an extension alone proves nothing.
 func ValidateNativeMedia(f Attachment, media string) bool {
+	return validStageMedia(f, media, false)
+}
+
+func validStageMedia(f Attachment, media string, legacy bool) bool {
 	if !nativeSafeName(f.Name) || len(f.Data) > bridgeTreeLimit {
 		return false
 	}
-	actual, reason, _ := checkOutput(f)
+	actual, reason, _ := checkOutputVersion(f, legacy)
 	return reason == "" && actual == media
 }
 
@@ -74,9 +78,15 @@ func stageKey(user, logical, name string) (string, string, bool) {
 // ReadNativeStage returns a detached copy from an already validated tree.
 // A standalone bridge may omit its expected user. A host must supply it.
 func ReadNativeStage(tree BridgeTree, user, logical, name, media string) (Attachment, error) {
+	return ReadRecordedStage(tree, user, logical, name, media, false)
+}
+
+// ReadRecordedStage permits old file classification only while reconstructing
+// history. Callers must recheck pending attachments before live delivery.
+func ReadRecordedStage(tree BridgeTree, user, logical, name, media string, legacy bool) (Attachment, error) {
 	key, _, ok := stageKey(user, logical, name)
 	f := Attachment{Name: name, Data: tree[key]}
-	if !ok || !ValidateNativeMedia(f, media) {
+	if !ok || !validStageMedia(f, media, legacy) {
 		return Attachment{}, ErrStoreUnsafe
 	}
 	f.Data = bytes.Clone(f.Data)
@@ -87,6 +97,12 @@ func ReadNativeStage(tree BridgeTree, user, logical, name, media string) (Attach
 // versa. Recipient authorization (including a legacy omitted "to") must
 // still be checked against the active roster by the caller.
 func ValidateNativeStages(tree BridgeTree, user string) error {
+	return ValidateRecordedStages(tree, user, false)
+}
+
+// ValidateRecordedStages checks the queue as recorded at the start of a
+// transcript. Folder ownership and path checks do not depend on revision.
+func ValidateRecordedStages(tree BridgeTree, user string, legacy bool) error {
 	if user != "" && !stageUser(user) {
 		return ErrStoreUnsafe
 	}
@@ -127,7 +143,7 @@ func ValidateNativeStages(tree BridgeTree, user string) error {
 			name := peerString(f["text"])
 			key, owner, ok := stageKey(user, peerString(f["path"]), name)
 			folder := path.Dir(key)
-			if !ok || folders[folder] != "" || !ValidateNativeMedia(Attachment{Name: name, Data: tree[key]}, peerString(f["media"])) {
+			if !ok || folders[folder] != "" || !validStageMedia(Attachment{Name: name, Data: tree[key]}, peerString(f["media"]), legacy) {
 				return false
 			}
 			user = owner
@@ -148,9 +164,9 @@ func ValidateNativeStages(tree BridgeTree, user string) error {
 
 // Validate each communication area's private queue against its own tree.
 // Alias checks at the filesystem layer still apply independently.
-func validateOutfileTrees(tree BridgeTree, host bool) error {
+func validateOutfileTrees(tree BridgeTree, host, legacy bool) error {
 	if !host {
-		return ValidateNativeStages(tree, "")
+		return ValidateRecordedStages(tree, "", legacy)
 	}
 	routes := map[string]BridgeTree{}
 	for k, v := range tree {
@@ -167,7 +183,7 @@ func validateOutfileTrees(tree BridgeTree, host bool) error {
 		routes[user][key] = v
 	}
 	for user, route := range routes {
-		if err := ValidateNativeStages(route, user); err != nil {
+		if err := ValidateRecordedStages(route, user, legacy); err != nil {
 			return err
 		}
 	}

@@ -23,6 +23,11 @@ EXAMPLES = {
     "terminal": ("TERMINAL", 9),
     "lifecycle": ("LIFECYCLE", 7),
 }
+DECODER_NOTICE = "\n\nThird-party code included in station.exe — golang.org/x/image v0.49.0\n" + "".join(
+    "\n" + name + "\n" + (ROOT / "third_party" / "ximage" / name).read_text("utf-8")
+    for name in ("LICENSE", "PATENTS")
+)
+
 README = """Claude-Study · Windows x64 三区离线体验
 
 请完整解压到普通目录，再双击启动文件。本包不需要管理员权限。
@@ -93,7 +98,7 @@ def example(doc, count):
 def assemble(binary, digest):
     files = {
         "station.exe": binary,
-        "说明.txt": README.format(digest=digest).replace("\n", "\r\n").encode("utf-8-sig"),
+        "说明.txt": (README.format(digest=digest) + DECODER_NOTICE).replace("\n", "\r\n").encode("utf-8-sig"),
         "demo.cmd": launcher("-offline-panel demo", True),
         "resume.cmd": launcher(r'-offline-panel-store "%LOCALAPPDATA%\Claude-Study-Session"', True),
         "empty.cmd": launcher("-offline-panel", True),

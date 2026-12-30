@@ -91,11 +91,11 @@ func validPCNames(rel, dest string) bool {
 		path.Ext(base) != "" && strings.EqualFold(path.Ext(base), path.Ext(dest))
 }
 
-func validPCMember(q zoneInput, j labTask) bool {
+func validPCMember(q zoneInput, j labTask, legacy bool) bool {
 	if len(q.Params) != 2 || !validPCNames(q.Params[0], q.Params[1]) || !slotJobID.MatchString(j.ID) ||
 		!strings.HasPrefix(q.Params[0], "成果/unpacked-"+j.ID+"/") || j.File == nil || j.File.Name != path.Base(q.Params[0]) ||
 		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: "ZIP解包", State: "done", Trace: j.Trace, File: j.File, ReceiverProcess: j.ReceiverProcess}) ||
-		len(j.Trace) == 0 || j.Trace[0] != "get" || !wxbridge.EligibleOutput(wxbridge.Attachment{Name: q.Params[1], Data: j.File.Data}) {
+		len(j.Trace) == 0 || j.Trace[0] != "get" || !wxbridge.EligibleRecordedOutput(wxbridge.Attachment{Name: q.Params[1], Data: j.File.Data}, legacy) {
 		return false
 	}
 	size := int64(len(j.File.Data))
@@ -138,6 +138,9 @@ func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
 		o = &recordedJob{Job: *v.Member}
 	}
 	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
+	if z.legacyFiles {
+		rec.Revision = 13
+	}
 	if !rec.validOutcome() || o.Job.ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
 		return nil, errNoTurn
 	}

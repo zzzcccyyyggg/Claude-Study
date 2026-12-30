@@ -2,7 +2,7 @@
 
 [演示脚本](../scripts/orca_cli.py) · [临时 CLI 源码](../scripts/testdata/orca/main.go) · [调用参数](ORCA-CLI.md) · [离线助手](ASSISTANT.md)
 
-支持 Windows 和 Linux。请在仓库根目录运行以下命令。需要 Python 3.10 及以上版本，Go 1.26 及以上版本，`go` 可从 `PATH` 找到。构建仅用标准库，关闭模块代理、版本控制下载和自动切换 Go 工具链。
+支持 Windows 和 Linux。请在仓库根目录运行以下命令。需要 Python 3.10 及以上版本，Go 1.26 及以上版本，`go` 可从 `PATH` 找到。构建使用标准库和[仓库内的图片解码器](../third_party/ximage/README.md)，关闭模块代理、版本控制下载和自动切换 Go 工具链。
 
 ```sh
 python scripts/orca_cli.py

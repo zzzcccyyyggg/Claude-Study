@@ -54,7 +54,7 @@ func CheckInbound(now time.Time, seq uint64, in Attachment) InboundCheck {
 	ext := in.Name[i+1:]
 	// All allowed suffixes are ASCII. Avoid simple case-fold aliases such
 	// as dotted capital I, whose full lowercase form has two code points.
-	if len(ext) > 4 || strings.IndexFunc(ext, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+	if !asciiFileExtension(ext) {
 		return InboundCheck{Reason: "name-ext-mismatch"}
 	}
 	ext = strings.ToLower(ext)
@@ -102,6 +102,10 @@ func inboundStem(name string) string {
 		return stem
 	}
 	return "file"
+}
+
+func asciiFileExtension(ext string) bool {
+	return len(ext) <= 4 && strings.IndexFunc(ext, func(r rune) bool { return r >= utf8.RuneSelf }) < 0
 }
 
 func inboundType(data []byte) string {

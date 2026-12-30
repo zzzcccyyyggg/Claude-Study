@@ -121,6 +121,7 @@ type Bridge struct {
 	legacyModel              bool
 	legacyMessages           bool
 	legacyConnection         bool
+	legacyFiles              bool
 	mu                       sync.Mutex
 	routes                   []*route
 	admin                    *route

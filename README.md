@@ -8,13 +8,15 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 36 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 37 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-完整联调使用合成数据和临时目录，预期 **2,439 次交互、111 个外层会话**。
+[WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
+
+完整联调使用合成数据和临时目录，预期 **2,489 次交互、115 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -32,7 +34,8 @@ python scripts/three_zones.py --all
 | 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，重复开启文件通道后私聊打包取件，撤权后检查全文和附件 |
 | 34 | [从一次 ZIP 解包中选取多个文件](docs/ASSISTANT-MULTI-GET.md)，迁移通信区后先领明细，迁移整机目录后再领摘要 |
 | 35 | [二号站批量转图，迁移后逆序领取](docs/ASSISTANT-IMAGE-BATCH.md) |
-| 36 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 36 | [两张 WebP 经二号站转成 PNG，核对颜色和透明度](docs/ASSISTANT-WEBP.md) |
+| 37 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。

@@ -35,7 +35,7 @@
 
 ## 34 项固定任务
 
-通过 [任务参数](../station/tasks.go) 与 [站端队列](../vmagent/fixed_jobs.go) 进入处理器。Windows 函数名为调用关系对照，便于回查样本。34 个客户端任务名中有 33 种站端请求。[图片批量](ASSISTANT-IMAGE-BATCH.md)由客户端逐张提交。下表保留原版客户端验收次数，助手联调单独统计。
+通过 [任务参数](../station/tasks.go) 与 [站端队列](../vmagent/fixed_jobs.go) 进入处理器。Windows 函数名为调用关系对照，便于回查样本。34 个客户端任务名中有 33 种站端请求。[图片批量](ASSISTANT-IMAGE-BATCH.md)由客户端逐张提交。下表保留原版客户端验收次数，助手联调和 [BMP、WebP 等图片格式的队列测试](../vmagent/fixed_image_formats_test.go)单独统计。
 
 | 任务 | 对照入口 | 成功 | 非零 | 验证范围 |
 | --- | --- | ---: | ---: | --- |
@@ -57,9 +57,9 @@
 | 加字幕 | `submitSubtitle` | 1 | 1 | SRT 可选轨语言 |
 | 响度统一 | `submitLoudness` | 2 | 1 | 编码后复测响度和峰值 |
 | 音频切分 | `submitAudioSplit` | 3 | 2 | PCM WAV 或 Windows 解码后按毫秒切分成 WAV 包 |
-| 图片改尺寸 | `submitImage` | 1 | 0 | PNG、JPEG，长边不放大 |
-| 图片转格式 | `submitImage` | 1 | 0 | PNG、JPEG、白底与拍摄方向 |
-| 图片裁剪 | `submitImage` | 1 | 1 | 按拍摄方向纠正后裁剪 |
+| 图片改尺寸 | `submitImage` | 1 | 0 | JPEG、PNG、静态 WebP、BMP，等比缩小不放大 |
+| 图片转格式 | `submitImage` | 1 | 0 | 四种输入均可输出 PNG 或 JPEG。JPEG 合成白底。[WebP 转 PNG](ASSISTANT-WEBP.md)另验透明度和颜色 |
+| 图片裁剪 | `submitImage` | 1 | 1 | 按拍摄方向纠正后裁剪，JPEG 默认输出 JPG，其他三种输出 PNG |
 | 图片批量 | `submitImage` | 1 | 0 | 原版客户端逐张提交。助手也能在前台收齐结果或在后台逐个等待 |
 | 文档转Word | `submitWord` | 1 | 0 | Markdown、表格和图片说明，核对 DOCX 正文 |
 | 文档转PDF | `submitMarkdownPDF` | 1 | 0 | Markdown 转 PDF，核对中文正文 |

@@ -7,6 +7,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+
+	"golang.org/x/image/webp"
 )
 
 const pictureLimit = 10 << 20
@@ -61,7 +63,16 @@ func PreparePicture(data []byte, ext string) ([]byte, bool) {
 			out = pictureJPEG(data)
 		}
 	case "webp":
-		return pictureWebP(data)
+		out, changed := pictureWebP(data)
+		if changed {
+			// A plausible RIFF header alone does not establish that the
+			// complete static image can be decoded. The bounded container
+			// pass checks dimensions before allocation and strips metadata.
+			if _, err := webp.Decode(bytes.NewReader(out)); err != nil {
+				return nil, false
+			}
+		}
+		return out, changed
 	}
 	return out, out != nil
 }

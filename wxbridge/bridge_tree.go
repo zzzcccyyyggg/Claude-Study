@@ -223,6 +223,10 @@ func (tree BridgeTree) WriteNew(dir string) error {
 }
 
 func (layout treeLayout) validate(tree BridgeTree) error {
+	return layout.validateRecorded(tree, false)
+}
+
+func (layout treeLayout) validateRecorded(tree BridgeTree, legacy bool) error {
 	if len(tree[layout.marker]) == 0 || len(tree) > layout.files {
 		return ErrStoreUnsafe
 	}
@@ -252,7 +256,7 @@ func (layout treeLayout) validate(tree BridgeTree) error {
 			keys = append(keys, key)
 		}
 	}
-	return validateOutfileTrees(tree, layout.marker == HostStateFile)
+	return validateOutfileTrees(tree, layout.marker == HostStateFile, legacy)
 }
 
 func (layout treeLayout) write(dir string, tree BridgeTree) error {

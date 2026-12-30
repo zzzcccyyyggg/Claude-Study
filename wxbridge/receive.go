@@ -77,7 +77,11 @@ func (b *Bridge) receiveFile(at time.Time, p *route, r Result, e Event) Result {
 	}
 	data := got.Attachment.Data
 	if check.Kind == "image" {
-		data, info.Prepared = PreparePicture(data, check.Ext)
+		if b.legacyFiles && check.Ext == "webp" {
+			data, info.Prepared = pictureWebP(data)
+		} else {
+			data, info.Prepared = PreparePicture(data, check.Ext)
+		}
 		if data == nil {
 			return reject("image")
 		}

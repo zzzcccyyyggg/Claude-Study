@@ -46,7 +46,7 @@ func missingPCMember(job string) labTask {
 	return labTask{ID: job, Task: "ZIP解包", State: "missing"}
 }
 
-func validPCBatch(q zoneInput, o *recordedJob) bool {
+func validPCBatch(q zoneInput, o *recordedJob, legacy bool) bool {
 	if o == nil || o.Failed || !reflect.DeepEqual(o.Job, labTask{}) || !validPCManyRequest(q) || len(q.Params) != len(o.Members) {
 		return false
 	}
@@ -63,7 +63,7 @@ func validPCBatch(q zoneInput, o *recordedJob) bool {
 		if reflect.DeepEqual(m, missingPCMember(job)) {
 			continue
 		}
-		if !validPCMember(zoneInput{Params: []string{src, path.Base(src)}}, m) {
+		if !validPCMember(zoneInput{Params: []string{src, path.Base(src)}}, m, legacy) {
 			return false
 		}
 		sum += int64(len(m.File.Data))
@@ -155,7 +155,7 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
-	if !validPCBatch(q, o) || o.Members[0].ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
+	if !validPCBatch(q, o, z.legacyFiles) || o.Members[0].ID != t.stationJobID || sensitiveRecord(rec) || ctx.Err() != nil {
 		return nil, errNoTurn
 	}
 	code := 0
