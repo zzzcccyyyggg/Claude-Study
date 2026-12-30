@@ -1,0 +1,182 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"wscompute/orca"
+)
+
+func collectStatus(f *collectionFlow, sent row) row {
+	f.t.Helper()
+	n := len(f.z.history.Events)
+	for _, old := range f.send(zoneInput{Op: "assistant-status"}, "assistant-status")["items"].([]row) {
+		if _, found := old["handle"]; found {
+			f.t.Fatal("handle changed legacy status")
+		}
+	}
+	f.reject(zoneInput{Op: "assistant-status", Mode: "unknown"})
+	f.reject(zoneInput{Op: "assistant", Mode: "collect", Assistant: &assistantInput{}})
+	items := f.send(zoneInput{Op: "assistant-status", Mode: "collect"}, "assistant-status")["items"].([]row)
+	if len(f.z.history.Events) != n {
+		f.t.Fatal("query appended an event")
+	}
+	for _, item := range items {
+		if item["id"] == sent["id"] && item["thread"] == sent["thread"] &&
+			item["next"] == "wait" && item["handle"] == sent["handle"] {
+			return item
+		}
+	}
+	f.t.Fatal("could not recover the outstanding terminal", items)
+	return nil
+}
+
+func TestBridgeCollectProcessReplay(t *testing.T) {
+	f := collectionStart(t, false)
+	f.z.processes = true
+	f.send(assistMessage("question", "请核对结果"), "forward")
+	sent := tickSent(f)
+	if f.z.assistantHost.stats.Sends != 1 {
+		t.Fatal("missing submission")
+	}
+	peek := zoneInput{Op: "dispatch-peek"}
+	ack := f.send(peek, "notice")
+	f.send(zoneInput{Op: "ack", ID: ack["id"].(string)}, "ack")
+	lost := observedTurn(sent, "wait", "unreachable")
+	first := checkCollected(t, tickCollected(f, 1000, lost), sent, "wait", "wait", "probe")
+	if first["delay"] != 10 {
+		t.Fatal(first)
+	}
+
+	restart := func() {
+		blob := f.send(zoneInput{Op: "checkpoint"}, "checkpoint")["snapshot"].([]byte)
+		f.z.close()
+		ctx := context.WithValue(t.Context(), stationProcesses{}, true)
+		z, err := restoreZones(ctx, blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(z.close)
+		f.z = z
+		if z.assistantHost != nil || len(z.slots) != 0 {
+			t.Fatal("replay started workers")
+		}
+	}
+	restart()
+	pending := collectStatus(f, sent)
+	answer := observedTurn(pending, "answer", "仅取回一次")
+	if pending["delay"] != 10 || len(tickCollected(f, 9999, answer)) != 0 || f.z.assistantHost != nil {
+		t.Fatal("premature worker call", pending)
+	}
+	restart()
+	checkCollected(t, tickCollected(f, 1, answer), sent, "completed", "wait", "after")
+	h := f.z.assistantHost
+	if h == nil || h.stats != (orca.TerminalStats{Calls: 2, Recovered: 1}) || len(h.receipts) != 0 {
+		t.Fatal("expected one reconnection without sending")
+	}
+	restart()
+	if len(tickCollected(f, 1000, answer)) != 0 || f.z.assistantHost != nil {
+		t.Fatal("duplicate resumed old work")
+	}
+	for _, want := range []struct{ action, kind, part string }{
+		{"notice", "retry", "连上以后自动把答复取回来"},
+		{"outbox", "", "仅取回一次"},
+		{"notice", "reconnected", "又连上工作区了"},
+	} {
+		message := f.send(peek, want.action)
+		if message["to"] != "主控" || message["request"] != sent["id"] ||
+			want.kind != "" && message["kind"] != want.kind || !strings.Contains(strings.Join(message["parts"].([]string), ""), want.part) {
+			t.Fatal(message)
+		}
+		f.send(zoneInput{Op: "ack", ID: message["id"].(string)}, "ack")
+	}
+	restart()
+	f.reject(peek)
+}
+
+func TestBridgeCollectInterruptedIntake(t *testing.T) {
+	f := newInflightFixture(t)
+	f.send(controlRoster("主控"), "roster")
+	f.view("主控", "已有")
+	f.send(assistMessage("current", "待回复"), "forward")
+	sent := tickSent(f.collectionFlow)
+	f.reopen(true)
+	answer := observedTurn(sent, "answer", "先前的回复")
+	q := tickObservation(t, row{"dispatch": true, "elapsed_ms": 1200, "collect": []row{answer}})
+	q.Tick.Screen = loopView("主控", "已有", "同一轮的新请求")
+	got := f.send(q, "bridge-tick")
+	checkCollected(t, got["assistants"].([]row), sent, "completed", "wait", "after")
+	if m := f.stored().Incoming; m == nil || m.Tick == nil {
+		t.Fatal("expected durable intake marker")
+	}
+	// The response was computed but the tick never committed. Only the
+	// intake prefix is recovered. No terminal observation may run early.
+	f.reopen(false)
+	collectStatus(f.collectionFlow, sent)
+	if _, ok := f.z.queue.PendingReply(sent["id"].(string)); ok {
+		t.Fatal("consumed uncommitted answer")
+	}
+	checkCollected(t, tickCollected(f.collectionFlow, 0, answer), sent, "completed", "wait", "after")
+	f.reopen(true)
+	if _, ok := f.z.queue.PendingReply(sent["id"].(string)); !ok {
+		t.Fatal("committed answer lost")
+	}
+	if rows := tickCollected(f.collectionFlow, 10, answer); len(rows) > 0 {
+		t.Fatal(rows)
+	}
+}
+
+func TestBridgeCollectNativeSent(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(assistMessage("native", "跨目录等待"), "forward")
+	sent := tickSent(f)
+	tree, err := f.z.nativeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := nativeStoreFlow(t, nativeFresh(t, tree))
+	rows := g.send(zoneInput{Op: "assistant-status", Mode: "collect"}, "assistant-status")["items"].([]row)
+	if len(rows) != 1 || rows[0]["next"] != "wait" || rows[0]["handle"] != sent["handle"] ||
+		rows[0]["thread"] != sent["thread"] || g.z.assistantHost != nil {
+		t.Fatal(rows)
+	}
+	v := rows[0]
+	reply := observedTurn(v, "answer", "迁移回来")
+	checkCollected(t, tickCollected(g, 1200, reply), v, "completed", "wait", "after")
+	if g.z.assistantHost.stats.Sends != 0 || g.z.assistantHost.stats.Recovered != 1 {
+		t.Fatal(g.z.assistantHost.stats)
+	}
+	out := g.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	if out["request"] != v["id"] || !strings.Contains(out["parts"].([]string)[0], "迁移回来") {
+		t.Fatal(out)
+	}
+}
+
+func TestBridgeCollectEmptyClockRestored(t *testing.T) {
+	f := collectionStart(t, false)
+	f.send(assistMessage("clock", "等待空画面"), "forward")
+	sent := tickSent(f)
+	empty := observedTurn(sent, "wait", "empty")
+	// A delayed first observation must not count the previous idle minute.
+	a := checkCollected(t, tickCollected(f, 60000, empty), sent, "wait", "wait", "after")
+	if a["delay"] != 3 {
+		t.Fatal(a)
+	}
+	f.restart()
+	if early := tickCollected(f, 2999, empty); len(early) > 0 {
+		t.Fatal(early)
+	}
+	checkCollected(t, tickCollected(f, 24001, empty), sent, "wait", "wait", "after")
+	f.restart()
+	if collectStatus(f, sent)["delay"] != 3 {
+		t.Fatal("lost read delay")
+	}
+	checkCollected(t, tickCollected(f, 3000, empty), sent, "completed", "wait", "after")
+	f.restart()
+	out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	if !slices.Equal(out["parts"].([]string), []string{"[claude] （没有可读的答复）"}) {
+		t.Fatal(out)
+	}
+}

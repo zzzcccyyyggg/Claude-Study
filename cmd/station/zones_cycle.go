@@ -32,7 +32,7 @@ func (r *cycleRound) finish(b wxbridge.CycleStep) (row, error) {
 		l.restart = true
 	}
 	if r.input.Dispatch && b.Result == "running" && z.ingressReady() && z.wechat.Mode() == "auto" && !l.blocked {
-		r.out["assistants"] = z.dispatchHeads()
+		r.out["assistants"] = z.dispatchHeads(r.sample.collect)
 	}
 	if b.WriteStatus {
 		l.status = z.loopStatus(b.State, z.now)

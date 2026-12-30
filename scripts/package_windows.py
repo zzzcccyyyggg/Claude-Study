@@ -52,7 +52,7 @@ station.exe -offline-panel-store "%LOCALAPPDATA%\\Study-Restored"
 下面六个示例会分别运行一次，在窗口里逐行打印回执。输入见各自的 .jsonl 文件。
 archives.cmd   算力站自检完成后两次切错对话，在本机查回失败分段，模拟 31 天后清理。
 runtime.cmd    恢复合成气泡记录，核对模拟助手、文件进程和算力站的交接。
-cycle.cmd      通信区识别消息，隔离区助手发起自检，算力站返回结果并确认交付。
+cycle.cmd      通信区识别消息，隔离区派发自检，主循环按原终端收取算力站结果并确认交付。
 inbound.cmd    两份同名文件进入隔离区，等待说明后打包，查看待领 ZIP。
 terminal.cmd   查询模拟助手状态，对比中断失败与成功，最后查看助手是否空闲。
 lifecycle.cmd  模拟桌面启动失败，查看资源占用和失败阶段，再试启动。

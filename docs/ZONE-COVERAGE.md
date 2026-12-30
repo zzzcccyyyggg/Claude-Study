@@ -13,6 +13,7 @@
 | [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
 | [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |
 | [站点目录](NATIVE-STATIONS.md) | 384 / 384 | 登记与发布清单、授权、到期边界以及显式选站 |
+| [主循环收取助手回执](ASSISTANT.md#主循环收取已提交的答复) | 382 / 382 | 12 个独立会话、530 次交互。对照队首、原终端、私聊和群聊归属、失联重试、空白画面、重连提醒与退出 |
 | [未读私聊到原会话回执](../scripts/integrated_route.py) | 36 次交互、3 个会话进程 | 旧画面不派发，新增的合成附件与说明合并一次。后台打包，重启后取回原成果，群聊冒领、错会话确认与重复领取均被拒绝 |
 | [多路传输与断点](STATION-CHUNKS.md#分块中断与续传) | 35 / 38 | 16 组调度、8 组上传、7 组下载和 7 组接手续传。块长、越界区间、截短文件三处不同 |
 | [原版协议帧互读](STATION-CHUNKS.md#与留存客户端的对照) | 6 / 6 | 用原客户端产生的 28 个请求帧和上传数据块经过网关，原客户端读取实际响应 |
@@ -177,7 +178,7 @@
 |`inbound`、`fileguard`|部分|[轮询和传输](INBOUND.md)、[格式检查](FILEGUARD.md)及[图片处理](PICTURE.md)已接入，未读取真实客户端目录，静态图编码有差异|
 |`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。临时目录使用合成样例，复杂内容及真实客户端回执待核实|
-|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)和[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发](ASSISTANT.md)可自动推进。未调用外部助手|
+|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)和[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)依赖合成终端观察。主循环可在原句柄读取结果，未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)、[磁盘接收端](XFER-DISK.md)及[启动时清理](XFER-SWEEP.md)，未连真实跨区服务|
 |`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。[待发附件与一次性领取](STAGED-FILES.md)可迁移。已开始分步确认的投递仍依赖本地历史|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|

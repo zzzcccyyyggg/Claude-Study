@@ -26,6 +26,9 @@ type Turn struct {
 	previous             map[string]bool
 	startup              startupWindow
 	idleAt               time.Time
+	// Live only for a continuous collection attempt. A native sent entry
+	// restores the screen and submission time but starts a new observation.
+	collectSince *time.Time
 }
 
 // ConsumeArchiveSource returns a copy only when display formatting removed
@@ -70,6 +73,7 @@ func (t *Turn) fail(q *Bridge, now time.Time, reason, retry string) (Transition,
 	if e := q.Fail(id, reason, retry); e != nil {
 		return Transition{}, e
 	}
+	t.collectSince = nil
 	p, ok := q.Progress(id)
 	if !ok {
 		t.baseline = nil
@@ -233,15 +237,49 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, lega
 // Step binds each reply to the expected phase, queue head and terminal.
 // The caller owns the clock and must recheck workspace access on each step.
 func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
-	return b.step(q, now, id, t, f, false)
+	return b.step(q, now, id, t, f, false, false)
 }
 
 // StepV5 replays recorded responses from the earlier observation protocol.
 func (b *Backend) StepV5(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
-	return b.step(q, now, id, t, f, true)
+	return b.step(q, now, id, t, f, true, false)
 }
 
-func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, legacy bool) (Transition, error) {
+// StepCollect consumes a post-submit observation. Use it for every wait,
+// probe and after frame of a collection. Only an empty reply uses this
+// attempt's elapsed time. Waiting notices still use the original receipt.
+func (b *Backend) StepCollect(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	need, err := b.Next(q, id, t, now)
+	if err != nil {
+		return Transition{}, err
+	}
+	if need.Delay != 0 || need.Next != "wait" && need.Next != "probe" && need.Next != "after" {
+		return Transition{}, ErrNotReady
+	}
+	if f.Kind != need.Next || need.Next != "wait" && t.collectSince == nil {
+		return Transition{}, ErrConflict
+	}
+	return b.step(q, now, id, t, f, false, true)
+}
+
+// The dispatcher's reminder counters are local to one collection call.
+// Keep the submission timestamp and failure history across reconnects.
+func (b *Bridge) resetCollectNotices(id, session string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	i := b.index(id)
+	if !b.head(i) || b.data.Queue[i].Phase != "sent" {
+		return ErrNotReady
+	}
+	r := &b.data.Queue[i]
+	if r.Receipt.Session != session {
+		return ErrConflict
+	}
+	r.Prompt, r.Reminder = "", 0
+	return nil
+}
+
+func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, legacy, collect bool) (Transition, error) {
 	if q == nil {
 		return Transition{}, ErrNotReady
 	}
@@ -282,6 +320,13 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 	v := DecodeEnvelope(kind, f.Envelope)
 	if v.Handle != "" && kind == "read" && v.Handle != t.handle && (!legacy || v.Why == "") {
 		return Transition{}, ErrConflict
+	}
+	if collect && t.collectSince == nil {
+		if err := q.resetCollectNotices(id, t.receipt.Session); err != nil {
+			return Transition{}, err
+		}
+		start := now
+		t.collectSince = &start
 	}
 	if v.Why != "" {
 		if f.Kind == "wait" && v.Why == "unreachable" {
@@ -372,7 +417,9 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 			return t.waiting(q, now, "agent-interactive-prompt")
 		}
 		elapsed := now.Sub(t.submitted)
-		if !legacy && !t.idleAt.IsZero() {
+		if collect {
+			elapsed = t.idleAt.Sub(*t.collectSince)
+		} else if !legacy && !t.idleAt.IsZero() {
 			elapsed = t.idleAt.Sub(t.submitted)
 		}
 		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, elapsed)
@@ -387,6 +434,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		}
 		t.unabridged, t.withheld = original, withheld
 		t.baseline = nil
+		t.collectSince = nil
 		return t.next("completed"), nil
 	}
 	return Transition{}, ErrInvalid

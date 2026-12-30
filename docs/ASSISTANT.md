@@ -33,9 +33,38 @@ python scripts/assistant.py
 
 同一请求只能选模拟助手或手填 `backend` 观察中的一种。重启使用同一份站端记录，按事件顺序重建合成句柄。只还原队列快照不会恢复模拟终端。
 
+## 主循环收取已提交的答复
+
+微信通信区对接两个独立步骤。用 `tick.collect` 向隔离区助手提供终端观察，答复完成后进入原会话的发件箱。用 `tick.receipt` 提供微信发送前后的画面，确认已展示的那一段消息。两者可以在同一轮出现，先核对投递，再收取助手回执。本轮产生的新答复留到后续投递。
+
+1. 打开 `tick.dispatch`。可用的排队请求会依次派发，每个目标只取当前队首。在 `assistants` 找到 `next=wait` 的请求，记下它的 `id`、`thread`、`handle`。重启后用 `{"op":"assistant-status","mode":"collect"}` 重新读取这三项。省略 `mode` 时保留旧版状态格式。手工输入 `backend` 帧的回合继续使用原接口。
+2. 在下一轮带上 `dispatch:true` 和非空 `collect` 数组。每项必须提供上述三个值和下面的一种观察。终端句柄可能复用，请求编号不能省略。重复编号、缺少标签、空观察、互斥字段冲突或启动观察都会使整轮失败，模拟时钟保持不变。
+3. 同一批可以包含私聊和群聊。处理顺序跟随队列，已经完成、标签错配、退避未结束、配属不符或文件权限被撤销的请求不会采用观察。已提交的后台任务先用 `wait` 取回。看到 `has_result=true` 后才能使用 `use_result`。没有回执时不推测任务已完成。
+4. 结果在当轮 `assistants` 中返回。正常收取经历 `wait → after`，失联时会看到 `wait → probe`。只会推进每个目标在该轮派发前的队首，后排最早到下一轮才会提交。未匹配的回执不产生结果，其他目标仍可正常处理。领取或确认文件的权限仍按[文件通道](CLAIMS.md)判断。
+
+| 单项观察 | 处理方式 |
+| --- | --- |
+| `"answer":"合成答复"` | 读合成终端画面，按原问题和提交前的画面提取新答复 |
+| `"use_result":true` | 只取当前请求已保存的固定任务结果，不重新运行算力站 |
+| `"busy":true` | 保留等待状态。处理时长从最初提交计算，满足提醒条件才通知 |
+| `"blocked":"agent-approval-prompt"` | 提醒操作者。10 秒内不再轮询，同一阻塞持续出现时不重复提醒 |
+| `"wait":"timeout"` 或 `"wait":"probe"` | 普通超时继续等待。运行时超时后进行一次读屏补查 |
+| `"wait":"unreachable"` | 补查也失败，保留原提交。连续失败分别退避 10、30、60、120、300 秒，此后保持 300 秒 |
+| `"wait":"empty"` | 空闲但画面没有新增文字。每次至少等 3 秒再读，本次收取满 30 秒仍无内容才结束 |
+| `"wait":"exited"` | 终端已退出。结束该请求。群聊收到简短失败提示，详情单独通知主控 |
+
+收取失联时，同一个原因只通知一次。恢复成功后先排入答复，再排入恢复通知。重连后的第一次有效观察会重置空白画面的 30 秒计时和本次提醒记录，保留原提交时间。完整历史可重放上次观察及延迟。[原格式队列](BRIDGE-FILES.md)只保留提交时间和原画面等字段，导入后重新开始观察。旧版单独的 `assistant` 操作保留原计时规则。
+
+在 [36 步示例](../scripts/integrated_route.py)中，第一次重启后由主循环取回 ZIP 的答复，确认提交数为零，恢复数为一。示例指定固定打包任务，终端、画面和回执来自离线输入。使用进程内状态机与子进程通道复测可执行以下命令。
+
+```sh
+python scripts/integrated_route.py
+go test -run 'TestBridgeCollect|TestCollect' -count=1 ./cmd/station ./orca
+```
+
 ## Go 侧约定
 
-`var f orca.Fixture` 可直接使用。每个串行的 `orca.Backend` 事件循环持有同一个实例。使用当前队首的 `Receipt`，通过 `Backend.Next` 获取所需的帧，再把生成的帧交回 `Backend.Step`。两步共享调用方的本地时间。
+`var f orca.Fixture` 可直接使用。每个串行的 `orca.Backend` 事件循环持有同一个实例。使用当前队首的 `Receipt`，通过 `Backend.Next` 获取所需的帧，再把生成的帧交回 `Backend.Step`。两步共享调用方的本地时间。主循环在已提交的回合中使用 `Backend.StepCollect` 处理 `wait`、`probe` 和 `after`，使连续等待与重连后的观察分开计时。
 
 ```go
 need, err := backend.Next(q, item.ID, turn, now)
@@ -67,18 +96,18 @@ go vet ./orca
 
 ## 完整的 12 步自检
 
-从预置环境启动全新的 `station -offline-zones` 进程后，可复制以下 12 行。这里用固定编号串联整屏观察、派发、回执、任务和结果确认。已有会话需要使用实际返回的编号。查看第 4 行输出的 `assistants`，第 9 行应在同一终端完成答复，最后应显示 `pending=0` 和 `notices=0`。
+从预置环境启动全新的 `station -offline-zones` 进程后，可复制以下 12 行。这里用固定编号串联整屏观察、派发、回执、任务和结果确认。已有会话需要使用实际返回的编号。查看第 4 行输出的 `assistants`，第 9 行的 `assistants` 应在同一终端完成答复，最后应显示 `pending=0` 和 `notices=0`。
 
 ```jsonl
 {"op":"bridge-tick","tick":{"screen":{"title":"主控","rows":[{"side":"L","text":"此前的对话"}]}}}
 {"op":"bridge-tick","tick":{"screen":{"title":"项目组(3)","group":true,"rows":[]}}}
 {"op":"bridge-tick","tick":{"unread":["主控"]}}
 {"op":"bridge-tick","tick":{"dispatch":true,"screen":{"title":"主控","rows":[{"side":"L","text":"此前的对话"},{"side":"L","text":"请做一次本地自检"}]}}}
-{"op":"assistant-status"}
+{"op":"assistant-status","mode":"collect"}
 {"op":"dispatch-peek"}
 {"op":"bridge-tick","tick":{"elapsed_ms":2000,"receipt":{"id":"notice-req-000000000002-1","index":0,"evidence":{"title":"主控","before":[{"side":"L","text":"请做一次本地自检"}],"checks":[{"after":[{"side":"L","text":"请做一次本地自检"},{"side":"R","text":"[claude] 已开始处理"}]}]}}}}
 {"op":"compute","id":"req-000000000002","task":"自检"}
-{"op":"assistant","id":"req-000000000002","assistant":{"use_result":true}}
+{"op":"bridge-tick","tick":{"dispatch":true,"collect":[{"id":"req-000000000002","thread":"ext-claude","handle":"term_fixture-0000000000000001","use_result":true}]}}
 {"op":"dispatch-peek"}
 {"op":"bridge-tick","tick":{"elapsed_ms":2000,"receipt":{"id":"out-000000000003","index":0,"evidence":{"title":"主控","before":[{"side":"R","text":"[claude] 已开始处理"}],"checks":[{"after":[{"side":"R","text":"[claude] 已开始处理"},{"side":"R","text":"[claude] 算力站自检已完成。"}]}]}}}}
 {"op":"status"}

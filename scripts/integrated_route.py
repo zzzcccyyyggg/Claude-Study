@@ -28,15 +28,20 @@ def tick(step, rows=None, ms=1000, **values):
     return row
 
 
-def observed_text(step, item):
+def observed_text(step, item, before):
     check(item["to"] == PEER and item["parts"], "wrong text destination")
-    evidence = []
-    for text in item["parts"]:
-        before = [dict(side="L", text="合成前文")]
+    for index, text in enumerate(item["parts"]):
         after = before + [dict(side="R", text=text)]
-        evidence.append(dict(title=PEER, before=before, checks=[dict(after=after)]))
-    result = step("verify-delivery", "ack", id=item["id"], delivery=evidence)
-    check(result["id"] == item["id"], "text evidence not accepted")
+        # Delivery evidence is plain text. Intake can also include OCR and fetch data.
+        view = [dict(side=r["side"], text=r.get("text", r.get("ocr", ""))) for r in before]
+        evidence = dict(title=PEER, before=view, checks=[dict(after=view + [after[-1]])])
+        receipt = dict(id=item["id"], index=index, evidence=evidence)
+        result = tick(step, before, ms=3000, receipt=receipt, failed=["项目组"])
+        sent = result["delivery"]
+        check(sent["status"] == "sent" and sent["index"] == index and sent["id"] == item["id"]
+              and sent["done"] == (index == len(item["parts"]) - 1) and not result["assistants"], result)
+        before = after
+    return before
 
 
 def exercise(binary, root):
@@ -92,7 +97,7 @@ def exercise(binary, root):
               "attachment changed or duplicated on disk")
         early = step("dispatch-peek", "notice")
         check(early["kind"] == "ack" and early["request"] == rid, early)
-        observed_text(step, early)
+        with_ack = observed_text(step, early, new)
         request = dict(id=rid, task="ZIP打包", mode="background")
         job = step("compute", "submitted", **request)
         jid = job["job"]
@@ -117,22 +122,24 @@ def exercise(binary, root):
     with session() as step:
         live = step("runtime-status")
         check(not live["stations"] and "assistant" not in live and live["files"]["results"] == 1, live)
-        pending, = step("assistant-status")["items"]
+        pending, = step("assistant-status", mode="collect")["items"]
         check(pending["id"] == rid and pending["has_result"] and not pending["can_compute"], pending)
         step("compute", "error", **request)
-        done = step("assistant", id=rid, assistant=dict(use_result=True))
-        check(done["next"] == "completed" and done["handle"] == sent["handle"], done)
-        step("advance", "flushed", seconds=3)
+        observation = {key: pending[key] for key in ("id", "thread", "handle")}
+        check(all(sent[key] == value for key, value in observation.items()), pending)
+        done, = tick(step, ms=3000, collect=[dict(observation, use_result=True)])["assistants"]
+        check(done["next"] == "completed" and done["handle"] == sent["handle"]
+              and done["id"] == rid and done["steps"] == ["wait", "after"], done)
         offer = step("dispatch-peek", "outbox")
         check(offer["request"] == rid and offer["downloaded"] and offer["file"]["status"] == "offered"
               and offer["file"]["size"] == size and result["result"] in "".join(offer["parts"])
               and "attachment" not in offer, offer)
-        observed_text(step, offer)
+        with_offer = observed_text(step, offer, with_ack)
         filename = offer["file"]["name"]
         cmd = "/取 " + filename
         refused = message(step, "group", GROUP, "reply", sender="张三", text="@助手 " + cmd)
         check("attachment" not in refused and "receipt" not in refused, "group received a private file")
-        visible = new + [dict(side="R", text=offer["parts"][-1]), dict(side="L", text=cmd)]
+        visible = with_offer + [dict(side="L", text=cmd)]
         response = tick(step, visible, failed=["项目组"])
         claim, = response["items"]
         check(not response["assistants"] and claim["to"] == PEER and claim["file"]["status"] == "queued"
@@ -144,7 +151,9 @@ def exercise(binary, root):
         receipt = claim["receipt"]
         wrong = delivery(step, receipt, "其他会话", "unconfirmed")
         check(wrong["state"]["reason"] == "wrong-chat", wrong)
-        check(not step("runtime-status")["stations"], "station restarted to deliver a result")
+        live = step("runtime-status")
+        stats = live["assistant"]["stats"]
+        check(not live["stations"] and stats["submissions"] == 0 and stats["recovered"] == 1, live)
 
     with session() as step:
         check(delivery(step, receipt, PEER, "ack")["id"] == receipt, "valid receipt lost on restart")
@@ -163,7 +172,7 @@ def exercise(binary, root):
     print(f"1. 切回未读私聊，{fetch['polls']} 次检查后收到 {len(content)} 字节附件。重复画面未触发第二次派发。")
     print(f"2. {task['comm']} 将文字与文件交给 {task['work']}，站点 {worker['slot']} 返回 {size} 字节 ZIP。")
     print("   站端请求顺序为 " + " → ".join(job["requests"] + trace))
-    print("3. 第一次重启后采用已有成果，原私聊领取并解包。拒绝群聊冒领和其他会话确认。")
+    print("3. 第一次重启后，主循环核对原请求和终端，只收回已有成果，原私聊领取并解包。拒绝群聊冒领和其他会话确认。")
     print("4. 第二次重启后确认原回执，拒绝重复确认与重复领取。")
     return sum(counts), len(counts)
 

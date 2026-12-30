@@ -691,7 +691,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 			return nil, errNoTurn
 		}
-		next, e := z.backendStep(t, *q.Backend)
+		next, e := z.backendStep(t, *q.Backend, false)
 		if e != nil {
 			return nil, e
 		}

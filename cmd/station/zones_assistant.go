@@ -12,7 +12,23 @@ type assistantInput struct {
 	UseResult bool `json:"use_result,omitempty"`
 }
 
+func (a assistantInput) resolve(t *zoneTurn) (orca.AssistantInput, error) {
+	if a.UseResult {
+		if t.stationAnswer == "" || a.AssistantInput != (orca.AssistantInput{}) {
+			return orca.AssistantInput{}, errNoTurn
+		}
+		a.Answer = t.stationAnswer
+	}
+	if a.Validate() != nil {
+		return orca.AssistantInput{}, errNoTurn
+	}
+	return a.AssistantInput, nil
+}
+
 func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
+	if t.dispatch.failure != "" {
+		text = t.dispatch.failure
+	}
 	if z.legacyStorage || t.legacySplit {
 		return orca.SplitV5(text, t.agent, t.member)
 	}
@@ -22,12 +38,14 @@ func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
 	return orca.Split(text, t.agent, t.member)
 }
 
-func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, error) {
+func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (orca.Transition, error) {
 	if t == nil || t.job != nil {
 		return orca.Transition{}, errNoTurn
 	}
 	step := z.backend.Step
-	if z.legacyStorage {
+	if collecting {
+		step = z.backend.StepCollect
+	} else if z.legacyStorage {
 		step = z.backend.StepV5
 	}
 	next, e := step(z.queue, z.now, t.id, &t.terminal, f)
@@ -41,7 +59,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame) (orca.Transition, e
 		z.terminalOwners[t.session] = t.peer
 	}
 	z.fixture.ObserveTerminal(&z.backend, &t.terminal, f.Kind, next)
-	z.backendProgress(t, f.Kind, next)
+	z.backendProgress(t, f.Kind, next, collecting)
 	if !t.synthetic || f.Kind == "send" {
 		t.canCompute = f.Kind == "send" && next.Next == "wait"
 	}
@@ -70,7 +88,11 @@ func (z *zoneSession) canInspect(t *zoneTurn) bool {
 }
 
 func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
-	if z.legacyModel || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant}) {
+	// Preserve the original status response for clients comparing a
+	// pending request across upgrades. Only the collection view needs a handle.
+	collectView := q.Op == "assistant-status" && q.Mode == "collect"
+	if z.legacyModel || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" ||
+		(q.Mode != "" && !collectView) || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
 	if q.Op == "assistant-status" && q.Assistant == nil && q.ID == "" {
@@ -92,6 +114,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next
 				state["delay"] = next.Delay
+				if collectView && next.Next == "wait" && t.synthetic && !t.manualBackend {
+					state["handle"] = next.Handle
+				}
 				state["can_compute"] = t.canCompute
 				state["has_result"] = t.stationAnswer != ""
 			}
@@ -111,7 +136,7 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		if a != (assistantInput{}) {
 			return nil, errNoTurn
 		}
-		return row{"action": "assistant", "items": z.dispatchHeads()}, nil
+		return row{"action": "assistant", "items": z.dispatchHeads(nil)}, nil
 	}
 	for _, p := range z.queue.Pending() {
 		if p.ID != q.ID {
@@ -121,31 +146,34 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		if p.Position != 1 || !z.canObserve(t) {
 			return nil, errNoTurn
 		}
-		if a.UseResult {
-			if t.stationAnswer == "" || a.AssistantInput != (orca.AssistantInput{}) {
-				return nil, errNoTurn
-			}
-			a.Answer = t.stationAnswer
+		spec, err := a.resolve(t)
+		if err != nil {
+			return nil, err
 		}
-		if e := a.Validate(); e != nil {
-			return nil, errNoTurn
-		}
-		return z.assist(p, t, a.AssistantInput)
+		return z.assist(p, t, spec, false)
 	}
 	return nil, errNoTurn
 }
 
 // Freeze the queue heads first. A transition on one target must never
 // cause a second request on that same target to be claimed in this round.
-func (z *zoneSession) dispatchHeads() []row {
+func (z *zoneSession) dispatchHeads(collect map[string]*bridgeCollection) []row {
 	items := []row{}
 	for _, p := range z.queue.Pending() {
 		t := z.turns[p.ID]
-		if p.Position != 1 || !z.queue.Ready(p.ID) || !z.canObserve(t) || t.manualBackend {
+		if p.Position != 1 || !z.canObserve(t) || t.manualBackend {
 			continue
 		}
-		if out, err := z.assist(p, t, orca.AssistantInput{}); err == nil {
-			items = append(items, out)
+		// An observation can only advance the referenced submission. It
+		// never doubles as permission to submit or repeat this request.
+		if v := collect[p.ID]; v != nil {
+			if out, err := z.collectHead(p, t, v); err == nil {
+				items = append(items, out)
+			}
+		} else if z.queue.Ready(p.ID) {
+			if out, err := z.assist(p, t, orca.AssistantInput{}, false); err == nil {
+				items = append(items, out)
+			}
 		}
 	}
 	return items
@@ -153,7 +181,7 @@ func (z *zoneSession) dispatchHeads() []row {
 
 // Run synchronous, local observations up to one externally visible wait.
 // Do not poll in a tight loop or infer a reply from an elapsed timeout.
-func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput) (row, error) {
+func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput, collecting bool) (row, error) {
 	if t.manualBackend || t.session != p.Session || t.thread != p.Sender || t.work != p.Workspace || t.agent != p.Agent {
 		return nil, errNoTurn
 	}
@@ -191,7 +219,7 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput)
 			}
 			break
 		}
-		next, e := z.backendStep(t, frame)
+		next, e := z.backendStep(t, frame, collecting)
 		if e != nil {
 			break
 		}

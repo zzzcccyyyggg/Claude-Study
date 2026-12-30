@@ -13,20 +13,21 @@ import (
 // One tick consumes only supplied evidence. A switch is a request for
 // the next sample, never authority to read a chat under a different name.
 type bridgeTickInput struct {
-	Dispatch  bool           `json:"dispatch,omitempty"`
-	ElapsedMS int            `json:"elapsed_ms,omitempty"`
-	Screen    *bridgeView    `json:"screen,omitempty"`
-	Panel     *panelInput    `json:"panel,omitempty"`
-	List      *bridgeList    `json:"list,omitempty"`
-	Unread    []string       `json:"unread,omitempty"`
-	Mentions  []string       `json:"mentions,omitempty"`
-	Failed    []string       `json:"failed,omitempty"`
-	Receipt   *bridgeReceipt `json:"receipt,omitempty"`
-	Window    string         `json:"window,omitempty"`
-	Moved     bool           `json:"moved,omitempty"`
-	Moving    bool           `json:"moving,omitempty"`
-	Fault     string         `json:"fault,omitempty"`
-	FreeMB    *int64         `json:"free_mb,omitempty"`
+	Collect   []bridgeCollection `json:"collect,omitempty"`
+	Dispatch  bool               `json:"dispatch,omitempty"`
+	ElapsedMS int                `json:"elapsed_ms,omitempty"`
+	Screen    *bridgeView        `json:"screen,omitempty"`
+	Panel     *panelInput        `json:"panel,omitempty"`
+	List      *bridgeList        `json:"list,omitempty"`
+	Unread    []string           `json:"unread,omitempty"`
+	Mentions  []string           `json:"mentions,omitempty"`
+	Failed    []string           `json:"failed,omitempty"`
+	Receipt   *bridgeReceipt     `json:"receipt,omitempty"`
+	Window    string             `json:"window,omitempty"`
+	Moved     bool               `json:"moved,omitempty"`
+	Moving    bool               `json:"moving,omitempty"`
+	Fault     string             `json:"fault,omitempty"`
+	FreeMB    *int64             `json:"free_mb,omitempty"`
 }
 type bridgeView struct {
 	Title string           `json:"title"`
@@ -77,6 +78,7 @@ func (z *zoneSession) loopEvent(ctx context.Context, q zoneInput) (row, error) {
 }
 
 type cycleSample struct {
+	collect          map[string]*bridgeCollection
 	frame            *chatFrame
 	who              string
 	digest, list     [32]byte
@@ -92,6 +94,11 @@ func (z *zoneSession) sample(t *bridgeTickInput) (cycleSample, error) {
 		!slices.Contains([]string{"", "loop", "snapshot"}, t.Fault) {
 		return s, errNoTurn
 	}
+	collect, err := t.collections()
+	if err != nil || z.legacyPair && collect != nil {
+		return s, errNoTurn
+	}
+	s.collect = collect
 	id := fmt.Sprintf("loop-%x-%x", z.allocation, z.loop.serial+1)
 	if t.Panel != nil {
 		f, e := z.decodePanel(id, t.Panel)

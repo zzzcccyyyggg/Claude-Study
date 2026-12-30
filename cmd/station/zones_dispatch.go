@@ -42,6 +42,7 @@ type dispatchState struct {
 	lastReply       map[string]time.Time
 }
 type turnDispatch struct {
+	failure        string
 	cursor         deliveryCursor
 	marks, carried wxbridge.TimingMarks
 	early          bool
@@ -134,11 +135,16 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	}
 }
 
-func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transition) {
+func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transition, collecting bool) {
 	d := &t.dispatch
 	switch next.Next {
 	case "completed", "failed":
 		z.completed(t, next.Next == "completed")
+		if collecting && next.Next == "completed" && d.lastProblem == "unreachable" {
+			// The dispatcher enqueues the answer before the recovery notice.
+			z.progress(t, "reconnected", "又连上工作区了", true)
+			d.lastProblem = ""
+		}
 		return
 	}
 	if kind == "open" && d.started.IsZero() {
@@ -179,7 +185,15 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 		if why == "" {
 			why = "在等人确认"
 		}
-		z.progress(t, "blocked", "智能体停住了："+why+"。请在 Orca 里核对，处理完后继续等待答复。", true)
+		if collecting {
+			stop := "/停"
+			if t.member != "" {
+				stop += " " + t.peer
+			}
+			z.progress(t, "blocked", "智能体停住了："+why+"。要你在 Orca 里它的终端上处理，或者发 "+stop+" 打断；处理完以后答复会自动发回来", true)
+		} else {
+			z.progress(t, "blocked", "智能体停住了："+why+"。请在 Orca 里核对，处理完后继续等待答复。", true)
+		}
 	default:
 		if next.Delay <= 0 || next.Reason == "" || next.Reason == d.lastProblem {
 			return
@@ -194,6 +208,9 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 			switch next.Reason {
 			case "unreachable":
 				msg = unreachableText + "，这条留着，连上以后自动发，不用重发"
+				if collecting {
+					msg = unreachableText + "，智能体那边照样在做，连上以后自动把答复取回来，不用重发"
+				}
 			case "blocked":
 				msg = "智能体在终端里等确认（权限或信任提示），要你在 Orca 里处理，处理完自动接着发"
 			case "starting":
