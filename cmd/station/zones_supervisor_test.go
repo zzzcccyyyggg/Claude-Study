@@ -134,6 +134,10 @@ func TestSupervisorRejectsRollbackAndStaleLease(t *testing.T) {
 }
 
 func TestSupervisorLostStationIsNeverReplacedForWait(t *testing.T) {
+	scratch := t.TempDir()
+	for _, key := range []string{"TMP", "TMPDIR", "TEMP"} {
+		t.Setenv(key, scratch)
+	}
 	p := newTestSupervisor(t, false)
 	id, job, s := supervisedJob(t, p)
 	if e := s.worker.Kill(); e != nil {
@@ -165,6 +169,10 @@ func TestSupervisorLostStationIsNeverReplacedForWait(t *testing.T) {
 		if owner.slot != s {
 			t.Fatal("station replaced while waiting")
 		}
+	}
+	p.close()
+	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+		t.Fatal("station scratch survived process exit", entries, err)
 	}
 }
 

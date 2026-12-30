@@ -52,21 +52,11 @@ type zoneSupervisor struct {
 // cannot run its defers, and its file worker may still be draining EOF.
 func (p *zoneSupervisor) stopWorkspace() error {
 	p.child.close()
-	if p.scratch == "" {
-		return nil
+	if err := removeWorkerScratch(p.scratch); err != nil {
+		return err
 	}
-	until := time.Now().Add(3 * time.Second)
-	for {
-		err := os.RemoveAll(p.scratch)
-		if err == nil {
-			p.scratch = ""
-			return nil
-		}
-		if time.Now().After(until) {
-			return err
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
+	p.scratch = ""
+	return nil
 }
 
 func (p *zoneSupervisor) close() {

@@ -32,7 +32,35 @@ func (z *zoneSession) openStation() (*localSlot, error) {
 	} else if z.tools != "" {
 		args = append(args, z.tools)
 	}
-	return startStationProcessMode(exec.Command(exe, args...), z.vmEnabled)
+	// Isolate every station in its own parent-owned temporary directory.
+	// A killed child cannot run the defers in stationWorkerMode.
+	scratch, err := os.MkdirTemp("", "zones-station-")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Env = append(cmd.Environ(), "TEMP="+scratch, "TMP="+scratch, "TMPDIR="+scratch)
+	s, err := startStationProcessMode(cmd, z.vmEnabled, scratch)
+	if err != nil {
+		_ = removeWorkerScratch(scratch)
+	}
+	return s, err
+}
+
+// Only called with private directories created above or by the supervisor.
+// On Windows an exiting file worker may briefly still have a file open.
+func removeWorkerScratch(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	until := time.Now().Add(3 * time.Second)
+	for {
+		err := os.RemoveAll(dir)
+		if err == nil || time.Now().After(until) {
+			return err
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
 }
 
 // Keep the existing framed station protocol on stdin/stdout. The separate
@@ -87,9 +115,9 @@ func stationWorkerMode(tools string, vm bool) error {
 // The parent owns the write end. Closing it also gives the worker EOF
 // when this host exits without going through a graceful shutdown.
 func startStationProcess(cmd *exec.Cmd) (*localSlot, error) {
-	return startStationProcessMode(cmd, false)
+	return startStationProcessMode(cmd, false, "")
 }
-func startStationProcessMode(cmd *exec.Cmd, vm bool) (*localSlot, error) {
+func startStationProcessMode(cmd *exec.Cmd, vm bool, scratch string) (*localSlot, error) {
 	childIn, send, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -150,7 +178,7 @@ func startStationProcessMode(cmd *exec.Cmd, vm bool) (*localSlot, error) {
 		// An unexpected exit must also wake any pending gate calls.
 		conn.Close()
 		<-drained
-		s.done <- e
+		s.done <- errors.Join(e, removeWorkerScratch(scratch))
 	}()
 	if e := s.gateway.AttachLocal(conn); e != nil {
 		s.close()
