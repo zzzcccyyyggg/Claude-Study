@@ -6,10 +6,25 @@
 
 使用 64 位系统。检查脚本要求 Go 1.26+、Python 3.10+，不需要安装 Python 包。下列命令从仓库根目录执行。脚本指定本地 Go 工具链，不会下载缺少的版本。
 
-快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的九个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 723 次交互，启动 47 个会话进程，计数与单独运行相同。以下步骤可分别复测。
+在 Windows x64 或 64 位 Linux 上，[联调入口](../scripts/three_zones.py)构建一次站端，各场景在独立临时目录运行。
+
+| 命令 | 范围 | 交互 | 有效会话 |
+|---|---|---:|---:|
+| `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
+| `python scripts/three_zones.py --all` | 九组基础流程及十二组助手联调 | 1229 | 59 |
+
+`--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
+
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 13 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 21 组。默认九组的 JSON 字段保持不变。
+
+### 分别复测
 
 ```sh
 python scripts/check.py
+python scripts/orca_tool.py
+python scripts/orca_tool.py --large
+python scripts/orca_worktree.py
+python scripts/orca_targets.py
 python scripts/integrated_route.py
 python scripts/zones.py
 python scripts/bootstrap.py
@@ -60,7 +75,7 @@ python scripts/package_source.py
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
 | [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
 | [orca_tool.py](../scripts/orca_tool.py) | 助手提出 ZIP 请求，39 次交互。普通和 `--large` 两种输入分别核对小文件与分块传输。单独的 [13 项交接测试](../scripts/orca_tool_test.py) 已纳入 `check.py` |
-| [orca_targets.py](../scripts/orca_targets.py) | 155 次交互，3 个工作区会话进程，69 次测试 CLI 调用，另有 12 组启动拒绝。核对两位私聊联系人和群聊的隔离、换模型、ZIP 交付及名单撤销。[按目标配置](ORCA-TARGETS.md) |
+| [orca_targets.py](../scripts/orca_targets.py) | 155 次交互，3 个有效站端会话，69 次测试 CLI 调用，另有 12 组启动拒绝。核对两位私聊联系人和群聊的隔离、换模型、ZIP 交付及名单撤销。[按目标配置](ORCA-TARGETS.md) |
 | [orca_worktree.py](../scripts/orca_worktree.py) | 7 种有效启动，273 次交互和 154 次 CLI 调用。另核对 14 种错误启动及 7 份独立列表。[目录选择与复用](ORCA-WORKTREE.md) |
 | [orca_cli.py](../scripts/orca_cli.py) | 39 次交互，13 次独立 CLI 调用。先建终端，再复用并自动读取测试程序画面，核对 ZIP 内容和原会话归属。[实测边界](ORCA-PROCESS.md) |
 | [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |

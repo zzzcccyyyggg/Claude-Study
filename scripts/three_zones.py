@@ -1,4 +1,4 @@
-"""Run the three-zone offline acceptance suite against a single build."""
+"""Run the three-zone offline acceptance suite against a single station build."""
 
 import argparse
 from contextlib import redirect_stdout
@@ -26,21 +26,37 @@ CASES = (
     ("vm_files", "隔离区把两份私聊附件放入指定客机，停机再取并核对收件人", 57, 2),
 )
 
+# Each worktree or target configuration is a separate group. These scripts
+# return their combined event and session counts, not per-configuration counts.
+ASSISTANT_CASES = (
+    ("orca_tool", "助手请求打包，原私聊领取小文件", 39, 1, 1),
+    ("orca_tool_large", "助手请求打包，分块传输 650 KiB 附件", 39, 1, 1),
+    ("orca_worktree", "七种工作树配置、终端复用和模型切换", 273, 7, 7),
+    ("orca_targets", "三种多目标配置、联系人隔离和群聊回退", 155, 3, 3),
+)
 
-def exercise(binary, root):
+
+def exercise(binary, root, *, include_all=False):
     """Use a new directory for each scenario, sharing only the executable."""
     if not __debug__:
         raise RuntimeError("验收时请勿使用 -O")
     print("仅使用合成消息和临时目录，不会打开已有会话。")
     results = {}
-    for number, (name, title, count, processes) in enumerate(CASES, 1):
-        print(f"\n[{number}/{len(CASES)}] {title}", flush=True)
+    cases = [(*case, 1) for case in CASES]
+    if include_all:
+        cases.extend(ASSISTANT_CASES)
+    total = sum(case[-1] for case in cases)
+    completed = 0
+    for name, title, count, processes, groups in cases:
+        number = str(completed + 1) if groups == 1 else f"{completed + 1}-{completed + groups}"
+        print(f"\n[{number}/{total}] {title}", flush=True)
         work = root / name
         work.mkdir()
-        case = import_module(name)
+        large = name == "orca_tool_large"
+        case = import_module("orca_tool" if large else name)
         if Path(case.__file__).resolve().parent != Path(__file__).resolve().parent:
             raise RuntimeError("示例来源不符合预期")
-        result = case.exercise(binary, work)
+        result = case.exercise(binary, work, large=True) if large else case.exercise(binary, work)
         if name in {"resume", "upload_resume"}:
             result = result["events"], result["processes"]
         elif name == "pair_retry":
@@ -48,13 +64,20 @@ def exercise(binary, root):
         if result != (count, processes):
             raise RuntimeError(f"{title} 次数不一致 {result}")
         results[name] = dict(events=result[0], sessions=result[1])
+        completed += groups
+        if include_all:
+            results[name]["groups"] = groups
         print(f"已通过 {count} 次交互，启动 {processes} 个会话进程。")
-    return dict(events=sum(v["events"] for v in results.values()),
-                sessions=sum(v["sessions"] for v in results.values()), cases=results)
+    summary = dict(events=sum(v["events"] for v in results.values()),
+                   sessions=sum(v["sessions"] for v in results.values()), cases=results)
+    if include_all:
+        summary["groups"] = completed
+    return summary
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调")
     parser.add_argument("--json", action="store_true", help="向标准输出写入汇总 JSON，过程写入标准错误")
     args = parser.parse_args()
     with redirect_stdout(sys.stderr if args.json else sys.stdout):
@@ -62,8 +85,9 @@ def main():
             root = Path(tmp).resolve()
             binary = root / ("station.exe" if os.name == "nt" else "station")
             build(binary)
-            result = exercise(binary, root)
-        print(f"\n全部通过。{result['events']} 次交互，{result['sessions']} 个会话进程。临时目录已清理。")
+            result = exercise(binary, root, include_all=args.all)
+        prefix = f"{result['groups']} 组" if args.all else ""
+        print(f"\n{prefix}全部通过。{result['events']} 次交互，{result['sessions']} 个会话进程。临时目录已清理。")
     if args.json:
         print(json.dumps(result, sort_keys=True))
 

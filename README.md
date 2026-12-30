@@ -2,19 +2,24 @@
 
 从一条带附件的微信消息开始，跟踪它如何进入指定工作区，交给选定的电脑处理，再把结果交还给原会话。这个仓库集中维护三个区域的 Go 实现、接口、合成测试和验证记录。
 
-**[运行完整示例](#运行完整示例) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
+**[运行联调](#运行联调) · [打开本机面板](#打开本机面板) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
 本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在主进程运行。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。默认助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
-## 先跑一条完整链路
+## 运行联调
 
-安装 Go 1.26+ 和 Python 3.10+ 后，在仓库根目录执行以下命令。它只编译一次，依次验证未读会话与消息派发、配对与撤权、四分区迁移、待发附件、原会话领取、双向断点续传、迁移后延迟生成的文件归属和客机文件往返。全程使用临时目录和合成消息。
+在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 21 组联调**。
 
 ```sh
-python scripts/three_zones.py
+python scripts/three_zones.py --all
 ```
 
-九组都通过时，会看到 **723 次交互，47 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
+脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。通过时共 **1229 次交互、59 个有效会话**。脚本只使用合成数据和临时目录。
+
+- **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
+- **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
+
+### 单独复测某个流程
 
 **跟踪助手请求打包**可运行 `python scripts/orca_tool.py`。第二轮的测试助手会提出一个只针对本轮附件的 ZIP 请求。隔离区校验入件、终端和工作区，把一次任务结果交回助手。微信通信区读到带文件名的答复后，原私聊才能领取。加 `--large` 可检查分块上传和下载。[查看请求格式和验证边界](docs/ORCA-TOOL.md)。两次演示都使用固定测试逻辑，不连接真实模型。
 
@@ -70,9 +75,9 @@ go run ./cmd/station -offline-panel demo
 
 运行 `python scripts/package_windows.py`，在 `dist` 下取得源码包、Windows x64 体验包和各自的 SHA-256 校验文件。解压体验包后，双击 `demo.cmd` 打开示例面板，或用 `empty.cmd` 从空白环境开始。双击 `runtime.cmd` 可直接看 17 步历史恢复与跨进程打包。用 `archives.cmd` 可查回发送失败的答复，核对 31 天后的过期清理。另附 `cycle.cmd`、`inbound.cmd`、`terminal.cmd` 和 `lifecycle.cmd`，分别演示消息处理、附件打包、助手中断和分区启动失败后的恢复。运行体验包无需 Go 或 Python。可选的截图识别需另备源码、Python 和本地模型。程序未签名，仅供本机离线测试。
 
-## 运行完整示例
+## 单独运行消息与面板示例
 
-准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。默认示例只用标准库。Linux 可将 `python` 换成 `python3`。
+以下是独立的 93 步示例。准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。Linux 可将 `python` 换成 `python3`。
 
 ```sh
 git clone https://github.com/zzzcccyyyggg/Claude-Study.git
