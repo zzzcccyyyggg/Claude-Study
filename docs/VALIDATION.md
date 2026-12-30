@@ -6,8 +6,11 @@
 
 使用 64 位系统。检查脚本要求 Go 1.26+、Python 3.10+，不需要安装 Python 包。下列命令从仓库根目录执行。脚本指定本地 Go 工具链，不会下载缺少的版本。
 
+快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的六个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 416 次交互，启动 29 个会话进程，计数与单独运行相同。以下步骤可分别复测。
+
 ```sh
 python scripts/check.py
+python scripts/integrated_route.py
 python scripts/zones.py
 python scripts/bootstrap.py
 python scripts/maintenance.py
