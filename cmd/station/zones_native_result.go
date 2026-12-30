@@ -19,6 +19,7 @@ import (
 // submitted assistant turn. The native queue is still sent. No new reply,
 // task capability, worker handle or delivery receipt is created at import.
 type nativeResult struct {
+	Source  string             `json:"source,omitempty"`
 	Answer  string             `json:"answer"`
 	Task    string             `json:"task"`
 	Slot    int                `json:"slot"`
@@ -105,15 +106,22 @@ func (r nativeResult) validSummary() bool {
 	if !known || r.Task == "图片批量" || len(r.Files) > maxPCMembers || len(r.Files) == 0 && r.Files != nil {
 		return false
 	}
-	if len(r.Files) == 0 && !r.Batch {
+	if len(r.Files) == 0 && !r.Batch && r.Source == "" {
 		switch r.Answer {
 		case "算力任务已取消。", "算力任务未完成，请检查输入和算力站状态。", "算力站已完成任务，但本次会话的剩余容量不足，未下载成果。", "文件未能发布到当前会话。":
 			return true
 		}
 	}
-	for _, file := range r.Files {
-		if !validNativeOutputName(r.Task, file.Name) {
+	if r.Source != "" {
+		if r.Batch || len(r.Files) != 1 || r.Task == "ZIP解包" || r.Source == r.Files[0].Name ||
+			!validNativeOutputName(r.Task, r.Source) || !validPCNames("成果/"+r.Source, r.Files[0].Name) {
 			return false
+		}
+	} else {
+		for _, file := range r.Files {
+			if !validNativeOutputName(r.Task, file.Name) {
+				return false
+			}
 		}
 	}
 	var count, size, failed int64
@@ -218,7 +226,7 @@ func (z *zoneSession) storeResult(tree wxbridge.BridgeTree, meta *nativeIndex, t
 	if t.stationAnswer == "" || t.canCompute || t.decision != nil || t.presented || t.guest != nil || t.manualBackend || t.images != nil && len(t.images.pending) > 0 {
 		return errNative
 	}
-	r := &nativeResult{Answer: t.stationAnswer, Task: t.stationTask, Slot: t.stationSlot, Batch: t.members != nil}
+	r := &nativeResult{Source: t.stationSource, Answer: t.stationAnswer, Task: t.stationTask, Slot: t.stationSlot, Batch: t.members != nil}
 	if t.output != nil {
 		if t.channel == nil || len(t.output.Data) != 0 || !z.storedFiles(t.peer) {
 			return errNative
@@ -286,7 +294,7 @@ func (z *zoneSession) restoreResult(tree wxbridge.BridgeTree, meta *nativeIndex,
 		t.channel = c
 		t.scanner.Scan(at, files)
 	}
-	t.stationAnswer, t.stationSlot, t.stationTask = r.Answer, r.Slot, r.Task
+	t.stationAnswer, t.stationSlot, t.stationTask, t.stationSource = r.Answer, r.Slot, r.Task, r.Source
 	return nil
 }
 

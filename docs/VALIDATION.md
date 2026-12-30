@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 41 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十组流程 | 2788 | 132 |
+| `python scripts/three_zones.py --all` | [完整 42 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十一组流程 | 2857 | 136 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 33 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 41 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 34 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 42 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 41 组。三次管理子进程替换不另计会话。
+`--all` 按下表顺序运行第 22 至 42 组。三次管理子进程替换不另计会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -40,7 +40,8 @@
 | 38 | [assistant_components](ASSISTANT-COMPONENTS.md) | 103 | 5 |
 | 39 | [assistant_policy](ASSISTANT-POLICY.md) | 90 | 4 |
 | 40 | [assistant_handoff](ASSISTANT-HANDOFF.md) | 52 | 4 |
-| 41 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
+| 41 | [assistant_deferred](ASSISTANT-DEFERRED.md) | 69 | 4 |
+| 42 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
 
 ### 分别复测
 
@@ -120,6 +121,7 @@ python scripts/package_source.py
 | [integrated_route.py](../scripts/integrated_route.py) | 36 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 107 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
+| [assistant_deferred.py](../scripts/assistant_deferred.py) | 保留自动取件兼容流程，显式等待后取件，拒绝错误站点、重复取件和未取件的普通导出 |
 | [assistant_handoff.py](../scripts/assistant_handoff.py) | 取回二号站 ZIP 后迁移整机，核对原终端及收件人，拒绝过期回执和损坏文件 |
 | [assistant_policy.py](../scripts/assistant_policy.py) | 空备注站点、续期、临时撤权和原站收取，重启后确认交付 |
 | [assistant_components.py](../scripts/assistant_components.py) | 组件关闭时迁移 ZIP，重新打开后领取，携回执再次迁移并确认一次 |
@@ -215,9 +217,12 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,198 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,212 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 17 版记录，覆盖过期、离线、重启和解除配对 |
+| [分步取件，断网 Linux 客机](ASSISTANT-DEFERRED.md) | 80 项专项测试，69 次交互 | 4 个会话。客机另跑待答复迁移、续期、组件、模式和 WebP 共 349 次交互。专项测试有重合，不累加 |
+| [等待与取件对照](ASSISTANT-DEFERRED.md) | 102 项，6 个会话 | 123 次交互。单站内联小文件，核对等待末尾、退出码、取件显示、文件字节和迁移，不包含活跃任务的跨设备恢复 |
+| [自动取件旧版升级](ASSISTANT-DEFERRED.md) | 63 次交互，6 个会话 | `2e3403c` 写入的 12 条旧记录逐字节不变。追加 25 条记录，待取件副本冷启动不能取件，已取件副本冷启动可交付 |
 | [待答复成果，断网 Linux 客机](ASSISTANT-HANDOFF.md) | 66 项专项测试，52 次交互 | 4 个会话。客机另跑续期、组件、模式和 WebP 共 297 次交互。各行专项测试有重合，不累加 |
 | [待答复成果跨版本恢复](ASSISTANT-HANDOFF.md) | 50 次交互，5 个会话 | `6f10eb5` 的含历史备份恢复后，12 条原记录和 ZIP 保持一致，再用普通目录迁移，原私聊领取一次 |
 | [续期与交付，断网 Linux 客机](ASSISTANT-POLICY.md) | 58 项专项测试，90 次交互 | 4 个会话。在同一客机另跑组件、模式和 WebP 的 207 次交互 |

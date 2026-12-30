@@ -96,7 +96,7 @@ python -B scripts/bridge_files.py
 
 | 场景 | 可以迁移的内容 |
 |---|---|
-| [二号站打包](ASSISTANT-HANDOFF.md) | 离线助手的 `wait` 成功后还会自动请求 `get`，已核验的 ZIP 随答复迁移。留存的原版 `pc wait` 只等待任务并显示结果摘要，下载站端文件需要另用 `pc get`。 |
+| [二号站打包](ASSISTANT-HANDOFF.md) | 本例省略了[分步取件选项](ASSISTANT-DEFERRED.md)，`wait` 成功后还会自动请求 `get`，已核验的 ZIP 随答复迁移。留存的原版 `pc wait` 只等待任务并显示结果摘要，下载站端文件需要另用 `pc get`。 |
 | [ZIP 解包](ASSISTANT-MULTI-GET.md) | 仅保留本轮通过 `pc get` 实际取回的成员，按取回顺序恢复。只有解包摘要、尚未取回成员时，需先在原站取件。 |
 | [图片批量](ASSISTANT-IMAGE-BATCH.md) | 全部任务收尾后可保存本轮成功取回的图片，按原输入顺序恢复。若还有待收取的任务，先在原会话按编号执行 `wait`。 |
 

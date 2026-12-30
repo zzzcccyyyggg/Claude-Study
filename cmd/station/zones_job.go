@@ -182,12 +182,16 @@ func (z *zoneSession) findStationJob(id string) *zoneTurn {
 // bytes. Replaying the observation must use the stored result only.
 func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, error) {
 	interrupt := q.Mode == "interrupt-download" && q.Op == "wait"
-	if z.legacyWorkflow || q.Mode != "" && !interrupt || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Mode: q.Mode}) {
+	deferGet := q.Op == "wait" && q.Mode == deferredMode
+	if z.legacyWorkflow || q.Mode != "" && !interrupt && !deferGet || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
 	t := z.findStationJob(q.ID)
 	if !z.authorized(t) || !z.manager.CanCollectStationJob(z.comm, t.work, t.stationSlot) ||
 		(len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil) {
+		return nil, errNoTurn
+	}
+	if deferGet && (!canDeferStation(t) || z.manager.AuthorizeFiles(z.comm, t.work) != nil) {
 		return nil, errNoTurn
 	}
 	p := t.job
@@ -227,13 +231,20 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				return nil, errNoTurn
 			}
 		} else {
+			if deferGet {
+				run = context.WithValue(run, deferFixedGet{}, true)
+			}
 			if interrupt {
 				run = context.WithValue(run, receiveInterrupt{}, true)
 			}
 			traces := []string{}
+			var states []string
 			for {
 				job, err = s.wait(run, q.ID)
 				traces = append(traces, job.Trace...)
+				if deferGet {
+					states = append(states, job.State)
+				}
 				if run.Err() != nil {
 					return nil, run.Err()
 				}
@@ -263,6 +274,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				}
 			}
 			job.Trace = traces
+			if job.WaitInfo != nil {
+				job.WaitInfo.States = states
+			}
 		}
 		snap := s.lastStatus()
 		region := s.region
@@ -272,6 +286,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		}
 	}
 
+	if deferGet && !validDeferredWait(job, failed) || !deferGet && job.Deferred != nil {
+		return nil, errRestore
+	}
 	if job.ID != q.ID || job.Task != p.task || !validSlotJob(job.ID, job.Task, job.State) ||
 		(q.Op == "cancel" && (failed || job.File != nil || job.Text != "")) ||
 		(q.Op == "wait" && slotJobPending(job.State)) ||
@@ -323,6 +340,17 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 	case failed || job.State != "done":
 		out["action"] = "failed"
 		text = stationFailure(job, out)
+	case job.Deferred != nil:
+		// The assistant has a station path, not workspace attachment bytes.
+		// Keep use_result unavailable until an explicit get succeeds.
+		t.deferred = job.Deferred
+		t.inputs, t.canCompute = nil, false
+		out["path"], out["result"] = job.Deferred.Path, job.Text
+		out["stdout"], out["exit_code"] = job.WaitInfo.stdout(job), 0
+		if job.Deferred.Bytes >= 0 {
+			out["size"] = job.Deferred.Bytes
+		}
+		return out, nil
 	case job.File != nil && z.publish(t, job.File) != nil:
 		out["action"] = "failed"
 		text = "文件未能发布到当前会话。"
@@ -385,6 +413,9 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 		for _, id := range slices.Sorted(maps.Keys(r.turns)) {
 			t := r.turns[id]
 			// Explicit removal retires the binding even if that slot number is reused.
+			if t.deferred != nil && (slot == 0 || t.stationSlot == slot) {
+				t.deferred = nil
+			}
 			if t.guest != nil && (slot == 0 || t.guest.slot == slot) || t.job != nil && (slot == 0 || t.stationSlot == slot) ||
 				t.upload != nil && (slot == 0 || t.upload.slot == slot) {
 				if err := z.lostStationJob(t); err != nil {
@@ -409,6 +440,12 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if q.Mode == deferredMode {
+		return rec.validDeferred()
+	}
+	if o := rec.Outcome; o != nil && (o.Job.WaitInfo != nil || o.Job.Deferred != nil || slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Deferred != nil || j.WaitInfo != nil })) {
+		return false
+	}
 	if q.Op == "pc-image-batch" {
 		return rec.Revision >= 13 && validPCImages(q, rec.Outcome)
 	}

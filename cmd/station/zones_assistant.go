@@ -107,7 +107,7 @@ func (z *zoneSession) canObserve(t *zoneTurn) bool {
 }
 
 func (z *zoneSession) canInspect(t *zoneTurn) bool {
-	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
+	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil && t.deferred == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
 }
 
 func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
@@ -162,6 +162,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				}
 				state["can_compute"] = t.canCompute
 				state["has_result"] = t.stationAnswer != ""
+				if t.deferred != nil {
+					state["pending_get"], state["slot"], state["task"] = t.deferred.Path, t.stationSlot, t.stationTask
+				}
 			}
 			states = append(states, state)
 		}

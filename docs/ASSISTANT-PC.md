@@ -24,6 +24,7 @@
 {"op":"assistant-pc","id":"原请求编号","pc":{"thread":"ext-codex","handle":"原终端句柄","argv":["pc","wait","站端返回的任务编号"]}}
 ```
 
+- 普通单文件后台任务可以[先 `wait` 再 `get`](ASSISTANT-DEFERRED.md)。在等待事件中设 `pc.defer_get=true`，成功后由原助手显式取到 `data/transfer/out/`。省略这个字段时保留自动取件行为。
 - 仅接受已提交、处在等待阶段的队首助手回合。请求编号、会话线程和终端句柄必须同时匹配。冷导入的会话若带有 `origin`，将该值原样放在 `pc.origin`。在启动后台任务之前保存这些字段。后台期间，`assistant-status` 显示 `wait-station` 和任务号。图片批量的 `jobs` 列出仍需 `wait` 的编号，`pc jobs` 则查询所选站保留的本轮任务。
 - `argv` 从单独的 `pc` 开始。前置 `--站 1`、`--站 2`、`--站 3` 选择本次查询或提交的首站，省略使用当前选择。单站模式不能显式指定其他站点。未配对站点会被拒绝。选择首站不会改变之后的默认站点。
 - [工具链](ASSISTANT-TOOLCHAIN.md)在临时客机中查询、核对和移除合成回执。支持 `list`、`add`、`rm` 与 `apt`。可用 `jobs` 查询或用 `wait` 重读本轮工具链任务输出，不支持取消这类任务。

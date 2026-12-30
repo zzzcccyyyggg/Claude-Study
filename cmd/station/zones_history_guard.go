@@ -382,7 +382,7 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		}
 	case q.Op == "pc-get":
 		reserveResult(true)
-		if q.Mode != "" {
+		if q.Mode != "" && q.Mode != deferredMode {
 			// One durable outcome contains the whole batch. Reserve enough
 			// room for each transfer trace and the following notices.
 			events += 2 * (len(q.Params) - 1)

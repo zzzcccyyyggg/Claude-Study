@@ -9,19 +9,20 @@ import (
 // pcCommand contains a fixed station operation. Paths are logical names
 // or inbound references, never host paths or a command line to run.
 type pcCommand struct {
-	Op         string
-	Slot       int
-	Task       string
-	Params     []string
-	Background bool
-	Job        string
-	JSON       bool
-	Force      bool
-	Yes        bool
-	Recursive  bool
-	Many       bool
-	DryRun     bool
-	WithGit    bool
+	ExplicitOut bool
+	Op          string
+	Slot        int
+	Task        string
+	Params      []string
+	Background  bool
+	Job         string
+	JSON        bool
+	Force       bool
+	Yes         bool
+	Recursive   bool
+	Many        bool
+	DryRun      bool
+	WithGit     bool
 }
 
 // parsePCCommand reads an already tokenized workspace request. Station

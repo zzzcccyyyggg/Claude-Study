@@ -17,9 +17,14 @@ import (
 // validate a later observation, never the staging buffers or the output.
 type slotJobCheck struct {
 	readyImage                   *station.OutputFile
+	imageBatch                   bool
 	task, name, digest, expected string
 	size                         int64
 }
+
+// The workspace can defer collection for an explicit wait. This flag stays
+// on the private relay and never changes the station's wire protocol.
+type deferFixedGet struct{}
 
 var slotJobID = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 var errSlotJob = errors.New("任务编号、名称或状态不符")
@@ -121,7 +126,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	if _, exists := s.checks[job.ID]; exists {
 		return t, errSlotJob
 	}
-	ref := slotJobCheck{task: kind}
+	ref := slotJobCheck{task: kind, imageBatch: attempt.imageBatch}
 	if kind == "文件校验" {
 		if staged != nil {
 			_, info, _ := staged.source(attempt.sources[0])
@@ -199,11 +204,15 @@ func (s *localSlot) cancel(ctx context.Context, id string) (labTask, error) {
 }
 
 func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, error) {
+	deferred := ctx.Value(deferFixedGet{}) == true
+	if deferred && (action != "wait" || ctx.Value(receiveInterrupt{}) == true) {
+		return labTask{}, errSlotJob
+	}
 	if s.proxy != nil {
 		return s.remoteAction(ctx, action, id)
 	}
 	ref, ok := s.checks[id]
-	if !ok || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" && action != "collect-image" {
+	if !ok || deferred && ref.imageBatch || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" && action != "collect-image" {
 		return labTask{}, errSlotJob
 	}
 	t := labTask{ID: id, Task: ref.task}
@@ -286,6 +295,25 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 	return t, nil
 }
 
+// A suffix alone is insufficient: two valid job ids can end in the same
+// "-id". Check the entire fixed filename, including the worker's prefix.
+func validDeferredOutput(id, task string, file station.OutputFile) bool {
+	name := path.Base(file.Path)
+	if !validSlotJob(id, task, "done") || task == "ZIP解包" || file.Path != "成果/"+name ||
+		!station.ValidSharedName(name) || !validNativeOutputName(task, name) ||
+		file.Bytes > gate.LocalAttachmentLimit || file.Bytes <= 0 && !(task == "视频抽帧" && file.Bytes == -1) {
+		return false
+	}
+	prefix, _, _ := strings.Cut(nativeFixedOutput[task], ".")
+	switch {
+	case isPCImageTask(task):
+		prefix = "image"
+	case task == "响度统一":
+		prefix = "loudness"
+	}
+	return name == prefix+"-"+id+path.Ext(name)
+}
+
 func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.JobInfo, ref slotJobCheck) (labTask, error) {
 	if e := ctx.Err(); e != nil {
 		return t, e
@@ -294,6 +322,10 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 		return t, errSlotJob
 	}
 	kind := ref.task
+	deferred := ctx.Value(deferFixedGet{}) == true
+	if deferred && (ref.imageBatch || job.Checksum != nil || job.Unpacked != nil || job.Output == nil && job.Frame == nil) {
+		return t, errSlotJob
+	}
 	if kind == "文件校验" && job.Checksum == nil {
 		return t, errors.New("算力任务缺少校验结果")
 	}
@@ -315,6 +347,29 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 			ext == "" || !strings.HasSuffix(strings.TrimSuffix(name, ext), "-"+job.ID) ||
 			job.Frame != nil && job.Frame.Path != job.Output.Path {
 			return t, errors.New("成果超出演示下载范围")
+		}
+		if deferred {
+			file := *job.Output
+			if frame := job.Frame; frame != nil && (kind != "视频抽帧" || frame.Width < 1 || frame.Width > 8192 ||
+				frame.Height < 1 || frame.Height > 8192 || frame.Width*frame.Height > 16777216) {
+				return t, errSlotJob
+			}
+			if !knownSize {
+				file.Bytes = -1
+			}
+			if !validDeferredOutput(job.ID, kind, file) {
+				return t, errSlotJob
+			}
+			t.Deferred = &file
+			t.WaitInfo = &fixedWait{Frame: job.Frame, Query: job.Query, Loudness: job.Loudness}
+			if !t.WaitInfo.valid(t) {
+				return labTask{}, errSlotJob
+			}
+			if f := s.folderResult(job.ID, file.Path, false); f != nil {
+				f.fixedTask, f.deferred = kind, file
+			}
+			t.Text = file.Path
+			return t, nil
 		}
 		data, err := s.fetchOutput(ctx, &t, *job.Output, knownSize)
 		if err != nil {

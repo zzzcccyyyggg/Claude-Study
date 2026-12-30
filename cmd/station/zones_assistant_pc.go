@@ -8,10 +8,11 @@ import (
 // A local observation from an already submitted assistant turn. No command
 // string is parsed from the chat, and argv never launches a process.
 type assistantPCInput struct {
-	Handle string   `json:"handle"`
-	Thread string   `json:"thread"`
-	Origin string   `json:"origin,omitempty"`
-	Argv   []string `json:"argv"`
+	DeferGet bool     `json:"defer_get,omitempty"`
+	Handle   string   `json:"handle"`
+	Thread   string   `json:"thread"`
+	Origin   string   `json:"origin,omitempty"`
+	Argv     []string `json:"argv"`
 }
 
 // The first lookup station affects live wait/cancel availability only.
@@ -56,7 +57,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return bad()
 		}
 		cmd, err := parsePCInputs(v.Argv, t.inputs, true)
-		if err != nil {
+		if err != nil || v.DeferGet && cmd.Op != "wait" {
 			return bad()
 		}
 		switch cmd.Op {
@@ -68,6 +69,13 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return out, nil
 		case "pc-ls", "pc-du", "pc-get", "pc-tool-wait":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.Op == "pc-get" && t.deferred != nil {
+				if !cmd.ExplicitOut || cmd.Many || len(cmd.Params) != 2 || cmd.Params[0] != t.deferred.Path {
+					return bad()
+				}
+				out.Mode = deferredMode
+				return out, nil
+			}
 			if cmd.Many {
 				out.Mode = "many"
 				if cmd.Yes {
@@ -117,7 +125,14 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 					return bad()
 				}
 			}
-			return zoneInput{Op: cmd.Op, ID: cmd.Job, Slot: cmd.Slot}, nil
+			out := zoneInput{Op: cmd.Op, ID: cmd.Job, Slot: cmd.Slot}
+			if v.DeferGet {
+				if !canDeferStation(t) {
+					return bad()
+				}
+				out.Mode = deferredMode
+			}
+			return out, nil
 		}
 	}
 	return bad()

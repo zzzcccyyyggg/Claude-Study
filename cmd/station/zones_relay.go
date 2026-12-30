@@ -41,6 +41,7 @@ type stationCall struct {
 	Region                       proto.WorkspaceRegion
 	Background, Interrupt, Claim bool
 	ImageBatch                   bool
+	DeferGet                     bool
 	Task                         string
 	Inputs                       []labFile
 	Params                       []string
@@ -71,7 +72,7 @@ type stationReply struct {
 // A key is meaningful only during the lifetime of this single supervisor.
 func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func() bool) (stationReply, error) {
 	a := c.Address
-	if a.Comm == "" || a.Work == "" || a.Slot < 1 || a.Slot > 3 {
+	if a.Comm == "" || a.Work == "" || a.Slot < 1 || a.Slot > 3 || c.DeferGet && (c.Op != "wait" || c.Interrupt) {
 		return stationReply{}, errRestore
 	}
 	owner := p.stations[a]
@@ -123,6 +124,9 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 	case "forget":
 		s.forget(c.ID)
 	case "wait", "cancel", "collect-image":
+		if c.DeferGet {
+			ctx = context.WithValue(ctx, deferFixedGet{}, true)
+		}
 		if c.Interrupt {
 			ctx = context.WithValue(ctx, receiveInterrupt{}, true)
 		}
@@ -232,6 +236,7 @@ func (s *localSlot) remoteAction(ctx context.Context, action, id string) (labTas
 		return labTask{}, ctx.Err()
 	}
 	budget, _ := ctx.Value(stationResultBudget{}).(int64)
-	v, e := s.remote(stationCall{Op: action, ID: id, Budget: budget, Interrupt: ctx.Value(receiveInterrupt{}) == true}, nil)
+	v, e := s.remote(stationCall{Op: action, ID: id, Budget: budget, Interrupt: ctx.Value(receiveInterrupt{}) == true,
+		DeferGet: ctx.Value(deferFixedGet{}) == true}, nil)
 	return v.Job, e
 }

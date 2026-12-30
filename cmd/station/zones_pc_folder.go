@@ -18,6 +18,8 @@ import (
 type stationFolder struct {
 	job, request string
 	imageBatch   bool
+	fixedTask    string
+	deferred     station.OutputFile
 	batches      []folderBatch
 	results      []string
 	tree         string
@@ -42,17 +44,19 @@ func (s *localSlot) recordFolder(id string, a *uploadAttempt, paths []string) {
 	s.folders = append(s.folders, f)
 }
 
-func (s *localSlot) folderResult(id, name string, tree bool) {
+func (s *localSlot) folderResult(id, name string, tree bool) *stationFolder {
 	for i := len(s.folders) - 1; i >= 0; i-- {
 		if f := &s.folders[i]; f.job == id {
+			f.fixedTask, f.deferred = "", station.OutputFile{}
 			if tree {
 				f.tree = name
 			} else {
 				f.results = []string{name}
 			}
-			return
+			return f
 		}
 	}
+	return nil
 }
 
 type pcFolderRequest struct {
@@ -116,7 +120,18 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 	}
 	f := s.folderFor(q)
 	var staged *pcFolderReply
-	st := s.pcStageFor(q.Request)
+	var st *pcStage
+	if q.Op == "pc-get-fixed" {
+		// Authenticate the flat result before combining any virtual stage
+		// or VM paths. Both the wait receipt and this live grant must agree.
+		if f.job != q.Job || f.request != q.Request || f.imageBatch || f.tree != "" ||
+			len(f.results) != 1 || f.results[0] != rel || f.deferred.Path != rel ||
+			!validDeferredOutput(f.job, f.fixedTask, f.deferred) {
+			return nil, errNoTurn
+		}
+	} else {
+		st = s.pcStageFor(q.Request)
+	}
 	if st != nil && (st.job == q.Job || st.job == "" && f.imageBatch) {
 		for name := range st.results {
 			f.results = append(f.results, name)
@@ -151,7 +166,7 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			}
 		}
 		return &pcFolderReply{Usage: &u}, nil
-	case "pc-ls", "pc-get":
+	case "pc-ls", "pc-get", "pc-get-fixed":
 		if q.Op == "pc-get" && (f.tree == "" || !strings.HasPrefix(rel, f.tree+"/")) {
 			return nil, errNoTurn
 		}
@@ -190,6 +205,15 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			return nil, errNoTurn
 		}
 		task := labTask{ID: f.job, Task: "ZIP解包", State: "done"}
+		if q.Op == "pc-get-fixed" {
+			// A later listing cannot upgrade a frame-only wait into a
+			// block-transfer grant. A known size must still match exactly.
+			if e.Size == 0 || f.deferred.Bytes == -1 && e.Size > station.InlineBytes ||
+				f.deferred.Bytes != -1 && e.Size != f.deferred.Bytes {
+				return nil, errNoTurn
+			}
+			task.Task = f.fixedTask
+		}
 		data, err := s.fetchOutput(ctx, &task, station.OutputFile{Path: rel, Bytes: e.Size}, true)
 		if err != nil {
 			s.clearReceiver(f.job)

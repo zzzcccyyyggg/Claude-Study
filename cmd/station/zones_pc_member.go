@@ -66,6 +66,7 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 	}
 	c.Params = []string{p}
 	if get {
+		c.ExplicitOut = len(rest) == 2
 		dest := path.Base(rel)
 		if len(rest) == 2 && rest[1] != pcOutDir {
 			if !strings.HasPrefix(rest[1], pcOutDir) {
@@ -95,7 +96,14 @@ func validPCMember(q zoneInput, j labTask, legacy bool) bool {
 	if len(q.Params) != 2 || !validPCNames(q.Params[0], q.Params[1]) || !slotJobID.MatchString(j.ID) ||
 		!strings.HasPrefix(q.Params[0], "成果/unpacked-"+j.ID+"/") || j.File == nil || j.File.Name != path.Base(q.Params[0]) ||
 		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: "ZIP解包", State: "done", Trace: j.Trace, File: j.File, ReceiverProcess: j.ReceiverProcess}) ||
-		len(j.Trace) == 0 || j.Trace[0] != "get" || !wxbridge.EligibleRecordedOutput(wxbridge.Attachment{Name: q.Params[1], Data: j.File.Data}, legacy) {
+		!wxbridge.EligibleRecordedOutput(wxbridge.Attachment{Name: q.Params[1], Data: j.File.Data}, legacy) {
+		return false
+	}
+	return validDownloadTrace(j)
+}
+
+func validDownloadTrace(j labTask) bool {
+	if len(j.Trace) == 0 || j.Trace[0] != "get" {
 		return false
 	}
 	size := int64(len(j.File.Data))
@@ -116,6 +124,9 @@ func validPCMember(q zoneInput, j labTask, legacy bool) bool {
 }
 
 func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
+	if q.Mode == deferredMode {
+		return z.getDeferred(ctx, q)
+	}
 	if q.Mode != "" {
 		return z.pcGetMany(ctx, q)
 	}

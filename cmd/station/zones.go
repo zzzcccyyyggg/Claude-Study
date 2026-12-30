@@ -54,6 +54,8 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	deferred                              *station.OutputFile
+	stationSource                         string
 	guest                                 *vmDeposit
 	upload                                *pendingUpload
 	nativeID                              string
