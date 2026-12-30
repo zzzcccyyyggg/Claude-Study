@@ -37,6 +37,7 @@ func (r *cycleRound) finish(b wxbridge.CycleStep) (row, error) {
 	if b.WriteStatus {
 		l.status = z.loopStatus(b.State, z.now)
 	}
+	z.finishWatch(r.out, b)
 	out := r.out
 	if l.connection != nil {
 		out["why"] = l.connection.active.Why
@@ -64,6 +65,9 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	z.expireStations()
 	z.expireOffers()
 	l := &z.loop
+	if wait := z.pollWatch(); wait != nil {
+		return wait, nil
+	}
 	z.observeConnection(t.Connection)
 	l.serial++
 	r := cycleRound{z: z, input: t, sample: s, items: []row{}, out: row{"action": "bridge-tick", "selection": "idle", "to": ""}}

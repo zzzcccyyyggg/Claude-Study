@@ -210,13 +210,13 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		return m.OpenPortsList(), nil
 	case "host-status":
 		if len(raw) == 0 {
-			return m.HostInventory()
+			return m.HostStatus()
 		}
-		var snapshot workspace.InventorySnapshot
+		var snapshot workspace.HostStatusSnapshot
 		if station.DecodeStrict(raw, &snapshot) != nil {
 			return nil, workspace.ErrInvalid
 		}
-		return workspace.SummarizeInventory(snapshot, m.List())
+		return workspace.SummarizeHostStatus(snapshot, m.List())
 	case "host-packages":
 		var fixture workspace.HostPackageRequest
 		if station.DecodeStrict(raw, &fixture) != nil {

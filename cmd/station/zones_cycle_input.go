@@ -46,6 +46,7 @@ type bridgeReceipt struct {
 }
 
 type bridgeLoop struct {
+	monitor          bridgeMonitor
 	connection       *bridgeConnectionState
 	cycle            wxbridge.Cycle
 	visits           wxbridge.Visits

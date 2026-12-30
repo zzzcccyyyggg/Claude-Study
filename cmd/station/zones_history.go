@@ -474,6 +474,11 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errors.New("通信区存档写入失败，未覆盖上一次保存的记录")
 	}
 	if z.history != nil && err == nil && !failedWithoutChanges(q, result) && !readOnlyZoneEvent(q) {
+		// An unobserved watch tick advances only the synthetic clock.
+		// Do not retain screen, clipboard, or collection data it never used.
+		if q.Op == "bridge-tick" && result["observed"] == false {
+			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
+		}
 		z.history.append(zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
 		z.pairs.recordRestart = false
 	}

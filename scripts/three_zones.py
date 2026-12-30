@@ -71,6 +71,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_vm_ports", "双站客机端口登记、冲突、停机与私聊确认", 82, 3, 1))
         cases.append(("workspace_resources", "隔离区调额、内存压力、重连与私聊附件校验", 47, 2, 1))
         cases.append(("assistant_scripts", "私聊解包、受控样例核验与后台批次逆序领取", 85, 2, 1))
+        cases.append(("bridge_watch", "看守让出与重载后，私聊新增附件交给算力站复核", 48, 3, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

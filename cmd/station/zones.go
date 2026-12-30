@@ -681,6 +681,9 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 	if q.Op == "assistant" || q.Op == "assistant-status" || q.Assistant != nil {
 		return z.assistantEvent(q)
 	}
+	if q.Op == "bridge-watch" || q.Op == "bridge-describe" {
+		return z.watchEvent(q)
+	}
 	if q.Op == "bridge-tick" || q.Op == "bridge-status" || q.Op == "bridge-status-file" {
 		return z.loopEvent(ctx, q)
 	}

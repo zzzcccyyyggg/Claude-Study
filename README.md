@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 48 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 49 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [40 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,361 次交互、158 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [41 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,409 次交互、161 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -46,7 +46,8 @@ python scripts/three_zones.py --all
 | 45 | [双站客机端口登记](docs/ASSISTANT-VM-PORTS.md)，处理同号冲突、关闭、停机和跨回合查询 |
 | 46 | [工作区资源不足后恢复](docs/WORKSPACE-RESOURCES.md)，调额重启，微信桥重新连接，算力站校验新附件 |
 | 47 | [二号站核对受控程序样本](docs/ASSISTANT-SCRIPTS.md)，后台逆序收取，原私聊按提交顺序收到汇总 |
-| 48 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 48 | [微信桥让出与重载](docs/BRIDGE-WATCH.md)，恢复后只校验新增的私聊附件 |
+| 49 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -56,6 +57,8 @@ python scripts/three_zones.py --all
 **跟踪两个助手和两台算力站**可运行 `python scripts/assistant_pc.py`。Codex 在二号站后台打包两份文件，Claude 在当前站校验第三份。用 `pc jobs` 查看本轮任务，重启后核对原会话领取、错用回执与撤权处理。[查看工具请求格式](docs/ASSISTANT-PC.md)。
 
 **查看一批任务中有一项失败时的答复**可运行 `python scripts/assistant_scripts.py`。两个助手分别上传合成 ZIP，二号站解包后核对固定字符串。批次先收取失败项，再收取两项成功结果。原私聊按提交顺序收到三项摘要。[受控程序样本](docs/ASSISTANT-SCRIPTS.md)只由离线校验器读取，不执行脚本。
+
+**复测微信桥恢复后的第一条消息**可运行 `python scripts/bridge_watch.py`。微信桥暂停收件让出桌面后，脚本检查[主机准备情况](docs/HOST-STATUS.md)、[桌面状态](docs/BRIDGE-STATUS.md)和[内存峰值](docs/BRIDGE-MEMORY.md)。两次重启后，旧消息只用来定位，新增附件交给一号站校验，原私聊只确认一次。
 
 **一次处理多张图片**可运行 `python scripts/assistant_image_batch.py`。助手把两张合成 PNG 交给二号站，逐张核对任务编号和 JPEG 尺寸。迁移通信目录后，原私聊先领竖图，再重启领取横图。[查看前后台执行和逐件领取规则](docs/ASSISTANT-IMAGE-BATCH.md)。
 
@@ -169,8 +172,8 @@ flowchart LR
 
 | 读代码的顺序 | 能看到的行为 | 入口 |
 | --- | --- | --- |
-| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
-| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) · [文件诊断](docs/FILEDIAG.md) |
+| 1. 管理两个分区 | 工作区分配、通信区绑定、联系人、配对、站点与撤权 | [工作区](docs/WORKSPACE.md) · [管理操作](docs/CONTROL.md) · [面板请求](docs/PANEL.md) · [容量](docs/INVENTORY.md) · [主机检查](docs/HOST-STATUS.md) · [依赖](docs/PACKAGES.md) · [智能体维护](docs/SETUP.md) · [文件状态](docs/FILES.md) |
+| 2. 接收微信事件 | 辨别方向、群内提及、附件合并、识别结果复核、去重 | [微信通信](docs/WXBRIDGE.md) · [启动与重载](docs/BRIDGE-WATCH.md) · [气泡](docs/BUBBLES.md) · [可选 OCR](docs/OCR.md) · [诊断](docs/DIAGNOSTICS.md) · [文件诊断](docs/FILEDIAG.md) |
 | 3. 在隔离区处理 | 私聊与群聊使用不同会话，排队、重试、中断和恢复后确认 | [Orca](docs/ORCA.md) · [CLI 实测](docs/ORCA-PROCESS.md) · [终端回执](docs/BACKEND.md) · [答复提取](docs/SCREEN.md) |
 | 4. 选择电脑并执行 | 策略判断、上传、排队、等待和下载结果 | [站端接入](cmd/station/zones_station.go) · [四个程序](docs/ARCHITECTURE.md) |
 | 5. 交付结果 | 文件稳定检查、外发规则、按会话领取和回执 | [跨区文件](docs/XFER.md) · [领取](cmd/station/zones_files.go) · [发送核对](docs/CHAT.md) · [恢复](docs/STORE.md) |
@@ -205,6 +208,7 @@ flowchart LR
 | [工作区文件传输失败后手动补取](docs/ASSISTANT-OUTPUTS.md) | `python scripts/assistant_outputs.py` |
 | [两次换端口后恢复私聊文件交付](docs/ASSISTANT-PORTS.md) | `python scripts/assistant_ports.py` |
 | [受控程序单项与后台批次，逆序收取并答复原私聊](docs/ASSISTANT-SCRIPTS.md) | `python scripts/assistant_scripts.py` |
+| [微信桥让出、重载与原私聊校验答复](docs/BRIDGE-WATCH.md) | `python scripts/bridge_watch.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |

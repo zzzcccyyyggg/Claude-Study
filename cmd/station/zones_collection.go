@@ -10,6 +10,9 @@ func (z *zoneSession) bridgeObservation(c workspace.Record) []byte {
 	if r == nil || c.State != "running" {
 		return nil
 	}
+	if r.loop.monitor.watch != nil {
+		return r.loop.monitor.read(z.now)
+	}
 	state := "running"
 	switch {
 	case r.yield.Blocked():

@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 48 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十七组流程 | 3361 | 158 |
+| `python scripts/three_zones.py --all` | [完整 49 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十八组流程 | 3409 | 161 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 40 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 48 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 41 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 49 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 48 组。三次管理子进程替换不另计会话。
+`--all` 按下表顺序运行第 22 至 49 组。三次管理子进程替换不另计会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -47,7 +47,8 @@
 | 45 | [assistant_vm_ports](ASSISTANT-VM-PORTS.md) | 82 | 3 |
 | 46 | [workspace_resources](WORKSPACE-RESOURCES.md) | 47 | 2 |
 | 47 | [assistant_scripts](ASSISTANT-SCRIPTS.md) | 85 | 2 |
-| 48 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
+| 48 | [bridge_watch](BRIDGE-WATCH.md) | 48 | 3 |
+| 49 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
 
 ### 分别复测
 
@@ -68,6 +69,7 @@ python scripts/assistant_replies.py
 python scripts/assistant_multi_get.py
 python scripts/assistant_image_batch.py
 python scripts/assistant_scripts.py
+python scripts/bridge_watch.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -129,6 +131,7 @@ python scripts/package_source.py
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 107 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
+| [bridge_watch.py](../scripts/bridge_watch.py) | 微信桥让出桌面后检查主机和内存。两次重启分别验证诊断等待和重载期限，恢复后只将新附件送交一号站校验，确认原私聊只收到一次答复。详见[看守与重载](BRIDGE-WATCH.md) |
 | [workspace_resources.py](../scripts/workspace_resources.py) | 复测内存不足、隔离区调额、桥端延迟重连和一号站附件校验 |
 | [assistant_vm_ports.py](../scripts/assistant_vm_ports.py) | 通过临时客机和内存控制通道，检查跨站端口冲突、重复登记、关机和原私聊确认 |
 | [assistant_outputs.py](../scripts/assistant_outputs.py) | 由二号站生成 ZIP，在独立工作区重用原字节，检查失败后手动领取及私聊回执 |
@@ -230,9 +233,11 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,296 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,316 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 18 版记录，覆盖过期、离线、重启和解除配对 |
+| [看守让出与恢复，断网 Linux 客机](BRIDGE-WATCH.md) | 188 项专项测试，48 次交互 | 3 个会话。第 36 至 48 组合计 970 次交互、50 个会话。客机补测了 Windows 跳过的三项链接检查 |
+| [看守循环](BRIDGE-WATCH.md) | 153 / 153 | 原看守函数与合成锁、时钟和退出观测。核对启动、等待、单次运行与重载 |
 | [私聊批次，断网 Linux 客机](ASSISTANT-SCRIPTS.md) | 168 项专项测试，85 次交互 | 2 个会话。第 36 至 47 组合计 922 次交互、47 个会话。专项测试包含之前的用例，不能累加 |
 | [调额和重连，断网 Linux 客机](WORKSPACE-RESOURCES.md) | 151 项专项测试，47 次交互 | 2 个会话。另跑下方十个流程的 790 次交互，合计 837 次交互、45 个会话。专项测试有重合，不累加 |
 | [工作区分配](ALLOC.md) | 1,564 / 1,564 | 两次清点、编号、端口、用户名和通信区的目标检查。1,112 次成功，452 次按预期拒绝 |
@@ -303,6 +308,8 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | [会话槽号](PEER-SLOTS.md) | 157 / 157 | 在 1,430 次名单变更中核对私聊与群的编号、目录及目标 |
 | [待确认消息和附件批次](PEER-BATCH.md) | 288 / 288 | 核对文件表示、会话归属、到期及重新载入 |
 | [通信区状态文件](BRIDGE-STATUS-FILE.md) | 293 / 293 | 核对离线状态、队列计数、联系人和延迟字段 |
+| [桌面状态与启动等待](BRIDGE-STATUS.md) | 1,144 / 1,144 | 核对近期记录、等待边界、校准收尾、桌面提示与退出状态 |
+| [微信内存诊断](BRIDGE-MEMORY.md) | 200 / 204 | 171 份报告一致，29 项双方拒绝，另 4 项因本地数值限制而拒绝。核对进程归属、组件内存、控制组采样、峰值与提示 |
 | [原格式互读](BRIDGE-FILES.md) | 31 次交互、6 次迁移 | 留存部署的原函数重写合成文件后，无附加索引也能继续两条已提交请求，重复提交为零 |
 | [面板重启](PANEL-STORE.md) | 2 次刷新、2 个浏览器上下文 | 五点布局、两名联系人、一组群聊和自检结果保留。第 512 条后拒写且可读 |
 | 工作区及通信规则 | 1,352 例一致 | 其中 1,024 例是不同健康状态的组合 |
@@ -318,6 +325,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 |[开放端口](OPENPORTS.md)|366 / 366|预留、占用、别名、准入和回滚|
 |[目录状态](CATALOG.md)|247 / 247|合成来源、引用、更新与影响范围|
 |[工作区出口](EGRESS.md)|683 / 683|合成状态、健康文本、选择变更和清除|
+|[主机准备检查](HOST-STATUS.md)|719 / 719|含九项检查的 512 种组合。按完整报告核对缺项顺序、容量、功能档位、依赖与磁盘观测|
 |[宿主诊断](HOSTCHECKS.md)|891 / 891|兼容性、解析器状态和宿主代理提示|
 |[访问预览与登记](LOCALACCESS.md)|135 / 135|按留存代码静态分支生成独立预期，389 项检查。未执行原程序|
 |[主机清理](HOSTCLEAN.md)|297 / 297|合成磁盘、缓存、临时目录、日志和保留版本|
