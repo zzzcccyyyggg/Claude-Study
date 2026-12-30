@@ -239,8 +239,19 @@ function stationBadge(rec,now=Date.now()){
   }
   return badge(c.paused?"暂停":"在线",c.paused);
 }
+// Inventory controls are never derived from a cached badge. The fallback
+// also accepts the combined record used by the stdin demonstration.
+const inventory=rec=>rec?.stationInventory??(Array.isArray(rec?.compute?.stations)?rec.compute:null);
+let stationDetails=null;
 async function stationReport(rec){
   const view=await request("/api/workspaces/"+rec.id+"/compute");
+  const box=node("div","stack");
+  stationDetails={rec,box};
+  renderStationReport(box,view);
+  show("站点状态 · "+rec.id,hint("此页每 5 秒读取站点状态。派发目标与一号站的观测分开显示。"),
+    box,line(spacer(),button("返回站点",()=>stations(rec))));
+}
+function renderStationReport(box,view){
   const stamp=value=>value?value.replace("T"," ").replace("Z"," UTC"):"暂无记录";
   const now=Date.now();
   const lines=[];
@@ -279,8 +290,7 @@ async function stationReport(rec){
       line(small(x.bytes+" 字节"),small(x.ms+" ms"),small(when),small(stamp(x.at)))));
   }
   if(summary.length===1)summary.push(hint("还没有一号站的观测。可在三区联调中运行自检或打包。"));
-  show("站点状态 · "+rec.id,hint("本机任务完成后更新观测。派发目标与一号站的观测分开显示。"),
-    ...lines,...summary,line(spacer(),button("返回站点",()=>stations(rec))));
+  box.replaceChildren(...lines,...summary);
 }
 
 async function desktopPreferences(rec,slot){
@@ -322,9 +332,9 @@ async function desktopPreferences(rec,slot){
   if(!cfg.disconnected&&!status.online){
     control.append(button("模拟电脑上线",()=>update(async()=>{
       const current=(await request("/api/workspaces")).find(w=>w.id===rec.id);
-      const rows=current?.compute?.stations;
+      const rows=inventory(current)?.stations;
       if(!rows?.some(s=>s.slot===slot))throw Error("站点已移除，请重新加载。");
-      await eventCall("stations",{id:rec.id,mode:current.compute.mode||current.stationMode,
+      await eventCall("stations",{id:rec.id,mode:inventory(current).mode||current.stationMode,
         stations:rows.map(s=>s.slot===slot?{...s,online:true}:s)});
     })));
   }
@@ -343,8 +353,12 @@ function stations(rec){
     show("本地算力站 · "+rec.id,hint("导入的主机配置未启用算力站。当前分区无法登记站点或运行固定任务。"));
     return;
   }
-  const list=rec.compute?.stations||[];
-  const mode=field("选择策略","select",rec.compute?.mode||rec.stationMode||"single",[["single","单算力站"],["multi","多算力站"]]);
+  if(!inventory(rec)&&rec.state!=="failed"){
+    show("本地算力站 · "+rec.id,hint("尚未取得站点清单，请稍后重新加载。"));
+    return;
+  }
+  const list=inventory(rec)?.stations||[];
+  const mode=field("选择策略","select",inventory(rec)?.mode||rec.stationMode||"single",[["single","单算力站"],["multi","多算力站"]]);
   const checks=[1,2,3].filter(slot=>slot<=(rec.stationLimit??3)||list.some(v=>v.slot===slot)).map(slot=>{
     const prior=list.find(v=>v.slot===slot);
     const el=field(prior?.label||("本机 "+slot+" 号"),"checkbox","");
@@ -357,7 +371,7 @@ function stations(rec){
     mode.box,hint("勾选模拟已配对的站点，每台使用独立的临时目录。取消勾选将清空对应的测试目录。"),...checks.map(c=>c.el.box));
   const nodes=[f,line(spacer(),button("查看站点状态",()=>run(()=>stationReport(rec))))];
   if(list.length){
-    const on=rec.compute.taskEnabled;
+    const on=inventory(rec).taskEnabled;
     nodes.push(line(node("strong","","固定任务"),small(on?"允许":"已停用"),spacer(),
       button(on?"暂停任务授权":"恢复任务授权",()=>update(()=>change(rec,"compute/tiers",{tiers:on?[]:["task"]})))));
     nodes.push(hint("取消授权会阻止新的固定任务，站点和待处理消息保留。"));
@@ -694,7 +708,7 @@ function card(rec){
   if(rec.state==="destroyed")note="目录已保留，编号仍占用。";
   else if(rec.targetValid===false)note="原工作区已拆除，请重建通讯区。";
   else if(comm)note="目标 "+rec.target+" · 会话"+(rec.link.paired?"已配对":"未配对")+" · 文件"+(rec.xfer.keyed?"已授权":"未授权");
-  else note="通讯区 "+(rec.linkedFrom.join("、")||"未连接")+" · 本地算力站 "+(rec.compute?.stations?.length||0)+" 台";
+  else note="通讯区 "+(rec.linkedFrom.join("、")||"未连接")+" · 本地算力站 "+(inventory(rec)?.stations?.length||0)+" 台";
   const actions=line();
   if(rec.state!=="destroyed"&&rec.targetValid!==false){
     actions.append(button(active?"停止":"启动",()=>update(()=>change(rec,active?"stop":"start"))));
@@ -708,11 +722,54 @@ function card(rec){
     })));
   }
   actions.append(spacer(),button("详情",()=>details(rec)));
-  const badge=stationBadge(rec);
   const summary=node("p","",note);
-  if(badge)summary.append(node("br",""),badge);
+  if(!comm){
+    const status=node("span","");
+    status.dataset.badgeFor=rec.id;
+    drawBadge(status,rec);
+    summary.append(status);
+  }
   return node("article","",head,stats,summary,actions);
 }
+function drawBadge(status,rec){
+  const badge=stationBadge(rec);
+  status.replaceChildren(...(badge?[node("br",""),badge]:[]));
+}
+// Refresh just the readings. No dialog, selection, work queue or editable
+// inventory is replaced by an asynchronous response for a different tab.
+let badgeTimer,watching=false;
+async function watchBadges(){
+  if(watching)return;
+  clearTimeout(badgeTimer);
+  if(document.hidden)return;
+  let wait=5000;
+  watching=true;
+  const shown=items;
+  const active=()=>!document.hidden&&!busy&&items===shown;
+  try{
+    if(!active())return;
+    const list=await request("/api/workspaces");
+    if(!active())return;
+    for(const status of $("cards").querySelectorAll("[data-badge-for]")){
+      const record=list.find(r=>r.id===status.dataset.badgeFor);
+      if(record&&record.role==="work")drawBadge(status,record);
+    }
+    const target=stationDetails;
+    if(target?.box.isConnected&&dialog.open){
+      const view=await request("/api/workspaces/"+target.rec.id+"/compute");
+      if(active()&&dialog.open&&stationDetails===target&&target.box.isConnected)renderStationReport(target.box,view);
+    }
+  }catch{
+    wait=8000;
+  }finally{
+    watching=false;
+    if(!document.hidden)badgeTimer=setTimeout(watchBadges,wait);
+  }
+}
+document.addEventListener("visibilitychange",()=>{
+  clearTimeout(badgeTimer);
+  if(!document.hidden)watchBadges();
+});
 function render(){
   const shown=items.filter(x=>kind==="all"||kind===x.role);
   $("total").textContent=shown.length+" 套";
@@ -800,9 +857,9 @@ async function refresh(){
   $("bridgeStatus").hidden=!comm;
   if(!comm)$("bridgeStatus").open=false;
   readBridgeStatus();
-  const slot=work?.compute?.stations.find(s=>s.slot===status.slot);
-  const ownerOff=work?.compute?.localTaskDisabled?.includes(status.slot);
-  const ready=slot?.online&&!slot.paused&&!slot.expired&&!ownerOff&&work.compute.taskEnabled;
+  const slot=inventory(work)?.stations?.find(s=>s.slot===status.slot);
+  const ownerOff=inventory(work)?.localTaskDisabled?.includes(status.slot);
+  const ready=slot?.online&&!slot.paused&&!slot.expired&&!ownerOff&&inventory(work)?.taskEnabled;
   const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));
   $("route").replaceChildren(
     step("微信通讯区",comm?.name,comm?.wxbridge?.state==="running"),
@@ -820,7 +877,7 @@ async function refresh(){
     !slot.online?"当前电脑离线，请在「电脑设置」中重连并确认上线。":
     slot.paused?"当前电脑已暂停，请在「电脑设置」中取消暂停。":
     ownerOff?"请在「"+slot.slot+" 号电脑设置」中勾选「固定任务」。":
-    !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
+    !inventory(work)?.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"可打包两份附件，或按门店合并销量和区域表。":"打包和合表需在通讯区详情中开启文件通道。"));
   $("dispatch").disabled=!status.linked||comm?.wxbridge?.state!=="running"||!comm.contacts?.length;
@@ -1061,6 +1118,7 @@ $("runtime").onclick=()=>run(runtime);
 $("reload").onclick=()=>run(refresh);
 for(const b of $("filters").children)b.onclick=()=>{kind=b.dataset.kind;render()};
 run(refresh);
+badgeTimer=setTimeout(watchBadges,5000);
 
 // Calibration uses a detached source canvas. Only the preview receives
 // markers. Saving, local recognition and observation are separate actions.

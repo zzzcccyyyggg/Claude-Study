@@ -24,6 +24,7 @@ import (
 var panelAssets embed.FS
 
 type localPanel struct {
+	computeCache    panelComputeCache
 	storeFailed     bool
 	ocr             *localOCR
 	mu              sync.Mutex
@@ -99,6 +100,7 @@ func servePanelSession(z *zoneSession, ocr *localOCR) error {
 	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	stopPoll := app.startStationPoll(ctx)
 	stop := make(chan struct{})
 	go func() {
 		select {
@@ -111,6 +113,8 @@ func servePanelSession(z *zoneSession, ocr *localOCR) error {
 	err = srv.Serve(ln)
 	close(stop)
 	_ = srv.Shutdown(context.Background())
+	stopPoll()
+	app.stopComputeCache()
 	z.close()
 	if err == http.ErrServerClosed {
 		return nil
@@ -236,6 +240,7 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		status := result["status"].(int)
 		if result["ok"] == true {
+			p.projectCompute(r.Method, apiPath, result)
 			// The HTTP demo has no background service. Only after the update
 			// has been admitted do we advance its local worker. The browser
 			// fetches the final job state independently, including failures.

@@ -331,6 +331,17 @@ func nativeList[T any](raw []byte, limit int) ([]T, error) {
 	return items, nil
 }
 
+// Old multi-peer seeds assumed the first contact was the recipient. Keep
+// that assumption only while replaying their recorded actions. Leave serial
+// numbers intact so a stale receipt cannot acknowledge the following note.
+func (z *zoneSession) discardLegacyUnaddressed() {
+	for _, route := range z.routes {
+		route.dispatch.notes = slices.DeleteFunc(route.dispatch.notes, func(n dispatchNote) bool {
+			return n.unaddressed
+		})
+	}
+}
+
 func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridge.PeerSlot, meta *nativeIndex, staged map[string]string, user string) error {
 	seenIDs := map[string]bool{}
 	known := map[string]string{}
@@ -500,8 +511,15 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if z.legacyV21 && meta.QueueFull != nil {
 		return errNative
 	}
+	var recipients []struct {
+		To *string `json:"to"`
+	}
 	end, restored := 0, 0
 	for i, item := range replies {
+		if !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
+			return errNative
+		}
+		seenIDs[item.ID] = true
 		q, full := meta.QueueFull[item.ID]
 		if full {
 			if item.To == "" || q.Peer != item.To || q.Slot != known[item.To] ||
@@ -515,16 +533,27 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			// The normal roster, target and sender checks still apply below.
 			item.Target = q.Target
 		}
-		if item.To == "" {
-			if item.Kind == "file" && len(peers) != 1 {
+		unaddressed := item.To == "" && len(peers) > 1
+		skip := unaddressed && !z.legacyV22
+		if item.To == "" && !z.legacyV22 {
+			// Our indexed exports always name the recipient. Only old,
+			// unindexed queues may omit it. An empty string is not null.
+			if meta.Version != 0 {
 				return errNative
 			}
+			if recipients == nil && json.Unmarshal(tree[nativeRoot+"sendq.json"], &recipients) != nil {
+				return errNative
+			}
+			if recipients[i].To != nil {
+				return errNative
+			}
+		}
+		if item.To == "" && !skip {
 			item.To = z.wechat.PrimaryContact()
 		}
-		if _, ok := known[item.To]; !ok || !nativeID.MatchString(item.ID) || seenIDs[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Text) > 64<<10 {
+		if _, ok := known[item.To]; !ok && !skip {
 			return errNative
 		}
-		seenIDs[item.ID] = true
 		if f, found := meta.Finals[item.ID]; found {
 			if i < end || z.restoreFinal(tree, meta, peers, f, replies, i) != nil {
 				return errNative
@@ -537,6 +566,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			continue
 		}
 		if item.Kind == "file" {
+			if unaddressed {
+				return errNative
+			}
 			if e = z.loadStage(tree, meta, user, item, peers); e != nil {
 				return e
 			}
@@ -546,15 +578,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if item.Media != "" || item.Path != "" {
 			return errNative
 		}
-		member, thread := owners[item.ID], ""
-		for _, t := range z.wechat.DispatchTargets(item.To) {
-			if item.Target == t.Agent {
-				thread = t.Thread
-			}
-		}
-		if item.Target != "" && thread == "" {
-			return errNative
-		}
+		member := owners[item.ID]
 		switch item.Kind {
 		case "":
 			item.Kind = "notice"
@@ -566,10 +590,32 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			}
 		case "ack", "notice", "queued", "answer", "waiting", "blocked", "reconnected", "restarted", "warning", "reply", "retry":
 		case "output":
-			if member != "" || item.Target != "" || item.Times != nil {
+			if skip || member != "" || item.Target != "" || item.Times != nil {
 				return errNative
 			}
 		default:
+			return errNative
+		}
+		marks, err := item.Times.marks()
+		if err != nil {
+			return err
+		}
+		if skip {
+			// The original bridge drops a no-recipient text and continues
+			// draining the queue. Neither a target nor a group prefix can
+			// identify its destination in a multi-peer roster.
+			if item.Target != "" && !orca.ValidChatName(item.Target) {
+				return errNative
+			}
+			continue
+		}
+		thread := ""
+		for _, t := range z.wechat.DispatchTargets(item.To) {
+			if item.Target == t.Agent {
+				thread = t.Thread
+			}
+		}
+		if item.Target != "" && thread == "" {
 			return errNative
 		}
 		if !z.manager.StoredPeer(z.comm, z.work, item.To, member) {
@@ -578,12 +624,10 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, item.Kind == "output" || linked[item.ID] != nil)
 		n := &z.dispatch.notes[len(z.dispatch.notes)-1]
 		n.nativeID, n.thread, n.partial = item.ID, thread, linked[item.ID]
+		n.marks, n.unaddressed = marks, unaddressed
 		// An answer can belong to an earlier, now completed request.
 		if head := heads[thread]; item.Kind == "ack" && head != nil && head.member == member {
 			n.request = head.id
-		}
-		if n.marks, e = item.Times.marks(); e != nil {
-			return e
 		}
 	}
 	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 {

@@ -25,6 +25,7 @@ type dispatchNote struct {
 	id, request, kind, text, to string
 	peer, member, agent, thread string
 	presented                   bool
+	unaddressed                 bool
 }
 
 const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"

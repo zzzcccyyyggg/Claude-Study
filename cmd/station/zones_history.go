@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 22
+const zoneRevision = 23
 
 type recordedJob struct {
 	// Original revision 18 cancellations had no terminal status line.
@@ -40,6 +40,7 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 23 drops legacy unaddressed text when more than one peer is configured.
 	// Revision 22 queues refusal notices and clears old observations on a fresh pairing.
 	// Revision 21 projects station badges and records gateway transfer observations.
 	// Revision 20 counts outstanding reply parts and preserves station last-seen observations.
@@ -81,6 +82,7 @@ type zoneHistory struct {
 	Version        int
 	Epoch          time.Time
 	Events         []zoneRecord
+	StationPolls   []panelReading `json:"StationPolls,omitempty"`
 	used           int
 	outputBytes    int
 	encodedOutputs int
@@ -164,6 +166,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyV19 = h.SeedRevision < 20
 	z.legacyV20 = h.SeedRevision < 21
 	z.legacyV21 = h.SeedRevision < 22
+	z.legacyV22 = h.SeedRevision < 23
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -180,9 +183,16 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	currentV20 := h.SeedRevision >= 20
 	currentV21 := h.SeedRevision >= 21
 	currentV22 := h.SeedRevision >= 22
+	currentV23 := h.SeedRevision >= 23
 	currentStationPolicy := h.SeedRevision >= 17
 	currentFiles := h.SeedRevision >= 14
-	for _, rec := range h.Events {
+	readings := h.StationPolls
+	if len(readings) > len(h.Events)*24 {
+		z.close()
+		return nil, errRestore
+	}
+	h.used += panelReadingCost(readings)
+	for index, rec := range h.Events {
 		if ctx.Err() != nil || len(rec.Request.Snapshot) != 0 || sensitiveRecord(rec) || !rec.validOutcome() {
 			z.close()
 			return nil, errRestore
@@ -193,6 +203,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			currentOutput && rec.Revision < 18 || currentCapacity && rec.Revision < 19 ||
 			currentV20 && rec.Revision < 20 || currentV21 && rec.Revision < 21 ||
 			currentV22 && rec.Revision < 22 ||
+			currentV23 && rec.Revision < 23 ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
@@ -228,6 +239,11 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyV20 = !currentV21
 		currentV22 = rec.Revision >= 22
 		z.legacyV21 = !currentV22
+		if !currentV23 && rec.Revision >= 23 {
+			z.discardLegacyUnaddressed()
+		}
+		currentV23 = rec.Revision >= 23
+		z.legacyV22 = !currentV23
 		z.legacyCommands = !rec.Dispatch
 		z.legacyEvents = rec.Revision == 0
 		z.legacyDelivery = rec.Revision < 2
@@ -310,12 +326,13 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		// Use the same record budget before and after a process restart.
-		if !h.charge(rec) {
+		if !h.charge(rec) || len(readings) > 0 && readings[0].After == index+1 && rec.Revision < 23 ||
+			!z.restorePanelReadings(&readings, index+1) {
 			z.close()
 			return nil, errRestore
 		}
 	}
-	if len(blob) > historyLimit+32+h.encodedOutputs {
+	if len(readings) != 0 || len(blob) > historyLimit+32+h.encodedOutputs {
 		z.close()
 		return nil, errRestore
 	}
@@ -351,6 +368,10 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyV19 = false
 	z.legacyV20 = false
 	z.legacyV21 = false
+	if !currentV23 {
+		z.discardLegacyUnaddressed()
+	}
+	z.legacyV22 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
