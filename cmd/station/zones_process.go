@@ -20,22 +20,25 @@ type stationProcesses struct{}
 
 func (z *zoneSession) openStation() (*localSlot, error) {
 	if !z.processes {
-		return openSlotWithTools(z.tools)
+		return openSlotMode(z.tools, z.vmEnabled)
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	args := []string{"-offline-station-worker"}
-	if z.tools != "" {
+	if z.vmEnabled {
+		args[0] = "-offline-vm-station-worker"
+	} else if z.tools != "" {
 		args = append(args, z.tools)
 	}
-	return startStationProcess(exec.Command(exe, args...))
+	return startStationProcessMode(exec.Command(exe, args...), z.vmEnabled)
 }
 
 // Keep the existing framed station protocol on stdin/stdout. The separate
 // observation pipe acknowledges only a region actually applied by the worker.
-func stationWorker(tools string) error {
+func stationWorker(tools string) error { return stationWorkerMode(tools, false) }
+func stationWorkerMode(tools string, vm bool) error {
 	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
 		info, e := f.Stat()
 		if e != nil || info.Mode()&os.ModeNamedPipe == 0 {
@@ -61,7 +64,18 @@ func stationWorker(tools string) error {
 			}
 		}
 	}()
-	e = serveObserved(conn, f, nil, seen)
+	var guest *nativeLink
+	if vm {
+		var finish func()
+		guest, finish, e = openZoneVMGuest()
+		if e != nil {
+			close(seen)
+			<-finished
+			return e
+		}
+		defer finish()
+	}
+	e = serveObserved(conn, f, guest, seen)
 	close(seen)
 	<-finished
 	if errors.Is(e, io.EOF) || errors.Is(e, io.ErrClosedPipe) || errors.Is(e, net.ErrClosed) {
@@ -73,6 +87,9 @@ func stationWorker(tools string) error {
 // The parent owns the write end. Closing it also gives the worker EOF
 // when this host exits without going through a graceful shutdown.
 func startStationProcess(cmd *exec.Cmd) (*localSlot, error) {
+	return startStationProcessMode(cmd, false)
+}
+func startStationProcessMode(cmd *exec.Cmd, vm bool) (*localSlot, error) {
 	childIn, send, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -103,6 +120,9 @@ func startStationProcess(cmd *exec.Cmd) (*localSlot, error) {
 		return nil, err
 	}
 	s := newSlot()
+	if vm {
+		s.enableVMFiles()
+	}
 	s.worker = cmd.Process
 	s.cleanup = func() { send.Close(); recv.Close(); notices.Close() }
 	conn := pipeLink(recv, send)

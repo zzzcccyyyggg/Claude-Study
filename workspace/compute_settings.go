@@ -5,8 +5,13 @@ import (
 	"time"
 )
 
-// The observed in-process worker advertises fixed jobs only. Parsing all
-// three original tier names does not authorize unsupported execution.
+func (m *Manager) stationTiers() []string {
+	if m.vmFiles {
+		return []string{"task", "native"}
+	}
+	return []string{"task"}
+}
+
 type ComputeSettings struct {
 	ID     string   `json:"id"`
 	Tiers  []string `json:"tiers"`
@@ -71,11 +76,12 @@ func (m *Manager) SetComputeTiers(id string, raw []byte) (ComputeSettings, error
 	if e != nil {
 		return ComputeSettings{}, e
 	}
-	if !m.profile.Compute || len(tiers) > 0 && (len(tiers) != 1 || tiers[0] != "task") {
+	server := m.stationTiers()
+	if !m.profile.Compute || len(tiers) > 0 && tiers[0] != "task" || slices.ContainsFunc(tiers, func(v string) bool { return !slices.Contains(server, v) }) {
 		return ComputeSettings{}, ErrDenied
 	}
 	u.stations.grant = tiers
-	return ComputeSettings{id, slices.Clone(tiers), []string{"task"}}, nil
+	return ComputeSettings{id, slices.Clone(tiers), server}, nil
 }
 
 // RenewStation updates a synthetic expiry in UTC. The observation clock is
@@ -204,7 +210,7 @@ func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
 		return ComputeStatus{}, e
 	}
 	s := u.stations
-	out := ComputeStatus{ID: id, Enabled: m.profile.Compute, Valid: m.profile.ComputeValid, Server: []string{"task"}, Set: append([]string{}, s.grant...), Station: []string{}, Mode: s.mode, MaxStations: m.profile.MaxStations}
+	out := ComputeStatus{ID: id, Enabled: m.profile.Compute, Valid: m.profile.ComputeValid, Server: m.stationTiers(), Set: append([]string{}, s.grant...), Station: []string{}, Mode: s.mode, MaxStations: m.profile.MaxStations}
 	if !out.Enabled {
 		out.Server = []string{}
 		out.Set = []string{}
@@ -229,7 +235,7 @@ func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
 	first := out.Stations[0]
 	out.Paired, out.Online, out.Paused, out.Effective = first.Paired, first.Online, first.Paused, slices.Clone(first.Effective)
 	if first.Online {
-		out.Station = []string{"task"}
+		out.Station = m.stationTiers()
 	}
 	return out, nil
 }

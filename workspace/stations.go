@@ -111,7 +111,7 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	// Only a new demo inventory gets the default. An explicit empty grant
 	// survives inventory refreshes and registering a previously removed slot.
 	if len(rows) > 0 && s.grant == nil {
-		s.grant = []string{"task"}
+		s.grant = m.stationTiers()
 	}
 	for slot := range s.rows {
 		if row, ok := rows[slot]; !ok {
@@ -209,6 +209,18 @@ func (m *Manager) SelectStation(workID string, slot int) (Station, error) {
 // RouteStation rechecks both identities and the current grants atomically.
 // The requested destination must match the communication area's allocation.
 func (m *Manager) RouteStation(commID, workID string, slot int) (Station, error) {
+	return m.routeStation(commID, workID, slot, "task")
+}
+
+// RouteVMFiles authorizes a copy separately from running a fixed job.
+func (m *Manager) RouteVMFiles(commID, workID string, slot int) (Station, error) {
+	if !m.vmFiles {
+		return Station{}, ErrDenied
+	}
+	return m.routeStation(commID, workID, slot, "native")
+}
+
+func (m *Manager) routeStation(commID, workID string, slot int, tier string) (Station, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	c, e := m.authorized(commID)
@@ -222,7 +234,7 @@ func (m *Manager) RouteStation(commID, workID string, slot int) (Station, error)
 	if e != nil {
 		return Station{}, e
 	}
-	if !s.Ready() || !slices.Contains(m.records[c.Target].stations.grant, "task") {
+	if !s.Ready() || !slices.Contains(m.records[c.Target].stations.grant, tier) {
 		return Station{}, ErrStation
 	}
 	return s, nil

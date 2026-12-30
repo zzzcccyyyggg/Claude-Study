@@ -6,7 +6,7 @@
 
 使用 64 位系统。检查脚本要求 Go 1.26+、Python 3.10+，不需要安装 Python 包。下列命令从仓库根目录执行。脚本指定本地 Go 工具链，不会下载缺少的版本。
 
-快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的八个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 666 次交互，启动 45 个会话进程，计数与单独运行相同。以下步骤可分别复测。
+快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的九个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 723 次交互，启动 47 个会话进程，计数与单独运行相同。以下步骤可分别复测。
 
 ```sh
 python scripts/check.py
@@ -22,6 +22,7 @@ python scripts/chunks.py
 python scripts/resume.py
 python scripts/upload_resume.py
 python scripts/turns.py
+python scripts/vm_files.py
 python scripts/results.py
 python scripts/staged_files.py
 python scripts/offer_files.py
@@ -64,6 +65,7 @@ python scripts/package_source.py
 | [offer_files.py](../scripts/offer_files.py) | 66 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
 | [pair_retry.py](../scripts/pair_retry.py) | 40 次交互、4 个会话进程。创建重试、冷启动、定时补配、撤销与编号重用 |
 | [results.py](../scripts/results.py) | 51 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
+| [vm_files.py](../scripts/vm_files.py) | 57 次交互，两个会话进程。核验两个合成私聊的站点绑定、授权、客机启停、附件回传和确认 |
 | [turns.py](../scripts/turns.py) | 186 次交互。两种目录迁移，核对延迟出件的时间边界和收件人，已撤权的联系人加回后不继承旧记录 |
 | [upload_resume.py](../scripts/upload_resume.py) | 64 次交互。分别验证分块补传和文件全部上传后只补确认，打包只执行一次，原会话核对 ZIP 内容 |
 | [resume.py](../scripts/resume.py) | 60 次交互。让接收进程中断后退出，用新进程完成两块和单块 ZIP 校验，原会话只能确认一次 |

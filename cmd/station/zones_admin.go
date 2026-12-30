@@ -348,7 +348,21 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		case "status":
 			return z.stationReport(id, raw)
 		case "set":
-			return m.SetComputeTiers(id, raw)
+			cfg, e := m.SetComputeTiers(id, raw)
+			if e == nil && z.vmEnabled {
+				for _, r := range z.routes {
+					if r.work != id {
+						continue
+					}
+					for _, s := range r.slots {
+						if s.gateway.SetLocalVMFileTiers(cfg.Tiers) != nil {
+							// Never keep a station connection with stale grants.
+							s.gateway.Close()
+						}
+					}
+				}
+			}
+			return cfg, e
 		case "renew":
 			return m.RenewStation(id, raw, z.now)
 		case "remove":

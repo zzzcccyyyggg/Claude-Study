@@ -1,0 +1,301 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"wscompute/mux"
+	"wscompute/proto"
+	"wscompute/station"
+	"wscompute/vmagent"
+	"wscompute/vmproto"
+)
+
+// A file-only guest lives as long as its explicitly enabled local station.
+// Power cycling replaces its setup session but keeps the same private disk.
+// The only two endpoints are the control connection and mux file streams.
+type zoneVMGuest struct {
+	area   *vmagent.FileArea
+	jobs   *vmagent.LocalJobs
+	guest  *vmagent.GuestSession
+	power  *station.Power
+	region proto.WorkspaceRegion
+	grants grants
+
+	mu     sync.Mutex
+	copies map[uint32]context.CancelFunc
+}
+
+func openZoneVMGuest() (*nativeLink, func(), error) {
+	root, err := os.MkdirTemp("", "zones-guest-")
+	if err != nil {
+		return nil, nil, err
+	}
+	disk, err := vmagent.OpenDiskProjects(filepath.Join(root, "disk"))
+	if err != nil {
+		os.RemoveAll(root)
+		return nil, nil, err
+	}
+	area, err := vmagent.OpenFileArea(disk, 64<<20)
+	if err != nil {
+		disk.Close()
+		os.RemoveAll(root)
+		return nil, nil, err
+	}
+	history, err := vmagent.NewOutputHistory(root)
+	if err != nil {
+		area.Close()
+		disk.Close()
+		os.RemoveAll(root)
+		return nil, nil, err
+	}
+	jobs := vmagent.NewLocalJobs(disk, history)
+	profile := station.DesktopProfile{
+		Host:   station.HostFacts{CPUCount: 4, MemoryMB: 8192, FreeBytes: 32 << 30, HasDisk: true},
+		Region: proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"},
+	}
+	initial := proto.StationStatus{VMState: "off", Tiers: []string{"native"}, Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048}}
+	g := &zoneVMGuest{area: area, jobs: jobs, region: profile.Region, grants: grants{native: true},
+		power: station.NewPower(profile, initial, time.Now()), copies: make(map[uint32]context.CancelFunc)}
+
+	left, right := net.Pipe()
+	local := mux.New(left, mux.Config{Initiator: true, WriteTimeout: 30 * time.Second})
+	remote := mux.New(right, mux.Config{WriteTimeout: 30 * time.Second})
+	control := local.ControlConn()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer remote.Close()
+		g.serve(remote)
+	}()
+	link, err := connectNative(control)
+	// Always break both transports before waiting. A half-uploaded file
+	// may be blocked waiting for its trailer, with no future control reply.
+	cleanup := sync.OnceFunc(func() {
+		if link != nil {
+			link.session.Close()
+		}
+		control.Close()
+		local.Close()
+		remote.Close()
+		<-done
+		jobs.Close()
+		history.Close()
+		area.Close()
+		disk.Close()
+		os.RemoveAll(root)
+	})
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	link.streams = local
+	return link, cleanup, nil
+}
+
+func (g *zoneVMGuest) serve(ms *mux.Session) {
+	control := ms.ControlConn()
+	defer control.Close()
+	hello := proto.Hello{Role: "station", Min: 1, Max: 1, Caps: []string{"stream", "workspace-region", "vm-files"}}
+	n, err := proto.Handshake(control, hello, 5*time.Second)
+	if err != nil || n.Peer.Role != "gate" {
+		return
+	}
+	sess := proto.NewSession(control, n, 5*time.Second, 40*time.Second)
+	defer sess.Close()
+	if g.publish(sess, "off") != nil {
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); g.accept(ctx, ms, &wg) }()
+	defer func() {
+		cancel()
+		ms.Close()
+		wg.Wait()
+	}()
+	for {
+		m, e := sess.Recv()
+		if e != nil || g.handle(ctx, sess, m) != nil {
+			return
+		}
+	}
+}
+
+func (g *zoneVMGuest) publish(s *proto.Session, state string) error {
+	m, err := proto.NewMsg("station.status", 0, proto.StationStatus{
+		Version: "offline-zone-guest", VMState: state, Tiers: []string{"native"},
+	})
+	if err != nil {
+		return err
+	}
+	return s.Send(m)
+}
+
+// Only these internally constructed setup and shutdown operations enter
+// the VM agent. Never forward a caller's operation or payload to its jobs.
+func (g *zoneVMGuest) configure(ctx context.Context, state string) error {
+	if state == "off" && g.guest != nil {
+		_, err := g.guest.Handle(ctx, vmproto.Msg{T: "shutdown"})
+		g.guest.Close()
+		g.guest = nil
+		return err
+	}
+	if state != "running" {
+		return nil
+	}
+	if g.guest == nil {
+		g.guest = g.jobs.AttachGuest()
+	}
+	v := g.power.View(station.GuestActivity{})
+	setup := vmproto.Setup{UnixMs: time.Now().UnixMilli(), TZ: g.region.Timezone, Lang: g.region.Locale,
+		CPUs: v.CPUs, MemMB: v.RunningMemoryMB}
+	for _, step := range []struct {
+		kind string
+		body any
+	}{
+		{"setup", setup}, {"disk.limit", vmproto.DiskLimit{GB: v.DiskGB}},
+	} {
+		m, e := vmproto.NewMsg(step.kind, 0, step.body)
+		if e != nil {
+			return e
+		}
+		if _, e = g.guest.Handle(ctx, m); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var states []string
+	var err error
+	var result any = struct{}{}
+	switch m.T {
+	case "policy":
+		next := g.grants
+		p, e := next.apply(m)
+		if e != nil {
+			return e
+		}
+		if !next.native {
+			g.grants = next
+			for _, cancel := range g.copies {
+				cancel()
+			}
+		}
+		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
+			return nil
+		}
+		g.grants = next
+		if p.Region != nil && *p.Region != g.region {
+			states, err = g.power.SetRegion(time.Now(), *p.Region)
+			if err != nil {
+				return err
+			}
+			g.region = *p.Region
+		}
+	case "vm.ensure", "vm.stop":
+		if !g.grants.native {
+			return sendFailure(s, m.ID, "disabled", "虚拟机文件功能未启用")
+		}
+		if m.ID == 0 || len(m.Body) > 0 && station.DecodeStrict(m.Body, &struct{}{}) != nil {
+			return sendFailure(s, m.ID, "badrequest", "开关机请求无效")
+		}
+		if m.T == "vm.ensure" {
+			states, err = g.power.Ensure(time.Now())
+		} else {
+			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies)})
+		}
+	case "jobs":
+		// nativeLink.pump adds the station's fixed jobs. This guest never runs jobs.
+		result = map[string][]proto.ActiveJob{"jobs": {}}
+	default:
+		return sendFailure(s, m.ID, "disabled", "仅支持离线开关机和文件传输")
+	}
+	if err != nil {
+		var power *station.PowerError
+		if errors.As(err, &power) {
+			return sendFailure(s, m.ID, power.Code, power.Message)
+		}
+		return err
+	}
+	for _, state := range states {
+		if err = g.configure(ctx, state); err != nil {
+			return err
+		}
+		if err = g.publish(s, state); err != nil {
+			return err
+		}
+	}
+	if m.T == "policy" {
+		return nil
+	}
+	reply, err := proto.NewMsg("reply", m.ID, result)
+	if err != nil {
+		return err
+	}
+	return s.Send(reply)
+}
+
+// A caller can issue stop as soon as it reads the final FIN or refusal.
+// Release the copy lease before that notification becomes visible. The
+// worker still belongs to the shutdown wait group until all handles close.
+type zoneVMFileStream struct {
+	*mux.Stream
+	release func()
+}
+
+func (s zoneVMFileStream) CloseWrite() error {
+	s.release()
+	return s.Stream.CloseWrite()
+}
+
+func (s zoneVMFileStream) Refuse(reason string) error {
+	s.release()
+	return s.Stream.Refuse(reason)
+}
+
+func (g *zoneVMGuest) accept(parent context.Context, ms *mux.Session, wg *sync.WaitGroup) {
+	for {
+		stream, err := ms.Accept(parent)
+		if err != nil {
+			return
+		}
+		g.mu.Lock()
+		if !g.grants.native || g.power.State() != "running" || g.guest == nil || len(g.copies) >= 16 {
+			g.mu.Unlock()
+			stream.Refuse("file transfer unavailable")
+			continue
+		}
+		ctx, cancel := context.WithCancel(parent)
+		g.copies[stream.ID()] = cancel
+		g.power.Touch(time.Now())
+		g.mu.Unlock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			release := sync.OnceFunc(func() {
+				g.mu.Lock()
+				delete(g.copies, stream.ID())
+				g.power.Touch(time.Now())
+				g.mu.Unlock()
+			})
+			stop := context.AfterFunc(ctx, func() { release(); stream.Close() })
+			_ = g.area.ServeGuestFile(ctx, stream.Target(), zoneVMFileStream{stream, release})
+			stop()
+			release()
+			stream.Close()
+			cancel()
+		}()
+	}
+}

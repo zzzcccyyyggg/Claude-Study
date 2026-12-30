@@ -53,6 +53,7 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	guest                                 *vmDeposit
 	upload                                *pendingUpload
 	nativeID                              string
 	stagedAt                              time.Time
@@ -80,6 +81,7 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
+	vmEnabled               bool
 	pairs                   pairClock
 	legacyPair              bool
 	legacyHost, workerFault bool
@@ -152,7 +154,15 @@ type zoneRoute struct {
 type row = map[string]any
 
 func newZones() (*zoneSession, error) {
-	m := workspace.New()
+	return newZonesMode(false)
+}
+func newZonesMode(vm bool) (*zoneSession, error) {
+	var m *workspace.Manager
+	if vm {
+		m = workspace.NewWithVMFiles()
+	} else {
+		m = workspace.New()
+	}
 	w, e := m.Create(workspace.CreateRequest{})
 	if e != nil {
 		return nil, e
@@ -182,6 +192,7 @@ func newZones() (*zoneSession, error) {
 		return nil, e
 	}
 	z := newZoneHost(m)
+	z.vmEnabled = vm
 	z.names[w.ID] = "工作区 1"
 	z.names[c.ID] = "通讯区 1"
 	if e = z.activate(c.ID); e != nil {
@@ -342,7 +353,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	if !z.legacyWorkflow && q.Mode != "" && !validBackground(q) {
 		return nil, errNoTurn
 	}
-	if !z.authorized(t) || t.job != nil {
+	if !z.authorized(t) || t.job != nil || t.guest != nil {
 		return nil, errNoTurn
 	}
 	if t.upload != nil && (!t.upload.matches(q, t.inputs) || !validBackground(q)) {
@@ -391,28 +402,8 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		if z.replaying && z.outcome.Job.Region != nil && *z.outcome.Job.Region != region {
 			return nil, errRestore
 		}
-		s = z.slots[slot.Slot]
-		if !z.replaying && s != nil && s.disconnected() {
-			if z.stationInUse(slot.Slot) {
-				return nil, errors.New("站端已断开，先按原任务编号确认未领取的结果")
-			}
-			s.close()
-			delete(z.slots, slot.Slot)
-			s = nil
-		}
-		if !z.replaying && s == nil {
-			s, e = z.openStation()
-			if e != nil {
-				return nil, errors.New("站端没有就绪")
-			}
-			z.slots[slot.Slot] = s
-		}
 		if !z.replaying {
-			if e = s.configure(ctx, region); e != nil {
-				if !z.stationInUse(slot.Slot) {
-					s.close()
-					delete(z.slots, slot.Slot)
-				}
+			if s, e = z.prepareStation(ctx, slot.Slot, region); e != nil {
 				return nil, e
 			}
 		}
@@ -889,6 +880,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.jobs(ctx, q)
 	case "wait", "cancel":
 		return z.stationAction(ctx, q)
+	case "vm-files":
+		return z.vmFileEvent(ctx, q)
 	case "act", "compute":
 		return z.act(ctx, q)
 	case "peek", "dispatch-peek", "ack":
@@ -910,7 +903,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 	if empty {
 		z = newZoneHost(workspace.New())
 	} else {
-		z, e = newZones()
+		z, e = newZonesMode(!history && ctx.Value(zoneVMFiles{}) == true)
 		if e != nil {
 			return e
 		}
@@ -968,4 +961,39 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		}
 	}
 	return in.Err()
+}
+
+func (z *zoneSession) prepareStation(ctx context.Context, slot int, region proto.WorkspaceRegion) (*localSlot, error) {
+	var e error
+	s := z.slots[slot]
+	if s != nil && s.disconnected() {
+		if z.stationInUse(slot) {
+			return nil, errors.New("站端已断开，先按原任务编号确认未领取的结果")
+		}
+		s.close()
+		delete(z.slots, slot)
+		s = nil
+	}
+	if s == nil {
+		s, e = z.openStation()
+		if e != nil {
+			return nil, errors.New("站端没有就绪")
+		}
+		if s.vmEnabled {
+			cfg, err := z.manager.ComputeStatus(z.work)
+			if err != nil || s.gateway.SetLocalVMFileTiers(cfg.Set) != nil {
+				s.close()
+				return nil, errNoTurn
+			}
+		}
+		z.slots[slot] = s
+	}
+	if e = s.configure(ctx, region); e != nil {
+		if !z.stationInUse(slot) {
+			s.close()
+			delete(z.slots, slot)
+		}
+		return nil, e
+	}
+	return s, nil
 }

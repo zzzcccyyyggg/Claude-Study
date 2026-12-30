@@ -106,12 +106,21 @@ type unit struct {
 	operatorGrants               []int
 }
 type Manager struct {
+	vmFiles  bool
 	mu       sync.RWMutex
 	limits   Limits
 	features Features
 	profile  HostProfile
 	records  map[string]*unit
 	sequence uint64
+}
+
+// NewWithVMFiles enables the native file adapter for an ephemeral host.
+// No command execution or general native adapter is installed.
+func NewWithVMFiles() *Manager {
+	m := New()
+	m.vmFiles = true
+	return m
 }
 
 func New() *Manager { return NewWithLimits(Limits{}) }

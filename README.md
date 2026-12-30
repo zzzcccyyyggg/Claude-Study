@@ -14,9 +14,11 @@
 python scripts/three_zones.py
 ```
 
-八组都通过时，会看到 **666 次交互，45 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
+九组都通过时，会看到 **723 次交互，47 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
 
 **跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 36 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
+
+**私聊附件能经隔离区送到指定客机，再交回原联系人吗？** 运行 `python scripts/vm_files.py`。两位联系人分别使用一号和二号站。示例将第一台临时客机关机后再取件，核对原文、收件人及回执。只有专用离线入口可以使用此文件服务。[查看权限、实际请求与限制](docs/VM-FILES.md)。
 
 **会话结束后才生成的文件交给谁？** 运行 `python scripts/turns.py`。两个联系人先后完成对话，调换名单顺序后迁移。任务结束后第 60 秒生成的文件仍交给原联系人，第 61 秒的文件留在工作区。两人的时间窗口重叠时只发提醒。[查看边界和撤权规则](docs/TURNS.md)。
 
@@ -128,6 +130,7 @@ flowchart LR
 | [恢复微信待发文件，核对同名替换与重复投递](docs/STAGED-FILES.md) | `python scripts/staged_files.py` |
 | [两次迁移后确认同一份算力站成果](docs/STAGED-FILES.md) | `python scripts/offer_files.py` |
 | [复查通信区创建重试、巡检补配与撤权](docs/PAIR-RETRY.md) | `python scripts/pair_retry.py` |
+| [客机文件经隔离区往返原会话](docs/VM-FILES.md) | `python scripts/vm_files.py` |
 | [迁移后延迟生成的文件归属](docs/TURNS.md) | `python scripts/turns.py` |
 | [上传中断后补齐缺块并取回结果](docs/STATION-CHUNKS.md#从上传中断继续打包) | `python scripts/upload_resume.py` |
 | [三路上传、两路下载与接收进程重启](docs/STATION-CHUNKS.md#分块中断与续传) | `python scripts/resume.py` |

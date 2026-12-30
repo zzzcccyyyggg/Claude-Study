@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"time"
 	"wscompute/gate"
 	"wscompute/proto"
@@ -15,6 +16,7 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
+	vmEnabled bool
 	receivers map[string]receiverScratch
 	worker    *os.Process
 	observed  chan proto.WorkspaceRegion
@@ -28,14 +30,31 @@ type localSlot struct {
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
 func openSlotWithTools(tools string) (*localSlot, error) {
+	return openSlotMode(tools, false)
+}
+func openSlotWithVM(tools string) (*localSlot, error) {
+	return openSlotMode(tools, true)
+}
+func openSlotMode(tools string, vm bool) (*localSlot, error) {
 	f, cleanup, e := openStationFolder(tools)
 	if e != nil {
 		return nil, e
 	}
 	s := newSlot()
+	var guest *nativeLink
 	s.cleanup = cleanup
+	if vm {
+		var finish func()
+		guest, finish, e = openZoneVMGuest()
+		if e != nil {
+			cleanup()
+			return nil, e
+		}
+		s.enableVMFiles()
+		s.cleanup = func() { finish(); cleanup() }
+	}
 	a, b := net.Pipe()
-	go func() { defer b.Close(); s.done <- serveObserved(b, f, nil, s.observed) }()
+	go func() { defer b.Close(); s.done <- serveObserved(b, f, guest, s.observed) }()
 	if e = s.gateway.AttachLocal(a); e != nil {
 		a.Close()
 		<-s.done
@@ -91,7 +110,11 @@ func (s *localSlot) configure(ctx context.Context, next proto.WorkspaceRegion) e
 	if s.region == next {
 		return nil
 	}
-	if e := s.gateway.PublishLocalRegion(next); e != nil {
+	publish := s.gateway.PublishLocalRegion
+	if s.vmEnabled && slices.Contains(s.gateway.State.Policy.Set, "native") {
+		publish = s.gateway.PublishLocalVMFileRegion
+	}
+	if e := publish(next); e != nil {
 		return e
 	}
 	select {

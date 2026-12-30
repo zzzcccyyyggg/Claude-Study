@@ -39,7 +39,7 @@ func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
 }
 
 func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (orca.Transition, error) {
-	if t == nil || t.job != nil || t.upload != nil {
+	if t == nil || t.job != nil || t.upload != nil || t.guest != nil {
 		return orca.Transition{}, errNoTurn
 	}
 	step := z.backend.Step
@@ -80,7 +80,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 }
 
 func (z *zoneSession) canObserve(t *zoneTurn) bool {
-	return z.canInspect(t) && t.job == nil && t.upload == nil
+	return z.canInspect(t) && t.job == nil && t.upload == nil && t.guest == nil
 }
 
 func (z *zoneSession) canInspect(t *zoneTurn) bool {

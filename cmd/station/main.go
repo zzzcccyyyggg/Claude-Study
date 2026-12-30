@@ -216,6 +216,8 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 func run() error {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "-offline-vm-station-worker":
+			return stationWorkerMode("", true)
 		case "-offline-pc-receiver":
 			return pcDownloadWorker()
 		case "-offline-xfer-worker":
@@ -252,6 +254,9 @@ func run() error {
 	}
 	if (len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "demo") && os.Args[1] == "-offline-panel" {
 		return servePanel(len(os.Args) == 3)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "-offline-zones-vm" {
+		return runZones(context.WithValue(ctx, zoneVMFiles{}, true), os.Stdin, os.Stdout)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-zones-empty" {
 		return streamWithHost(ctx, os.Stdin, os.Stdout, false, true)

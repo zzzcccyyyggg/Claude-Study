@@ -67,6 +67,10 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	// The ephemeral guest and its grants cannot migrate to a normal host.
+	if m.vmFiles {
+		return nil, ErrDenied
+	}
 	s := w.stations
 	mode := s.mode
 	if mode == "" {

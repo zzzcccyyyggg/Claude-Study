@@ -22,7 +22,7 @@ type pendingStationJob struct {
 
 func (r *zoneRoute) hasPendingJob() bool {
 	for _, t := range r.turns {
-		if t.job != nil {
+		if t.job != nil || t.guest != nil {
 			return true
 		}
 	}
@@ -290,6 +290,10 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 // process cannot prove that an accepted task stopped or finished.
 func (z *zoneSession) lostStationJob(t *zoneTurn) error {
 	text := "站端任务已提交，但连接中断，结果未知。请核对后再提交。"
+	if t.guest != nil {
+		text = "原算力站已移除，不能从新站点取回该附件。"
+		t.guest = nil
+	}
 	if t.upload != nil {
 		text = "原算力站已移除，附件上传已停止，任务未提交。"
 	}
@@ -317,7 +321,7 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 		for _, id := range slices.Sorted(maps.Keys(r.turns)) {
 			t := r.turns[id]
 			// Explicit removal retires the binding even if that slot number is reused.
-			if t.job != nil && (slot == 0 || t.stationSlot == slot) ||
+			if t.guest != nil && (slot == 0 || t.guest.slot == slot) || t.job != nil && (slot == 0 || t.stationSlot == slot) ||
 				t.upload != nil && (slot == 0 || t.upload.slot == slot) {
 				if err := z.lostStationJob(t); err != nil {
 					z.fenced = true
