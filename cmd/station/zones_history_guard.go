@@ -86,7 +86,7 @@ func restrictedContent(data []byte) bool {
 		}
 		data = decoded
 	}
-	return wxbridge.SensitiveAttachmentText(data) || orca.ScreenSensitive(string(data)) || json.Valid(data) && restrictedJSON(data)
+	return wxbridge.RedactSensitive(string(data)) || json.Valid(data) && restrictedJSON(data)
 }
 
 // The bridge can reject a malformed attachment with a normal reply. Its

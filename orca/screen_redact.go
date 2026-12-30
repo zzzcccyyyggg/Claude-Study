@@ -76,5 +76,7 @@ func ScreenSensitive(text string) bool {
 			return true
 		}
 	}
-	return false
+	// The reference also handles Unicode whitespace, labels and quoted
+	// assignments. Token prefixes without an assignment are covered above.
+	return strings.ContainsAny(text, ":=：是为") && len(RedactFindings(text)) != 0
 }

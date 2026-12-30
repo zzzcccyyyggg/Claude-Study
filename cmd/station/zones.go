@@ -446,7 +446,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	}
 	out := row{"action": "completed", "work": t.work, "id": q.ID}
 	text := q.Answer
-	if orca.ScreenSensitive(text) {
+	if wxbridge.RedactSensitive(text) {
 		t.withheld = true
 		text = "（答复可能包含敏感信息，已暂缓投递）"
 	}

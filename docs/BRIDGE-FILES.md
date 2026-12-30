@@ -111,12 +111,16 @@ python -B scripts/bridge_files.py
 | 普通目录 | 剩余每段独立排队。`dispatch-peek` 逐次返回 `notice`，其 `kind` 是 `answer` | 逐条读取当前回执编号，每段用索引 0 配合本段的投递观察。每次确认后再读下一条 |
 | [含历史整机备份](HOST-FILES.md) | 同一条 `outbox` 仍保留原回执编号、原分段索引和发送间隔 | 原来已确认第 1 段，就从索引 1 继续。该通信区仍列入 `replay_only` |
 
-若确认了前两段，普通导出只保留第 3 段。[群聊长答复](ASSISTANT-REPLIES.md)也支持此流程。群成员署名、段号和所属槽号会在导入时核对。投递不确定、重试中、已记录失败或带附件的分段回复，请保留完整备份。普通目录不保存完整尝试历史和每分钟的发送次数。两个途径都不会主动发微信消息。
+若确认了前两段，普通导出只保留第 3 段。[群聊长答复](ASSISTANT-REPLIES.md)也支持此流程。群成员署名、段号和所属槽号会在导入时核对。普通目录不保存完整尝试历史和每分钟的发送次数。两个途径都不会主动发微信消息。
+
+**带文件的私聊回复**开始逐段确认后，要等全部正文确认送达且 `delivery-status` 的 `delay_ms` 为零，才能单独迁移余下的[待发文件或领取提示](STAGED-FILES.md#正文已送达只剩文件)。导入后只对原私聊按顺序投递剩余项，不重发正文。需手动领取的成果仅原收件人能在生成待领记录后 24 小时内用 `/取 文件名` 领取一次。
+
+如果带文件的正文还有未确认的段落、送达结果不确定、重试或失败记录未清，或待领记录已失效，普通导出会拒绝这次迁移。可用[含历史整机备份](HOST-FILES.md)保留原投递进度。恢复历史不会延长领取期限。
 
 [回归测试](../cmd/station/zones_native_test.go)可从仓库根目录运行。
 
 ```sh
-go test -count=1 -run 'TestNative(RemainingText|KeepUncertain)' ./cmd/station
+go test -count=1 -run 'TestNative(RemainingText|KeepUncertain|Tail)' ./cmd/station
 ```
 
 ## 索引和兼容范围

@@ -188,9 +188,19 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		// answer before slicing to keep its original part labels and IDs.
 		// A full backup keeps its replay-only route and original cursor.
 		c := t.dispatch.cursor
-		if c.started && (backup || withFile || c.unconfirmed ||
-			c.failures != 0 || c.index <= 0 || c.index >= len(parts) || z.deliveryDelay() > 0) {
-			return errNative
+		if c.started {
+			if backup || c.unconfirmed || c.failures != 0 || c.index <= 0 || z.deliveryDelay() > 0 {
+				return errNative
+			}
+			if withFile {
+				// Keep a file-bound reply atomic until its entire text is confirmed.
+				// Only the final output entry carries the file grant on import.
+				if unscanned || c.index != len(parts) || !z.pendingFileTail(t, peers[t.peer]) {
+					return errNative
+				}
+			} else if c.index >= len(parts) {
+				return errNative
+			}
 		}
 		for i, part := range parts {
 			if i < c.index {

@@ -158,7 +158,7 @@ func checkOutputVersion(f Attachment, legacy bool) (media, reason string, confir
 		if !TextAttachmentExtension(ext) {
 			return "", "name-ext-mismatch", false
 		}
-		if sensitiveAttachmentText(text, legacy) {
+		if sensitiveAttachmentText(text, legacy) || !legacy && len(RedactFindings(string(text))) != 0 {
 			return "", "secret", false
 		}
 	} else if kind != ext {

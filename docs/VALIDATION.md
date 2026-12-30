@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 49 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十八组流程 | 3409 | 161 |
+| `python scripts/three_zones.py --all` | [完整 50 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表二十九组流程 | 3468 | 165 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 41 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 49 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 42 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 50 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 49 组。三次管理子进程替换不另计会话。
+`--all` 按下表顺序运行第 22 至 50 组。三次管理子进程替换不另计会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -48,7 +48,8 @@
 | 46 | [workspace_resources](WORKSPACE-RESOURCES.md) | 47 | 2 |
 | 47 | [assistant_scripts](ASSISTANT-SCRIPTS.md) | 85 | 2 |
 | 48 | [bridge_watch](BRIDGE-WATCH.md) | 48 | 3 |
-| 49 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
+| 49 | [assistant_tail](ASSISTANT-TAIL.md) | 59 | 4 |
+| 50 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
 
 ### 分别复测
 
@@ -70,6 +71,7 @@ python scripts/assistant_multi_get.py
 python scripts/assistant_image_batch.py
 python scripts/assistant_scripts.py
 python scripts/bridge_watch.py
+python scripts/assistant_tail.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -131,6 +133,7 @@ python scripts/package_source.py
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 107 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
+| [assistant_tail.py](../scripts/assistant_tail.py) | 二号站打包，正文确认后依次迁移普通主机和微信桥目录。核对新队列及原私聊的一次领取与回执。详见[迁移待发文件](ASSISTANT-TAIL.md) |
 | [bridge_watch.py](../scripts/bridge_watch.py) | 微信桥让出桌面后检查主机和内存。两次重启分别验证诊断等待和重载期限，恢复后只将新附件送交一号站校验，确认原私聊只收到一次答复。详见[看守与重载](BRIDGE-WATCH.md) |
 | [workspace_resources.py](../scripts/workspace_resources.py) | 复测内存不足、隔离区调额、桥端延迟重连和一号站附件校验 |
 | [assistant_vm_ports.py](../scripts/assistant_vm_ports.py) | 通过临时客机和内存控制通道，检查跨站端口冲突、重复登记、关机和原私聊确认 |
@@ -233,9 +236,14 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,316 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,336 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 18 版记录，覆盖过期、离线、重启和解除配对 |
+| [正文送达后迁移附件，断网 Linux 客机](ASSISTANT-TAIL.md) | 208 项专项测试，59 次交互 | 4 个会话。第 36 至 49 组合计 1,029 次交互、54 个会话。客机补测 Windows 跳过的三项链接检查 |
+| [待领附件升级](ASSISTANT-TAIL.md) | 65 次交互、12 次会话启动、3 次目录操作 | 从 `f00efc6` 保存的 21 条事件接续。旧版普通导出被拒绝，新版只保留剩余提示，ZIP 内容一致。两份命中新增敏感特征的旧会话在新版被拒绝加载，源目录不变 |
+| [群聊诊断](BRIDGE-GROUPDIAG.md) | 803 / 803 | 四项诊断和汇总，含 51 组共同拒绝。成员使用序号 |
+| [通知服务](BRIDGE-NOTIFY.md) | 452 / 452 | 1,354 次模拟日志追加，1,183 次回调。使用内存总线和模拟时钟 |
+| [敏感内容分类](BRIDGE-REDACT.md) | 1,485 / 1,485 分类一致 | 原版拦截的 675 项均暂缓。已有保护多拦 145 项，最终决定 1,340 项一致 |
 | [看守让出与恢复，断网 Linux 客机](BRIDGE-WATCH.md) | 188 项专项测试，48 次交互 | 3 个会话。第 36 至 48 组合计 970 次交互、50 个会话。客机补测了 Windows 跳过的三项链接检查 |
 | [看守循环](BRIDGE-WATCH.md) | 153 / 153 | 原看守函数与合成锁、时钟和退出观测。核对启动、等待、单次运行与重载 |
 | [私聊批次，断网 Linux 客机](ASSISTANT-SCRIPTS.md) | 168 项专项测试，85 次交互 | 2 个会话。第 36 至 47 组合计 922 次交互、47 个会话。专项测试包含之前的用例，不能累加 |

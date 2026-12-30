@@ -328,6 +328,9 @@ func (z *zoneSession) downloadPCMembers(ctx context.Context, t *zoneTurn, items 
 	}
 	z.expireOffers()
 	t.output = files[0]
+	// Keep the first digest after t.members is released. It still belongs
+	// to the reply while later files are independent notices.
+	t.digest = t.members[0].digest
 	z.checkOutput(t)
 	for _, f := range files[1:] {
 		a := wxbridge.Attachment{Name: f.Name, Data: f.Data}
