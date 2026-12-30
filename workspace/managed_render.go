@@ -108,15 +108,16 @@ func RenderManagedPreview(template string, v ManagedPreview) (string, error) {
 	if v.Label != "" && !validUser(v.Label) || v.Label == "" && (strings.Contains(template, "WSUSER") || strings.Contains(template, "WSHOME")) {
 		return "", ErrInvalid
 	}
+	core, files := resourceQuotas(v.CPUs, v.MemoryMB)
 	slot := int(v.ID[3] - '1')
 	num := strconv.Itoa
 	result := strings.NewReplacer(
 		"WSHOME", "home-"+v.Label, "WSUSER", v.Label, "wsNN", v.ID,
 		"RDPEXT", num(33890+slot), "NOVNCEXT", num(35890+slot), "PORT", num(v.Port),
 		"10.200.N.", "10.200."+num(slot)+".",
-		"CPUQUOTA", num(v.CPUs*100)+"%", "MEMHIGH", num(v.MemoryMB*5/6)+"M",
-		"MEMMAX", num(v.MemoryMB)+"M", "MEMFILES", num(min(v.MemoryMB, max(256, v.MemoryMB/4)))+"M",
-		"TASKSMAX", num(max(1024, v.CPUs*512)),
+		"CPUQUOTA", num(core.CPUPercent)+"%", "MEMHIGH", num(core.MemoryHighMB)+"M",
+		"MEMMAX", num(v.MemoryMB)+"M", "MEMFILES", num(files.MemoryMaxMB)+"M",
+		"TASKSMAX", num(core.TasksMax),
 		"NOVNCLOCALE", languagePreview(v.Desktop), "NOVNCCURSOR", "# noVNC cursor: packaged",
 	).Replace(template)
 	return finishManagedPreview(result)

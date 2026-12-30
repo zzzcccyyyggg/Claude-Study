@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Nullable measurements preserve the difference between an explicit zero
@@ -37,6 +38,19 @@ var (
 
 func inventoryNumber(n int) *int { return &n }
 
+// The reference parses a decimal field after str.isdigit. Each contiguous
+// Unicode decimal block contains one or more ordered sets of ten digits.
+func memoryDecimal(c rune) rune {
+	if c < 128 || !unicode.IsDigit(c) {
+		return c
+	}
+	first := c
+	for unicode.IsDigit(first - 1) {
+		first--
+	}
+	return '0' + (c-first)%10
+}
+
 func measuredMB(text, field string) *int {
 	for _, line := range inventoryLines(text) {
 		if !strings.HasPrefix(line, field+":") {
@@ -46,7 +60,7 @@ func measuredMB(text, field string) *int {
 		if len(parts) < 2 {
 			continue
 		}
-		if n, err := strconv.ParseUint(parts[1], 10, 63); err == nil {
+		if n, err := strconv.ParseUint(strings.Map(memoryDecimal, parts[1]), 10, 63); err == nil {
 			return inventoryNumber(int(n / 1024))
 		}
 	}

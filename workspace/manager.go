@@ -213,6 +213,10 @@ func (m *Manager) userFree(user string) bool {
 func (m *Manager) Allocate(req CreateRequest) (Record, error) { return m.create(req, false) }
 func (m *Manager) Create(req CreateRequest) (Record, error)   { return m.create(req, true) }
 func (m *Manager) create(q CreateRequest, provision bool) (Record, error) {
+	return m.createObserved(q, provision, nil)
+}
+
+func (m *Manager) createObserved(q CreateRequest, provision bool, obs *AllocationObservation) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if q.Role == "" {
@@ -225,6 +229,12 @@ func (m *Manager) create(q CreateRequest, provision bool) (Record, error) {
 		q.MemoryMB = 3072
 	}
 	l := m.limits
+	if obs != nil {
+		if err := m.checkAllocationRequest(q, *obs); err != nil {
+			return Record{}, err
+		}
+		q.RequireMihomo = q.RequireMihomo || obs.DefaultEgress || obs.DefaultWasSet
+	}
 	if l.PortGroup < 0 || l.PortGroup > 3 || l.ReservedMB < 0 || l.ReservedMB > 65536 || l.MemoryMB < l.ReservedMB || q.CPUs < 1 || q.CPUs > min(l.CPUs, 1024) || q.MemoryMB < 1024 || q.MemoryMB > min(l.MemoryMB-l.ReservedMB, 16<<20) {
 		return Record{}, ErrInvalid
 	}
@@ -234,7 +244,7 @@ func (m *Manager) create(q CreateRequest, provision bool) (Record, error) {
 			return Record{}, ErrInvalid
 		}
 	}
-	if q.User != "" && (!validUser(q.User) || !m.userFree(q.User)) {
+	if q.User != "" && (!validUser(q.User) || obs == nil && !m.userFree(q.User)) {
 		return Record{}, ErrInvalid
 	}
 	u := &unit{Record: Record{
@@ -267,27 +277,14 @@ func (m *Manager) create(q CreateRequest, provision bool) (Record, error) {
 	default:
 		return Record{}, ErrInvalid
 	}
-	for n := 1; n <= 8; n++ {
-		id := fmt.Sprintf("ws%02d", n)
-		if m.records[id] != nil || slices.Contains(l.UnavailableIDs, id) || !m.userFree(id) {
-			continue
-		}
-		u.ID = id
-		u.CIDR = fmt.Sprintf("10.200.%d.0/24", n-1)
-		if u.User == "" {
-			u.User = id
-		}
-		break
+	id, port, err := m.selectAllocation(q.User, obs)
+	if err != nil {
+		return Record{}, err
 	}
-	for n := 0; n < 8; n++ {
-		p := 6768 + 1000*l.PortGroup + n
-		if m.portFree(p, "") {
-			u.Port = p
-			break
-		}
-	}
-	if u.ID == "" || u.Port == 0 {
-		return Record{}, ErrCapacity
+	u.ID, u.Port = id, port
+	u.CIDR = fmt.Sprintf("10.200.%d.0/24", id[3]-'1')
+	if u.User == "" {
+		u.User = id
 	}
 	m.sequence++
 	u.generation = m.sequence

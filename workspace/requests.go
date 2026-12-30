@@ -52,11 +52,12 @@ func (m *Manager) AllocateJSON(raw []byte) (Record, error) {
 }
 
 func (m *Manager) createJSON(raw []byte, provision bool) (Record, error) {
+	// A blank input selects defaults before the JSON byte budget is tested.
+	if featureTrim(string(raw)) == "" {
+		return m.create(CreateRequest{}, provision)
+	}
 	if len(raw) > 512 {
 		return Record{}, ErrInvalid
-	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return m.create(CreateRequest{}, provision)
 	}
 	var q CreateRequest
 	keys, e := requestFields(raw, map[string]any{

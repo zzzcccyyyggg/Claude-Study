@@ -34,57 +34,81 @@ type ResizeUnits struct {
 }
 
 func (m *Manager) SetResources(id string, cpus, memoryMB int) (Resources, error) {
-	r, _, err := m.resize(Resources{id, cpus, memoryMB}, nil, false, ResizeUnits{})
+	r, _, err := m.resize(Resources{id, cpus, memoryMB}, nil, false, ResizeUnits{}, false)
 	return r, err
 }
 
 func (m *Manager) SetResourcesJSON(id string, raw []byte) (Resources, error) {
-	r, _, err := m.resize(Resources{ID: id}, raw, true, ResizeUnits{})
+	r, _, err := m.resize(Resources{ID: id}, raw, true, ResizeUnits{}, false)
 	return r, err
 }
 
 // ResizeWithUnits applies the same transaction to optional synthetic unit
 // records. On any failure the returned snapshot equals the original.
 func (m *Manager) ResizeWithUnits(id string, cpus, memoryMB int, before ResizeUnits) (ResizeUnits, error) {
-	_, after, err := m.resize(Resources{id, cpus, memoryMB}, nil, false, before)
+	_, after, err := m.resize(Resources{id, cpus, memoryMB}, nil, false, before, false)
 	return after, err
 }
 
-func (m *Manager) resize(q Resources, raw []byte, decode bool, before ResizeUnits) (Resources, ResizeUnits, error) {
+// ResizeObserved preserves the command's exit code, stage and failure priority.
+// The lower-level setters retain their existing sentinel error contracts.
+func (m *Manager) ResizeObserved(id string, raw []byte, before ResizeUnits) (Resources, ResizeUnits, error) {
+	return m.resize(Resources{ID: id}, raw, true, before, true)
+}
+
+func resourceQuotas(cpus, memoryMB int) (UnitQuota, UnitQuota) {
+	core := UnitQuota{CPUPercent: cpus * 100, MemoryHighMB: memoryMB * 5 / 6,
+		MemoryMaxMB: memoryMB, TasksMax: max(1024, cpus*512)}
+	files := UnitQuota{MemoryMaxMB: min(memoryMB, max(256, memoryMB/4)), TasksMax: core.TasksMax}
+	return core, files
+}
+
+func (m *Manager) resize(q Resources, raw []byte, decode bool, before ResizeUnits, diagnostics bool) (Resources, ResizeUnits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	fail := func(cause error, code int, step, message string) (Resources, ResizeUnits, error) {
+		if diagnostics {
+			cause = &SetupError{Code: code, Step: step, Message: message}
+		}
+		return Resources{}, before, cause
+	}
 	u := m.records[q.ID]
 	if u == nil {
-		return Resources{}, before, ErrNotFound
+		return fail(ErrNotFound, 7, "状态", "编号不存在")
 	}
 	if u.State != "stopped" && u.State != "failed" {
-		return Resources{}, before, ErrState
+		return fail(ErrState, 3, "状态", "运行中要先停止，再改资源")
 	}
 	if decode {
 		if len(raw) > 512 {
-			return Resources{}, before, ErrInvalid
+			return fail(ErrInvalid, 2, "参数校验", "资源参数不合法")
 		}
 		keys, err := requestFields(raw, map[string]any{"cpus": &q.CPUs, "memoryMB": &q.MemoryMB})
-		if err != nil || len(keys) != 2 {
-			return Resources{}, before, ErrInvalid
+		if err != nil || len(keys) != 2 || q.CPUs < 1 || q.CPUs > 1_000_000_000 || q.MemoryMB < 1 || q.MemoryMB > 1_000_000_000 {
+			return fail(ErrInvalid, 2, "参数校验", "资源参数不合法")
 		}
 	}
 	l := m.limits
-	if q.CPUs < 1 || q.CPUs > min(l.CPUs, 1024) || q.MemoryMB < 1024 || q.MemoryMB > min(l.MemoryMB-l.ReservedMB, 16<<20) {
-		return Resources{}, before, ErrInvalid
+	if l.CPUs < 1 {
+		return fail(ErrInvalid, 3, "资源检查", "读不到整机的核数")
+	}
+	if q.CPUs < 1 || q.CPUs > min(l.CPUs, 1024) {
+		return fail(ErrInvalid, 3, "资源检查", "核数要在 1 到整机核数之间")
+	}
+	if q.MemoryMB < 1024 || q.MemoryMB > min(l.MemoryMB-l.ReservedMB, 16<<20) {
+		return fail(ErrInvalid, 3, "资源检查", "内存要在最小值和整机可分配量之间")
 	}
 	if u.State == "stopped" && q.CPUs == u.CPUs && q.MemoryMB == u.MemoryMB {
-		return Resources{}, before, ErrState
+		return fail(ErrState, 3, "修改资源", "资源没有变化")
 	}
 
 	// Stage changes in a private copy. Only publish after the simulated
 	// reload and state write both succeed, including a no-file repair.
 	after := before
-	core := UnitQuota{
-		CPUPercent: q.CPUs * 100, MemoryHighMB: q.MemoryMB * 5 / 6,
-		MemoryMaxMB: q.MemoryMB, TasksMax: max(1024, q.CPUs*512),
+	core, files := resourceQuotas(q.CPUs, q.MemoryMB)
+	failedStep := func() (Resources, ResizeUnits, error) {
+		return fail(ErrResizeFailed, 6, "修改资源", "这一步失败")
 	}
-	files := UnitQuota{MemoryMaxMB: max(256, q.MemoryMB/4), TasksMax: core.TasksMax}
 	for _, step := range []struct {
 		unit *ResourceUnit
 		want UnitQuota
@@ -95,15 +119,15 @@ func (m *Manager) resize(q Resources, raw []byte, decode bool, before ResizeUnit
 			continue
 		}
 		if !step.unit.Managed {
-			return Resources{}, before, ErrUnitConflict
+			return fail(ErrUnitConflict, 6, "单元文件冲突", "已有同名文件不是本系统生成的，不覆盖")
 		}
 		if step.unit.WriteFailed {
-			return Resources{}, before, ErrResizeFailed
+			return failedStep()
 		}
 		step.unit.Quota = step.want
 	}
 	if after.ReloadFailed || after.CommitFailed {
-		return Resources{}, before, ErrResizeFailed
+		return failedStep()
 	}
 	u.CPUs, u.MemoryMB = q.CPUs, q.MemoryMB
 	return q, after, nil

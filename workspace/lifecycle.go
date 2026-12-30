@@ -135,7 +135,8 @@ func (m *Manager) admit(u *unit) error {
 		return ErrCapacity
 	}
 	if u.Role == Comm {
-		if l.AvailableMB < u.MemoryMB*5/6+512 {
+		core, _ := resourceQuotas(u.CPUs, u.MemoryMB)
+		if l.AvailableMB < core.MemoryHighMB+512 {
 			return ErrCapacity
 		}
 	} else if total+u.MemoryMB > l.MemoryMB-l.ReservedMB {

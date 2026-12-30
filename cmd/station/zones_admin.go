@@ -135,7 +135,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	id := cmd.ID
 	if len(raw) > 0 {
 		switch cmd.Name {
-		case "start", "stop":
+		case "start", "stop", "status":
 			if z.legacyWorkflow {
 				return nil, workspace.ErrInvalid
 			}
@@ -261,6 +261,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		err = m.Provision(id)
 	case "status":
 		if !z.legacyWorkflow {
+			if len(raw) > 0 {
+				return m.ResourceStatus(id, raw)
+			}
 			view, e := m.LifecycleStatus(id)
 			if e != nil {
 				return nil, e
@@ -305,7 +308,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			}
 		}
 	case "set-resources":
-		return m.SetResourcesJSON(id, raw)
+		if z.legacyWorkflow {
+			return m.SetResourcesJSON(id, raw)
+		}
+		res, _, e := m.ResizeObserved(id, raw, workspace.ResizeUnits{})
+		return res, e
 	case "set-component":
 		err = m.SetComponentLegacy(id, cmd.Component, cmd.Option == "on")
 	case "set-contacts":

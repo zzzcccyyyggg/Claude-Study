@@ -47,7 +47,8 @@ const (
 
 var (
 	legacySecretLabel = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(` + englishLabel + `|` + chineseLabel + `)["']?\s*[:=：为是]\s*["'“「]?`)
-	secretLabel       = regexp.MustCompile(`(?i)(?:(?:^|[^a-z0-9])(` + englishLabel + `)|(` + chineseLabel + `))["']?` + labelSpace + `[:=：为是]` + labelSpace + `["'“「]?`)
+	// Python's case-insensitive ASCII i also includes U+0130 and U+0131.
+	secretLabel = regexp.MustCompile(`(?i)(?:(?:^|[^a-z0-9İı])(` + strings.ReplaceAll(englishLabel, "i", "[iİı]") + `)|(` + chineseLabel + `))["']?` + labelSpace + `[:=：为是]` + labelSpace + `["'“「]?`)
 )
 
 // SensitiveAttachmentText applies the outbound policy to decoded UTF-8 text.
@@ -73,26 +74,45 @@ func sensitiveAttachmentText(data []byte, legacy bool) bool {
 		if !chinese {
 			label = strings.ToLower(string(data[index[2]:index[3]]))
 		}
-		data = data[index[1]:]
-		value := data
-		if i := bytes.IndexFunc(value, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune("\"'”」*", c) }); i >= 0 {
-			value = value[:i]
-		}
-		if len(value) == 0 || bytes.IndexByte([]byte("<[{"), value[0]) >= 0 || bytes.HasPrefix(value, []byte("...")) {
-			continue
-		}
-		if !chinese && (value[0] == '$' || len(value) >= 4 && bytes.EqualFold(value[:4], []byte("xxxx"))) {
-			continue
-		}
-		if chinese || label[0] >= 128 || label == "pwd" || strings.HasPrefix(label, "pass") {
-			if utf8.RuneCount(value) >= 4 {
-				return true
-			}
-		} else if utf8.RuneCount(value) >= 8 && bytes.IndexFunc(bytes.TrimRight(value, ",;"), func(r rune) bool { return !unicode.IsDigit(r) }) >= 0 {
+		short := chinese || label[0] >= 128 || label == "pwd" || strings.HasPrefix(label, "pass")
+		tail := data[index[1]:]
+		if guardedAssignment(tail, chinese, short, "\"'”」*") {
 			return true
 		}
+		// English assignments only delimit ASCII quotes in the reference.
+		// Chinese assignments may also match with the optional leading
+		// quote left in the value. Retain our stricter JSON rule above.
+		if !legacy {
+			raw := tail
+			if r, n := utf8.DecodeLastRune(data[:index[1]]); r == '“' || r == '「' {
+				raw = data[index[1]-n:]
+				if chinese && guardedAssignment(raw, true, true, "\"'”」*") {
+					return true
+				}
+			}
+			if !chinese && guardedAssignment(raw, false, short, "\"'*") {
+				return true
+			}
+		}
+		data = tail
 	}
 	return false
+}
+
+func guardedAssignment(value []byte, chinese, short bool, delimiters string) bool {
+	if len(value) == 0 || bytes.IndexByte([]byte("<[{"), value[0]) >= 0 || bytes.HasPrefix(value, []byte("...")) {
+		return false
+	}
+	if !chinese && (value[0] == '$' || len(value) >= 4 && bytes.EqualFold(value[:4], []byte("xxxx"))) {
+		return false
+	}
+	if i := bytes.IndexFunc(value, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune(delimiters, c) }); i >= 0 {
+		value = value[:i]
+	}
+	if short {
+		return utf8.RuneCount(value) >= 4
+	}
+	return utf8.RuneCount(value) >= 8 && bytes.IndexFunc(bytes.TrimRight(value, ",;"), func(r rune) bool { return !unicode.IsDigit(r) }) >= 0
 }
 
 func checkOutput(f Attachment) (media, reason string, confirm bool) {
