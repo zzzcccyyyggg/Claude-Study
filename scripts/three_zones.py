@@ -17,7 +17,7 @@ from demo import build
 CASES = (
     ("integrated_route", "从未读私聊到隔离区、算力站和原会话回执", 36, 3),
     ("pair_retry", "通信区配对、冷启动和撤权", 40, 4),
-    ("host_files", "两个隔离区、两个通信区和指定算力站", 154, 10),
+    ("host_files", "两个隔离区、两个通信区和指定算力站", 164, 10),
     ("staged_files", "发送前暂存、同名替换和接收人核验", 60, 5),
     ("offer_files", "隔离区收取 ZIP，跨两次迁移确认领取", 66, 5),
     ("resume", "接收进程重新启动，只取回缺少的块", 60, 2),
@@ -55,8 +55,8 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_alias", "同站点两个自定义助手分队列办理附件，重启后原私聊领取", 58, 2, 1))
         cases.append(("assistant_sync", "微信附件经隔离区同步到虚拟机，检查去重、冲突备份与跨会话隔离", 81, 1, 1))
         cases.append(("assistant_toolchain", "双站工具链版本核对、回合任务归属与客机取件", 79, 1, 1))
-        cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 109, 1, 1))
-        cases.append(("assistant_replies", "核对文件授权、私聊打包、群长答复跨目录接续和成员撤权", 107, 10, 1))
+        cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 134, 1, 1))
+        cases.append(("assistant_replies", "核对文件授权、私聊打包、群长答复跨目录接续和成员撤权", 117, 10, 1))
         cases.append(("assistant_multi_get", "二号站多件取回，分两次迁移私聊领取与确认", 66, 5, 1))
         cases.append(("assistant_image_batch", "二号站批量转图，跨目录逆序私聊领取", 56, 4, 1))
         cases.append(("assistant_webp", "二号站 WebP 入件与透明度核对", 50, 4, 1))

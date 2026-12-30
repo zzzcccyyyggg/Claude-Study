@@ -14,7 +14,7 @@ import threading
 
 sys.dont_write_bytecode = True
 from bootstrap import check
-from bridge_files import tree
+from bridge_files import confirm_notice, tree
 from demo import build
 from workers import verify
 
@@ -22,6 +22,7 @@ from workers import verify
 EMPTY = "-offline-zones-empty-store"
 NORMAL = "-offline-zones-store"
 A, B = "甲值班", "乙值班"
+REVIEW = "我识别到的是：\n核对甲区状态\n回 /确认 才发给 claude，10 分钟内有效"
 NAME = "乙记录.txt"
 DATA = "第二个工作区的离线示例\n".encode()
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -141,7 +142,7 @@ def prepare(step):
     status(step, A, 0)
     check(attach(step, A, "drop")["reason"] == "file-link", "甲误获文件授权")
     pending = message(step, "review", A, "reply", ocr="核对甲区状态")
-    check(pending["reason"] == "pending" and pending["to"] == A, pending)
+    check(pending["reason"] == "pending" and pending["to"] == A and pending["text"] == REVIEW, pending)
     panel(step, "/ws02/stop", {})
 
     start_pair(step, "ws03", "ws04", B)
@@ -216,6 +217,7 @@ def switch_to_alpha(step, beta):
     step("ack", "error", id=beta["id"])
     message(step, "wrong-room", B, "drop", text="此处不应受理")
     check(attach(step, A, "drop")["reason"] == "file-link", "甲区文件授权在导入后发生变化")
+    confirm_notice(step, "confirm-prompt", A, REVIEW, wrong=B)
     task = message(step, "review-ok", A, "forward", text="/确认")
     check(task["work"] == "ws01" and task["body"] == "核对甲区状态" and task["agent"] == "claude", task)
     rid = task["id"]
@@ -278,6 +280,8 @@ def inspect(files, sent, history):
     check(request["mode"] == "manual" and read("home/chatalpha/.wxbridge/modeseq.json")["seq"] == request["seq"]
           and "home/chatalpha/.wxbridge/pause" not in files, "旧的人工模式请求不应覆盖后来的继续")
     check(read("home/chatalpha/.wxbridge/pending.json")["text"] == "核对甲区状态", "未找到甲区待确认文字")
+    prompt, = read("home/chatalpha/.wxbridge/sendq.json")
+    check(prompt == dict(id=prompt["id"], to=A, text=REVIEW), prompt)
     if history is not None:
         check(files[HISTORY] == history, "备份没有保留完整的原始历史")
         return

@@ -25,6 +25,18 @@ NAME = "日报.txt"
 SAMPLES = {NAME: "第一份合成日报\n".encode(), "日报-2.txt": "第二份合成日报\n".encode()}
 HISTORY = [dict(side="L", text="以前的私聊"), dict(side="R", text="已回复")]
 ROOM = [dict(side="L", text="@助手 这条是旧问题")]
+GROUP_PROMPT = f"群「{GROUP}」里 张三 的这句话没能复制到原文，我认出来的是：\n核对一下\n回 /确认 才交给这个群的智能体，10 分钟内有效"
+GROUP_SENT = f"已交给群「{GROUP}」的智能体，答复会发到群里"
+NO_PENDING = "没有等确认的消息（10 分钟内有效，可能已经过期）"
+
+
+def confirm_notice(step, kind, to, text, *, wrong=None):
+    note = step("dispatch-peek", "notice")
+    check(note["kind"] == kind and note["to"] == to and note["parts"] == [text]
+          and not note.get("request") and "attachment" not in note, note)
+    if wrong:
+        verify(step, note, wrong, False)
+    verify(step, note, to, True)
 
 
 def message(step, mid, text, title=PEER, action="reply"):
@@ -52,7 +64,7 @@ def prepare(step):
     check(sent["next"] == "wait" and sent["thread"] == "ext-claude-2", sent)
     pending = step("message", "reply", message=dict(
         id="group", title=TITLE, sender="张三", side="L", ocr="@助手 核对一下"))
-    check(pending["reason"] == "pending" and pending["to"] == ADMIN, pending)
+    check(pending["reason"] == "pending" and pending["to"] == ADMIN and pending["text"] == GROUP_PROMPT, pending)
     check(upload(step, "first", SAMPLES[NAME])["name"] == NAME, "入件名称错误")
     check(step("status")["pending"] == 1, "待核对文字或未满期附件过早提交")
     return step("calibration")
@@ -75,17 +87,20 @@ def resume(step, calibration):
     note = step("dispatch-peek", "notice")
     check(note["kind"] == "ack" and note["to"] == ADMIN and note["request"] == held["id"], note)
     step("ack", id=note["id"])
+    confirm_notice(step, "confirm-prompt", ADMIN, GROUP_PROMPT, wrong=PEER)
     done = step("assistant", id=held["id"], assistant=dict(answer="旧记录已经核对。"))
     check(done["steps"] == ["wait", "after"] and done["next"] == "completed", done)
     reply = step("dispatch-peek", "outbox")
     check(reply["to"] == ADMIN and reply["parts"] == ["[claude] 旧记录已经核对。"], reply)
     verify(step, reply, ADMIN, True)
     wrong = message(step, "former", "/确认")
-    check(wrong["agent"] == "codex" and "没有等确认的消息" in wrong["text"], wrong)
+    check(wrong["agent"] == "codex" and wrong["text"] == NO_PENDING, wrong)
+    confirm_notice(step, "confirm-result", PEER, NO_PENDING)
     group = message(step, "accept", "/确认", ADMIN, "forward")
     check(group["body"] == "张三：核对一下" and group["thread"] == "ext-codex-g1"
           and group["peer"] == GROUP and not group["attachments"], group)
-    check("没有等确认的消息" in message(step, "again", "/确认", ADMIN)["text"], "重复接受群消息")
+    check(group["to"] == ADMIN and group["text"] == GROUP_SENT, group)
+    check(message(step, "again", "/确认", ADMIN)["text"] == NO_PENDING, "重复接受群消息")
     second = upload(step, "second", SAMPLES["日报-2.txt"])
     check(second["name"] == "日报-2.txt" and second["attempts"] == 2, second)
     message(step, "caption", "打包这两份日报", action="buffer")
@@ -103,6 +118,9 @@ def complete(step, group, private):
         ack = step("dispatch-peek", "notice")
         check(ack["kind"] == "ack" and ack["to"] == peer and ack["request"] == rid, ack)
         step("ack", id=ack["id"])
+        if peer == GROUP:
+            confirm_notice(step, "confirm-sent", ADMIN, GROUP_SENT, wrong=TITLE)
+            confirm_notice(step, "confirm-result", ADMIN, NO_PENDING)
     job = step("compute", "submitted", id=private, task="ZIP打包", mode="background")
     check(job["requests"] == ["put", "put", "run"], job)
     live = step("runtime-status")
@@ -155,7 +173,9 @@ def inspect(files):
 
     index = json.loads(files["snapshot.json"])
     digests = {name: hashlib.sha256(data).hexdigest() for name, data in files.items() if name != "snapshot.json"}
-    check(index["version"] == 1 and index["sha256"] == digests, "导出索引和文件内容不一致")
+    check(index["version"] == 2 and index["sha256"] == digests, "导出索引和文件内容不一致")
+    receipt = index["input_receipts"][NAME]
+    check(receipt["slot"] == "1" and receipt["binding"] and receipt["modified"], "私聊附件归属缺失")
     roster = json.loads(files["control/contacts.json"])
     check([p["name"] for p in roster["contacts"]] == [ADMIN, PEER], roster)
     check(saved("peers") == dict(slots={PEER: 1, ADMIN: 2}, next=3), "私聊换序改变了编号")
@@ -164,9 +184,12 @@ def inspect(files):
     check(saved("peers/g1/route")["current"] == "codex", "群聊路由丢失")
     check(saved("bubbles") == HISTORY and saved("peers/g1/bubbles") == ROOM, "用于去重的历史气泡丢失")
     task, = saved("peers/2/queue/claude")
-    notice, = saved("sendq")
+    notice, prompt = saved("sendq")
     check(task["state"] == "sent" and task["text"] == "核对值班记录" and task["before"], task)
     check(notice["to"] == ADMIN and notice["kind"] == "ack" and notice["target"] == "claude", notice)
+    check(prompt == dict(id=prompt["id"], to=ADMIN, text=GROUP_PROMPT) and notice["id"] != prompt["id"], prompt)
+    source = dict(kind="confirm-prompt", to=ADMIN, to_slot="2", peer=GROUP, slot="g1", member="张三", agent="codex")
+    check(index["confirmations"] == {prompt["id"]: source}, "群提示丢失原成员或主控编号")
     pending = saved("peers/2/pending")
     check(pending["group"] == GROUP and pending["sender"] == "张三" and pending["target"] is None
           and pending["text"] == "张三：核对一下" and saved("pending") is None, pending)

@@ -16,6 +16,8 @@
 
 `message` 的 `action=reply`、`reason=queue_full`、`to` 和 `text` 用于确认本次未受理。对接方通过 `dispatch-peek` 获取 `kind=queue-full` 的实际通知，只发送一次。请勿再单独转发即时回执。通知的 `request` 为空，按通知自己的 `id` 确认。
 
+主控在私聊中[确认群 OCR 文字](ASSISTANT-MESSAGES.md#谁来确认识别结果)时，若群任务已满，拒收提示只发原群。本次待确认文字已消费，主控不会收到 `confirm-sent`。下面的拒收对照只核对排队行为，不包含这条确认命令的成功提示。
+
 [普通目录](HOST-FILES.md)中的 `sendq.json` 为这类通知只保存 `id`、`text` 和 `to`。配套索引单独记录收件人、成员和目标，导入时校验归属。仅凭消息正文不会恢复该类型。迁移后重新读取队首和编号，已完成的普通文字答复可作为独立的 `answer` 通知返回。
 
 ## 和留存代码逐条对照

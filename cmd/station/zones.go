@@ -105,6 +105,7 @@ type zoneSession struct {
 	legacyV20                    bool
 	legacyV21                    bool
 	legacyV22                    bool
+	legacyV23                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -284,6 +285,14 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 		if r.Reply != "" {
 			out["text"] = r.Reply
 			out["to"] = r.ReplyTo
+			if !z.legacyV23 && r.Action == "reply" {
+				switch {
+				case r.Reason == "pending":
+					z.confirmationNotice("confirm-prompt", r)
+				case r.Command == "confirm" || r.Command == "cancel":
+					z.confirmationNotice("confirm-result", r)
+				}
+			}
 		}
 		if r.Action == "command" && (r.Command == "status" || r.Command == "stop") {
 			if z.manager.Authorize(z.comm, z.work) != nil {
@@ -384,12 +393,32 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 	out["body"] = receipt.Text
 	if !z.legacyMessages && r.Reply != "" && r.ReplyTo != "" && r.Sender != "" && r.ReplyTo == z.wechat.PrimaryContact() {
 		out["text"], out["to"] = r.Reply, r.ReplyTo
+		// Admission has already queued the group's early ack, if any.
+		// Duplicate, full and rejected submissions never claim success.
+		if !z.legacyV23 {
+			z.confirmationNotice("confirm-sent", r)
+		}
 	}
 	out["attachments"] = len(t.inputs)
 	if len(t.inputs) > 0 {
 		out["uploaded"] = len(t.inputs)
 	}
 	return out
+}
+
+// A confirmation slot is separate from its outbox messages. Replacing,
+// cancelling or expiring the slot does not recall messages already queued.
+func (z *zoneSession) confirmationNotice(kind string, r wxbridge.Result) {
+	agent := ""
+	if r.Sender != "" {
+		if r.ReplyTo != z.wechat.PrimaryContact() || r.Peer == r.ReplyTo {
+			return
+		}
+		agent = r.Agent
+	} else if r.Peer != r.ReplyTo {
+		return
+	}
+	z.bridgeNotice(kind, r.Reply, r.ReplyTo, r.Peer, r.Sender, agent, false)
 }
 
 func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {

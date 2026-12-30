@@ -40,6 +40,8 @@ group := b.Handle(now, wxbridge.Event{
 
 先按顺序处理 `Result.Before` 中已结束的附件批次，再处理此次 `Result`。只有 `forward` 承载可提交的助手请求。`Peer` 是请求归属，`Sender` 是群成员的名单姓名。有 `Reply` 时按 `ReplyTo` 区分答复对象。主控确认一条群消息时，会同时产生面向群助手的 `forward` 和给主控的说明。
 
+以上是桥接包的返回值。通过三区站端接入时，[OCR 确认通知](ASSISTANT-MESSAGES.md#谁来确认识别结果)由站端排队。按 `dispatch-peek` 返回的收件人和编号投递，避免把 `message` 的即时说明再发一次。群任务只有实际受理后才会向主控报告成功。
+
 |Action|处理方式|
 |---|---|
 |`forward`|使用 `Thread`、`Agent`、`Model`、`Effort`、`Body` 和 `Attachments`。下游仍需独立核对当前工作区归属及权限。|

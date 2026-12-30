@@ -9,6 +9,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from assistant_pc import answer, pc
 from bootstrap import check
+from bridge_files import GROUP_SENT, NO_PENDING, confirm_notice
 from chunks import PEER, station
 from demo import build
 from host_files import message
@@ -102,12 +103,17 @@ def pending(step, item, peer, body, *context):
     check(item["reason"] == "pending" and item["peer"] == peer and item["to"] == PEER
           and all(word in item["text"] for word in (body, "/确认", *context)) and "id" not in item, item)
     state = step("status")
-    check(not state["pending"] and not state["notices"], state)
+    check(not state["pending"] and state["notices"] == 1, state)
+    confirm_notice(step, "confirm-prompt", PEER, item["text"], wrong=GROUP if peer != PEER else None)
 
 
 def private_reply(step, mid, text):
     reply = message(step, mid, PEER, "reply", text=text)
     check(reply["to"] == reply["peer"] == PEER and reply["text"] and "id" not in reply, reply)
+    if text in ("/确认", "/取消"):
+        expected = "已取消等确认的消息" if text == "/取消" else NO_PENDING
+        check(reply["text"] == expected, reply)
+        confirm_notice(step, "confirm-result", PEER, expected)
 
 
 def private_messages(step):
@@ -153,8 +159,10 @@ def group_messages(step):
     item = message(step, "group-ocr", GROUP, "reply", sender="张三", ocr=visible, notified=visible)
     pending(step, item, "项目组", "核对群消息", "项目组", "张三")
     task = message(step, "accept-group", PEER, "forward", text="/确认")
-    check(task["to"] == PEER and task["text"] == "已交给群「项目组」的智能体，答复会发到群里", task)
-    text_turn(step, task, "张三：核对群消息", "ext-codex-g1")
+    check(task["to"] == PEER and task["text"] == GROUP_SENT, task)
+    key = send(step, task, "张三：核对群消息", "ext-codex-g1")
+    confirm_notice(step, "confirm-sent", PEER, GROUP_SENT, wrong=GROUP)
+    finish_text(step, task, key)
     visible = "「甲：旧消息」\n- - - -\n＠ 助手 请看正文"
     task = message(step, "member", GROUP, "forward", sender="张三", ocr=visible, copied=visible + "[微笑]")
     text_turn(step, task, "张三：请看正文", "ext-codex-g1")

@@ -10,8 +10,8 @@
 
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
-| `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 63 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十二组流程 | 4252 | 215 |
+| `python scripts/three_zones.py` | 九组基础流程 | 733 | 47 |
+| `python scripts/three_zones.py --all` | [完整 63 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十二组流程 | 4297 | 215 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
@@ -31,8 +31,8 @@
 | 29 | [assistant_alias](ASSISTANT-ALIAS.md) | 58 | 2 |
 | 30 | [assistant_sync](ASSISTANT-SYNC.md) | 81 | 1 |
 | 31 | [assistant_toolchain](ASSISTANT-TOOLCHAIN.md) | 79 | 1 |
-| 32 | [assistant_messages](ASSISTANT-MESSAGES.md) | 109 | 1 |
-| 33 | [assistant_replies](ASSISTANT-REPLIES.md) | 107 | 10 |
+| 32 | [assistant_messages](ASSISTANT-MESSAGES.md) | 134 | 1 |
+| 33 | [assistant_replies](ASSISTANT-REPLIES.md) | 117 | 10 |
 | 34 | [assistant_multi_get](ASSISTANT-MULTI-GET.md) | 66 | 5 |
 | 35 | [assistant_image_batch](ASSISTANT-IMAGE-BATCH.md) | 56 | 4 |
 | 36 | [assistant_webp](ASSISTANT-WEBP.md) | 50 | 4 |
@@ -134,8 +134,8 @@ python scripts/package_source.py
 | [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
 | [archives.py](../scripts/archives.py) | 50 次交互、三次重启。核对未删节的原文、投递失败分段、过期和清理 |
 | [workers.py](../scripts/workers.py) | 45 次交互、三次重启。已提交的私聊和群聊分别继续，未投给错误会话 |
-| [host_files.py](../scripts/host_files.py) | 154 次交互、10 个会话进程。四个分区分别恢复原文件和完整历史。核对停机、配属、站点选择、任务与回执 |
-| [bridge_files.py](../scripts/bridge_files.py) | 73 次交互。迁移 27 个文件，移除源目录，恢复确认与附件批次，算力站将两份同名附件打包，仅原会话可以领取 |
+| [host_files.py](../scripts/host_files.py) | 第 3 组，164 次交互、10 个会话进程。四个分区分别从普通目录和完整备份恢复。核对停机、配属、私聊确认提示、站点选择与任务回执 |
+| [bridge_files.py](../scripts/bridge_files.py) | 89 次交互。迁移 29 个文件，核对主控换序后的群提示和成员归属，移除源目录后恢复待确认文字和附件批次。两份同名附件打包后仅原私聊可领取 |
 | [runtime.py](../scripts/runtime.py) | 32 次交互、两次重启。核对历史去重、独立算力站进程和收发文件在磁盘上的内容 |
 | [calibration.py](../scripts/calibration.py) | 12 次交互、两次重启，使用合成五点鼠标轨迹和 PNG 核对校准 |
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
@@ -157,7 +157,7 @@ python scripts/package_source.py
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [integrated_route.py](../scripts/integrated_route.py) | 36 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
-| [assistant_replies.py](../scripts/assistant_replies.py) | 107 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
+| [assistant_replies.py](../scripts/assistant_replies.py) | 117 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群内不能确认主控的私聊提示。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
 | [assistant_tables.py](../scripts/assistant_tables.py) | [表格交付](ASSISTANT-TABLES.md)核对助手终端与私聊收到的结果，检查 CSV 行和 Excel 单元格类型 |
 | [assistant_receipts.py](../scripts/assistant_receipts.py) | [回复提及改名文件](RETURNED-MENTIONS.md)、[表格失败与大预览](ASSISTANT-TABLES.md)在重启后仍归原会话。|

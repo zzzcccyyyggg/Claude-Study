@@ -10,7 +10,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from assistant_pc import answer, pc, submit_message
 from bootstrap import check
-from bridge_files import tree
+from bridge_files import GROUP_SENT, confirm_notice, tree
 from chunks import PEER
 from demo import build
 from host_files import HISTORY, INDEX, Lab, NORMAL, message
@@ -49,6 +49,7 @@ def requests(step):
     pending = message(step, "group", TITLE, "reply", sender="张三", ocr=mention, notified=mention)
     check(pending["reason"] == "pending" and pending["to"] == PEER and pending["peer"] == GROUP
           and "张三" in pending["text"] and prompt in pending["text"], pending)
+    confirm_notice(step, "confirm-prompt", PEER, pending["text"], wrong=TITLE)
     turn = message(step, "confirm", PEER, "forward", text="/确认")
     check(turn["thread"] == "ext-codex-g1" and turn["body"] == "张三：" + prompt
           and turn["to"] == PEER and turn["peer"] == GROUP and turn["attachments"] == 0, turn)
@@ -59,6 +60,8 @@ def requests(step):
     ack = step("dispatch-peek", "notice")
     check(ack["kind"] == "ack" and ack["request"] == group["id"] and ack["to"] == GROUP, ack)
     step("ack", id=ack["id"])
+    check(turn["text"] == GROUP_SENT, turn)
+    confirm_notice(step, "confirm-sent", PEER, GROUP_SENT, wrong=TITLE)
 
     private, inputs = submit_message(step, "claude", FILES, "把两份私聊附件打包")
     check(all(private[k] != group[k] for k in group), (private, group))

@@ -27,6 +27,7 @@ type nativeIndex struct {
 	Partials      []nativePartial               `json:"partial_replies,omitempty"`
 	Groups        []groupReplyPart              `json:"group_parts,omitempty"`
 	QueueFull     map[string]nativeQueueFull    `json:"queue_full,omitempty"`
+	Confirmations map[string]nativeConfirmation `json:"confirmations,omitempty"`
 	Claims        []nativeClaim                 `json:"claims,omitempty"`
 }
 

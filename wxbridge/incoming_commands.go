@@ -7,6 +7,46 @@ import (
 )
 
 const noConfirmation = "没有等确认的消息（10 分钟内有效，可能已经过期）"
+const cancelledConfirmation = "已取消等确认的消息"
+const replacedConfirmation = "（替换了上一条等确认的）"
+const privatePromptStart = "我识别到的是：\n"
+const privatePromptAgent = "\n回 /确认 才发给 "
+const privatePromptEnd = "，10 分钟内有效"
+const groupPromptEnd = "\n回 /确认 才交给这个群的智能体，10 分钟内有效"
+
+func groupPromptStart(group, sender string) string {
+	return "群「" + group + "」里 " + sender + " 的这句话没能复制到原文，我认出来的是：\n"
+}
+
+func confirmationSent(group string) string {
+	return "已交给群「" + group + "」的智能体，答复会发到群里"
+}
+
+// MatchesConfirmation checks the text format only. The caller must verify
+// the supplied peer, recipient, membership and slots independently.
+func MatchesConfirmation(kind, text, group, sender string) bool {
+	if (group == "") != (sender == "") {
+		return false
+	}
+	switch kind {
+	case "confirm-result":
+		return group == "" && (text == cancelledConfirmation || text == noConfirmation)
+	case "confirm-sent":
+		return group != "" && text == confirmationSent(group)
+	case "confirm-prompt":
+		body := strings.TrimSuffix(text, replacedConfirmation)
+		if group != "" {
+			rest, prefix := strings.CutPrefix(body, groupPromptStart(group, sender))
+			message, suffix := strings.CutSuffix(rest, groupPromptEnd)
+			return prefix && suffix && strings.TrimSpace(message) != ""
+		}
+		rest, prefix := strings.CutPrefix(body, privatePromptStart)
+		rest, suffix := strings.CutSuffix(rest, privatePromptEnd)
+		i := strings.LastIndex(rest, privatePromptAgent)
+		return prefix && suffix && i > 0 && i+len(privatePromptAgent) < len(rest)
+	}
+	return false
+}
 
 const privateHelp = "命令：/帮助 /列表 /状态 /停 /新 <目标> /模型 <模型> [强度] /确认 /取消 /暂停 /继续 /桥 /取 <文件名> /文件\n" +
 	"群的智能体：/停 <群名> 打断它、清掉排队的；/状态 <群名> 看它在干什么\n" +

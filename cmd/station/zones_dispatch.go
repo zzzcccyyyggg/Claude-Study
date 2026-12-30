@@ -364,7 +364,9 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 		}
 		for _, g := range next.Groups {
 			if g.Name == n.peer && g.Agent == n.agent && g.Self != n.member && slices.Contains(g.Members, n.member) {
-				return !slices.ContainsFunc(old.Groups, func(o workspace.Group) bool { return o.Name == g.Name && o.Self == g.Self && o.Agent == g.Agent })
+				return !slices.ContainsFunc(old.Groups, func(o workspace.Group) bool {
+					return o.Name == g.Name && o.Self == g.Self && (o.Agent == g.Agent || n.kind == "confirm-prompt")
+				})
 			}
 		}
 		return true
@@ -378,6 +380,23 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 		for name := range x.groups {
 			if !slices.ContainsFunc(next.Groups, func(g workspace.Group) bool { return g.Name == name }) {
 				delete(x.groups, name)
+			}
+		}
+	}
+	// The pending group OCR slot is bound to the group, not to an
+	// assistant. Until confirmation, a change of target alone preserves
+	// the prompt. A sent receipt still describes the original submission.
+	for i := range d.notes {
+		n := &d.notes[i]
+		if n.kind != "confirm-prompt" || n.member == "" {
+			continue
+		}
+		for _, g := range next.Groups {
+			if g.Name == n.peer && slices.ContainsFunc(old.Groups, func(o workspace.Group) bool {
+				return o.Name == g.Name && o.Self == g.Self && o.Agent == n.agent
+			}) {
+				n.agent = g.Agent
+				break
 			}
 		}
 	}

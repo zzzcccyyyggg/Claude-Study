@@ -26,7 +26,7 @@ def verify(step, item, title, correct):
         step("ack", "error", id=item["id"])
     else:
         check(receipt["state"]["reason"] == "wrong-chat", receipt)
-        check(step("dispatch-peek", "outbox") == item, "错误会话推进了回执")
+        check(step("dispatch-peek", item["action"]) == item, "错误会话推进了回执")
 
 
 def check_worker(view, active, calls, submissions, recovered):

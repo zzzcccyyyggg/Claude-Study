@@ -176,7 +176,8 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 				return errNative
 			}
 		}
-		if n.cursor.started || n.to != n.peer {
+		confirmation := !z.legacyV23 && isConfirmation(n.kind)
+		if n.cursor.started || n.to != n.peer && !confirmation {
 			return errNative
 		}
 		if includeFiles && n.attachment != nil {
@@ -195,7 +196,23 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			id = allocate(n.id)
 		}
 		item := nativeReply{ID: id, Text: n.text, To: n.to, Kind: n.kind, Target: n.agent, Times: nativeMarks(n.marks)}
-		if n.kind == "queue-full" {
+		if confirmation {
+			if n.request != "" || n.partial != nil || item.Times != nil {
+				return errNative
+			}
+			item.Kind, item.Target = "", ""
+			c := nativeConfirmation{
+				Kind: n.kind, To: n.to, ToSlot: peers[n.to].Slot, Peer: n.peer, Slot: peers[n.peer].Slot,
+				Member: n.member, Agent: n.agent,
+			}
+			if !z.validConfirmation(c, item, peers[n.to], peers[n.peer]) {
+				return errNative
+			}
+			if meta.Confirmations == nil {
+				meta.Confirmations = make(map[string]nativeConfirmation)
+			}
+			meta.Confirmations[id] = c
+		} else if n.kind == "queue-full" {
 			_, target := queues[peerPath(peers[n.peer], "queue/"+n.agent+".json")]
 			if !target || n.request != "" || item.Times != nil || n.text != queueFullText(n.agent, n.member) ||
 				!z.manager.StoredPeer(z.comm, z.work, n.peer, n.member) {
@@ -508,8 +525,12 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if err != nil {
 		return err
 	}
-	if z.legacyV21 && meta.QueueFull != nil {
+	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil {
 		return errNative
+	}
+	slots := map[string]wxbridge.PeerSlot{}
+	for _, p := range peers {
+		slots[p.Name] = p
 	}
 	var recipients []struct {
 		To *string `json:"to"`
@@ -521,6 +542,17 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		}
 		seenIDs[item.ID] = true
 		q, full := meta.QueueFull[item.ID]
+		if c, ok := meta.Confirmations[item.ID]; ok {
+			_, final := meta.Finals[item.ID]
+			if full || final || i < end || linked[item.ID] != nil ||
+				!z.validConfirmation(c, item, slots[c.To], slots[c.Peer]) {
+				return errNative
+			}
+			z.bridgeNotice(c.Kind, item.Text, item.To, c.Peer, c.Member, c.Agent, false)
+			z.dispatch.notes[len(z.dispatch.notes)-1].nativeID = item.ID
+			delete(meta.Confirmations, item.ID)
+			continue
+		}
 		if full {
 			if item.To == "" || q.Peer != item.To || q.Slot != known[item.To] ||
 				q.Member != owners[item.ID] || q.Target == "" || item.Target != "" || item.Kind != "" ||
@@ -630,7 +662,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			n.request = head.id
 		}
 	}
-	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

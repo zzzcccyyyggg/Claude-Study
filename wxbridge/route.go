@@ -95,7 +95,7 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 func (b *Bridge) confirmLater(now time.Time, owner, p *route, r Result, body string) Result {
 	note := ""
 	if owner.pending != nil && now.Before(owner.pending.until) {
-		note = "（替换了上一条等确认的）"
+		note = replacedConfirmation
 		if b.legacyMessages {
 			note = "（已覆盖先前的待确认内容）"
 		}
@@ -105,9 +105,9 @@ func (b *Bridge) confirmLater(now time.Time, owner, p *route, r Result, body str
 	if !b.legacyMessages {
 		if p.group() {
 			message := strings.TrimPrefix(body, r.Sender+"：")
-			return r.reply(owner.name, "群「"+p.name+"」里 "+r.Sender+" 的这句话没能复制到原文，我认出来的是：\n"+message+"\n回 /确认 才交给这个群的智能体，10 分钟内有效"+note)
+			return r.reply(owner.name, groupPromptStart(p.name, r.Sender)+message+groupPromptEnd+note)
 		}
-		return r.reply(owner.name, "我识别到的是：\n"+body+"\n回 /确认 才发给 "+r.Agent+"，10 分钟内有效"+note)
+		return r.reply(owner.name, privatePromptStart+body+privatePromptAgent+r.Agent+privatePromptEnd+note)
 	}
 	return r.reply(owner.name, "核对 "+p.name+" 的识别结果"+note+"\n"+body+"\n请在 10 分钟内回复 /确认 或 /取消。")
 }
@@ -222,14 +222,14 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 		}
 		if name == "cancel" {
 			if !b.legacyMessages {
-				return r.reply(p.name, "已取消等确认的消息")
+				return r.reply(p.name, cancelledConfirmation)
 			}
 			return r.reply(p.name, "已撤销。")
 		}
 		if q.peer.group() {
 			r = b.result(q.peer, q.peer.current, "forward")
 			r.Sender, r.Body = q.sender, forAgent(q.peer.engine(r.Agent), q.text)
-			r.ReplyTo, r.Reply = p.name, "已交给群「"+q.peer.name+"」的智能体，答复会发到群里"
+			r.ReplyTo, r.Reply = p.name, confirmationSent(q.peer.name)
 			if b.legacyMessages {
 				r.Reply = "已转给 " + q.peer.name + " 的助手。"
 			}

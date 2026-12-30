@@ -16,11 +16,11 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [55 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **4,252 次交互、215 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [55 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **4,297 次交互、215 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
-| 1–9 | 从未读私聊、配对授权到附件领取、双向续传和客机文件往返 |
+| 1–9 | 从未读私聊、配对授权到附件领取、双向续传和客机文件往返。第 3 组还核对[跨区迁移后的私聊确认提示](docs/HOST-FILES.md#先验证四个分区) |
 | 10–21 | 本地测试助手的两种 ZIP 交接、七种工作树和三种多目标配置 |
 | 22–23 | 上传、提交和下载时重启工作区，微信桥断开后恢复 |
 | 24–25 | 两位助手分站打包和校验，重启后临时查询一号站，默认仍选二号站 |
@@ -30,8 +30,8 @@ python scripts/three_zones.py --all
 | 29 | [微信里按名称选择助手](docs/ASSISTANT-ALIAS.md)，Writer 校验文件，Analyst 打包附件，重启后分别收取 |
 | 30 | [把微信附件同步到客机](docs/ASSISTANT-SYNC.md)，试运行并核对原件和覆盖前的备份 |
 | 31 | [核对两台站的工具链](docs/ASSISTANT-TOOLCHAIN.md)，检查版本差异、独立查单和重启后的记录 |
-| 32 | [选择消息来源并核对收件人](docs/ASSISTANT-MESSAGES.md)，私聊重试、群消息确认、打包附件并在原私聊领取 |
-| 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，重复开启文件通道后私聊打包取件，撤权后检查全文和附件 |
+| 32 | [选择消息来源并核对收件人](docs/ASSISTANT-MESSAGES.md)，私聊确认或取消、群提问交主控确认、原私聊领取打包附件 |
+| 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，区分群内回执和主控通知，核对私聊打包、成员撤权与附件归属 |
 | 34 | [从一次 ZIP 解包中选取多个文件](docs/ASSISTANT-MULTI-GET.md)，迁移通信区后先领明细，迁移整机目录后再领摘要 |
 | 35 | [二号站批量转图，迁移后逆序领取](docs/ASSISTANT-IMAGE-BATCH.md) |
 | 36 | [两张 WebP 经二号站转成 PNG，核对颜色和透明度](docs/ASSISTANT-WEBP.md) |
@@ -63,7 +63,7 @@ python scripts/three_zones.py --all
 | 62 | [群队列已满，私聊仍可自检](docs/ASSISTANT-REFUSAL.md)，跨目录核对拒收通知、二号站答复和各自回执 |
 | 63 | [旧目录缺少收件人](docs/ASSISTANT-RECIPIENT.md)，保留有明确收件人的通知，向乙方交付二号站自检结果 |
 
-- **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
+- **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 733 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
 
 ### 单独复测某个流程
