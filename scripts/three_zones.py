@@ -66,6 +66,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_handoff", "二号站成果已取回，助手答复前迁移整机", 52, 4, 1))
         cases.append(("assistant_deferred", "二号站先等待任务完成，再显式取回 ZIP 并迁移整机", 69, 4, 1))
         cases.append(("assistant_completed", "助手已答复，在微信首次检查文件前后分别迁移整机", 99, 7, 1))
+        cases.append(("assistant_ports", "二号站打包后更换工作区端口、重新配对与原私聊确认", 68, 4, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

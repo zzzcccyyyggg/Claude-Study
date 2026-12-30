@@ -179,7 +179,10 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = 3 << 20 // one PNG plus its OCR observations
 		}
 		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-		if e != nil || !json.Valid(raw) {
+		// Only the workspace port action accepts a POST without JSON.
+		// Preserve normal host, origin, method and content-type checks.
+		_, autoPort := panelPortTarget(r.Method, apiPath)
+		if e != nil || !json.Valid(raw) && !(autoPort && len(raw) == 0) {
 			reject(400, "BAD_REQUEST")
 			return
 		}

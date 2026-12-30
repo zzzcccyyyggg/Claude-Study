@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 43 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 44 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，预期 **2,956 次交互、143 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **3,024 次交互、147 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -41,7 +41,8 @@ python scripts/three_zones.py --all
 | 40 | [取回 ZIP 后、助手答复前迁移整机](docs/ASSISTANT-HANDOFF.md)，原私聊只领取一次 |
 | 41 | [二号站先等待、再取件](docs/ASSISTANT-DEFERRED.md)，核对取件权限和迁移后的交付 |
 | 42 | [助手答复后迁移整机](docs/ASSISTANT-COMPLETED.md)，分别验证微信桥首次检查文件前后如何领取 |
-| 43 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 43 | [隔离区自动和手动换端口](docs/ASSISTANT-PORTS.md)，恢复通信区配对，由原联系人领取二号站 ZIP |
+| 44 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -61,6 +62,8 @@ python scripts/three_zones.py --all
 **检查消息落在哪个工作目录**可运行 `python scripts/orca_worktree.py`。同一个工作区可以有不同于编号的账号名。示例核对默认家目录、自定义账号、路径、名称和分支，并验证换模型时只关闭该会话自己的终端。[查看目录优先级与查询方法](docs/ORCA-WORKTREE.md)。
 
 **核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 39 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
+
+**更换工作区端口**可在[本机面板](docs/PANEL.md#更换工作区端口)的分区详情中操作。用 `python scripts/assistant_ports.py` 复测[自动选择、手动指定、重新配对和私聊确认](docs/ASSISTANT-PORTS.md)。
 
 **核对答复后的文件交付**可用 `python scripts/assistant_completed.py`。脚本把同一份 ZIP 在三个时点分别迁移，确认原私聊只能领取一次。参见[答复后的迁移](docs/ASSISTANT-COMPLETED.md)。
 
@@ -191,6 +194,7 @@ flowchart LR
 | [成果已取回，助手答复前迁移整机](docs/ASSISTANT-HANDOFF.md) | `python scripts/assistant_handoff.py` |
 | [先等待，再显式取回二号站成果](docs/ASSISTANT-DEFERRED.md) | `python scripts/assistant_deferred.py` |
 | [助手答复后，在微信桥检查文件前后迁移](docs/ASSISTANT-COMPLETED.md) | `python scripts/assistant_completed.py` |
+| [两次换端口后恢复私聊文件交付](docs/ASSISTANT-PORTS.md) | `python scripts/assistant_ports.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |

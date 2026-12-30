@@ -88,7 +88,16 @@ func (z *zoneSession) panelAPI(a *panelRequest) row {
 	if a.Path == "/api/workspaces" {
 		return z.collection(a)
 	}
-	steps, err := workspace.PlanPanel(a.Method, a.Path, a.Body)
+	steps, err := z.planPanel(a)
+	if err == workspace.ErrCapacity {
+		return panelFailure(409, "NO_RESOURCE", 0)
+	}
+	if err == workspace.ErrPortUnavailable {
+		return panelFailure(503, "UNAVAILABLE", 0)
+	}
+	if err == workspace.ErrPortObservation {
+		return panelFailure(500, "STEP_FAILED", 0)
+	}
 	if err == workspace.ErrNotFound {
 		return panelFailure(404, "NOT_FOUND", 0)
 	}

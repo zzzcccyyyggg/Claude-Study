@@ -290,6 +290,48 @@ function language(rec){
     hint(rec.role==="work"?"下次执行任务时，网关会把此时区和语言发送给算力站。":"此处设置仅用于通讯区。")),
     button("恢复默认设置",()=>update(()=>change(rec,"identity/clear"))));
 }
+function workspacePort(rec){
+  const title=roles[rec.role]+"端口";
+  const first=Math.floor(rec.port/1000)*1000+768;
+  const mode=field("更换方式","select","auto",[["auto","自动选择"],["manual","手动指定"]]);
+  const port=field("新端口（四位数字）","text","");
+  Object.assign(port.el,{inputMode:"numeric",required:true,autocomplete:"off"});
+  const options=node("div","stack");
+  const submit=node("button","primary");
+  const impact=rec.state==="running"?"本次操作会模拟重启服务，完成后仍为运行中。":
+    rec.state==="failed"?"可手动指定当前端口重试。成功后分区转为已停止。":"更换后分区保持停止。";
+  const f=node("form","",
+    line(node("strong","",rec.name||rec.id),spacer(),"当前端口 "+rec.port),
+    mode.box,options,hint(impact),
+    ...(rec.linkedFrom?.length?[hint("更换成功后，请在通讯区 "+rec.linkedFrom.join("、")+" 的详情中重新配对会话通道。")]:[]),
+    hint("只更新本地模拟记录。开放端口清单保持不变，本机不会监听新端口。"),
+    line(spacer(),button("取消",()=>details(rec)),submit));
+  mode.el.onchange=()=>{
+    content.querySelector(".warning")?.remove();
+    const manual=mode.el.value==="manual";
+    submit.textContent=manual?"确认指定端口":"确认自动更换";
+    if(manual)options.replaceChildren(port.box,hint("当前端口所在范围为 "+first+" 至 "+(first+7)+"。请指定主机端口组内的空闲端口。"));
+    else options.replaceChildren(hint("跳过当前端口，在主机端口组内选择编号最小的空闲端口。"));
+  };
+  f.onsubmit=e=>{
+    e.preventDefault();
+    update(()=>{
+      const body={};
+      if(mode.el.value==="manual"){
+        if(!/^[6-9]7(?:6[89]|7[0-5])$/.test(port.el.value))throw Error("请输入端口组内的四位端口号。");
+        body.port=Number(port.el.value);
+        if(body.port===rec.port&&rec.state!=="failed")throw Error("请选择与当前端口不同的端口。");
+      }
+      return change(rec,"port",body);
+    },()=>{
+      const current=get(rec.id);
+      if(current)notify(rec.id+" 的"+title+"已更新为 "+current.port+"。");
+    });
+  };
+  mode.el.onchange();
+  show("更换"+title+" · "+rec.id,f);
+}
+
 function ports(rec){
   const state={listening:"模拟监听",conflict:"冲突",stopped:"已停止",failed:"失败"};
   const entries=[0,1,2,3].map(i=>{
@@ -518,7 +560,9 @@ function details(rec){
     row("出口与访问",small(modeName[rec.egress?.mode]||(rec.egress?.pending?"等待选择":"未指定")),
       button("出口管理",()=>run(()=>chooseExit(rec))),button("访问预览",()=>run(()=>clientPreview(rec))));
     const region=rec.identity||defaultRegion;
-    row("端口",small(rec.openPorts.length+" / 4"),button("编辑清单",()=>ports(rec)));
+    if(["running","stopped","failed"].includes(rec.state))
+      row(roles[rec.role]+"端口",small(String(rec.port)),button("更换端口",()=>workspacePort(rec)));
+    row("开放端口",small(rec.openPorts.length+" / 4"),button("编辑清单",()=>ports(rec)));
     row("区域",small(region.timezone+" · "+region.locale+" · "+region.screen));
     for(const [k,v] of Object.entries(rec.components)){
       row(({desktop:"桌面",rdp:"远程桌面入口",files:"文件服务",wxbridge:"微信桥服务"})[k]||k,

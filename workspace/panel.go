@@ -259,23 +259,11 @@ func PlanPanel(method, path string, body json.RawMessage) ([]PanelStep, error) {
 		if err != nil {
 			return nil, ErrInvalid
 		}
-		var v any
-		if json.Unmarshal(obj["port"], &v) != nil {
+		port, ok := panelPortNumber(obj["port"])
+		if !ok {
 			return nil, ErrInvalid
 		}
-		var port string
-		switch value := v.(type) {
-		case string:
-			port = value
-		case float64:
-			if !panelWhole(value, 9999) {
-				return nil, ErrInvalid
-			}
-			port = strconv.Itoa(int(value))
-		default:
-			return nil, ErrInvalid
-		}
-		return panelSteps(nil, []string{"set-port", id, port})
+		return panelSteps(nil, []string{"set-port", id, strconv.Itoa(port)})
 	case "contacts":
 		return panelRoster(id, body)
 	default:

@@ -302,7 +302,7 @@ func (z *zoneSession) pairBusy(a *panelRequest) bool {
 	if a == nil || a.Method != "POST" || len(z.pairs.byID) == 0 {
 		return false
 	}
-	steps, e := workspace.PlanPanel(a.Method, a.Path, a.Body)
+	steps, e := z.planPanel(a)
 	if e != nil || len(steps) == 0 {
 		return false
 	}
