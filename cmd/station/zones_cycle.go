@@ -61,7 +61,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	}
 	z.elapse(time.Duration(t.ElapsedMS) * time.Millisecond)
 	z.publishPairing()
-	z.manager.ExpireStations(z.now)
+	z.expireStations()
 	z.expireOffers()
 	l := &z.loop
 	z.observeConnection(t.Connection)

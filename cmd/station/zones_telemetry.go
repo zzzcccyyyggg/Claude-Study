@@ -24,13 +24,17 @@ func (z *zoneSession) dropTelemetry(id string, slot int) {
 	delete(z.telemetry, id)
 }
 
-func (z *zoneSession) saveObservation(id string, q workspace.TelemetryFixture) {
+func (z *zoneSession) saveObservation(id string, q workspace.TelemetryFixture, changedSlot int) {
 	if z.telemetry == nil {
 		z.telemetry = map[string]workspace.TelemetryFixture{}
 	}
 	// Carry forward the last valid read for a temporarily missing station.
 	for i := range q.Slots {
 		v := &q.Slots[i]
+		// A task on one station is not evidence of a new reading on another.
+		if !z.legacyStationPolicy && changedSlot != 0 && changedSlot != v.Slot {
+			continue
+		}
 		if len(v.Seen) == 0 {
 			for _, old := range z.telemetry[id].Slots {
 				if old.Slot == v.Slot {
@@ -50,16 +54,14 @@ func (z *zoneSession) captureStation(id string, slot int, st *proto.PcStatus) {
 	b, _ := json.Marshal(st)
 	q := z.telemetry[id]
 	q.Slots = slices.Clone(q.Slots)
-	for i, v := range q.Slots {
-		if v.Slot == slot {
-			q.Slots[i].Body = b
-			q.Slots[i].Unavailable = false
-			z.saveObservation(id, q)
-			return
-		}
+	i := slices.IndexFunc(q.Slots, func(v workspace.TelemetryObservation) bool { return v.Slot == slot })
+	if i < 0 {
+		i = len(q.Slots)
+		q.Slots = append(q.Slots, workspace.TelemetryObservation{Slot: slot})
 	}
-	q.Slots = append(q.Slots, workspace.TelemetryObservation{Slot: slot, Body: b})
-	z.saveObservation(id, q)
+	q.Slots[i].Body = b
+	q.Slots[i].Unavailable = false
+	z.saveObservation(id, q, slot)
 }
 
 func (z *zoneSession) stationReport(id string, raw []byte) (workspace.ComputeStatus, error) {
@@ -74,13 +76,10 @@ func (z *zoneSession) stationReport(id string, raw []byte) (workspace.ComputeSta
 		if len(q.Slots) == 0 && q.MaxStations == 0 && q.WindowsVersion == "" && q.MacVersion == "" {
 			z.dropTelemetry(id, 0)
 		} else {
-			z.saveObservation(id, q)
+			z.saveObservation(id, q, 0)
 		}
 	}
-	if q, ok := z.telemetry[id]; ok {
-		return z.manager.ComputeTelemetry(id, z.now, q)
-	}
-	return z.manager.ComputeStatus(id)
+	return z.stationView(id)
 }
 
 func panelTelemetry(out row, v workspace.TelemetryFields, online, waiting, main bool) {
@@ -122,4 +121,86 @@ func panelTelemetry(out row, v workspace.TelemetryFields, online, waiting, main 
 	if w := v.Workload; w != nil {
 		out["workload"] = row{"maxJobs": w.MaxJobs, "cpuPercent": w.CPUPercent, "memoryMB": w.MemoryMB, "running": w.Running}
 	}
+}
+
+// A station can leave and return without changing its allocation. Keep
+// only the validated history and pending offer, never the live counters.
+func (z *zoneSession) discardLiveObservation(id string, slot int) {
+	q, ok := z.telemetry[id]
+	if !ok {
+		return
+	}
+	for i, v := range q.Slots {
+		if v.Slot != slot {
+			continue
+		}
+		q.Slots[i].Body = nil
+		q.Slots[i].Unavailable = false
+		return
+	}
+}
+
+// Older histories cannot distinguish a pre-expiry observation from a
+// later response. Only after validating the old prefix drop expired samples.
+func (z *zoneSession) discardExpiredObservations() {
+	for id := range z.telemetry {
+		_, rows, e := z.manager.StationInventory(id)
+		if e != nil {
+			continue
+		}
+		for _, r := range rows {
+			if r.Expired {
+				z.discardLiveObservation(id, r.Slot)
+			}
+		}
+	}
+}
+
+func (z *zoneSession) expireStations() {
+	changes := z.manager.ExpireStationSlots(z.now)
+	if z.legacyStationPolicy {
+		return
+	}
+	for id, slots := range changes {
+		for _, slot := range slots {
+			z.discardLiveObservation(id, slot)
+		}
+	}
+}
+
+// A new observation can report a live gateway after the deadline. A
+// cached pre-expiry success cannot. Neither case authorizes another job.
+func (z *zoneSession) stationView(id string) (workspace.ComputeStatus, error) {
+	q, has := z.telemetry[id]
+	if z.legacyStationPolicy {
+		if has {
+			return z.manager.ComputeTelemetry(id, z.now, q)
+		}
+		return z.manager.ComputeStatus(id)
+	}
+	base, err := z.manager.ComputeStatus(id)
+	if err != nil {
+		return base, err
+	}
+	for _, r := range base.Stations {
+		if !r.Expired {
+			continue
+		}
+		idx := slices.IndexFunc(q.Slots, func(v workspace.TelemetryObservation) bool { return v.Slot == r.Slot })
+		if idx >= 0 && len(q.Slots[idx].Body) != 0 {
+			continue
+		}
+		// Do not change the stored fixture during a query or admin preview.
+		q.Slots = slices.Clone(q.Slots)
+		if idx < 0 {
+			q.Slots = append(q.Slots, workspace.TelemetryObservation{Slot: r.Slot, Unavailable: true})
+		} else {
+			q.Slots[idx].Unavailable = true
+		}
+		has = true
+	}
+	if !has {
+		return base, nil
+	}
+	return z.manager.ComputeTelemetry(id, z.now, q)
 }

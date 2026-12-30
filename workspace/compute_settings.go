@@ -119,18 +119,28 @@ func (m *Manager) RenewStation(id string, raw []byte, now time.Time) (Renewal, e
 	u.stations.rows[slot] = row
 	return out, nil
 }
-func (m *Manager) ExpireStations(now time.Time) {
+
+func (m *Manager) ExpireStations(now time.Time) { m.ExpireStationSlots(now) }
+
+// ExpireStationSlots marks each deadline once and reports the newly expired slots.
+func (m *Manager) ExpireStationSlots(now time.Time) map[string][]int {
+	var changes map[string][]int
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, u := range m.records {
 		for n, v := range u.stations.rows {
 			expiry := u.stations.expiry[n]
-			if !expiry.IsZero() && !now.Before(expiry) {
+			if !v.Expired && !expiry.IsZero() && !now.Before(expiry) {
+				if changes == nil {
+					changes = map[string][]int{}
+				}
+				changes[u.ID] = append(changes[u.ID], n)
 				v.Expired = true
 				u.stations.rows[n] = v
 			}
 		}
 	}
+	return changes
 }
 
 type Disconnection struct {

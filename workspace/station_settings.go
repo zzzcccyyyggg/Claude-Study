@@ -14,7 +14,7 @@ type StationSettings struct {
 
 // A null mode leaves the current mode unchanged. A null labels field or a
 // null slot value is invalid. Parse the full patch before changing any slot.
-func stationPatch(raw []byte) (string, map[int]string, error) {
+func stationPatch(raw []byte, legacy bool) (string, map[int]string, error) {
 	if len(raw) > 4096 || !utf8.Valid(raw) || !json.Valid(raw) {
 		return "", nil, ErrInvalid
 	}
@@ -55,38 +55,71 @@ func stationPatch(raw []byte) (string, map[int]string, error) {
 		return mode, nil, nil
 	}
 
-	var names [3]string
-	fields, err := requestFields(labels, map[string]any{"1": &names[0], "2": &names[1], "3": &names[2]})
-	if err != nil {
+	// Preserve the order of label errors in the request. The first invalid
+	// value decides whether the administrator gets the character-set hint.
+	decoder = json.NewDecoder(bytes.NewReader(labels))
+	if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
 		return "", nil, ErrInvalid
 	}
-	patch := make(map[int]string, len(fields))
-	for key := range fields {
+	patch := make(map[int]string)
+	for decoder.More() {
+		tok, err := decoder.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || len(key) != 1 || key[0] < '1' || key[0] > '3' {
+			return "", nil, ErrInvalid
+		}
 		slot := int(key[0] - '0')
-		name, err := parseStationLabel(names[slot-1])
+		var value *string
+		if _, dup := patch[slot]; dup || decoder.Decode(&value) != nil || value == nil || utf8.RuneCountInString(*value) > 16 {
+			return "", nil, ErrInvalid
+		}
+		// The original limit applies to the untrimmed label. Legacy replay
+		// used only the Go whitespace set in parseStationLabel.
+		label := *value
+		if !legacy {
+			label = featureTrim(label)
+		}
+		name, err := parseStationLabel(label)
 		if err != nil {
-			return "", nil, err
+			return "", nil, &UsageError{Code: 2, Step: "参数校验", Message: "备注只能用中文、字母、数字、空格和 ._-"}
 		}
 		patch[slot] = name
 	}
 	return mode, patch, nil
 }
 
+// StationPatchError exposes administrative diagnostics without changing the
+// exact ErrInvalid result expected by existing ConfigureStations callers.
+func StationPatchError(raw []byte) error {
+	_, _, err := stationPatch(raw, false)
+	return err
+}
+
 // ConfigureStations changes dispatch mode and administrator labels in one
 // operation. Naming a future slot does not register a station or select it.
 func (m *Manager) ConfigureStations(id string, raw []byte) (StationSettings, error) {
+	return m.configureStations(id, raw, false)
+}
+
+// ConfigureStationsLegacy preserves the original policy checks and label
+// projection when replaying snapshots written before the installation check.
+func (m *Manager) ConfigureStationsLegacy(id string, raw []byte) (StationSettings, error) {
+	return m.configureStations(id, raw, true)
+}
+
+func (m *Manager) configureStations(id string, raw []byte, legacy bool) (StationSettings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w := m.records[id]
 	if w == nil {
 		return StationSettings{}, ErrNotFound
 	}
-	if w.Role != Work || w.retired() {
+	if w.Role != Work || w.retired() || !legacy && !m.profile.Compute {
 		return StationSettings{}, ErrDenied
 	}
-	mode, updates, err := stationPatch(raw)
+	mode, updates, err := stationPatch(raw, legacy)
 	if err != nil {
-		return StationSettings{}, err
+		return StationSettings{}, ErrInvalid
 	}
 
 	s := &w.stations
@@ -101,7 +134,9 @@ func (m *Manager) ConfigureStations(id string, raw []byte) (StationSettings, err
 	}
 	out := StationSettings{ID: id, Mode: s.mode, Labels: map[int]string{}}
 	for slot, row := range s.rows {
-		if row.Label != "" || row.Expired {
+		// A finite expiry keeps a slot in the saved metadata even before
+		// it expires and even when its administrator label is empty.
+		if row.Label != "" || row.Expired || !legacy && !s.expiry[slot].IsZero() {
 			out.Labels[slot] = row.Label
 		}
 	}
@@ -109,8 +144,8 @@ func (m *Manager) ConfigureStations(id string, raw []byte) (StationSettings, err
 		out.Labels[slot] = label
 	}
 	for slot, label := range updates {
-		// The clear operation appears once in the reply. Do not retain an
-		// empty override that could hide a subsequent pairing's label.
+		// Echo the clear operation. Do not retain an empty override that
+		// could hide a subsequent pairing's label.
 		if label == "" {
 			delete(s.labels, slot)
 		} else {

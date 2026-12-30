@@ -29,7 +29,7 @@ func (s zoneIntake) WaitForFile(ms int) time.Time {
 	z := s.z
 	if ms > 0 {
 		z.elapse(time.Duration(ms) * time.Millisecond)
-		z.manager.ExpireStations(z.now)
+		z.expireStations()
 		z.expireOffers()
 	}
 	return z.now

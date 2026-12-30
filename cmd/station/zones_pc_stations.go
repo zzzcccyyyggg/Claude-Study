@@ -83,7 +83,7 @@ func (z *zoneSession) pcInventory(q zoneInput) (*pcInventory, error) {
 		r := &p.Stations[v.Slot-1]
 		r.Paired, r.Label, r.Expires, r.Expired = true, v.Label, v.Expires, v.Expired
 		obs := p.observed[v.Slot]
-		r.Online = v.Online && !v.Expired && obs.Online
+		r.Online = v.Online && (!z.legacyStationPolicy || !v.Expired) && obs.Online
 		r.Paused = r.Online && (v.Paused || obs.Paused)
 		// A listing asks every existing gateway, but a status read probes
 		// only the selected slot. Reuse that observation for the reply.
@@ -217,6 +217,9 @@ func (p *pcInventory) status(s pcStation) proto.PcStatus {
 		limits := *st.Workload
 		limits.Running = []proto.ActiveJob{}
 		st.Workload = &limits
+	}
+	if s.Expired {
+		st.Effective = nil
 	}
 	return st
 }

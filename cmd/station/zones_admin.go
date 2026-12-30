@@ -58,6 +58,11 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	if errors.As(err, &usage) {
 		return adminFailure(usage.Code, usage.Step, usage.Message)
 	}
+	if err == nil && !z.legacyStationPolicy && cmd.Name == "compute" {
+		if denied := z.computePreflight(cmd); denied != nil {
+			return denied
+		}
+	}
 	if err == nil && !z.legacyComponents && cmd.Name == "set-component" {
 		return z.changeComponent(cmd, a.Payload)
 	}
@@ -73,6 +78,11 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 		}
 		rev, cleanRev := z.orcaRuntime.Revision(), z.cleanup.Revision()
 		data, err = z.applyCommand(cmd, a.Payload)
+		if err != nil && !z.legacyStationPolicy && cmd.Name == "compute" {
+			if failure := z.computeFailure(cmd, a.Payload, err); failure != nil {
+				return failure
+			}
+		}
 		var ports *workspace.OpenPortError
 		if errors.As(err, &ports) {
 			return adminFailure(ports.Code, ports.Step, ports.Message)
@@ -344,7 +354,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	case "compute":
 		switch cmd.Option {
 		case "stations":
-			config, e := m.ConfigureStations(id, raw)
+			configure := m.ConfigureStations
+			if z.legacyStationPolicy {
+				configure = m.ConfigureStationsLegacy
+			}
+			config, e := configure(id, raw)
 			if e == nil {
 				for _, r := range z.routes {
 					if r.work == id {

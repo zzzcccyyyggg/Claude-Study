@@ -92,6 +92,7 @@ type zoneSession struct {
 	legacyConnection            bool
 	legacyMode                  bool
 	legacyComponents            bool
+	legacyStationPolicy         bool
 	unboundModes                map[string]pendingMode
 	legacyMessages, legacyReply bool
 	legacyFileLink, legacyFiles bool
@@ -884,7 +885,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			if !z.legacyPair {
 				z.restartPairing()
 			}
-			z.manager.ExpireStations(z.now)
+			z.expireStations()
 			z.expireOffers()
 			return row{"action": "advanced", "days": q.Days}, nil
 		}
@@ -896,7 +897,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		}
 		z.elapse(time.Duration(q.Seconds) * time.Second)
 		z.publishPairing()
-		z.manager.ExpireStations(z.now)
+		z.expireStations()
 		z.expireOffers()
 		rows := []row{}
 		if z.wechat == nil || z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {

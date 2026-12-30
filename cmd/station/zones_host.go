@@ -185,7 +185,11 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 			z.stationDisconnected(q.ID, prev.Slot)
 		}
 		if !retained {
-			z.dropTelemetry(q.ID, prev.Slot)
+			if exists && !z.legacyStationPolicy {
+				z.discardLiveObservation(q.ID, prev.Slot)
+			} else {
+				z.dropTelemetry(q.ID, prev.Slot)
+			}
 		}
 	}
 	for _, r := range z.routes {

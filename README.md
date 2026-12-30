@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 39 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 40 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，预期 **2,646 次交互、124 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **2,736 次交互、128 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -37,7 +37,8 @@ python scripts/three_zones.py --all
 | 36 | [两张 WebP 经二号站转成 PNG，核对颜色和透明度](docs/ASSISTANT-WEBP.md) |
 | 37 | [二号站打包后暂停，跨目录恢复投递](docs/ASSISTANT-MODE.md) |
 | 38 | [关停组件后分两次迁移 ZIP 和回执](docs/ASSISTANT-COMPONENTS.md) |
-| 39 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
+| 39 | [二号站到期后续期，恢复任务授权并从原私聊领取 ZIP](docs/ASSISTANT-POLICY.md) |
+| 40 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -57,6 +58,8 @@ python scripts/three_zones.py --all
 **检查消息落在哪个工作目录**可运行 `python scripts/orca_worktree.py`。同一个工作区可以有不同于编号的账号名。示例核对默认家目录、自定义账号、路径、名称和分支，并验证换模型时只关闭该会话自己的终端。[查看目录优先级与查询方法](docs/ORCA-WORKTREE.md)。
 
 **核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 39 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
+
+**核对算力站续期**可运行 `python scripts/assistant_policy.py`。二号站到期时不能派单，恢复后即使切回单站模式，也能按原任务编号从受理站收取结果。
 
 **核对跨区开关**可运行 `python scripts/assistant_components.py`。从[安装选项](docs/HOST-FEATURES.md)查看整机能力。用[组件开关](docs/COMPONENTS.md)模拟停用、部分生效和恢复，再检查原私聊能否领回二号站的 ZIP。
 
