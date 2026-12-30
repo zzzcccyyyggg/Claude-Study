@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 12
+const zoneRevision = 13
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,9 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 13 preserves a file grant when its link is enabled again.
+	// Revision 12 cleans direct replies and uses the poller's duplicate ledger.
+	// Revision 11 aligns message sources, commands and retry ordering.
 	// Revision 10 adds named target queues and Python-clock bridge timers.
 	// Revision 9 models creation retries and the per-host pairing timer.
 	PairRestart bool `json:"PairRestart,omitempty"`
@@ -155,6 +158,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyConnection = rec.Revision < 10
 		z.legacyMessages = rec.Revision < 11
 		z.legacyReply = rec.Revision < 12
+		z.legacyFileLink = rec.Revision < 13
 		if rec.PairRestart {
 			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
 				z.close()
@@ -221,6 +225,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyConnection = false
 	z.legacyMessages = false
 	z.legacyReply = false
+	z.legacyFileLink = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

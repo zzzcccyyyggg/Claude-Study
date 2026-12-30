@@ -14,7 +14,7 @@
 python scripts/three_zones.py --all
 ```
 
-完整联调使用合成数据和临时目录，预期 **2,301 次交互、99 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **2,317 次交互、102 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -29,7 +29,7 @@ python scripts/three_zones.py --all
 | 30 | [把微信附件同步到客机](docs/ASSISTANT-SYNC.md)，试运行并核对原件和覆盖前的备份 |
 | 31 | [核对两台站的工具链](docs/ASSISTANT-TOOLCHAIN.md)，检查版本差异、独立查单和重启后的记录 |
 | 32 | [选择消息来源并核对收件人](docs/ASSISTANT-MESSAGES.md)，私聊重试、群消息确认、打包附件并在原私聊领取 |
-| 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，私聊同时打包取件，撤权后检查全文不可见 |
+| 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，重复开启文件通道后私聊打包取件，撤权后检查全文和附件 |
 | 34 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。

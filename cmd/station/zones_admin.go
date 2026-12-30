@@ -332,7 +332,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			err = m.Pair(id)
 		}
 	case "filelink":
-		err = m.SetFileLink(id, workspace.Xfer{Enabled: cmd.Option != "remove", Keyed: cmd.Option == "key"})
+		if cmd.Option == "add" && !z.legacyFileLink {
+			err = m.EnableFileLink(id)
+		} else {
+			err = m.SetFileLink(id, workspace.Xfer{Enabled: cmd.Option != "remove", Keyed: cmd.Option == "key"})
+		}
 	case "compute":
 		switch cmd.Option {
 		case "stations":

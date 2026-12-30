@@ -94,8 +94,34 @@ func (m *Manager) Authorize(commID, workID string) error {
 	return nil
 }
 
-// SetFileLink records synthetic readiness only. The file and conversation
-// grants are independent, but both are tied to the same allocation.
+// fileEndpoints checks the file component and the original allocation.
+// Hold the manager lock through the operation on the returned endpoints.
+func (m *Manager) fileEndpoints(id string) (*unit, *unit, error) {
+	c, w, err := m.endpoints(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !w.Components["files"] {
+		return nil, nil, ErrDenied
+	}
+	return c, w, nil
+}
+
+// EnableFileLink implements filelink add. It does not change the existing
+// readiness observation, even when a workspace is currently stopped.
+func (m *Manager) EnableFileLink(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, _, err := m.fileEndpoints(id)
+	if err != nil {
+		return err
+	}
+	c.Xfer.Enabled = true
+	return nil
+}
+
+// SetFileLink replaces the entire synthetic readiness observation. File
+// and conversation grants are independent and tied to the same allocation.
 func (m *Manager) SetFileLink(id string, state Xfer) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -110,12 +136,9 @@ func (m *Manager) SetFileLink(id string, state Xfer) error {
 		*c.Xfer = Xfer{}
 		return nil
 	}
-	c, w, e := m.endpoints(id)
+	c, w, e := m.fileEndpoints(id)
 	if e != nil {
 		return e
-	}
-	if !w.Components["files"] {
-		return ErrDenied
 	}
 	if state.Keyed && (!c.Xfer.Enabled || !livePair(c, w)) {
 		return ErrDenied
@@ -130,11 +153,11 @@ func (m *Manager) SetFileLink(id string, state Xfer) error {
 func (m *Manager) AuthorizeFiles(commID, workID string) error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	c, w, e := m.endpoints(commID)
+	c, w, e := m.fileEndpoints(commID)
 	if e != nil {
 		return e
 	}
-	if w.ID != workID || !livePair(c, w) || !c.Xfer.Enabled || !c.Xfer.Keyed || !w.Components["files"] {
+	if w.ID != workID || !livePair(c, w) || !c.Xfer.Enabled || !c.Xfer.Keyed {
 		return ErrDenied
 	}
 	return nil

@@ -8,7 +8,7 @@
 python scripts/assistant_replies.py
 ```
 
-应通过 **91 次交互、7 个外层会话**。首次运行生成任务和待发记录，随后分别用通信区目录、整机普通目录导入并重启。临时目录会在退出时清理。
+应通过 **107 次交互、10 个外层会话**。首次运行重复开启文件通道，重启后再提交任务，随后分别用通信区目录、整机普通目录导入并重启。临时目录会在退出时清理。
 
 ## 一次联调走过哪些步骤
 
@@ -19,6 +19,19 @@ python scripts/assistant_replies.py
 | 群里回复 | 先发送第 1 段。等待期间发第 2 段会收到 `wait` | 合成助手把自检结果放入长文。超过三段时，保存原文，末段给出字数和文件名 |
 | 停机并更换目录 | 队列只剩 `张三（2/3）：` 和 `张三（3/3）：`。每次都用新读到的回执确认 | 移走源目录后从两种导出分别恢复。核对全文、时间、原出件编号与名单 |
 | 撤回群成员 | 已发段不会重新出现。被移除成员的归档不再可查 | 原私聊不能重复领取 ZIP，其他会话也不能改用这个领取凭据 |
+
+## 重复开启文件通道会怎样
+
+通信区有两个独立状态。`enabled` 表示文件通道已开启，`keyed` 表示当前配属已记录文件授权。这里只使用合成状态，复测不涉及真实密钥。
+
+| 当前状态 | 管理命令 | 执行后 |
+| --- | --- | --- |
+| 已授权 | `filelink add ws02`，重复两次 | 保持已授权。即使附件已收到、说明文字还没到，重启后仍可继续办理 |
+| 已授权 | `filelink remove ws02` | 关闭通道并撤销文件授权，文字通道保持原样 |
+| 已撤销 | `filelink add ws02` | 只开启通道。再次开启与重启均不能恢复原授权，新附件被拒绝 |
+| 已开启且满足配属、服务和授权名额要求 | `filelink key ws02` | 单独登记文件授权 |
+
+第 13 版起采用以上规则。重放第 12 版及以前的 `add` 时保留当时清空授权的结果，旧记录不会因为升级而产生新的授权。可用[跨版本测试](../cmd/station/zones_filelink_test.go)核对旧回执和已接收入件，用[工作区测试](../workspace/filelink_enable_test.go)核对停机、编号复用和撤权。
 
 ## 回复如何分段
 
@@ -36,7 +49,8 @@ python scripts/assistant_replies.py
 ## 复测
 
 ```sh
-go test ./cmd/station -run TestZoneReply
+go test ./cmd/station -run 'TestZoneReply|TestZoneFileLink'
+go test ./workspace -run TestFileLinkEnable
 go test ./wxbridge -run 'TestReplyArchive|TestOutboundPolled'
 go test ./orca -run 'TestReply|TestSplit|TestScreen'
 ```

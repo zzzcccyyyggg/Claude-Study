@@ -1,5 +1,6 @@
-"""Resume a group answer from two independent native exports, without event history."""
+"""Check file authorization and resume a group answer from two history-free exports."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,24 @@ from host_files import HISTORY, INDEX, Lab, NORMAL, message
 from native_targets import FILES, claim_zip
 from turns import transfer
 from workers import GROUP, TITLE
+
+
+def file_link(step, action, keyed):
+    argv = ["status", "ws02"] if action == "status" else ["filelink", action, "ws02"]
+    reply = step("admin", admin=dict(argv=argv))
+    check(reply["ok"], reply)
+    comm = reply["data"]
+    check(comm["id"] == "ws02" and comm["target"] == "ws01" and comm["link"]["paired"]
+          and comm["xfer"] == dict(enabled=action != "remove", keyed=keyed), comm)
+
+
+def check_grant(step, keyed):
+    file_link(step, "status", keyed)
+    reply = step("admin", admin=dict(argv=["files-info", "ws01"]))
+    check(reply["ok"] and reply["data"]["id"] == "ws01", reply)
+    files = reply["data"]["files"]
+    comments = [item["comment"] for item in files["keys"]]
+    check(files["ok"] and comments == (["xfer-ws02"] if keyed else []), files)
 
 
 def private_denied(step, mid, name):
@@ -170,7 +189,7 @@ def resume(lab, state, entry, text, remaining):
     with lab.session(NORMAL, state) as step:
         step("dispatch-peek", "error")
         status, live = step("status"), step("runtime-status")
-        check(not status["pending"] and not status["notices"] and not live["stations"]
+        check(status["linked"] and status["files"] and not status["pending"] and not status["notices"] and not live["stations"]
               and "assistant" not in live, (status, live))
         check(archive(step, text) == entry, "投递结束后没有保留原全文及保存时间")
         private_denied(step, "still-private", name)
@@ -179,6 +198,13 @@ def resume(lab, state, entry, text, remaining):
         step("roster", roster=roster)
         step("archive-read", "error", mode="outbox", id=name)
         check(not step("archive-list", mode="outbox")["entries"], "成员撤权后仍可读取旧群全文")
+        file_link(step, "remove", False)
+        file_link(step, "add", False)
+    with lab.session(NORMAL, state) as step:
+        check_grant(step, False)
+        attachment = dict(name="新增.txt", data=base64.b64encode(b"test\n").decode("ascii"))
+        dropped = message(step, "unkeyed", PEER, "drop", attachment=attachment)
+        check(dropped["reason"] == "file-link" and "inbound" not in dropped, dropped)
 
 
 def exercise(binary, root):
@@ -190,6 +216,11 @@ def exercise(binary, root):
             with tempfile.TemporaryDirectory(dir=folder) as src:
                 source = Path(src) / "state"
                 with lab.session(NORMAL, source) as step:
+                    check_grant(step, True)
+                    file_link(step, "add", True)
+                    file_link(step, "add", True)
+                with lab.session(NORMAL, source) as step:
+                    check_grant(step, True)
                     report = prepare(step)
                 before = tree(source)
                 for mode in modes:
@@ -198,7 +229,7 @@ def exercise(binary, root):
                     files = tree(directory)
                     check(len(files) == count and tree(source) == before, "导出改变了原仓或文件数量不符")
                     inspect(files, mode, *report)
-            print("1. 群助手完成站端自检，私聊助手打包两份附件并交回原私聊。群长答复首段已确认。")
+            print("1. 重复开启文件通道并重启后，群助手完成站端自检，私聊助手打包两份附件并交回原私聊。群长答复首段已确认。")
             for mode in modes:
                 directory = Path(transit) / mode
                 files = tree(directory)
@@ -207,7 +238,7 @@ def exercise(binary, root):
         check(not Path(src).exists() and not Path(transit).exists(), "仍然依赖原仓或中转目录")
         for index, mode in enumerate(modes, 2):
             resume(lab, folder / mode, *report)
-            print(f"{index}. {mode} 无历史迁移后仅向原群投递剩余两段。已核对全文、发送间隔和成员撤权。")
+            print(f"{index}. {mode} 迁移后仅向原群投递剩余两段。已核对全文、发送间隔和成员撤权。移除再开启文件通道后，未授权附件被拒收。")
     return lab.count, lab.sessions
 
 
