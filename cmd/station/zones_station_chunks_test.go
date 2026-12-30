@@ -23,8 +23,13 @@ func TestLocalSlotChunkBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.close()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
+	// Reuse the station, but give each transfer a fresh deadline. A slow
+	// preceding case must not consume the 20 MiB case's time budget.
+	runOne := func(file labFile) (labTask, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		return s.run(ctx, "文件校验", []labFile{file})
+	}
 	cases := []struct{ size, parts int }{
 		{station.InlineBytes, 0}, {station.InlineBytes + 1, 1},
 		{station.ChunkSize, 1}, {station.ChunkSize + 1, 2}, {gate.LocalAttachmentLimit, 3}, {7, 0},
@@ -38,7 +43,7 @@ func TestLocalSlotChunkBoundaries(t *testing.T) {
 				data[i] = byte(prng.Uint32())
 			}
 		}
-		job, e := s.run(ctx, "文件校验", []labFile{{Name: "核验.txt", Data: data}})
+		job, e := runOne(labFile{Name: "核验.txt", Data: data})
 		if e != nil || job.State != "done" || !strings.Contains(job.Text, digestFile(data)) || !strings.Contains(job.Text, fmt.Sprintf("%d 字节", tc.size)) {
 			t.Fatalf("%d: %+v %v", tc.size, job, e)
 		}
@@ -60,7 +65,7 @@ func TestLocalSlotChunkBoundaries(t *testing.T) {
 		}
 	}
 	before := s.seq
-	if _, e := s.run(ctx, "文件校验", []labFile{{Name: "超限.txt", Data: make([]byte, gate.LocalAttachmentLimit+1)}}); e == nil || s.seq != before {
+	if _, e := runOne(labFile{Name: "超限.txt", Data: make([]byte, gate.LocalAttachmentLimit+1)}); e == nil || s.seq != before {
 		t.Fatal("oversize upload was not rejected before put")
 	}
 }
