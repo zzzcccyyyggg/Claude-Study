@@ -8,13 +8,13 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 34 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 35 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-完整联调使用合成数据和临时目录，预期 **2,317 次交互、102 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **2,383 次交互、107 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -30,7 +30,8 @@ python scripts/three_zones.py --all
 | 31 | [核对两台站的工具链](docs/ASSISTANT-TOOLCHAIN.md)，检查版本差异、独立查单和重启后的记录 |
 | 32 | [选择消息来源并核对收件人](docs/ASSISTANT-MESSAGES.md)，私聊重试、群消息确认、打包附件并在原私聊领取 |
 | 33 | [群任务长回复跨目录接续](docs/ASSISTANT-REPLIES.md)，重复开启文件通道后私聊打包取件，撤权后检查全文和附件 |
-| 34 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
+| 34 | [从一次 ZIP 解包中选取多个文件](docs/ASSISTANT-MULTI-GET.md)，迁移通信区后先领明细，迁移整机目录后再领摘要 |
+| 35 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -38,6 +39,8 @@ python scripts/three_zones.py --all
 ### 单独复测某个流程
 
 **跟踪两个助手和两台算力站**可运行 `python scripts/assistant_pc.py`。Codex 在二号站后台打包两份文件，Claude 在当前站校验第三份。用 `pc jobs` 查看本轮任务，重启后核对原会话领取、错用回执与撤权处理。[查看工具请求格式](docs/ASSISTANT-PC.md)。
+
+**只取回 ZIP 里的部分文件**可运行 `python scripts/assistant_multi_get.py`。二号站解包三份文件，助手用一次 `pc get` 选取摘要和明细。通信区目录迁移后，原私聊先用 `/取 明细.txt` 领取 300 KiB 明细。再迁移整机目录，原私聊用 `/取 摘要.txt` 领取摘要，分别确认两个回执。[查看多文件取件规则](docs/ASSISTANT-MULTI-GET.md)。
 
 **跟踪助手请求打包**可运行 `python scripts/orca_tool.py`。第二轮的测试助手会提出一个只针对本轮附件的 ZIP 请求。隔离区校验入件、终端和工作区，把一次任务结果交回助手。微信通信区读到带文件名的答复后，原私聊才能领取。加 `--large` 可检查分块上传和下载。[查看请求格式和验证边界](docs/ORCA-TOOL.md)。两次演示都使用固定测试逻辑，不连接真实模型。
 
@@ -158,7 +161,8 @@ flowchart LR
 | [按名称选择助手并核对重启后的答复](docs/ASSISTANT-ALIAS.md) | `python scripts/assistant_alias.py` |
 | [查任务、停机再恢复、取回同名文件](docs/ASSISTANT-VM.md) | `python scripts/assistant_vm.py` |
 | [先上传，整理站端文件，再指定顺序打包](docs/ASSISTANT-PUT.md) | `python scripts/assistant_put.py` |
-| [同站查询目录、解包并取回单个文件](docs/ASSISTANT-FOLDER.md) | `python scripts/assistant_folder.py` |
+| [同站查询目录，从两个任务分别取回同名文件](docs/ASSISTANT-FOLDER.md) | `python scripts/assistant_folder.py` |
+| [一次取回多个解包文件，跨目录迁移后逐件领取](docs/ASSISTANT-MULTI-GET.md) | `python scripts/assistant_multi_get.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |

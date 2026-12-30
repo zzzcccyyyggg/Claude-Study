@@ -17,8 +17,9 @@ const historyCount = 512
 const zoneRevision = 13
 
 type recordedJob struct {
-	Job    labTask
-	Failed bool
+	Job     labTask
+	Failed  bool
+	Members []labTask `json:"Members,omitempty"`
 }
 type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
@@ -302,7 +303,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		case "pc-vm-put", "pc-vm-get", "pc-vm-stop":
 			return z.pcVM(ctx, q)
 		case "pc-get":
-			if len(q.Params) == 2 && flatPCResult(q.Params[0]) {
+			if q.Mode == "" && len(q.Params) == 2 && flatPCResult(q.Params[0]) {
 				return z.pcVM(ctx, q)
 			}
 		case "pc-mv", "pc-rm":

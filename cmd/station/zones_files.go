@@ -9,6 +9,7 @@ import (
 
 // Retain only results from this work area, scoped to the original recipient.
 type zoneOffer struct {
+	multi      bool
 	work, peer string
 	file       wxbridge.Attachment
 	at         time.Time
@@ -16,7 +17,13 @@ type zoneOffer struct {
 
 func (z *zoneSession) expireOffers() {
 	z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool { return z.now.Sub(c.at) >= 24*time.Hour })
-	z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool { return z.now.Sub(a.at) >= 24*time.Hour })
+	z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool {
+		if z.now.Sub(a.at) < 24*time.Hour {
+			return false
+		}
+		z.retireMemberOffer(a)
+		return true
+	})
 }
 
 func (z *zoneSession) checkOutput(t *zoneTurn) {
@@ -32,9 +39,10 @@ func (z *zoneSession) checkOutput(t *zoneTurn) {
 	case "offered":
 		z.expireOffers()
 		if len(z.offers) >= 64 {
+			z.retireMemberOffer(z.offers[0])
 			z.offers = slices.Delete(z.offers, 0, 1)
 		}
-		z.offers = append(z.offers, zoneOffer{work: t.work, peer: t.peer, file: file, at: z.now})
+		z.offers = append(z.offers, zoneOffer{work: t.work, peer: t.peer, file: file, at: z.now, multi: t.members != nil})
 	case "queued":
 		f, ok := z.outbound.Take(z.now, t.peer, d.ID)
 		if ok {
@@ -65,7 +73,7 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	}
 	var d wxbridge.FileDecision
 	if z.outputs == nil {
-		d = z.outbound.GetLegacy(z.now, t.peer, want, own)
+		d = z.getStationOffer(t.peer, want, own)
 	} else {
 		d, available = z.manualOutput(t.peer, want, own, available)
 	}
@@ -73,6 +81,8 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	if !z.legacyCommands {
 		if r.Command == "files" {
 			out["text"] = z.fileJournals[t.peer].Text(z.now)
+		} else if d.Reason == "claim-capacity" {
+			out["text"] = "有文件尚未确认送达，请先确认，再重新领取。"
 		} else if d.Status == "failed" {
 			out["text"] = "工作区文件暂时不可用，请稍后再取。"
 		} else if want == "" {
@@ -90,7 +100,11 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 				out["receipt"] = z.registerClaim(t.peer, f.Name, d.ID)
 			}
 			z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool {
-				return a.work == t.work && a.peer == t.peer && a.file.Name == f.Name
+				if a.work != t.work || a.peer != t.peer || a.file.Name != f.Name {
+					return false
+				}
+				z.retireMemberOffer(a)
+				return true
 			})
 		}
 	}
@@ -107,7 +121,7 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 		// usable by exact name. Don't guess on a partial listing.
 		for _, file := range own {
 			if file.Name == want {
-				return z.outbound.GetLegacy(z.now, peer, want, own), available
+				return z.getStationOffer(peer, want, own), available
 			}
 		}
 		return failed, nil
@@ -125,6 +139,9 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 	}
 	for _, file := range own {
 		if file.Name == d.Name {
+			if z.memberClaimFull(peer, d.Name) {
+				return noClaimSpace(peer), available
+			}
 			return z.outbound.Check(z.now, peer, "get", file), available
 		}
 	}
@@ -144,4 +161,41 @@ func (z *zoneSession) manualOutput(peer, want string, own []wxbridge.Attachment,
 	z.archiveFileHold(peer, "", "", d.ID, d)
 	e.state, e.fileID = d.Status, d.ID
 	return d, available
+}
+
+// Stop advertising a batch offer that was claimed early or expired.
+// A presented notice may already have a delivery in flight. Keep its ID
+// and evidence stable until the caller acknowledges it.
+func (z *zoneSession) retireMemberOffer(a zoneOffer) {
+	if !a.multi {
+		return
+	}
+	text := "如需领取文件，请回复 /取 " + a.file.Name
+	z.dispatch.notes = slices.DeleteFunc(z.dispatch.notes, func(n dispatchNote) bool {
+		return n.kind == "output" && n.text == text && n.peer == a.peer && n.to == a.peer &&
+			n.attachment == nil && !n.presented && !n.cursor.started
+	})
+	for _, t := range z.turns {
+		if t.peer == a.peer && t.decision != nil && t.decision.Status == "offered" && t.decision.Name == a.file.Name {
+			t.spentOffer = true
+		}
+	}
+}
+func (z *zoneSession) memberClaimFull(peer, name string) bool {
+	return len(z.claims) >= 64 && slices.ContainsFunc(z.offers, func(a zoneOffer) bool {
+		return a.multi && a.peer == peer && a.work == z.work && a.file.Name == name
+	})
+}
+func noClaimSpace(peer string) wxbridge.FileDecision {
+	return wxbridge.FileDecision{Status: "failed", Reason: "claim-capacity", Peer: peer}
+}
+func (z *zoneSession) getStationOffer(peer, want string, own []wxbridge.Attachment) wxbridge.FileDecision {
+	d, file := wxbridge.PlanLegacyGet(peer, want, own)
+	if d.Status != "candidate" {
+		return d
+	}
+	if z.memberClaimFull(peer, file.Name) {
+		return noClaimSpace(peer)
+	}
+	return z.outbound.Check(z.now, peer, "get", file)
 }

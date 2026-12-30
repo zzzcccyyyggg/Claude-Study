@@ -48,18 +48,25 @@ func (z *zoneSession) discardTurn(id string) {
 	delete(z.turns, id)
 }
 
+func (z *zoneSession) newTurnFiles(t *zoneTurn) (*turnFiles, error) {
+	s, e := z.newTransfer(func() time.Time { return z.now })
+	if e != nil {
+		return nil, e
+	}
+	return &turnFiles{server: s, client: s.Client(func() error {
+		if !z.permitted(t) {
+			return errNoTurn
+		}
+		return z.manager.AuthorizeFiles(z.comm, t.work)
+	})}, nil
+}
 func (z *zoneSession) transport(t *zoneTurn) (*turnFiles, error) {
 	if t.channel == nil {
-		s, e := z.newTransfer(func() time.Time { return z.now })
+		c, e := z.newTurnFiles(t)
 		if e != nil {
 			return nil, e
 		}
-		t.channel = &turnFiles{server: s, client: s.Client(func() error {
-			if !z.permitted(t) {
-				return errNoTurn
-			}
-			return z.manager.AuthorizeFiles(z.comm, t.work)
-		})}
+		t.channel = c
 	}
 	return t.channel, nil
 }
@@ -84,6 +91,9 @@ func (z *zoneSession) upload(t *zoneTurn, f wxbridge.Attachment) error {
 }
 
 func (z *zoneSession) publish(t *zoneTurn, f *labFile) error {
+	if z.pcMemberReserved(f.Name) {
+		return errNoTurn
+	}
 	c, e := z.transport(t)
 	if e != nil {
 		return e
@@ -106,6 +116,9 @@ func (z *zoneSession) download(t *zoneTurn) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	items, e := c.client.List(ctx, "out")
+	if e == nil && t.members != nil {
+		return z.downloadPCMembers(ctx, t, items)
+	}
 	if e != nil || len(items) != 1 || items[0].Name != t.fileMeta.Name || items[0].Size != t.fileMeta.Size || items[0].MTimeNS != t.fileMeta.ModifiedNS {
 		return false, errNoTurn
 	}

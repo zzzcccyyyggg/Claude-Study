@@ -78,9 +78,11 @@ type zoneTurn struct {
 	inputs                                []labFile
 	output                                *labFile
 	presented                             bool
+	spentOffer                            bool
 	decision                              *wxbridge.FileDecision
 	scanner                               orca.FileScanner
 	fileMeta                              orca.FileMeta
+	members                               []pcMemberMeta
 }
 type zoneSession struct {
 	cli                         *zoneCLI

@@ -113,7 +113,7 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 			return nil, errNoTurn
 		}
 	case "seed", "put":
-		if v.Fault != "" || !wxbridge.VisibleOutputName(v.Name) || len(v.Data) > station.InlineBytes || v.Data == nil || restrictedAttachment(v.Name, v.Data) || orca.ScreenSensitive(v.Name) {
+		if v.Fault != "" || z.pcMemberReserved(v.Name) || !wxbridge.VisibleOutputName(v.Name) || len(v.Data) > station.InlineBytes || v.Data == nil || restrictedAttachment(v.Name, v.Data) || orca.ScreenSensitive(v.Name) {
 			return nil, errNoTurn
 		}
 	default:

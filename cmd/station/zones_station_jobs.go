@@ -340,7 +340,15 @@ func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.Ou
 		return data, err
 	}
 	var get proto.GetReply
-	if err := s.call(t, "get", proto.GetReq{Path: file.Path, Max: station.InlineBytes}, &get); err != nil {
+	req := proto.GetReq{Path: file.Path, Max: station.InlineBytes}
+	if t.Task == "ZIP解包" {
+		// Record one accepted get. Native retries only repeat requests
+		// refused by the gateway before reaching the station.
+		if err := s.nativeRequest(ctx, &labTask{}, "get", req, &get); err != nil {
+			return nil, err
+		}
+		t.Trace = append(t.Trace, "get")
+	} else if err := s.call(t, "get", req, &get); err != nil {
 		return nil, err
 	}
 	if get.Xfer != "" || known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) || get.Sha256 != digestFile(get.Data) {

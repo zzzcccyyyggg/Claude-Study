@@ -29,6 +29,7 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 				c.JSON = true
 			case get && (a == "--force" || a == "--yes" || strings.Trim(a[1:], "fy") == ""):
 				// Only a new, empty outbox is eligible even with --force.
+				c.Yes = c.Yes || a == "--yes" || strings.Contains(a, "y")
 			default:
 				return bad()
 			}
@@ -36,7 +37,22 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 		}
 		rest = append(rest, a)
 	}
-	if !get && len(rest) > 1 || get && (len(rest) < 1 || len(rest) > 2) {
+	if get && len(rest) > 2 {
+		dir := rest[len(rest)-1]
+		if dir != pcOutDir && dir != strings.TrimSuffix(pcOutDir, "/") {
+			return bad()
+		}
+		c.Many = true
+		for _, src := range rest[:len(rest)-1] {
+			c.Params = append(c.Params, pcRemoteName(src))
+		}
+		if !validPCSources(c.Params) {
+			return bad()
+		}
+		return c, nil
+	}
+	c.Yes = false
+	if !get && len(rest) > 1 || get && len(rest) < 1 {
 		return bad()
 	}
 	p := ""
@@ -100,6 +116,9 @@ func validPCMember(q zoneInput, j labTask) bool {
 }
 
 func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
+	if q.Mode != "" {
+		return z.pcGetMany(ctx, q)
+	}
 	if !reflect.DeepEqual(q, zoneInput{Op: "pc-get", ID: q.ID, Slot: q.Slot, Params: q.Params}) || len(q.Params) != 2 || !validPCNames(q.Params[0], q.Params[1]) {
 		return nil, errNoTurn
 	}

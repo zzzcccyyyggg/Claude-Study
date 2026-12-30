@@ -107,7 +107,7 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 		}
 		list := station.LsReply{Path: rel, Dir: true, Entries: []station.Entry{}}
 		if f.batch != "" || f.hasResult() {
-			if err := s.call(&labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
+			if err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
 				return nil, errNoTurn
 			}
 			if list.Dir {

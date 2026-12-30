@@ -19,6 +19,7 @@ type pcCommand struct {
 	Force      bool
 	Yes        bool
 	Recursive  bool
+	Many       bool
 	DryRun     bool
 	WithGit    bool
 }

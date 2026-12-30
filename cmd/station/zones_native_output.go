@@ -23,6 +23,7 @@ type nativeOutput struct {
 	SHA256     string   `json:"sha256"`
 	State      string   `json:"state"`
 	Once       bool     `json:"once,omitempty"`
+	Multi      bool     `json:"multi,omitempty"`
 	Claim      string   `json:"claim,omitempty"`
 }
 
@@ -121,7 +122,7 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 		if _, ok := tree[nativeOutputRoot+a.file.Name]; ok || a.work != z.work || !z.storedFiles(a.peer) {
 			return errNative
 		}
-		v := nativeOutput{Name: a.file.Name, Owners: []string{a.peer}, ModifiedNS: a.at.UnixNano(), SHA256: digestFile(a.file.Data), State: "offered", Once: true}
+		v := nativeOutput{Name: a.file.Name, Owners: []string{a.peer}, ModifiedNS: a.at.UnixNano(), SHA256: digestFile(a.file.Data), State: "offered", Once: true, Multi: a.multi}
 		tree[nativeOutputRoot+v.Name] = slices.Clone(a.file.Data)
 		meta.Outputs = append(meta.Outputs, v)
 	}
@@ -204,7 +205,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 	total := 0
 	for _, v := range rows {
 		data, ok := tree[nativeOutputRoot+v.Name]
-		if !ok || consumed[v.Name] || !station.ValidSharedName(v.Name) || digestFile(data) != v.SHA256 || v.ModifiedNS < 0 {
+		if !ok || v.Multi && !v.Once || consumed[v.Name] || !station.ValidSharedName(v.Name) || digestFile(data) != v.SHA256 || v.ModifiedNS < 0 {
 			return errNative
 		}
 		consumed[v.Name] = true
@@ -230,7 +231,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 			if decision.Status != "offered" {
 				return errNative
 			}
-			z.offers = append(z.offers, zoneOffer{work: z.work, peer: v.Owners[0], file: f, at: at})
+			z.offers = append(z.offers, zoneOffer{work: z.work, peer: v.Owners[0], file: f, at: at, multi: v.Multi})
 			continue
 		}
 		total += len(data)

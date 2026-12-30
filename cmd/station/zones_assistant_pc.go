@@ -68,6 +68,12 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return out, nil
 		case "pc-ls", "pc-du", "pc-get", "pc-tool-wait":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.Many {
+				out.Mode = "many"
+				if cmd.Yes {
+					out.Mode = "many-yes"
+				}
+			}
 			if cmd.JSON {
 				out.Mode = "json"
 			}

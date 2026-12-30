@@ -380,8 +380,11 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if rec.Outcome != nil && rec.Outcome.Members != nil {
+		return rec.Revision >= 13 && q.Op == "pc-get" && validPCBatch(q, rec.Outcome)
+	}
 	if q.Op == "pc-get" {
-		return rec.Revision >= 9 && rec.Outcome != nil && !rec.Outcome.Failed && validPCMember(q, rec.Outcome.Job)
+		return q.Mode == "" && rec.Revision >= 9 && rec.Outcome != nil && !rec.Outcome.Failed && validPCMember(q, rec.Outcome.Job)
 	}
 	if o := rec.Outcome; o != nil && o.Job.Upload != nil && (rec.Revision < 9 || q.Op != "act" && q.Op != "compute") {
 		return false

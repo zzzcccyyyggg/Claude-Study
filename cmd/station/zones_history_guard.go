@@ -227,7 +227,15 @@ func sensitiveRecord(rec zoneRecord) bool {
 	if rec.Outcome == nil {
 		return false
 	}
-	job := rec.Outcome.Job
+	for _, job := range rec.Outcome.Members {
+		if sensitiveJob(job) {
+			return true
+		}
+	}
+	return sensitiveJob(rec.Outcome.Job)
+}
+
+func sensitiveJob(job labTask) bool {
 	if job.File != nil {
 		f := *job.File
 		if restrictedAttachment(f.Name, f.Data) {
@@ -352,6 +360,12 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		reserveResult(q.Op == "compute")
 	case q.Op == "pc-get":
 		reserveResult(true)
+		if q.Mode != "" {
+			// One durable outcome contains the whole batch. Reserve enough
+			// room for each transfer trace and the following notices.
+			events += 2 * (len(q.Params) - 1)
+			size += (len(q.Params) - 1) * 4096
+		}
 	case q.Op == "cancel":
 		size += observation + 1024
 	}

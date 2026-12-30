@@ -194,15 +194,25 @@ func (o *Outbound) expire(now time.Time) int {
 // matching wins, then case-insensitive equality, then a unique substring.
 // Empty or ambiguous selectors return metadata only, in caller order.
 func (o *Outbound) GetLegacy(now time.Time, peer, want string, files []Attachment) FileDecision {
+	d, file := PlanLegacyGet(peer, want, files)
+	if d.Status == "candidate" {
+		return o.Check(now, peer, "get", file)
+	}
+	return d
+}
+
+// PlanLegacyGet resolves a selector without consuming a file ID. Data is
+// borrowed from files, so the caller must supply only authorized offers.
+func PlanLegacyGet(peer, want string, files []Attachment) (FileDecision, Attachment) {
 	d := FileDecision{Status: "drop", Peer: peer, Reason: "not-found"}
 	if !validLabel(peer) {
 		d.Reason, d.Peer = "invalid-peer", ""
-		return d
+		return d, Attachment{}
 	}
 	want = strings.TrimSpace(want)
 	if want != "" && !safeOutputName(want) {
 		d.Status, d.Reason = "held", "name"
-		return d
+		return d, Attachment{}
 	}
 	best, hits := 4, 0
 	var file Attachment
@@ -240,7 +250,7 @@ func (o *Outbound) GetLegacy(now time.Time, peer, want string, files []Attachmen
 	case hits > 1:
 		d.Reason = "ambiguous"
 	case hits == 1:
-		return o.Check(now, peer, "get", file)
+		return FileDecision{Peer: peer, Status: "candidate", Name: file.Name}, file
 	}
-	return d
+	return d, Attachment{}
 }
