@@ -19,6 +19,7 @@ type tableReceipt struct {
 	CSV      *station.CSVOverview `json:"csv,omitempty"`
 	Stats    *station.CSVStats    `json:"stats,omitempty"`
 	Query    *station.CSVQuery    `json:"query,omitempty"`
+	Counts   *tableCounts         `json:"query_counts,omitempty"`
 	Output   *station.OutputFile  `json:"output,omitempty"`
 }
 type tableProgress struct {
@@ -99,29 +100,73 @@ func tableStats(v *station.CSVStats) (string, bool) {
 	return b.String(), true
 }
 
-func tableQuery(q *station.CSVQuery) (string, bool) {
+func validTableQuery(q *station.CSVQuery) bool {
 	if q == nil || q.Rows < 0 || len(q.Columns) < 1 || len(q.Columns) > 64 || q.Preview == nil || int64(len(q.Preview)) != min(q.Rows, 20) {
-		return "", false
+		return false
 	}
 	for _, c := range q.Columns {
 		if c == "" || utf8.RuneCountInString(c) > 128 {
-			return "", false
+			return false
 		}
+	}
+	for _, row := range q.Preview {
+		if len(row) != len(q.Columns) {
+			return false
+		}
+		for _, v := range row {
+			if v != nil && utf8.RuneCountInString(*v) > 64 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// A wide preview can exceed the journal allowance after JSON escaping
+// even for a small CSV. Only a live, valid and screened observation may
+// discard the preview. Replay never repairs or rewrites an old receipt.
+type tableCounts struct {
+	Rows    int64 `json:"rows"`
+	Columns int   `json:"columns"`
+}
+
+func (c *tableCounts) valid() bool {
+	return c != nil && c.Rows > 0 && validTableSize(c.Rows, c.Columns)
+}
+
+func (c *tableCounts) text() string {
+	return fmt.Sprintf("结果行数：%d\n列数：%d\n（预览过大，已省略。完整结果在上面的 CSV 里。）", c.Rows, c.Columns)
+}
+
+func limitTablePreview(q *station.CSVQuery, envelope any) (*station.CSVQuery, *tableCounts) {
+	if q == nil {
+		return nil, nil
+	}
+	raw := nativeJSON(envelope)
+	if len(raw) <= station.InlineBytes || !validTableQuery(q) || restrictedJSON(raw) {
+		return q, nil
+	}
+	return nil, &tableCounts{Rows: q.Rows, Columns: len(q.Columns)}
+}
+
+func (r *tableReceipt) limitPreview() {
+	if r != nil && r.Counts == nil {
+		r.Query, r.Counts = limitTablePreview(r.Query, r)
+	}
+}
+
+func tableQuery(q *station.CSVQuery) (string, bool) {
+	if !validTableQuery(q) {
+		return "", false
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "结果行数：%d\n列名：%s", q.Rows, tablePrintable(q.Columns))
 	for _, row := range q.Preview {
-		if len(row) != len(q.Columns) {
-			return "", false
-		}
 		b.WriteByte('\n')
 		for _, v := range row {
 			if v == nil {
 				b.WriteString("  NULL")
 				continue
-			}
-			if utf8.RuneCountInString(*v) > 64 {
-				return "", false
 			}
 			b.WriteString("  " + tablePrintable(*v))
 		}
@@ -135,7 +180,9 @@ func tableQuery(q *station.CSVQuery) (string, bool) {
 func (r *tableReceipt) summary(j labTask) (string, bool) {
 	done := j.State == "done"
 	if (r.CSV != nil) != (done && j.Task == "表格概览") || (r.Stats != nil) != (done && j.Task == "表格统计") ||
-		(r.Query != nil) != (done && j.Task == "表格查询") || (r.Output != nil) != (done && (j.Task == "表格查询" || j.Task == "表格转Excel")) {
+		(r.Query != nil || r.Counts != nil) != (done && j.Task == "表格查询") ||
+		r.Counts != nil && (r.Query != nil || !r.Counts.valid()) ||
+		(r.Output != nil) != (done && (j.Task == "表格查询" || j.Task == "表格转Excel")) {
 		return "", false
 	}
 	if !done {
@@ -161,6 +208,8 @@ func (r *tableReceipt) summary(j labTask) (string, bool) {
 			return "", false
 		}
 		out += "\n" + preview
+	} else if r.Counts != nil {
+		out += "\n" + r.Counts.text()
 	}
 	return out, true
 }
@@ -213,6 +262,10 @@ func tableObservation(info station.JobInfo) *tableReceipt {
 		Progress: []tableProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
 }
 
+func (j labTask) tableFailure() bool {
+	return j.Table != nil && (j.State == "failed" || j.State == "cancelled")
+}
+
 // One observation follows each run or wait request. Uploads and downloads
 // only move bytes and must not introduce terminal status lines.
 func (j labTask) tableOutput(out row, background bool) bool {
@@ -254,6 +307,8 @@ func (j labTask) tableOutput(out row, background bool) bool {
 		if j.Text != expected || (j.File != nil) != (r.Output != nil) {
 			return false
 		}
+	} else if !j.tableFailure() || j.Text != "" || j.File != nil {
+		return false
 	}
 	if out != nil {
 		out["stdout"], out["exit_code"] = text, 0

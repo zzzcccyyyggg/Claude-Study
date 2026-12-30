@@ -303,6 +303,7 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q}
 	rec.AllSlots = q.Op == "admin" || q.Op == "panel-api"
 	rec.DispatchDetail = q.Op == "backend" || q.Op == "assistant" || q.Op == "bridge-tick"
+	rec.ReturnedNames = rec.DispatchDetail || q.Op == "act"
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

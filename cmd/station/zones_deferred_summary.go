@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unicode/utf8"
 
 	"wscompute/station"
 )
@@ -13,6 +12,7 @@ type fixedWait struct {
 	States   []string                `json:"states,omitempty"`
 	Frame    *station.VideoFrame     `json:"frame,omitempty"`
 	Query    *station.CSVQuery       `json:"query,omitempty"`
+	Counts   *tableCounts            `json:"query_counts,omitempty"`
 	Loudness *station.LoudnessResult `json:"loudness,omitempty"`
 }
 
@@ -46,7 +46,9 @@ func outputLabel(task string) string {
 
 func (w *fixedWait) valid(job labTask) bool {
 	if w == nil || job.Deferred == nil || (w.Frame != nil) != (job.Task == "视频抽帧") ||
-		(w.Query != nil) != (job.Task == "表格查询") || (w.Loudness != nil) != (job.Task == "响度统一") {
+		(w.Query != nil || w.Counts != nil) != (job.Task == "表格查询") ||
+		w.Counts != nil && (w.Query != nil || !w.Counts.valid()) ||
+		(w.Loudness != nil) != (job.Task == "响度统一") {
 		return false
 	}
 	if f := w.Frame; f != nil {
@@ -60,23 +62,8 @@ func (w *fixedWait) valid(job labTask) bool {
 		}
 	}
 	if q := w.Query; q != nil {
-		if q.Rows < 0 || len(q.Columns) < 1 || len(q.Columns) > 64 || q.Preview == nil || int64(len(q.Preview)) != min(q.Rows, 20) {
+		if !validTableQuery(q) {
 			return false
-		}
-		for _, col := range q.Columns {
-			if col == "" || utf8.RuneCountInString(col) > 128 {
-				return false
-			}
-		}
-		for _, row := range q.Preview {
-			if len(row) != len(q.Columns) {
-				return false
-			}
-			for _, v := range row {
-				if v != nil && utf8.RuneCountInString(*v) > 64 {
-					return false
-				}
-			}
 		}
 		if raw := nativeJSON(q); len(raw) > station.InlineBytes || restrictedJSON(raw) {
 			return false
@@ -113,6 +100,9 @@ func (w *fixedWait) stdout(j labTask) string {
 	}
 	if l := w.Loudness; l != nil {
 		lines = append(lines, fmt.Sprintf("整段响度：%.2f → %.2f LUFS\n真峰值：%.2f → %.2f dBTP", l.InputLUFS, l.OutputLUFS, l.InputDBTP, l.OutputDBTP))
+	}
+	if w.Counts != nil {
+		lines = append(lines, w.Counts.text())
 	}
 	if q := w.Query; q != nil {
 		lines = append(lines, fmt.Sprintf("结果行数：%d", q.Rows), "列名："+pcOutputJSON(q.Columns))

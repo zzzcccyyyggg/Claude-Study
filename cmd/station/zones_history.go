@@ -32,6 +32,9 @@ type zoneRecord struct {
 	// changed dispatch wording or queue order carries this opt-in marker.
 	DispatchDetail bool `json:"DispatchDetail,omitempty"`
 	AllSlots       bool `json:"AllSlots,omitempty"`
+	// Older responses could enqueue a missing-file notice for an attachment
+	// carried by that same reply. Replay the historical queue as recorded.
+	ReturnedNames bool `json:"ReturnedNames,omitempty"`
 	// Revision 18 distinguishes download and staging failures and records detailed offer text.
 	// Revision 17 enforces installation policy and separates last seen from current station status.
 	// Revision 16 separates component selection from observed service application.
@@ -174,12 +177,13 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.close()
 			return nil, errRestore
 		}
-		if (rec.DispatchDetail || rec.AllSlots) && rec.Revision < 18 {
+		if (rec.DispatchDetail || rec.AllSlots || rec.ReturnedNames) && rec.Revision < 18 {
 			z.close()
 			return nil, errRestore
 		}
 		z.legacyDispatch, z.usedDispatchDetail = !rec.DispatchDetail, false
 		z.legacySlotList, z.usedSlotList = !rec.AllSlots, false
+		z.legacyMentions, z.usedReturnedNames = !rec.ReturnedNames, false
 		if !currentFiles && rec.Revision >= 14 {
 			z.upgradePendingFiles()
 			currentFiles = true
@@ -267,7 +271,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		if z.legacyEvents && current != nil {
 			current.SetLegacyComparison(false)
 		}
-		if e != nil || z.archiveFault || z.outcome != nil || z.usedDispatchDetail != rec.DispatchDetail || z.usedSlotList != rec.AllSlots || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
+		if e != nil || z.archiveFault || z.outcome != nil || z.usedDispatchDetail != rec.DispatchDetail || z.usedSlotList != rec.AllSlots ||
+			z.usedReturnedNames != rec.ReturnedNames || !z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
 			return nil, errRestore
 		}
@@ -285,6 +290,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyCommands = false
 	z.legacyDispatch, z.usedDispatchDetail = false, false
 	z.legacySlotList, z.usedSlotList = false, false
+	z.legacyMentions, z.usedReturnedNames = false, false
 	z.legacyEvents = false
 	z.legacyDelivery = false
 	z.legacyModel = false
@@ -482,6 +488,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	}
 	z.usedDispatchDetail = false
 	z.usedSlotList = false
+	z.usedReturnedNames = false
 	result, err := z.step(ctx, q)
 	if z.workerFault {
 		z.workerFault = false
@@ -504,7 +511,8 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		if q.Op == "bridge-tick" && result["observed"] == false {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
-		z.history.append(zoneRecord{Dispatch: true, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
+		z.history.append(zoneRecord{Dispatch: true, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames,
+			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
 		z.pairs.recordRestart = false
 	}
 	z.outcome = nil

@@ -288,6 +288,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 			job.Trace = traces
 			if job.Table != nil {
 				job.Table.Progress = tableSteps
+				job.Table.limitPreview()
 				if !job.tableOutput(nil, false) {
 					failed = true
 					job = labTask{ID: q.ID, Task: p.task, State: "failed", Trace: traces}

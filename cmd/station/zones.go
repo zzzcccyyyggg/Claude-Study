@@ -103,6 +103,8 @@ type zoneSession struct {
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
+	legacyMentions               bool
+	usedReturnedNames            bool
 	unboundModes                 map[string]pendingMode
 	legacyMessages, legacyReply  bool
 	legacyFileLink, legacyFiles  bool
@@ -489,6 +491,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 				files = nil
 			}
 			job, err = s.executeFixed(run, background, attempt, q.Task, files, q.Params...)
+			job.Table.limitPreview()
 			if err != nil {
 				job.Table = nil
 			} else if !job.tableOutput(nil, background) {
@@ -538,7 +541,14 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		if background && err == nil {
 			return z.startStationJob(t, job, viaBackend, out)
 		}
-		if err != nil {
+		if err == nil && job.tableFailure() {
+			out["state"] = job.State
+			if job.State == "cancelled" {
+				out["action"], text = "cancelled", "算力任务已取消。"
+			} else {
+				out["action"], text = "failed", stationFailure(job, out)
+			}
+		} else if err != nil {
 			text = stationFailure(job, out)
 			out["action"] = "failed"
 		} else {

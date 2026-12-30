@@ -1,6 +1,7 @@
 package wxbridge
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -383,10 +384,30 @@ func planGet(peer, want string, names []string, legacy bool) FileDecision {
 
 // PlanMentions is the metadata-only counterpart to Mentions.
 func PlanMentions(peer, text string, names []string) []FileDecision {
+	plan, _ := PlanDirectoryMentions(peer, text, names, nil)
+	return plan
+}
+
+// PlanDirectoryMentions matches against the complete private inventory,
+// then omits files already handled by the reply or a live offer. Remove
+// them before applying the limits so they cannot hide a real missing file.
+// The second result names only ordinary directory hits for a long listing.
+func PlanDirectoryMentions(peer, text string, names, handled []string) ([]FileDecision, []string) {
 	if !validLabel(peer) {
-		return []FileDecision{{Status: "drop", Reason: "invalid-peer"}}
+		return []FileDecision{{Status: "drop", Reason: "invalid-peer"}}, nil
+	}
+	if len(handled) != 0 {
+		// Do not collapse distinct names that become ambiguous after
+		// whitespace removal. FindMentions must still see both spellings.
+		names = slices.Clone(names)
+		for _, name := range handled {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
 	}
 	found, missing := FindMentions(text, names)
+	found = slices.DeleteFunc(found, func(name string) bool { return slices.Contains(handled, name) })
 	var results []FileDecision
 	if len(found) > MentionLimit {
 		results = append(results, FileDecision{Status: "drop", Reason: "many", Peer: peer, Choices: outputChoices(found)})
@@ -398,7 +419,10 @@ func PlanMentions(peer, text string, names []string) []FileDecision {
 	for _, name := range missing[:min(MentionLimit, len(missing))] {
 		results = append(results, FileDecision{Status: "drop", Reason: "not-found", Peer: peer, Name: name})
 	}
-	return results
+	if len(found) > MentionLimit {
+		return results, found
+	}
+	return results, nil
 }
 
 func outputNames(files []Attachment) []string {

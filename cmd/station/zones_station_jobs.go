@@ -242,7 +242,7 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 		return t, errSlotJob
 	}
 	t.State = job.State
-	if action == "wait" && !deferred {
+	if action == "wait" && (!deferred || job.State != "done") {
 		t.Table = tableObservation(job)
 	}
 	if action == "wait" && t.State == "done" {
@@ -296,7 +296,9 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 		}
 		t = next
 	}
-	if t.State != "done" {
+	// A reported terminal failure is still a valid observation. Transport
+	// failures above cannot produce a trusted terminal receipt.
+	if t.State != "done" && !t.tableFailure() {
 		return t, errors.New("算力任务没有正常完成")
 	}
 	return t, nil
@@ -369,6 +371,9 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 			}
 			t.Deferred = &file
 			t.WaitInfo = &fixedWait{Frame: job.Frame, Query: job.Query, Loudness: job.Loudness}
+			if kind == "表格查询" {
+				t.WaitInfo.Query, t.WaitInfo.Counts = limitTablePreview(job.Query, job.Query)
+			}
 			if !t.WaitInfo.valid(t) {
 				return labTask{}, errSlotJob
 			}

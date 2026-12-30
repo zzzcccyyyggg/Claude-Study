@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -229,6 +230,32 @@ func (z *zoneSession) visibleOutputs(peer string) ([]string, error) {
 	return names, nil
 }
 
+// The station and the synthetic workspace use separate transfer servers.
+// Match their names as a single private out/ inventory without obtaining a
+// second copy or treating a path in the answer as permission to claim it.
+func (z *zoneSession) directoryMentions(t *zoneTurn, text string, names []string) ([]wxbridge.FileDecision, []string) {
+	var handled []string
+	if !z.legacyMentions {
+		if t.output != nil {
+			handled = append(handled, t.output.Name)
+			for _, m := range t.members {
+				handled = append(handled, m.item.Name)
+			}
+		}
+		for _, a := range z.offers {
+			if a.work == t.work && a.peer == t.peer && z.now.Sub(a.at) < 24*time.Hour {
+				handled = append(handled, a.file.Name)
+			}
+		}
+	}
+	plan, many := wxbridge.PlanDirectoryMentions(t.peer, text, names, handled)
+	if len(handled) > 0 && !z.usedReturnedNames {
+		old, prior := wxbridge.PlanDirectoryMentions(t.peer, text, names, nil)
+		z.usedReturnedNames = !reflect.DeepEqual(plan, old) || !slices.Equal(many, prior)
+	}
+	return plan, many
+}
+
 // The direct act shortcut starts and ends a turn at the same simulated
 // instant. Queuing, waiting for a connection and cancelled unsent turns
 // must never make a contact the owner of a file.
@@ -264,7 +291,8 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		}
 		return
 	}
-	for _, d := range wxbridge.PlanMentions(t.peer, reply.Text, names) {
+	plan, found := z.directoryMentions(t, reply.Text, names)
+	for _, d := range plan {
 		switch {
 		case d.Status == "candidate":
 			e := z.outputs.entries[d.Name]
@@ -282,7 +310,6 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		case d.Reason == "many":
 			text := "答复提到多份文件，请用 /取 文件名单独领取。\n" + strings.Join(d.Choices, "\n")
 			if !z.legacyOutput {
-				found, _ := wxbridge.FindMentions(reply.Text, names)
 				var files []wxbridge.OfferInfo
 				for _, name := range found {
 					e := z.outputs.entries[name]
