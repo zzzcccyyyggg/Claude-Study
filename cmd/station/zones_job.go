@@ -187,7 +187,8 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		// pc checks the selected station first. Only "notfound" can
 		// fall through to another station. Attribution lets us skip a
 		// negative lookup, but an offline first hop is not a miss.
-		current, selectionErr := z.manager.SelectStation(t.work, 0)
+		firstSlot, _ := ctx.Value(pcFirstHop{}).(int)
+		current, selectionErr := z.manager.SelectStation(t.work, firstSlot)
 		if selectionErr != nil {
 			return nil, errNoTurn
 		}

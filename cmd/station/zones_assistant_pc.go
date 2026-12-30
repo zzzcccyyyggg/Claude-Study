@@ -1,0 +1,85 @@
+package main
+
+import (
+	"reflect"
+	"unicode/utf8"
+)
+
+// A local observation from an already submitted assistant turn. No command
+// string is parsed from the chat, and argv never launches a process.
+type assistantPCInput struct {
+	Handle string   `json:"handle"`
+	Thread string   `json:"thread"`
+	Origin string   `json:"origin,omitempty"`
+	Argv   []string `json:"argv"`
+}
+
+// The first lookup station affects live wait/cancel availability only.
+// A saved receipt already records the unique task and its actual owner.
+type pcFirstHop struct{}
+
+// Translate before reserving history space or marking the request in flight.
+// The durable event is exactly the authorized compute/wait/cancel action.
+// Replay consumes its recorded outcome and never repeats an external call.
+func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
+	bad := func() (zoneInput, error) { return zoneInput{}, errNoTurn }
+	v := q.PC
+	if v == nil || !reflect.DeepEqual(q, zoneInput{Op: "assistant-pc", ID: q.ID, PC: v}) ||
+		!collectionLabel(q.ID) || !collectionLabel(v.Handle) || !collectionLabel(v.Thread) ||
+		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 3 || len(v.Argv) > 80 ||
+		z.zoneRoute == nil || z.wechat == nil || !z.ingressReady() || z.legacyWorkflow {
+		return bad()
+	}
+	size := 0
+	for _, arg := range v.Argv {
+		size += len(arg)
+		if size > 32<<10 || !utf8.ValidString(arg) {
+			return bad()
+		}
+	}
+	t := z.turns[q.ID]
+	if t == nil || !t.managed() || t.manualBackend || t.guest != nil || t.upload != nil ||
+		t.thread != v.Thread || !z.canInspect(t) || z.terminalOwners[t.session] != t.peer ||
+		z.backend.OwnedHandle(t.session) != v.Handle || sensitiveEvent(q) {
+		return bad()
+	}
+	for _, p := range z.queue.Pending() {
+		if p.ID != q.ID {
+			continue
+		}
+		if p.Position != 1 || p.Workspace != z.work || p.Agent != t.agent || p.Session != t.session ||
+			p.Sender != t.thread || z.collectionOrigin(p, t) != v.Origin {
+			return bad()
+		}
+		next, err := z.backend.Next(z.queue, p.ID, &t.terminal, z.now)
+		if err != nil || next.Next != "wait" || next.Handle != v.Handle || next.Delay != 0 {
+			return bad()
+		}
+		cmd, err := parsePCCommand(v.Argv, t.inputs)
+		if err != nil {
+			return bad()
+		}
+		switch cmd.Op {
+		case "compute":
+			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
+				return bad()
+			}
+			out := zoneInput{Op: "compute", ID: t.id, Task: cmd.Task, Params: cmd.Params, Slot: cmd.Slot}
+			if cmd.Background {
+				out.Mode = "background"
+			}
+			return out, nil
+		case "wait", "cancel":
+			if t.job == nil || !t.job.viaBackend || z.findStationJob(cmd.Job) != t {
+				return bad()
+			}
+			if cmd.Slot != 0 {
+				if _, err := z.manager.SelectStation(t.work, cmd.Slot); err != nil {
+					return bad()
+				}
+			}
+			return zoneInput{Op: cmd.Op, ID: cmd.Job, Slot: cmd.Slot}, nil
+		}
+	}
+	return bad()
+}

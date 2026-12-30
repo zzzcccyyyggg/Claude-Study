@@ -21,6 +21,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	PC          *assistantPCInput       `json:"pc,omitempty"`
 	Pair        *pairFixture            `json:"pair,omitempty"`
 	Days        int                     `json:"days,omitempty"`
 	Seen        *seenInput              `json:"seen,omitempty"`
@@ -610,6 +611,9 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.PC != nil || q.Op == "assistant-pc" {
+		return nil, errNoTurn
+	}
 	if !z.legacyPair {
 		// An intake can move time while the bridge mutex is held. Publish
 		// changed readiness after the callback has returned.

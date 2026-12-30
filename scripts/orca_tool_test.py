@@ -68,10 +68,10 @@ class Fixture:
             return self.status
         if (op, action, fields) == ("assistant-status", None, {"mode": "collect"}):
             return dict(action="assistant-status", items=self.items)
-        if op == "compute":
+        if op == "assistant-pc":
             self.submissions.append((action, fields))
             if not self.claim.is_file() or self.request.exists():
-                raise AssertionError("compute ran before the single-use claim")
+                raise AssertionError("assistant-pc ran before the single-use claim")
             if self.after_submit is not None:
                 self.after_submit()
             return self.job
@@ -100,7 +100,9 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(before, {p.name: p.read_bytes() for p in f.state.iterdir()})
 
     def already_claimed(self, f):
-        self.assertEqual(f.submissions, [("completed", dict(id=RID, task="ZIP打包", slot=1))])
+        call = dict(handle=HANDLE, thread="ext-codex",
+                    argv=["pc", "--站", "1", "run", "ZIP打包", PREFIX + f.task["inbound"]["name"]])
+        self.assertEqual(f.submissions, [("completed", dict(id=RID, pc=call))])
         self.assertFalse(f.request.exists())
         self.assertEqual(json.loads(f.claim.read_bytes()), dict(id=RID, handle=HANDLE, count=2))
         # Even a restored copy of the consumed proposal cannot start a new job.
@@ -117,7 +119,7 @@ class HandoffTest(unittest.TestCase):
         received = f.run()
         archive = f"packed-{JOB}.zip"
         self.assertEqual(received, dict(f.job, archive=archive, size=235))
-        self.assertEqual([x[0] for x in f.calls], ["status", "assistant-status", "compute"])
+        self.assertEqual([x[0] for x in f.calls], ["status", "assistant-status", "assistant-pc"])
         self.assertEqual(json.loads(f.result.read_bytes()), dict(count=2, text=f.job["result"] + "\n" + archive))
         self.already_claimed(f)
         f.result.unlink()

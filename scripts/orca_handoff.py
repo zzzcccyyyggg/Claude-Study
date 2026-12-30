@@ -114,7 +114,9 @@ def dispatch(step, state, task, handle):
     # an operation, station, file path or task argument.
     write_new(claimed, dict(id=rid, handle=handle, count=2))
     request.unlink()
-    job = step("compute", "completed", id=rid, task="ZIP打包", slot=1)
+    pc = dict(thread=task["thread"], handle=handle,
+              argv=["pc", "--站", "1", "run", "ZIP打包", "data/transfer/in/" + name])
+    job = step("assistant-pc", "completed", id=rid, pc=pc)
     require(job["id"] == rid and job["task"] == "ZIP打包" and job["work"] == task["work"]
             and integer(job["slot"], 1) and re.fullmatch(r"[a-z0-9]{26}", job["job"]))
     size = re.fullmatch(r"ZIP打包已完成，生成 ([1-9][0-9]{0,7}) 字节的文件。", job["result"])

@@ -238,6 +238,17 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
+	if q.PC != nil || q.Op == "assistant-pc" {
+		var err error
+		q, err = z.assistantPC(q)
+		if err != nil {
+			return nil, err
+		}
+		if (q.Op == "wait" || q.Op == "cancel") && q.Slot != 0 {
+			ctx = context.WithValue(ctx, pcFirstHop{}, q.Slot)
+			q.Slot = 0
+		}
+	}
 	if z.cli != nil && (ctx.Err() != nil || !cliEvent(q)) {
 		return nil, errNoTurn
 	}

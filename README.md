@@ -8,18 +8,20 @@
 
 ## 运行联调
 
-在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 23 组联调**。
+在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 24 组联调**。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。随后在上传中断、提交后和下载中断时分别重启工作区，检查原私聊能否领到同一份 ZIP。最后模拟微信桥断连、重启和恢复，验证只有重发的新附件才交给算力站校验。通过时共 **1319 次交互、64 个有效会话**。脚本只使用合成数据和临时目录。
+脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。随后在上传中断、提交后和下载中断时分别重启工作区，检查原私聊能否领到同一份 ZIP。接着模拟微信桥断连、重启和恢复。最后让两位助手用不同的算力站处理三份附件，核对后台领取和前台校验。通过时共 **1383 次交互、67 个有效会话**。脚本只使用合成数据和临时目录。
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
 
 ### 单独复测某个流程
+
+**跟踪两个助手和两台算力站**可运行 `python scripts/assistant_pc.py`。Codex 在二号站后台打包两份文件，Claude 在当前站校验第三份。重启后核对原会话领取、错用回执与撤权处理。[查看工具请求格式](docs/ASSISTANT-PC.md)。
 
 **跟踪助手请求打包**可运行 `python scripts/orca_tool.py`。第二轮的测试助手会提出一个只针对本轮附件的 ZIP 请求。隔离区校验入件、终端和工作区，把一次任务结果交回助手。微信通信区读到带文件名的答复后，原私聊才能领取。加 `--large` 可检查分块上传和下载。[查看请求格式和验证边界](docs/ORCA-TOOL.md)。两次演示都使用固定测试逻辑，不连接真实模型。
 
@@ -133,6 +135,7 @@ flowchart LR
 | [并行私聊和群聊，重启后继续等待原回合](docs/WORKERS.md) | `python scripts/workers.py` |
 | [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
 | [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
+| [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
 | [上传、受理和下载时分别重启工作区，按原编号领取](docs/REATTACH.md) | `python scripts/reattach.py` |
 | [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |

@@ -36,8 +36,12 @@ def one_handoff(step, state, task, handle):
     submissions = []
 
     def observed(op, *args, **fields):
-        if op == "compute":
-            submissions.append((fields.get("id"), fields.get("task")))
+        if op == "assistant-pc":
+            call = fields["pc"]
+            check(call["thread"] == task["thread"] and call["handle"] == handle
+                  and call["argv"] == ["pc", "--站", "1", "run", "ZIP打包",
+                                      "data/transfer/in/" + task["inbound"]["name"]], "工具请求与本轮不匹配")
+            submissions.append((fields.get("id"), call["argv"][4]))
             check(submissions == [(task["id"], "ZIP打包")], "交接目标错误或重复提交")
         return step(op, *args, **fields)
 
