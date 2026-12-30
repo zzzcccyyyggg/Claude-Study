@@ -212,11 +212,16 @@ func (z *zoneSession) checkResultFiles(tree wxbridge.BridgeTree, meta *nativeInd
 	if meta.resultFiles == nil {
 		meta.resultFiles = map[string]nativeResultFile{}
 	}
-	for _, f := range r.Files {
+	for i, f := range r.Files {
+		// Each successful get can add another group to a ZIP selection.
+		// Other tasks still publish all members at a single instant.
+		if i > 0 && f.MTimeNS != r.Files[i-1].MTimeNS && (z.legacyV26 || r.Task != "ZIP解包" || !r.Batch || f.MTimeNS < r.Files[i-1].MTimeNS) {
+			return errNative
+		}
 		raw, present := tree[nativeOutputRoot+f.Name]
 		at := time.Unix(0, f.MTimeNS).UTC()
 		if !present || !station.ValidSharedName(f.Name) || !wxbridge.VisibleOutputName(f.Name) || f.Size != int64(len(raw)) ||
-			f.MTimeNS < 0 || f.MTimeNS != r.Files[0].MTimeNS || at.Before(sent) || at.After(z.now) ||
+			f.MTimeNS < 0 || at.Before(sent) || at.After(z.now) ||
 			meta.reservedOutput(f.Name) || digestFile(raw) != f.SHA256 || restrictedAttachment(f.Name, raw) {
 			return errNative
 		}
@@ -300,6 +305,7 @@ func (z *zoneSession) installResultFiles(tree wxbridge.BridgeTree, t *zoneTurn, 
 		}
 		var files []orca.FileMeta
 		for _, f := range r.Files {
+			at = time.Unix(0, f.MTimeNS).UTC()
 			if c.server.Publish(f.Name, tree[nativeOutputRoot+f.Name]) != nil {
 				c.server.Close()
 				return errNative

@@ -137,7 +137,7 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 	}
 	t, n, err := z.pcFolderOwner(q)
 	if err != nil || t.stationSlot != n || t.member != "" || t.stationTask != "ZIP解包" || t.stationJobID == "" ||
-		t.stationAnswer == "" || t.canCompute || t.job != nil || t.output != nil || t.decision != nil {
+		t.stationAnswer == "" || t.canCompute || t.job != nil || !z.canSelectZIP(t, q.Params, "") {
 		return nil, errNoTurn
 	}
 	for _, src := range q.Params {
@@ -161,6 +161,7 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 	var stdout []string
 	var files []*labFile
 	var results []row
+	var sources []string
 	for i, member := range o.Members {
 		src := q.Params[i]
 		f := member.File
@@ -170,11 +171,12 @@ func (z *zoneSession) pcGetMany(ctx context.Context, q zoneInput) (row, error) {
 			continue
 		}
 		files = append(files, f)
+		sources = append(sources, src)
 		stdout = append(stdout, fmt.Sprintf("已取到 %s（%s）", pcVisible(pcOutDir+f.Name), pcSize(float64(len(f.Data)))))
 		results = append(results, row{"exit_code": 0, "path": src, "name": f.Name, "size": len(f.Data), "sha256": digestFile(f.Data), "requests": member.Trace})
 	}
 	if len(files) != 0 {
-		if !z.pcMemberSpace(t, files) || z.publishPCMembers(ctx, t, files) != nil {
+		if z.publishZIPSelection(ctx, t, files, sources) != nil {
 			return nil, errNoTurn
 		}
 	}
@@ -192,22 +194,40 @@ type pcMemberMeta struct {
 // A dedicated channel prevents a partial write from changing the existing
 // turn or leaving an orphaned outbox file when an operation fails.
 func (z *zoneSession) publishPCMembers(ctx context.Context, t *zoneTurn, files []*labFile) error {
-	c, err := z.newTurnFiles(t)
+	return z.publishPCSeries(ctx, t, files, nil)
+}
+
+func (z *zoneSession) publishPCSeries(ctx context.Context, t *zoneTurn, files []*labFile, prior []nativeResultFile) error {
+	at := z.now
+	c, err := z.newTurnFilesAt(t, func() time.Time { return at })
 	if err != nil {
 		return err
 	}
 	var members []pcMemberMeta
 	var items []orca.FileMeta
-	for _, f := range files {
+	for i, f := range files {
+		at = z.now
+		if i < len(prior) {
+			at = time.Unix(0, prior[i].MTimeNS).UTC()
+		}
 		if ctx.Err() != nil || c.server.Publish(f.Name, f.Data) != nil {
 			c.server.Close()
 			return errNoTurn
 		}
-		item := orca.FileMeta{Name: f.Name, Size: int64(len(f.Data)), ModifiedNS: z.now.UnixNano()}
+		item := orca.FileMeta{Name: f.Name, Size: int64(len(f.Data)), ModifiedNS: at.UnixNano()}
 		members = append(members, pcMemberMeta{item, digestFile(f.Data)})
 		items = append(items, item)
 	}
+	if ctx.Err() != nil {
+		c.server.Close()
+		return errNoTurn
+	}
 	t.closeTransfer()
+	if len(prior) > 0 {
+		// All files must be stable together, even if the previous group
+		// has already been waiting longer than the scan interval.
+		t.scanner.Scan(z.now, nil)
+	}
 	t.channel, t.members = c, members
 	t.output = &labFile{Name: files[0].Name}
 	t.scanner.Scan(z.now, items)

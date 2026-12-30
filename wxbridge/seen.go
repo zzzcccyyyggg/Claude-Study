@@ -160,6 +160,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		}
 	}
 	var out []Result
+	var captions []time.Time
 	// Dispatch happens after this frame's lock is released. Reserve targets
 	// mentioned earlier in the same frame until the owner admits those jobs.
 	var reserved []string
@@ -244,9 +245,22 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {
 			arrived = guard.at
 		}
-		item := b.handle(arrived, p, e, i)
+		captionAt := arrived
+		if i < len(captions) && !captions[i].IsZero() && captions[i].Before(arrived) {
+			captionAt = captions[i]
+		}
+		retry := b.mediaRetry
+		item := b.handle(arrived, captionAt, p, e, i)
+		if !b.legacyMediaArrival && retry != nil && item.Inbound != nil &&
+			item.Inbound.Copies == 2 && item.Inbound.CopyWaitMS == 0 &&
+			(b.intake == nil || b.intake.Configured()) {
+			captions = retry.arrivals(current, events, now)
+		}
 		if item.Action == "retry" && !b.legacyMessages {
 			if how != "lost" {
+				if b.mediaRetry != nil && item.Reason == "media-copy" {
+					b.mediaRetry.remember(current, events, arrived, captions)
+				}
 				// Keep this bubble and everything after it uncommitted.
 				// A second frame can supply the retried copy in order.
 				if guard != nil {
@@ -258,7 +272,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			// A lost group frame is already committed. With no second
 			// copy available, request confirmation instead of losing it.
 			e.Copied, e.Retried = "", true
-			item = b.handle(arrived, p, e, i)
+			item = b.handle(arrived, arrived, p, e, i)
 		}
 		advance(i)
 		for _, v := range item.Before {

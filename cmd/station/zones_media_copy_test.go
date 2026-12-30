@@ -110,11 +110,7 @@ func TestZoneMediaIdenticalPixels(t *testing.T) {
 		p.Evidence[0].Fetch = &wxbridge.FetchInput{Kind: "file", Name: "合成.png", Data: p.PNG, ReadyMS: 2100}
 		p.Evidence[0].Retried = compact
 		got := tick(p)
-		want := 2
-		if compact {
-			want++ // One read includes both the copy wait and the download.
-		}
-		if len(got) != want || got[0]["action"] != "buffer" || got[1]["action"] != "buffer" {
+		if len(got) != 3 || got[0]["action"] != "buffer" || got[1]["action"] != "buffer" {
 			t.Fatal(got)
 		}
 		in := got[0]["inbound"].(wxbridge.Receipt)
@@ -126,9 +122,8 @@ func TestZoneMediaIdenticalPixels(t *testing.T) {
 			t.Fatal(in, f.z.now.Sub(at))
 		}
 		f.restart()
-		// The caption was already visible on the upload frame. Its three
-		// seconds run from that frame. Equality does not flush the split
-		// case until the following tick. The combined case already ran 4.5s.
+		// The caption was already visible at the first copy attempt.
+		// Both forms have now exceeded its three-second interval.
 		turns := append(got[2:], tick(p)...)
 		if len(turns) != 1 || turns[0]["action"] != "forward" || turns[0]["agent"] != "codex" || turns[0]["uploaded"] != 1 ||
 			!strings.HasPrefix(turns[0]["body"].(string), "只处理附件 ") || strings.Contains(turns[0]["body"].(string), "/暂停") {

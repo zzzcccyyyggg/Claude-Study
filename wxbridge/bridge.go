@@ -120,6 +120,7 @@ type Bridge struct {
 	intake                   Intake
 	mediaRetry               *mediaCopyRetry
 	legacyMediaRetry         bool
+	legacyMediaArrival       bool
 	legacyModel              bool
 	legacyMessages           bool
 	legacyConnection         bool
@@ -352,7 +353,7 @@ func (b *Bridge) Handle(now time.Time, e Event) Result {
 	defer b.mu.Unlock()
 	p := b.ocrCandidate(e.Title)
 	e.Sender = p.ocrSender(e.Sender)
-	return b.handle(now, p, e, -1)
+	return b.handle(now, now, p, e, -1)
 }
 
 // HandleSelected is the stricter entry point for a caller that already
@@ -365,7 +366,7 @@ func (b *Bridge) HandleSelected(now time.Time, e Event) Result {
 	if p != nil && p.group() && p.members[fold(e.Sender)] != e.Sender {
 		p = nil
 	}
-	return b.handle(now, p, e, -1)
+	return b.handle(now, now, p, e, -1)
 }
 
 func (b *Bridge) selected(title string) *route {
@@ -385,7 +386,7 @@ func (b *Bridge) selected(title string) *route {
 	return p
 }
 
-func (b *Bridge) handle(now time.Time, p *route, e Event, screenIndex int) Result {
+func (b *Bridge) handle(now, captionAt time.Time, p *route, e Event, screenIndex int) Result {
 	b.selectMediaPeer(p)
 	r := b.result(p, "", "drop")
 	if p == nil {
@@ -400,7 +401,7 @@ func (b *Bridge) handle(now time.Time, p *route, e Event, screenIndex int) Resul
 	if e.ID != "" && slices.Contains(p.seen, e.ID) {
 		return r.drop("duplicate")
 	}
-	out := b.process(now, p, e, r, screenIndex)
+	out := b.process(now, captionAt, p, e, r, screenIndex)
 	if e.ID != "" && out.Action != "retry" {
 		if len(p.seen) == 50 {
 			p.seen = p.seen[1:]
@@ -410,7 +411,7 @@ func (b *Bridge) handle(now time.Time, p *route, e Event, screenIndex int) Resul
 	return out
 }
 
-func (b *Bridge) process(now time.Time, p *route, e Event, r Result, screenIndex int) Result {
+func (b *Bridge) process(now, captionAt time.Time, p *route, e Event, r Result, screenIndex int) Result {
 	previous := b.mediaRetry
 	b.mediaRetry = nil
 	if e.mixedFetch() {
@@ -501,7 +502,7 @@ func (b *Bridge) process(now time.Time, p *route, e Event, r Result, screenIndex
 	if p.group() {
 		return b.groupMessage(now, p, r, body, auto)
 	}
-	return b.privateMessage(now, p, r, body, auto)
+	return b.privateMessage(now, captionAt, p, r, body, auto)
 }
 
 func (b *Bridge) notice(now time.Time, r Result, reason, text string) Result {

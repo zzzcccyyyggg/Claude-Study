@@ -16,6 +16,52 @@ type mediaCopyRetry struct {
 	index int
 	ocr   [sha256.Size]byte
 	since time.Time
+	tail  []mediaArrival
+}
+
+// Only visible, uncommitted rows can inherit a caption timestamp. Copy
+// evidence and capture IDs may change on a reread, but the visible sequence
+// must match exactly, including right-hand bubbles between incoming ones.
+type mediaArrival struct {
+	at    time.Time
+	hash  [sha256.Size]byte
+	left  bool
+	media bool
+}
+
+func (m *mediaCopyRetry) remember(rows []bubble, events []Event, at time.Time, previous []time.Time) {
+	for i := m.index + 1; i < len(rows); i++ {
+		seen := at
+		if i < len(previous) && !previous[i].IsZero() && previous[i].Before(seen) {
+			seen = previous[i]
+		}
+		m.tail = append(m.tail, mediaArrival{at: seen, hash: sha256.Sum256([]byte(rows[i].text)),
+			left: rows[i].side == "L", media: events[i].Media})
+	}
+}
+
+func (m *mediaCopyRetry) arrivals(rows []bubble, events []Event, now time.Time) []time.Time {
+	if len(m.tail) == 0 || now.Before(m.since) || now.Sub(m.since) >= time.Minute {
+		return nil
+	}
+	times := make([]time.Time, min(len(rows), m.index+1+len(m.tail)))
+	for i := m.index + 1; i < len(times); i++ {
+		x := m.tail[i-m.index-1]
+		if x.left != (rows[i].side == "L") || x.media != events[i].Media ||
+			x.hash != sha256.Sum256([]byte(rows[i].text)) || now.Sub(x.at) >= time.Minute {
+			break
+		}
+		times[i] = x.at
+	}
+	return times
+}
+
+// SetLegacyMediaArrival preserves the later caption timestamp when replaying
+// revisions through v26. A still-open observation can continue after upgrade.
+func (b *Bridge) SetLegacyMediaArrival(legacy bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.legacyMediaArrival = legacy
 }
 
 // SetLegacyMediaRetry retains immediate failure for histories through v25.

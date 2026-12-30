@@ -270,9 +270,13 @@ func (z *zoneSession) directoryMentions(t *zoneTurn, text string, names []string
 			}
 		}
 	}
-	plan, many := wxbridge.PlanDirectoryMentions(t.peer, text, names, handled)
+	planner := wxbridge.PlanReplyMentions
+	if z.legacyV26 {
+		planner = wxbridge.PlanDirectoryMentions
+	}
+	plan, many := planner(t.peer, text, names, handled)
 	if len(handled) > 0 && !z.usedReturnedNames {
-		old, prior := wxbridge.PlanDirectoryMentions(t.peer, text, names, nil)
+		old, prior := planner(t.peer, text, names, nil)
 		z.usedReturnedNames = !reflect.DeepEqual(plan, old) || !slices.Equal(many, prior)
 	}
 	return plan, many
@@ -293,14 +297,22 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 	}
 	z.activity.End(t.peer, t.thread, z.now)
 	// Groups keep their own activity history but never receive files.
-	if t.member != "" || !answered || z.outputs == nil {
+	if t.member != "" || !answered || z.outputs == nil && z.legacyV26 {
 		return
 	}
 	reply, ok := z.queue.PendingReply(t.id)
 	if !ok || !wxbridge.WantsFiles(reply.Text) {
 		return
 	}
-	names, err := z.visibleOutputs(t.peer)
+	// A fresh directory is an empty inventory. Resolve explicit mentions
+	// even before the first poll, without creating a server or granting access.
+	var names []string
+	var err error
+	if z.outputs != nil {
+		names, err = z.visibleOutputs(t.peer)
+	} else if z.manager.AuthorizeFiles(z.comm, t.work) != nil || !z.authorized(t) {
+		return
+	}
 	if err != nil {
 		if wxbridge.HasNamedOutput(reply.Text) {
 			text := "未能读取工作区文件，请稍后发 /取 文件名。"
@@ -340,7 +352,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 				text = fmt.Sprintf("答复里提到了 out/ 里的 %d 个文件，没有一个个发。要哪个发 /取 文件名：\n%s", len(found), wxbridge.RecentOutputLines(z.now, files))
 			}
 			z.outputNote(t.id, d, text, nil)
-		case d.Reason == "not-found" && wxbridge.VisibleOutputName(d.Name):
+		case d.Reason == "not-found" && (wxbridge.VisibleOutputName(d.Name) || !z.legacyV26 && wxbridge.NestedMissingLabel(d.Name)):
 			text := "在可领取的文件中没找到「" + d.Name + "」。"
 			if !z.legacyOutput {
 				text = "答复里提到了「" + d.Name + "」，但工作区 data/transfer/out/ 里没有这个文件（只发直接放在 out/ 里的文件），没有发。让智能体把它放进 data/transfer/out/，或者发 /取 看那里有什么"

@@ -57,7 +57,7 @@ func (p *route) targetList() string {
 	return "目标：" + strings.Join(p.targets, "、") + "；当前是 " + p.current
 }
 
-func (b *Bridge) privateMessage(now time.Time, p *route, r Result, body string, auto bool) Result {
+func (b *Bridge) privateMessage(now, captionAt time.Time, p *route, r Result, body string, auto bool) Result {
 	if p.pending != nil && !now.Before(p.pending.until) {
 		p.pending = nil
 	}
@@ -110,6 +110,11 @@ func (b *Bridge) privateMessage(now time.Time, p *route, r Result, body string, 
 			return b.confirmLater(now, p, p, r, q.Text)
 		}
 		p.current = r.Agent
+		// Only ordinary captions share the first visible time. Commands,
+		// confirmations and the absolute batch limit keep the current clock.
+		if p.batch != nil && !p.batch.due(now, true) {
+			return b.deliver(captionAt, p, r, q.Text)
+		}
 		return b.deliver(now, p, r, q.Text)
 	default:
 		return r.drop("empty")

@@ -421,6 +421,14 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		}
 	case q.Op == "pc-get":
 		reserveResult(true)
+		if z.zoneRoute != nil {
+			if t := z.turns[q.ID]; t != nil {
+				// Reserve delivery of earlier selections as well. Repeated
+				// gets retain their original bodies in the existing records.
+				events += 2 * len(t.zipSources)
+				size += 4096 * len(t.zipSources)
+			}
+		}
 		if q.Mode != "" && q.Mode != deferredMode {
 			// One durable outcome contains the whole batch. Reserve enough
 			// room for each transfer trace and the following notices.

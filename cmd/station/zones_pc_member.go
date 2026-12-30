@@ -135,7 +135,7 @@ func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
 	}
 	t, n, err := z.pcFolderOwner(q)
 	if err != nil || t.stationSlot != n || t.stationTask != "ZIP解包" || t.stationJobID == "" || t.stationAnswer == "" || t.canCompute || t.job != nil ||
-		t.output != nil || t.decision != nil || !strings.HasPrefix(q.Params[0], "成果/unpacked-"+t.stationJobID+"/") {
+		!z.canSelectZIP(t, q.Params[:1], q.Params[1]) || !strings.HasPrefix(q.Params[0], "成果/unpacked-"+t.stationJobID+"/") {
 		return nil, errNoTurn
 	}
 	var o *recordedJob
@@ -152,13 +152,18 @@ func (z *zoneSession) pcGet(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	f := labFile{Name: q.Params[1], Data: o.Job.File.Data}
-	if err := z.publish(t, &f); err != nil {
-		return nil, errNoTurn
+	if t.output == nil {
+		if err := z.publish(t, &f); err != nil {
+			return nil, errNoTurn
+		}
+		t.zipSources = []string{q.Params[0]}
+	} else if err := z.publishZIPSelection(ctx, t, []*labFile{&f}, q.Params[:1]); err != nil {
+		return nil, err
 	}
 	z.commitPCDownload(t.work, n, o)
 	text := fmt.Sprintf("已取到 %s（%s）", pcVisible(pcOutDir+f.Name), pcSize(float64(len(f.Data))))
 	out := pcReply(q.Op, t.work, n, 0, text)
-	out["path"], out["sha256"] = q.Params[0], t.digest
+	out["path"], out["sha256"] = q.Params[0], digestFile(f.Data)
 	out["id"], out["job"], out["name"], out["size"], out["requests"] = t.id, t.stationJobID, f.Name, len(f.Data), o.Job.Trace
 	return out, nil
 }

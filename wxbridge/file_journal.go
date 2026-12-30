@@ -25,7 +25,7 @@ var statusText = map[string]string{
 }
 
 func (j *FileJournal) Record(now time.Time, incoming bool, name, status string) bool {
-	if !safeOutputName(name) || heldName(name) || statusText[status] == "" {
+	if statusText[status] == "" || !VisibleOutputName(name) && (incoming || status != "not-found" || !NestedMissingLabel(name)) {
 		return false
 	}
 	if len(j.entries) == 30 {

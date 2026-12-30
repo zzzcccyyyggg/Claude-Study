@@ -357,7 +357,8 @@ func TestAssistantFolderGetAndClaim(t *testing.T) {
 				t.Fatal("wrong extraction receipt", r)
 			}
 			f.reject(get)
-			f.reject(pcObservation(sent, "get", dir+"/另一份.txt"))
+			// Another source cannot replace this selection, even with -f.
+			f.reject(pcObservation(sent, "get", "-f", dir+"/另一份.txt", pcOutDir+tc.want))
 			f.restart()
 			if len(f.z.slots) != 0 {
 				t.Fatal("recreated the original station")

@@ -184,6 +184,10 @@ func outputPrefix(s string, limit int) string {
 // The second is all reportable missing names. Use PlanMentions before
 // fetching bytes, to enforce the per-reply cap and filter protected names.
 func FindMentions(text string, names []string) (found, missing []string) {
+	return findMentions(text, names, false)
+}
+
+func findMentions(text string, names []string, reportNested bool) (found, missing []string) {
 	keys := map[string]string{}
 	longest := 0
 	for _, name := range names {
@@ -204,9 +208,26 @@ func FindMentions(text string, names []string) (found, missing []string) {
 	byPos := map[int]string{}
 	var order []int
 	absent := map[string]bool{}
+	blocked := map[int]bool{}
 	scan := func(s string, offsets []int) {
 		if longest > 0 {
+			// A nested reference must not select a top-level prefix or
+			// another "out/" marker inside the same reference. Suppress both
+			// its raw and percent-decoded interpretations at the same offset.
+			end := 0
 			outMarkers(s, func(pos int) bool {
+				if reportNested {
+					if pos >= end {
+						end = nestedOutputEnd(s, pos)
+					}
+					if pos < end {
+						if offsets != nil {
+							pos = offsets[pos]
+						}
+						blocked[pos] = true
+						return true
+					}
+				}
 				tail := compactOutput(outputPrefix(s[pos+4:], 4*longest+200))
 				// All hits are prefixes. Walking UTF-8 byte boundaries
 				// gives the longest hit without tie-breaking by map order.
@@ -232,7 +253,14 @@ func FindMentions(text string, names []string) (found, missing []string) {
 		}
 		namedOutputs(s, func(raw string) bool {
 			want, _ := unquoteOutput(raw, false)
-			if !safeOutputName(want) || heldName(want) || absent[want] {
+			if absent[want] {
+				return true
+			}
+			if reportNested {
+				if !(nativeSafeName(want) && !RedactSensitive(want)) && !NestedMissingLabel(want) {
+					return true
+				}
+			} else if !VisibleOutputName(want) {
 				return true
 			}
 			needle := compactOutput(want)
@@ -253,7 +281,7 @@ func FindMentions(text string, names []string) (found, missing []string) {
 	seen := map[string]bool{}
 	for _, pos := range order {
 		name := byPos[pos]
-		if name != "" && !seen[name] {
+		if name != "" && !blocked[pos] && !seen[name] {
 			seen[name] = true
 			found = append(found, name)
 		}
@@ -393,6 +421,16 @@ func PlanMentions(peer, text string, names []string) []FileDecision {
 // them before applying the limits so they cannot hide a real missing file.
 // The second result names only ordinary directory hits for a long listing.
 func PlanDirectoryMentions(peer, text string, names, handled []string) ([]FileDecision, []string) {
+	return planDirectoryMentions(peer, text, names, handled, false)
+}
+
+// PlanReplyMentions also reports safe subdirectory references as missing.
+// Only the supplied, flat inventory can produce a download candidate.
+func PlanReplyMentions(peer, text string, names, handled []string) ([]FileDecision, []string) {
+	return planDirectoryMentions(peer, text, names, handled, true)
+}
+
+func planDirectoryMentions(peer, text string, names, handled []string, reportNested bool) ([]FileDecision, []string) {
 	if !validLabel(peer) {
 		return []FileDecision{{Status: "drop", Reason: "invalid-peer"}}, nil
 	}
@@ -406,7 +444,7 @@ func PlanDirectoryMentions(peer, text string, names, handled []string) ([]FileDe
 			}
 		}
 	}
-	found, missing := FindMentions(text, names)
+	found, missing := findMentions(text, names, reportNested)
 	found = slices.DeleteFunc(found, func(name string) bool { return slices.Contains(handled, name) })
 	var results []FileDecision
 	if len(found) > MentionLimit {

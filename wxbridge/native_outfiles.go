@@ -241,7 +241,8 @@ type nativeFileRow struct {
 }
 
 func (r nativeFileRow) valid() bool {
-	return nativeTimeOK(r.T) && (r.Dir == "in" || r.Dir == "out") && nativeSafeName(r.Name) && statusText[r.Status] != ""
+	return nativeTimeOK(r.T) && (r.Dir == "in" || r.Dir == "out") && statusText[r.Status] != "" &&
+		(nativeSafeName(r.Name) || r.Dir == "out" && r.Status == "not-found" && NestedMissingLabel(r.Name))
 }
 
 func (j *FileJournal) NativeFiles() ([]byte, error) {

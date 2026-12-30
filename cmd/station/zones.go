@@ -89,6 +89,7 @@ type zoneTurn struct {
 	scanner                               orca.FileScanner
 	fileMeta                              orca.FileMeta
 	members                               []pcMemberMeta
+	zipSources                            []string
 }
 type zoneSession struct {
 	cli                          *zoneCLI
@@ -108,6 +109,7 @@ type zoneSession struct {
 	legacyV23                    bool
 	legacyV24                    bool
 	legacyV25                    bool
+	legacyV26                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
