@@ -14,12 +14,15 @@ const HostIndexFile = "study/host.json"
 const HostLimitsFile = "etc/workspace-mgr/limits.conf"
 
 var workspaceFolder = regexp.MustCompile(`^ws0[1-8]$`)
+var commUnitFolder = regexp.MustCompile(`^ws0[1-8](?:\.slice|(?:-desktop|-setup)?\.service)\.d$`)
 var homeFolder = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,15}$`)
 
 var hostLayout = treeLayout{HostStateFile, 8 << 20, 1200, 1600, hostEntry, func(key string) int {
 	switch {
 	case path.Dir(key) == "study/bridges" && strings.HasSuffix(key, ".json") && workspaceFolder.MatchString(strings.TrimSuffix(path.Base(key), ".json")):
 		return bridgeIndexLimit
+	case strings.HasPrefix(key, "etc/systemd/system/"):
+		return 4096
 	case key == HostHistoryFile:
 		return hostSessionBase
 	case strings.Contains(key, "/data/transfer/in/"), strings.Contains(key, "/data/transfer/out/"), strings.Contains(key, "/"+nativeStagePrefix):
@@ -42,12 +45,14 @@ func hostEntry(dir, leaf string, folder bool) bool {
 	key := path.Join(dir, leaf)
 	if folder {
 		switch key {
-		case "etc", "etc/workspace-mgr", "etc/workspace-mgr/wxbridge", "var", "var/lib", "var/lib/workspace-ctl", "var/lib/workspace-compute", "run", "run/workspace-compute", "home", "study", "study/bridges", "study/stations":
+		case "etc", "etc/systemd", "etc/systemd/system", "etc/workspace-mgr", "etc/workspace-mgr/wxbridge", "var", "var/lib", "var/lib/workspace-ctl", "var/lib/workspace-compute", "run", "run/workspace-compute", "home", "study", "study/bridges", "study/stations":
 			return true
 		}
 		switch dir {
 		case "etc/workspace-mgr/wxbridge", "var/lib/workspace-compute", "run/workspace-compute":
 			return workspaceFolder.MatchString(leaf)
+		case "etc/systemd/system":
+			return commUnitFolder.MatchString(leaf)
 		case "home":
 			return homeFolder.MatchString(leaf)
 		}
@@ -59,6 +64,9 @@ func hostEntry(dir, leaf string, folder bool) bool {
 		switch dir {
 		case "study/bridges", "study/stations":
 			return strings.HasSuffix(leaf, ".json") && workspaceFolder.MatchString(strings.TrimSuffix(leaf, ".json"))
+		}
+		if path.Dir(dir) == "etc/systemd/system" {
+			return commUnitFolder.MatchString(path.Base(dir)) && leaf == "50-workspace-comm.conf"
 		}
 		if workspaceFolder.MatchString(path.Base(dir)) {
 			switch path.Dir(dir) {

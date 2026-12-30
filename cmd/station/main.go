@@ -295,8 +295,12 @@ func run() error {
 		return stationWorker(tools)
 	}
 	ctx := context.WithValue(context.Background(), stationProcesses{}, true)
-	if len(os.Args) == 4 && (os.Args[1] == "-offline-host-export" || os.Args[1] == "-offline-host-import" || os.Args[1] == "-offline-host-backup") {
-		return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
+	if len(os.Args) == 4 {
+		switch os.Args[1] {
+		case "-offline-host-export", "-offline-host-import", "-offline-host-backup",
+			"-offline-host-role-export", "-offline-host-role-import", "-offline-host-role-backup", "-offline-host-role-sync":
+			return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
+		}
 	}
 	if len(os.Args) >= 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
 		tools, err := storedToolset(os.Args[3:])

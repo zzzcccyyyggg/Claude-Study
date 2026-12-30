@@ -23,7 +23,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	if e != nil {
 		return nil, e
 	}
-	if index.History || !hostTime(epoch) || index.Version != 0 && !epoch.Equal(index.At) {
+	if index.History || index.Roles || !hostTime(epoch) || index.Version != 0 && !epoch.Equal(index.At) {
 		return nil, errHostTree
 	}
 	m, e := workspace.LoadNativeState(tree[wxbridge.HostStateFile])
@@ -197,9 +197,18 @@ func (z *zoneSession) preFileBackup() bool {
 }
 
 func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSession, error) {
+	return readRoleSnapshot(ctx, tree, false)
+}
+
+func readRoleSnapshot(ctx context.Context, tree wxbridge.BridgeTree, requireRoles bool) (*zoneSession, error) {
 	m, e := checkHostFiles(tree)
 	if e != nil {
 		return nil, e
+	}
+	units := hasHostUnits(tree)
+	withRoles := m.Roles || m.Version == 0 && units
+	if !withRoles && (requireRoles || units) {
+		return nil, errHostTree
 	}
 	if m.History {
 		// A full backup must reproduce the same native files when materialized.
@@ -210,17 +219,29 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 		}
 		// Rebuild every allocation under one format. Omitting a single
 		// peer history must not be mistaken for a legacy backup.
-		projected, e := z.projectHostTargets(true, true, m.Turns, m.Targets)
-		if (e != nil || !maps.EqualFunc(projected, tree, bytes.Equal)) && !m.Turns && z.preFileBackup() {
-			// Earlier projections omitted file ledgers. Compare the old
-			// projection as a whole; never mix fields across the formats.
-			projected, e = z.projectHost(true, false)
+		matches := func(projected wxbridge.BridgeTree, err error) bool {
+			if err == nil && m.Roles {
+				projected, _, err = syncHostRoles(projected)
+			}
+			return err == nil && maps.EqualFunc(projected, tree, bytes.Equal)
 		}
-		if e != nil || !maps.EqualFunc(projected, tree, bytes.Equal) {
+		valid := matches(z.projectHostTargets(true, true, m.Turns, m.Targets))
+		if !valid && !m.Turns && z.preFileBackup() {
+			// Earlier projections omitted file ledgers. Compare the old
+			// projection as a whole, never mix fields across formats.
+			valid = matches(z.projectHost(true, false))
+		}
+		if !valid {
 			z.close()
 			return nil, errHostTree
 		}
 		return z, nil
+	}
+	if withRoles {
+		tree, e = stripHostRoles(tree, m)
+		if e != nil {
+			return nil, e
+		}
 	}
 	epoch := m.At
 	if m.Version == 0 {
@@ -249,9 +270,10 @@ func transferHost(ctx context.Context, op, src, dst string, w io.Writer) error {
 		return errHostTree
 	}
 	var tree wxbridge.BridgeTree
+	var synced roleSync
 	var e error
 	switch op {
-	case "host-export", "host-backup":
+	case "host-export", "host-backup", "host-role-export", "host-role-backup":
 		store, e := wxbridge.OpenTransferStore(src, false)
 		if e != nil {
 			return e
@@ -262,12 +284,18 @@ func transferHost(ctx context.Context, op, src, dst string, w io.Writer) error {
 			return e
 		}
 		defer session.close()
-		tree, e = session.hostFiles(op == "host-backup")
+		tree, e = session.hostFiles(op == "host-backup" || op == "host-role-backup")
+		if e == nil && (op == "host-role-export" || op == "host-role-backup") {
+			tree, _, e = syncHostRoles(tree)
+		}
 		if e != nil {
 			return e
 		}
-	case "host-import":
+	case "host-import", "host-role-import", "host-role-sync":
 		tree, e = wxbridge.ReadHostTree(src)
+		if e == nil && op == "host-role-sync" {
+			tree, synced, e = syncHostRoles(tree)
+		}
 		if e != nil {
 			return e
 		}
@@ -275,12 +303,12 @@ func transferHost(ctx context.Context, op, src, dst string, w io.Writer) error {
 		return errHostTree
 	}
 	// Preflight both directions before reserving a fresh destination.
-	check, e := readHostSnapshot(ctx, tree)
+	check, e := readRoleSnapshot(ctx, tree, op == "host-role-import")
 	if e != nil {
 		return e
 	}
 	defer check.close()
-	if op == "host-import" {
+	if op == "host-import" || op == "host-role-import" {
 		store, e := wxbridge.OpenTransferStore(dst, true)
 		if e != nil {
 			return e
@@ -299,5 +327,9 @@ func transferHost(ctx context.Context, op, src, dst string, w io.Writer) error {
 		panel = "-offline-panel-empty-store"
 		cli = "-offline-zones-empty-store"
 	}
-	return json.NewEncoder(w).Encode(row{"action": op, "files": len(tree), "zones": len(check.manager.List()), "routes": len(check.routes), "comm": check.comm, "work": check.work, "history": backup, "panel": panel, "cli": cli})
+	reply := row{"action": op, "files": len(tree), "zones": len(check.manager.List()), "routes": len(check.routes), "comm": check.comm, "work": check.work, "history": backup, "panel": panel, "cli": cli}
+	if op == "host-role-sync" {
+		reply["updated"], reply["reload_required"] = synced.Updated, synced.Reload
+	}
+	return json.NewEncoder(w).Encode(reply)
 }

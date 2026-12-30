@@ -34,6 +34,7 @@ type hostManifest struct {
 	History     bool              `json:"with_history,omitempty"`
 	Turns       bool              `json:"with_turns,omitempty"`
 	Targets     bool              `json:"with_targets,omitempty"`
+	Roles       bool              `json:"with_roles,omitempty"`
 	Hashes      map[string]string `json:"sha256"`
 }
 
@@ -44,6 +45,14 @@ func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
 }
 
 func checkRecordedHostFiles(tree wxbridge.BridgeTree, legacy bool) (hostManifest, error) {
+	m, err := inspectHostFiles(tree, legacy)
+	if err == nil && !m.matches(tree) {
+		return m, errHostTree
+	}
+	return m, err
+}
+
+func inspectHostFiles(tree wxbridge.BridgeTree, legacy bool) (hostManifest, error) {
 	var m hostManifest
 	if wxbridge.ValidateRecordedHostTree(tree, legacy) != nil {
 		return m, errHostTree
@@ -74,15 +83,25 @@ func checkRecordedHostFiles(tree wxbridge.BridgeTree, legacy bool) (hostManifest
 		}
 		return m, nil
 	}
-	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && (len(m.Replay) != 0 || m.Turns || m.Targets) || len(m.Hashes) != len(tree)-1 {
+	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && (len(m.Replay) != 0 || m.Turns || m.Targets) {
 		return m, errHostTree
+	}
+	return m, nil
+}
+
+func (m hostManifest) matches(tree wxbridge.BridgeTree) bool {
+	if m.Version == 0 {
+		return true
+	}
+	if len(m.Hashes) != len(tree)-1 {
+		return false
 	}
 	for k, data := range tree {
 		if k != wxbridge.HostIndexFile && m.Hashes[k] != digestFile(data) {
-			return m, errHostTree
+			return false
 		}
 	}
-	return m, nil
+	return true
 }
 
 func stationPaths(w workspace.Record) map[string]string {
