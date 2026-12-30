@@ -63,11 +63,11 @@ type call struct {
 
 type request struct {
 	call
-	handle, retry string
+	handle, retry, attachment string
 }
 
 // Parse exactly the argv subset produced by CLIPlanFor. Text is consumed
-// here, never echoed or carried over to state, logs or error messages.
+// here. Only a sanitized attachment basename can enter a tool request.
 func parse(args []string) (request, error) {
 	var q request
 	n := len(args)
@@ -119,6 +119,7 @@ func parse(args []string) (request, error) {
 				return q, invalid
 			}
 			q.TextBytes = len(a[1])
+			q.attachment = attachmentName(a[1])
 		}
 	default:
 		return q, invalid
@@ -133,6 +134,7 @@ type pane struct {
 	Count     int    `json:"count"`
 	Pending   bool   `json:"pending"`
 	Closed    bool   `json:"closed,omitempty"`
+	Archive   bool   `json:"archive,omitempty"`
 }
 type state struct {
 	Format string `json:"format"`
@@ -184,8 +186,8 @@ func save(root *os.Root, name string, body []byte) error {
 	return root.Rename(tmp, name)
 }
 
-// A result supplied by the harness must name this exact send, even when
-// the pane was reused. No input can name a file or a command to run.
+// A result must name this exact send, even when the pane was reused.
+// Only the synthetic terminal handle determines the result filename.
 func (p *pane) screen(root *os.Root) ([]string, string, error) {
 	sign, prompt, bullet := "? for shortcuts", "❯", "● "
 	if agent(p.Title) == "codex" {
@@ -198,6 +200,9 @@ func (p *pane) screen(root *os.Root) ([]string, string, error) {
 	name := "result-" + p.Handle + ".json"
 	b, err := read(root, name, 128<<10)
 	if errors.Is(err, os.ErrNotExist) {
+		if p.Archive {
+			return []string{prompt, sign}, "", nil
+		}
 		name = ""
 	} else {
 		var input struct {
@@ -210,13 +215,19 @@ func (p *pane) screen(root *os.Root) ([]string, string, error) {
 			return nil, "", invalid
 		}
 		text = input.Text
+		if p.Archive {
+			text = archiveReply(text)
+			if text == "" {
+				return nil, "", invalid
+			}
+		}
 	}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for i := range lines {
 		lines[i] = bullet + lines[i]
 		bullet = "  "
 	}
-	p.Pending = false
+	p.Pending, p.Archive = false, false
 	return append(lines, sign), name, nil
 }
 
@@ -249,15 +260,18 @@ func (s *state) dispatch(root *os.Root, q *request) (object, string, error) {
 			q.Title, q.Count = p.Title, p.Count
 			switch q.Action {
 			case "close":
-				p.Closed, p.Pending = true, false
+				p.Closed, p.Pending, p.Archive = true, false, false
 			case "wait":
-				result["wait"] = object{"status": "running", "satisfied": true}
+				result["wait"] = object{"status": "running", "satisfied": !p.Archive || p.resultReady(root)}
 			case "send":
 				if p.Pending || p.Count >= 1<<20 {
 					return failure("busy"), "", nil
 				}
 				p.Count++
 				p.Pending = true
+				if err := p.requestArchive(root, q.attachment); err != nil {
+					return nil, "", err
+				}
 				prompt := object{"stages": []string{"turn_started"}}
 				if q.retry != "" {
 					prompt["requestId"] = q.retry
@@ -329,7 +343,8 @@ func run(dir string, args []string) (object, error) {
 		}
 		for i, p := range s.Panes {
 			if p.Handle != handle(i) || !workspace.MatchString(p.Workspace) || agent(p.Title) == "" ||
-				p.Count < 0 || p.Count > 1<<20 || p.Pending && (p.Closed || p.Count == 0) {
+				p.Count < 0 || p.Count > 1<<20 || p.Pending && (p.Closed || p.Count == 0) ||
+				p.Archive && (!p.Pending || p.Count != 2) {
 				return nil, invalid
 			}
 		}

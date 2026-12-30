@@ -182,7 +182,7 @@
 |`inbound`、`fileguard`|部分|[轮询和传输](INBOUND.md)、[格式检查](FILEGUARD.md)及[图片处理](PICTURE.md)已接入，未读取真实客户端目录，静态图编码有差异|
 |`dispatch`、`reply`|部分|[调度](DISPATCH.md)与[文件回执](CLAIMS.md)支持确认、等待提醒和重试，未验证实际送达|
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。临时目录使用合成样例，复杂内容及真实客户端回执待核实|
-|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)、[后端状态](../orca/backend.go)、[回执解析](../orca/client.go)、[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)。已实现[逐次 CLI 调用](ORCA-PROCESS.md)，实测限合成程序。真实 Orca 配对、模型执行、跨机回传仍待核对|
+|`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)、[后端状态](../orca/backend.go)、[回执解析](../orca/client.go)、[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)。已实现[逐次 CLI 调用](ORCA-PROCESS.md)，实测限合成程序。[固定 ZIP 工具交接](ORCA-TOOL.md)可从测试端请求推进到原私聊领取。真实 Orca 配对、模型执行、跨机回传仍待核对|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)、[磁盘接收端](XFER-DISK.md)及[启动时清理](XFER-SWEEP.md)，未连真实跨区服务|
 |`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。[待发附件与一次性领取](STAGED-FILES.md)可迁移。[私聊剩余文字段](BRIDGE-FILES.md#私聊长回复迁移)可独立迁移。分段结果不明或涉及附件时仍依赖本地历史|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|

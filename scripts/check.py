@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,7 @@ def main():
     pending = run("gofmt", "-l", *PACKAGES, "scripts/testdata/orca", capture=True)
     if pending:
         raise SystemExit("Run gofmt on these files\n" + os.fsdecode(pending))
+    run(sys.executable, "-B", "scripts/orca_tool_test.py")
     run("go", "test", "-count=1", "./...")
     run("go", "vet", "./...", "./scripts/testdata/orca")
     if not args.quick:

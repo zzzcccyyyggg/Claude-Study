@@ -138,7 +138,7 @@ def take_reply(step, rid, handle, expected, *, automatic):
     return out
 
 
-def claim_zip(step, offer):
+def claim_zip(step, offer, content=CONTENT):
     check(offer["downloaded"] and offer["file"]["status"] == "offered", offer)
     filename = offer["file"]["name"]
     cmd = "/取 " + filename
@@ -149,7 +149,7 @@ def claim_zip(step, offer):
           and claim["attachment"]["name"] == filename, claim.get("file"))
     raw = base64.b64decode(claim["attachment"]["data"], validate=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        check(archive.namelist() == [NAME] and archive.read(NAME) == CONTENT, "打包内容不符")
+        check(archive.namelist() == [NAME] and archive.read(NAME) == content, "打包内容不符")
     receipt = claim["receipt"]
     wrong = delivery(step, receipt, GROUP, "unconfirmed")
     check(wrong["state"]["reason"] == "wrong-chat", wrong)

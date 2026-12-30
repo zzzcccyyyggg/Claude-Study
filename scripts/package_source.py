@@ -15,6 +15,8 @@ CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
     "cmd/station/zones_orca.go", "cmd/station/zones_orca_test.go",
     "orca/cli_process.go", "orca/cli_process_test.go", "docs/ORCA-PROCESS.md",
+    "scripts/orca_tool.py", "scripts/orca_tool_test.py", "scripts/orca_handoff.py",
+    "scripts/testdata/orca/tool.go", "docs/ORCA-TOOL.md",
     "scripts/orca_cli.py", "scripts/testdata/orca/main.go",
     "cmd/station/zones_collect.go", "cmd/station/zones_collect_test.go", "orca/collect_test.go",
     "cmd/station/zones_collect_recovery_test.go",
