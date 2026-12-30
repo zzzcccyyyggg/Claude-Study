@@ -16,6 +16,7 @@ python scripts/outputs.py
 python scripts/assistant.py
 python scripts/inbound.py
 python scripts/chunks.py
+python scripts/resume.py
 python scripts/results.py
 python scripts/staged_files.py
 python scripts/offer_files.py
@@ -58,6 +59,7 @@ python scripts/package_source.py
 | [offer_files.py](../scripts/offer_files.py) | 66 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
 | [pair_retry.py](../scripts/pair_retry.py) | 40 次交互、4 个会话进程。创建重试、冷启动、定时补配、撤销与编号重用 |
 | [results.py](../scripts/results.py) | 51 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
+| [resume.py](../scripts/resume.py) | 60 次交互。让接收进程中断后退出，用新进程完成两块和单块 ZIP 校验，原会话只能确认一次 |
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
@@ -140,11 +142,14 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 805 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
+| Go 回归 | 826 项顶层测试通过 | Windows amd64，另做 8 轮乱序回归。子测试不重复计数 |
 | Linux amd64 客机 | 15 个测试包 | 在无网卡客机里以非特权身份运行各包测试，arm64 仅验证编译 |
 | [工作区主机清单](WORKSPACE-STATE.md) | 287 / 287 | 版本 1 的公开字段与旧默认值，含 9 种状态、32 个失败阶段和 4 组端口 |
 | [控制目录](NATIVE-CONTROL.md) | 480 / 480 | 过滤后的名单字节、目标用户、开关及模式请求 |
 | [站点目录](NATIVE-STATIONS.md) | 384 / 384 | 登记与发布清单、授权、到期边界以及显式选站 |
+| [多路传输与断点](STATION-CHUNKS.md#分块中断与续传) | 35 / 38 | 16 组调度、8 组上传、7 组下载和 7 组接手续传。块长、越界区间、截短文件三处不同 |
+| [原版协议帧互读](STATION-CHUNKS.md#与留存客户端的对照) | 6 / 6 | 用原客户端产生的 28 个请求帧和上传数据块经过网关，原客户端读取实际响应 |
+| [接收进程重启](STATION-CHUNKS.md#一次中断经过哪些进程) | 60 次交互 | 三路上传、两路取回，缺块续传和只补整文件确认，提前领取与重复确认被拒绝 |
 | [创建重试与巡检补配](PAIR-RETRY.md) | 1,666 / 1,666 | 对照原版定时函数的 49 组场景，每组 34 个时点。含占用、五分钟冷却和撤权 |
 | [待发附件与出件记录](STAGED-FILES.md) | 72 / 72 | 原版文件读写对照，核对收件人、摘要、顺序及记录条数 |
 | [附件目录双向互读](STAGED-FILES.md) | 41 次交互、4 次迁移 | 原版读写与复原版互认暂存副本、文件队列和去重记录。两次异常导入均被拒绝 |

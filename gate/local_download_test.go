@@ -82,7 +82,9 @@ func TestLocalFolderDownloadFromVM(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, trace, err := r.GetLocalBlocks(ctx, uint64(i+1), downloadPath, int64(n))
-		want := append([]string{"get", "xfer.pc"}, slices.Repeat([]string{"want"}, station.FolderBlocks(int64(n)))...)
+		blocks := station.FolderBlocks(int64(n))
+		want := append([]string{"get"}, slices.Repeat([]string{"xfer.pc"}, station.Connections(blocks))...)
+		want = append(want, slices.Repeat([]string{"want"}, blocks)...)
 		if err != nil || !bytes.Equal(got, src) || !slices.Equal(trace, append(want, "sum")) {
 			t.Fatal(n, len(got), trace, err)
 		}

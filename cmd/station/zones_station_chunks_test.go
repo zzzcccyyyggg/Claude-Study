@@ -44,7 +44,7 @@ func TestLocalSlotChunkBoundaries(t *testing.T) {
 		}
 		want := []string{"put"}
 		if tc.parts > 0 {
-			want = append(want, "xfer.pc")
+			want = append(want, slices.Repeat([]string{"xfer.pc"}, station.Connections(tc.parts))...)
 			for range tc.parts {
 				want = append(want, "chunk")
 			}
@@ -107,7 +107,7 @@ func TestLocalSlotChunkOutput(t *testing.T) {
 		}
 		want := []string{"get", "xfer.pc", "want"}
 		if size > station.ChunkSize {
-			want = append(want, "want")
+			want = []string{"get", "xfer.pc", "xfer.pc", "want", "want"}
 		}
 		want = append(want, "sum")
 		i := slices.Index(job.Trace, "get")

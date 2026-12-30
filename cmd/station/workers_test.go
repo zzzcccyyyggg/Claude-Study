@@ -6,7 +6,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && (os.Args[1] == "-offline-xfer-worker" || os.Args[1] == "-offline-assistant-worker" || os.Args[1] == "-offline-station-worker") {
+	if len(os.Args) == 2 && (os.Args[1] == "-offline-pc-receiver" || os.Args[1] == "-offline-xfer-worker" || os.Args[1] == "-offline-assistant-worker" || os.Args[1] == "-offline-station-worker") {
 		if run() != nil {
 			os.Exit(1)
 		}

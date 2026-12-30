@@ -452,6 +452,10 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			out["region"] = *job.Region
 		}
 		out["slot"], out["task"], out["job"], out["requests"] = slot.Slot, job.Task, job.ID, job.Trace
+		if job.ReceiverProcess {
+			out["receiver_process"] = true
+			out["resumed_blocks"] = job.Reused
+		}
 		if !z.legacyWorkflow {
 			z.remember(t, slot.Slot, job)
 		}

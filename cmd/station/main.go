@@ -216,6 +216,8 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 func run() error {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "-offline-pc-receiver":
+			return pcDownloadWorker()
 		case "-offline-xfer-worker":
 			return xferWorker()
 		case "-offline-assistant-worker":

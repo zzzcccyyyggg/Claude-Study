@@ -216,10 +216,6 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				refuse(e.Error())
 				return
 			}
-			if !folderAllowed(c.ready(r.status())) {
-				refuse("文件传输不可用")
-				return
-			}
 			head := proto.ChunkHdr{I: *h.I, Sha256: fmt.Sprintf("%x", sha256.Sum256(data))}
 			if h.Z == "zlib" {
 				if compressed := compressChunk(data); compressed != nil {
@@ -227,6 +223,12 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 					head.Z = "zlib"
 					head.N = len(data)
 				}
+			}
+			// A station read, hash and compression can all outlive the
+			// grant. Check immediately before disclosing the block.
+			if !folderAllowed(c.ready(r.status())) {
+				refuse("文件传输不可用")
+				return
 			}
 			if send(m, "chunk", head) != nil {
 				return
@@ -245,8 +247,22 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				refuse(err.Error())
 				return
 			}
+			// A sum is permission to publish the partial file, even if
+			// this attempt resumed with every block already present.
+			if m.T == "sum" && !folderAllowed(c.ready(r.status())) {
+				refuse("文件传输不可用")
+				return
+			}
 			// A local download is complete only after the receiving end has
 			// checked this reply against all bytes received on the pipe.
+			if verified, ok := ctx.Value(localDownload{}).(chan proto.SumReply); ok && m.T == "sum" {
+				select {
+				case verified <- *body.(*proto.SumReply):
+				default:
+					refuse("重复校验")
+					return
+				}
+			}
 			if m.T != "sum" || ctx.Value(localDownload{}) == nil {
 				r.recordFolderTransfer(u.folder, u.Size, u.created)
 			}

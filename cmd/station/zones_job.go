@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"wscompute/gate"
 	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/workspace"
@@ -163,7 +164,8 @@ func (z *zoneSession) findStationJob(id string) *zoneTurn {
 // timeout leaves the receipt collectable. A failed check never publishes
 // bytes. Replaying the observation must use the stored result only.
 func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, error) {
-	if z.legacyWorkflow || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID}) {
+	interrupt := q.Mode == "interrupt-download" && q.Op == "wait"
+	if z.legacyWorkflow || q.Mode != "" && !interrupt || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
 	t := z.findStationJob(q.ID)
@@ -194,12 +196,21 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				return nil, errNoTurn
 			}
 		} else {
+			if interrupt {
+				run = context.WithValue(run, receiveInterrupt{}, true)
+			}
 			traces := []string{}
 			for {
 				job, err = s.wait(run, q.ID)
 				traces = append(traces, job.Trace...)
 				if run.Err() != nil {
 					return nil, run.Err()
+				}
+				if gate.IsLocalDisconnect(err) && !s.disconnected() && job.State == "done" && job.File == nil && job.ID == q.ID && job.Task == p.task {
+					// The job remains collectible. Do not submit it again or materialize
+					// a new receipt while only a subset of the output is available.
+					return row{"action": "interrupted", "job": q.ID, "id": t.id, "slot": t.stationSlot, "work": t.work, "task": p.task, "requests": traces,
+						"saved_blocks": job.Saved, "saved_bytes": job.SavedBytes, "receiver_process": job.ReceiverProcess}, nil
 				}
 				if err != nil {
 					failed = true
@@ -235,6 +246,10 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		z.captureStation(t.work, t.stationSlot, job.Status)
 	}
 	out := row{"id": t.id, "work": t.work, "job": job.ID, "slot": t.stationSlot, "task": job.Task, "state": job.State, "requests": job.Trace}
+	if job.ReceiverProcess {
+		out["receiver_process"] = true
+		out["resumed_blocks"] = job.Reused
+	}
 	if q.Op == "cancel" {
 		p.state = job.State
 		out["action"] = "cancel"

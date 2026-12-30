@@ -10,6 +10,8 @@
 
 **验证整套项目**可直接运行 `python scripts/host_files.py`。示例使用两个工作区、两个通信区和不同的算力站。先让甲区保留待确认消息、乙区接收附件，再导出、移除源目录并恢复。最终核对站点选择、文件摘要、跨区拒领和重启回执。详见[整机目录与恢复](docs/HOST-FILES.md)。
 
+要复测传输中断，运行 `python scripts/resume.py`。接收进程在第一块落盘后退出，隔离区按原任务编号取回剩余内容，校验成功才可交给原会话。[查看分块记录和恢复条件](docs/STATION-CHUNKS.md#分块中断与续传)。
+
 要验证大文件来回传输，运行 `python scripts/results.py`。乙区把文本交给算力站打包，恢复整机备份后再领取 ZIP。原联系人可以解包核对，另一通信区即使有文件权限也不能代领。
 
 要看三部分如何在没有操作历史时继续工作，运行 `python scripts/offer_files.py`。第一次迁移保留待领的算力站成果，第二次迁移保留原会话的确认凭据。可对照[附件目录与回执](docs/STAGED-FILES.md)区分原版字段与本机补充信息。
@@ -110,6 +112,7 @@ flowchart LR
 | [恢复微信待发文件，核对同名替换与重复投递](docs/STAGED-FILES.md) | `python scripts/staged_files.py` |
 | [两次迁移后确认同一份算力站成果](docs/STAGED-FILES.md) | `python scripts/offer_files.py` |
 | [复查通信区创建重试、巡检补配与撤权](docs/PAIR-RETRY.md) | `python scripts/pair_retry.py` |
+| [三路上传、两路下载与接收进程重启](docs/STATION-CHUNKS.md#分块中断与续传) | `python scripts/resume.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |

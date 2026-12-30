@@ -15,14 +15,15 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
-	worker   *os.Process
-	observed chan proto.WorkspaceRegion
-	region   proto.WorkspaceRegion
-	gateway  gate.Replay
-	done     chan error
-	cleanup  func()
-	seq      uint64
-	checks   map[string]slotJobCheck
+	receivers map[string]receiverScratch
+	worker    *os.Process
+	observed  chan proto.WorkspaceRegion
+	region    proto.WorkspaceRegion
+	gateway   gate.Replay
+	done      chan error
+	cleanup   func()
+	seq       uint64
+	checks    map[string]slotJobCheck
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
@@ -112,15 +113,19 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
-	Status         *proto.PcStatus        `json:"status,omitempty"`
-	Region         *proto.WorkspaceRegion `json:"region,omitempty"`
-	ID             string                 `json:"id"`
-	Task           string                 `json:"task"`
-	State          string                 `json:"state"`
-	Trace          []string               `json:"requests"`
-	Text           string                 `json:"text"`
-	File           *labFile               `json:"file,omitempty"`
-	ResultTooLarge bool                   `json:"result_too_large,omitempty"`
+	ReceiverProcess bool                   `json:"receiver_process,omitempty"`
+	Reused          int                    `json:"resumed_blocks,omitempty"`
+	Saved           int                    `json:"saved_blocks,omitempty"`
+	SavedBytes      int64                  `json:"saved_bytes,omitempty"`
+	Status          *proto.PcStatus        `json:"status,omitempty"`
+	Region          *proto.WorkspaceRegion `json:"region,omitempty"`
+	ID              string                 `json:"id"`
+	Task            string                 `json:"task"`
+	State           string                 `json:"state"`
+	Trace           []string               `json:"requests"`
+	Text            string                 `json:"text"`
+	File            *labFile               `json:"file,omitempty"`
+	ResultTooLarge  bool                   `json:"result_too_large,omitempty"`
 }
 
 func (s *localSlot) call(t *labTask, kind string, q, v any) error {

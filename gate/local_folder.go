@@ -41,9 +41,13 @@ func localFolderError(m proto.Msg) error {
 	return errors.New("分块传输回复无效")
 }
 
+// A lost commit reply is ambiguous. The station may already have made
+// the upload visible. Never retransmit the final operation automatically.
+var ErrCommitUnconfirmed = errors.New("连接已断开，无法确认文件是否已经提交")
+
 // PutLocalBlocks stages one large attachment on an already attached local
-// station. Metadata follows the regular put path. Only the PC data connection
-// is supplied here, using an anonymous in-memory pipe and the normal handler.
+// station. Every negotiated lane uses an anonymous pipe and the normal PC
+// handler. A later explicit call resumes via the station's verified Have.
 func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, data []byte) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -76,70 +80,94 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 	if grant.Xfer != "" {
 		defer r.abandonLocalFolder(grant.Xfer, "put")
 	}
-	var put proto.PutReply
-	if response.Decode(&put) != nil {
-		return trace, localFolderError(response)
-	}
-	if put.Xfer == "" {
-		if put.Done || put.Same {
-			return trace, ctx.Err()
-		}
-		return trace, errors.New("算力站没有返回传输编号")
-	}
-	have := make([]bool, station.FolderBlocks(size))
-	if put.Done || put.Same || station.ExpandRanges(put.Have, have) != nil {
-		return trace, errors.New("分块登记无效")
-	}
-	if err = ctx.Err(); err != nil {
-		return trace, err
-	}
-	client, closeLane := r.localFolderLane(ctx)
-	defer closeLane()
-	// A single lane is sufficient for every missing block, including the
-	// commit-only case. Do not expose station transfer identifiers in traces.
-	attach, err := proto.NewMsg("xfer.pc", 0, proto.XferAttach{Xfer: put.Xfer, N: 0})
+	put, missing, err := localUploadPlan(response, size)
 	if err != nil {
 		return trace, err
 	}
-	trace = append(trace, attach.T)
-	if err = proto.WriteMsg(client, attach); err != nil {
-		return trace, err
+	if put.Xfer == "" {
+		return trace, ctx.Err()
 	}
-	for i, present := range have {
-		if present {
-			continue
-		}
-		if err = ctx.Err(); err != nil {
-			return trace, err
-		}
+	compress := slices.Contains(put.Z, "zlib")
+	send := func(ctx context.Context, c net.Conn, i int) error {
 		start := i * station.ChunkSize
 		block := data[start : start+station.FolderChunk(size, i)]
 		header := proto.ChunkHdr{I: i, Sha256: fmt.Sprintf("%x", sha256.Sum256(block))}
 		payload := block
-		if slices.Contains(put.Z, "zlib") {
-			if compressed := compressChunk(block); compressed != nil {
-				payload = compressed
-				header.Z, header.N = "zlib", len(compressed)
+		if compress {
+			if encoded := compressChunk(block); encoded != nil {
+				payload = encoded
+				header.Z, header.N = "zlib", len(encoded)
 			}
 		}
-		trace = append(trace, "chunk")
-		reply, e := localFolderExchange(ctx, client, "chunk", header, payload, "ok")
+		reply, e := localFolderExchange(ctx, c, "chunk", header, payload, "ok")
 		if e != nil {
-			return trace, e
+			return e
 		}
 		var ack struct {
 			I *int `json:"i"`
 		}
-		if reply.Decode(&ack) != nil || ack.I == nil || *ack.I != i {
-			return trace, errors.New("分块回执序号不一致")
+		if station.DecodeStrict(reply.Body, &ack) != nil || ack.I == nil || *ack.I != i {
+			return errors.New("分块回执序号不一致")
+		}
+		return nil
+	}
+	commit := func(ctx context.Context, c net.Conn) error {
+		trace = append(trace, "commit")
+		reply, e := localFolderExchange(ctx, c, "commit", struct{}{}, nil, "ok")
+		if e != nil && IsLocalDisconnect(r.downloadWireError(ctx, e)) {
+			return ErrCommitUnconfirmed
+		}
+		if e == nil && station.DecodeStrict(reply.Body, &struct{}{}) != nil {
+			e = errors.New("提交回执无效")
+		}
+		return e
+	}
+	err = r.runLocalStreams(ctx, put.Xfer, put.Conns, missing, "chunk", &trace, send, commit)
+	return trace, err
+}
+
+// Decode the interval shape explicitly. Go's [2]int decoder silently
+// supplies zeros or truncates extra endpoints, potentially skipping a block.
+func localUploadPlan(reply proto.Msg, size int64) (proto.PutReply, []int, error) {
+	var grant struct {
+		Done, Same   bool
+		From, Xfer   string
+		Conns, Chunk int
+		Have         [][]*int
+		Z            []string
+	}
+	bad := errors.New("分块登记无效")
+	if station.DecodeStrict(reply.Body, &grant) != nil {
+		return proto.PutReply{}, nil, bad
+	}
+	put := proto.PutReply{Done: grant.Done, Same: grant.Same, Xfer: grant.Xfer, From: grant.From, Conns: grant.Conns, Chunk: grant.Chunk, Z: grant.Z}
+	if put.Xfer == "" {
+		if put.Done == put.Same || put.Chunk != 0 || put.Conns != 0 || len(grant.Have) != 0 || len(put.Z) != 0 || put.Same && put.From != "" {
+			return put, nil, bad
+		}
+		return put, nil, nil
+	}
+	count := station.FolderBlocks(size)
+	if put.Done || put.Same || put.From != "" || put.Chunk != station.ChunkSize || put.Conns < 1 || put.Conns > station.MaxConnections || len(grant.Have) > count {
+		return put, nil, bad
+	}
+	for _, interval := range grant.Have {
+		if len(interval) != 2 || interval[0] == nil || interval[1] == nil {
+			return put, nil, bad
+		}
+		put.Have = append(put.Have, [2]int{*interval[0], *interval[1]})
+	}
+	have := make([]bool, count)
+	if station.ExpandRanges(put.Have, have) != nil {
+		return put, nil, bad
+	}
+	var missing []int
+	for i, ok := range have {
+		if !ok {
+			missing = append(missing, i)
 		}
 	}
-	trace = append(trace, "commit")
-	reply, err := localFolderExchange(ctx, client, "commit", struct{}{}, nil, "ok")
-	if err == nil && station.DecodeStrict(reply.Body, &struct{}{}) != nil {
-		err = errors.New("提交回执无效")
-	}
-	return trace, err
+	return put, missing, nil
 }
 
 func (r *Replay) localFolderLane(ctx context.Context) (net.Conn, func()) {

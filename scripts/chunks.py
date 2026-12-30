@@ -91,7 +91,7 @@ def compute(step, request, content):
     job = step("compute", "completed", id=request, task="文件校验", params=[digest])
     trace = job["requests"]
     chunks = (len(content) + BLOCK - 1) // BLOCK
-    prefix = ["put", "xfer.pc"] + ["chunk"] * chunks + ["commit", "run"]
+    prefix = ["put"] + ["xfer.pc"] * min(chunks, 4) + ["chunk"] * chunks + ["commit", "run"]
     check(trace[:len(prefix)] == prefix and all(t == "wait" for t in trace[len(prefix):]), trace)
     check(job["job"] and job["task"] == "文件校验" and
           job["result"] == f"{NAME} 共 {len(content)} 字节，SHA-256 为 {digest}", job)

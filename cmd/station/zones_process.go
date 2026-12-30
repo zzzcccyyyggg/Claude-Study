@@ -153,6 +153,9 @@ func (s *localSlot) close() {
 		<-s.done
 		s.cleanup()
 	}
+	for id := range s.receivers {
+		s.clearReceiver(id)
+	}
 	clear(s.checks)
 }
 

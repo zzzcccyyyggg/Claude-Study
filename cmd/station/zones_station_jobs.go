@@ -31,7 +31,7 @@ func validSlotJob(id, task, state string) bool {
 	return slotJobID.MatchString(id) && !strings.HasPrefix(id, "vm-") && task != "" && (slotJobPending(state) || state == "done" || state == "failed" || state == "cancelled")
 }
 
-func (s *localSlot) forget(id string) { delete(s.checks, id) }
+func (s *localSlot) forget(id string) { s.clearReceiver(id); delete(s.checks, id) }
 
 // launch makes no follow-up wait/get request, even if the initial reply
 // already reports a terminal state. The caller explicitly collects via wait.
@@ -265,7 +265,14 @@ func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.Ou
 			return nil, errHistoryCapacity
 		}
 		s.seq++
-		data, trace, err := s.gateway.GetLocalBlocks(ctx, s.seq, file.Path, file.Bytes)
+		var data []byte
+		var trace []string
+		var err error
+		if s.worker != nil || ctx.Value(receiveInterrupt{}) == true || s.receivers[t.ID].dir != "" {
+			data, trace, err = s.receiveOutput(ctx, t, file)
+		} else {
+			data, trace, err = s.gateway.GetLocalBlocks(ctx, s.seq, file.Path, file.Bytes)
+		}
 		t.Trace = append(t.Trace, trace...)
 		return data, err
 	}

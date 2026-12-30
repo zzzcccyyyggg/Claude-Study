@@ -269,6 +269,9 @@ func readOnlyZoneEvent(q zoneInput) bool {
 }
 
 func failedWithoutChanges(q zoneInput, result row) bool {
+	if q.Op == "wait" && result["action"] == "interrupted" {
+		return true
+	}
 	if q.Op == "drain" && (result["status"] == "pending" || result["status"] == "wait") {
 		return true
 	}
