@@ -148,6 +148,9 @@ func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, inc
 			if e != nil {
 				return nil, errHostTree
 			}
+			if !backup && z.exportStationSeen(c.ID, tree) != nil {
+				return nil, errHostTree
+			}
 			keys := stationPaths(c)
 			for k, data := range files {
 				if keys[k] == "" {

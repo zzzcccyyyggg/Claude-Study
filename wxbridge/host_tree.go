@@ -63,7 +63,8 @@ func hostEntry(dir, leaf string, folder bool) bool {
 			case "etc/workspace-mgr/wxbridge":
 				return leaf == "off" || leaf == "contacts.json" || leaf == "mode.json" || leaf == "target-home"
 			case "var/lib/workspace-compute":
-				return leaf == "stations.json" || leaf == "policy.json"
+				return leaf == "stations.json" || leaf == "policy.json" ||
+					leaf == "seen.json" || leaf == "seen-2.json" || leaf == "seen-3.json"
 			case "run/workspace-compute":
 				return leaf == "stations.json"
 			}

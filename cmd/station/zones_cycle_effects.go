@@ -21,9 +21,27 @@ func (z *zoneSession) outboxPeer() string {
 func (z *zoneSession) sendCount() int {
 	n := len(z.dispatch.notes) + len(z.claims)
 	for _, t := range z.turns {
-		if t.dispatch.completed != 0 {
-			n++
+		if t.dispatch.completed == 0 {
+			continue
 		}
+		if z.legacyV19 {
+			n++
+			continue
+		}
+		// PendingReply reads every queue position without presenting a
+		// delivery, scanning a workspace file or skipping a paused grant.
+		msg, ok := z.queue.PendingReply(t.id)
+		if !ok {
+			continue
+		}
+		parts, _ := z.splitReply(msg.Text, t)
+		remaining := len(parts) - t.dispatch.cursor.index
+		// Before the first successful scan only the answer is in sendq.
+		// Later files in a batch already have their own dispatch notes.
+		if t.decision != nil && (t.decision.Status == "offered" || t.output != nil) {
+			remaining++
+		}
+		n += max(0, remaining)
 	}
 	return n
 }

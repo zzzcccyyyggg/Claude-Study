@@ -72,6 +72,9 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, leg
 		if len(inputs) > 0 && m.LoadNativeStations(w.ID, inputs) != nil {
 			return nil, errHostTree
 		}
+		if z.importStationSeen(w.ID, rest) != nil {
+			return nil, errHostTree
+		}
 	}
 	m.ExpireStations(z.now)
 	// Allocation numbers are part of existing receipt IDs. A removed

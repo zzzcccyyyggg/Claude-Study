@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 59 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十八组流程 | 4041 | 201 |
+| `python scripts/three_zones.py --all` | [完整 60 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表三十九组流程 | 4118 | 204 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 51 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 59 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 52 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 60 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 59 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 60 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -59,6 +59,7 @@
 | 57 | [assistant_join](ASSISTANT-JOIN.md) | 52 | 3 |
 | 58 | [assistant_limits](ASSISTANT-LIMITS.md) | 52 | 4 |
 | 59 | [assistant_directory](ASSISTANT-DIRECTORY.md) | 65 | 4 |
+| 60 | [assistant_pending](ASSISTANT-PENDING.md) | 77 | 3 |
 
 ### 分别复测
 
@@ -90,6 +91,7 @@ python scripts/assistant_desktop.py
 python scripts/assistant_join.py
 python scripts/assistant_limits.py
 python scripts/assistant_directory.py
+python scripts/assistant_pending.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -260,8 +262,10 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,495 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| Go 回归 | 1,503 项顶层测试通过 | Windows amd64。跳过三个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
 | [大附件出件与目录迁移，断网 Linux 客机](ASSISTANT-DIRECTORY.md) | 382 项专项测试 | amd64 非特权用户，10 个包均通过，无跳过。含 Windows 跳过的链接检查 |
+| [待发条数升级](ASSISTANT-PENDING.md) | 152 次交互，8 个会话 | 另有 4 次目录操作。保留第 19 版的 20 条旧事件，追加 7 条第 20 版事件。原私聊按段确认，领取后再确认文件 |
+| [多台站的历史记录](TELEMETRY.md) | 3 项专项测试，另有 26 次升级交互 | 8 个会话、5 次目录操作。分批上报、普通目录与历史备份、解除配对和旧版事件重放。未连接实机网关 |
 | [长文本筛查](../orca/screen_redact_long_test.go) | 3,202 / 3,202 | 与 `242e7f8` 的筛查结果对照，覆盖长前缀、分隔符、大小写和字节边界。67 项经预筛直接排除，未漏掉旧版命中。仅限合成样本 |
 | [站点管理](STATIONS.md) | 344 项对照 | 10 个场景，核对 140 次操作、165 次状态、30 份目录文件及 9 次场景切换 |
 | [站点策略升级](TELEMETRY.md) | 18 次交互，5 个会话 | 保留 2578a18 的 4 条旧记录，追加 14 条第 18 版记录，覆盖过期、离线、重启和解除配对 |

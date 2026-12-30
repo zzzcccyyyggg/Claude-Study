@@ -47,6 +47,9 @@ func (z *zoneSession) saveObservation(id string, q workspace.TelemetryFixture, c
 			v.Seen, _ = json.Marshal(seen)
 		}
 	}
+	if !z.legacyV19 && changedSlot == 0 {
+		z.retainStationSeen(id, &q)
+	}
 	z.telemetry[id] = q
 }
 
