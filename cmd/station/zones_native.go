@@ -156,10 +156,10 @@ func (z *zoneSession) nativeSnapshot() (wxbridge.BridgeTree, error) {
 }
 
 func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error) {
-	return z.routeSnapshot(host, true)
+	return z.routeSnapshot(host, true, false)
 }
 
-func (z *zoneSession) routeSnapshot(host, includeFiles bool) (wxbridge.BridgeTree, error) {
+func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.BridgeTree, error) {
 	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
 		return nil, errNative
 	}
@@ -227,7 +227,7 @@ func (z *zoneSession) routeSnapshot(host, includeFiles bool) (wxbridge.BridgeTre
 		}
 	}
 	meta := newNativeIndex(z.now)
-	if e := z.exportNativeQueues(tree, meta, includeFiles); e != nil {
+	if e := z.exportNativeQueues(tree, meta, includeFiles, backup); e != nil {
 		return nil, e
 	}
 	if includeFiles {

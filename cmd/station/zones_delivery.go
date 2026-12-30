@@ -13,6 +13,7 @@ import (
 type deliveryCursor struct {
 	index, failures int
 	started         bool
+	unconfirmed     bool
 }
 type failedText struct {
 	at                            time.Time
@@ -170,6 +171,11 @@ func (z *zoneSession) deliveryEvent(q zoneInput) (row, error) {
 	}
 	p.cursor.started, p.cursor.failures = true, result.Failures
 	if result.Done {
+		// A cold export can only discard parts known to have been sent.
+		// Keep all other outcomes tied to their original delivery history.
+		if result.Status != "sent" {
+			p.cursor.unconfirmed = true
+		}
 		p.cursor.index++
 		out["done"] = p.cursor.index == p.count
 		z.finishPart(p, q, result)

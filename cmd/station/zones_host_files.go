@@ -158,7 +158,7 @@ func (z *zoneSession) projectHost(backup, includeFiles bool) (wxbridge.BridgeTre
 			}
 			tree[hostControl(c.ID)+"mode.json"] = data
 		}
-		route, e := z.routeSnapshot(true, includeFiles)
+		route, e := z.routeSnapshot(true, includeFiles, backup)
 		if e != nil {
 			if !backup || !errors.Is(e, errNative) && !errors.Is(e, errHistoryCapacity) {
 				return nil, errors.Join(errHostReplay, e)

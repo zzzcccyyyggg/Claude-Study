@@ -50,7 +50,7 @@ func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
 	return &nativeTimes{wxbridge.NativeStamp(m.Seen), wxbridge.NativeStamp(m.Queued), wxbridge.NativeStamp(m.Started), m.Early}
 }
 
-func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex, includeFiles bool) error {
+func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeIndex, includeFiles, backup bool) error {
 	// Imported IDs are stable but may overlap the new session's counters.
 	// Reserve those first across both queues and all attachment bindings.
 	used := map[string]bool{}
@@ -150,14 +150,25 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			(t.decision.Status != "offered" && t.decision.Status != "queued")) {
 			return errNative
 		}
-		if !ok || t.withheld || t.outboxName != "" || t.dispatch.cursor.started {
+		if !ok || t.withheld || t.outboxName != "" {
 			return errNative
 		}
 		parts, truncated := z.splitReply(r.Text, t)
 		if truncated || len(parts) == 0 {
 			return errNative
 		}
+		// sendq.json contains one record per unsent segment. Format the whole
+		// answer before slicing to keep its original part labels and IDs.
+		// A full backup keeps its replay-only route and original cursor.
+		c := t.dispatch.cursor
+		if c.started && (backup || withFile || t.member != "" || c.unconfirmed ||
+			c.failures != 0 || c.index <= 0 || c.index >= len(parts) || z.deliveryDelay() > 0) {
+			return errNative
+		}
 		for i, part := range parts {
+			if i < c.index {
+				continue
+			}
 			reply := nativeReply{ID: allocate(fmt.Sprintf("%s-%d", r.ID, i)), Text: part, To: t.peer, Target: t.agent, Kind: "answer"}
 			if i == 0 {
 				reply.Times = nativeMarks(t.dispatch.carried)

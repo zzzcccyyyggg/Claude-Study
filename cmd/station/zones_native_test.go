@@ -258,3 +258,98 @@ func TestNativeTransferRefusals(t *testing.T) {
 		})
 	}
 }
+
+func partQueue(t *testing.T) (*collectionFlow, row, []string) {
+	t.Helper()
+	f := collectionStart(t, false)
+	id := f.send(collectionMsg("three"), "forward")["id"].(string)
+	f.send(zoneInput{Op: "act", ID: id, Answer: strings.Repeat("文字甲", 550) + strings.Repeat("内容乙", 600) + "末尾。"}, "completed")
+	body := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	parts := body["parts"].([]string)
+	if len(parts) != 3 || body["truncated"] != false {
+		t.Fatal("expected three intact segments")
+	}
+	return f, body, parts
+}
+
+func TestNativeRemainingText(t *testing.T) {
+	for _, sent := range []int{1, 2} {
+		f, body, parts := partQueue(t)
+		for i := 0; i < sent; i++ {
+			step := deliveryObservation(body, i, deliveryTextSeen("主控", parts[i]))
+			expectDrain(f, step, "sent", false, 1500)
+			if _, err := f.z.nativeSnapshot(); err == nil {
+				t.Fatal("export skipped the pending send delay")
+			}
+			f.send(zoneInput{Op: "advance", Seconds: 2}, "flushed")
+		}
+		f.restart()
+		tree, err := f.z.nativeSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := nativeList[nativeReply](tree[nativeRoot+"sendq.json"], 256)
+		if err != nil || len(rows) != 3-sent {
+			t.Fatal("wrong queue length", err, len(rows))
+		}
+		for i, r := range rows {
+			if r.Text != parts[sent+i] || r.Times != nil || r.Kind != "answer" || r.To != "主控" {
+				t.Fatal("changed or repeated text", i)
+			}
+		}
+		peek := zoneInput{Op: "dispatch-peek"}
+		for _, copy := range []*collectionFlow{nativeStoreFlow(t, nativeFresh(t, tree)), hostCycle(t, f, false)} {
+			for _, text := range parts[sent:] {
+				copy.restart()
+				p := copy.send(peek, "notice")
+				if p["kind"] != "answer" || p["to"] != "主控" || !slices.Equal(p["parts"].([]string), []string{text}) {
+					t.Fatal("remaining part changed")
+				}
+				copy.reject(zoneInput{Op: "ack", ID: body["id"].(string)})
+				check := deliveryObservation(p, 0, deliveryTextSeen("主控", text))
+				expectDrain(copy, check, "sent", true, 1500)
+				copy.reject(check)
+				copy.send(zoneInput{Op: "advance", Seconds: 2}, "flushed")
+			}
+			copy.restart()
+			copy.reject(peek)
+		}
+		full := hostCycle(t, f, true)
+		resumed := full.send(peek, "outbox")
+		if resumed["id"] != body["id"] || resumed["index"] != sent || !slices.Equal(resumed["parts"].([]string), parts[sent:]) {
+			t.Fatal("backup lost original cursor")
+		}
+	}
+}
+
+func TestNativeKeepUncertainAndRetryHistory(t *testing.T) {
+	for _, status := range []string{"unsure", "retry", "failed"} {
+		f, body, parts := partQueue(t)
+		first := deliveryObservation(body, 0, wxbridge.ChatEvidence{Title: "主控", Checks: []wxbridge.ChatCheck{{Changed: true}, {}}})
+		start := 0
+		if status == "unsure" {
+			expectDrain(f, first, status, false, 1500)
+			start = 1
+		} else {
+			q := zoneInput{Op: "drain", ID: first.ID, Mode: "error"}
+			expectDrain(f, q, "retry", false, 0)
+			if status == "failed" {
+				expectDrain(f, q, "failed", false, 0)
+				start = 1
+			}
+		}
+		f.send(zoneInput{Op: "advance", Seconds: 2}, "flushed")
+		f.restart()
+		if _, e := f.z.nativeSnapshot(); e == nil {
+			t.Fatal("lost outcome on export", status)
+		}
+		if _, e := f.z.hostFiles(false); e == nil {
+			t.Fatal("lost outcome on host export", status)
+		}
+		backup := hostCycle(t, f, true)
+		rest := backup.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+		if !slices.Equal(rest["parts"].([]string), parts[start:]) {
+			t.Fatal("unknown delivery replayed", status)
+		}
+	}
+}

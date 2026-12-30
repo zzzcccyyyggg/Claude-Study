@@ -180,7 +180,7 @@
 |`outbox`、`outfiles`、`redact`|部分|[出站审批](../wxbridge/outbound.go)与[工作区出件](OUTPUTS.md)已接入自动轮询、答复提及、手动领取与多人判断。临时目录使用合成样例，复杂内容及真实客户端回执待核实|
 |`backend`、`orca_client`|部分|[助手启动](ORCA-START.md)和[后端状态](../orca/backend.go)和[回执解析](../orca/client.go)，[会话切换](RELAUNCH.md)与[助手派发与收取](ASSISTANT.md)依赖合成终端观察。主循环可在原句柄读取结果，未调用外部助手|
 |`xfer_client`|部分|[文件通道](../xfer/client.go)、[磁盘接收端](XFER-DISK.md)及[启动时清理](XFER-SWEEP.md)，未连真实跨区服务|
-|`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。[待发附件与一次性领取](STAGED-FILES.md)可迁移。已开始分步确认的投递仍依赖本地历史|
+|`store`|部分|[原通信目录](BRIDGE-FILES.md)、[整机迁移](HOST-FILES.md)和[通信区存档](ARCHIVES.md)。[待发附件与一次性领取](STAGED-FILES.md)可迁移。[私聊剩余文字段](BRIDGE-FILES.md#私聊长回复迁移)可独立迁移。分段结果不明或涉及附件时仍依赖本地历史|
 |`chat`、`ui`、`x11`、`probe`|部分|[会话与画面](CHAT.md)核对窗口候选、未读标记、匿名布局特征及投递前后变化。未操作真实桌面。|
 |`diag`、`groupdiag`、`mem`、`notify`|部分|[诊断](DIAGNOSTICS.md)覆盖菜单、窗口分类、群提及、通知统计和内存计算，不接入真实通知总线或系统进程。|
 |`filediag`、`filesamples`、`samples`、`yieldlock`|部分|[文件诊断、样本与让出](FILEDIAG.md)用合成气泡、样本和状态转换核对。未连接真实桌面或进程锁。|

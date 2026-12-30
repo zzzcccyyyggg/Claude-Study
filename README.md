@@ -129,6 +129,7 @@ flowchart LR
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |
 | [微信通信主循环](docs/BRIDGE-LOOP.md)、工作区接收、算力站自检和重启后确认 | `python scripts/cycle.py` |
 | [微信投递与中断恢复](docs/DELIVERY.md)、限速、失败原文与分段重启 | `python scripts/delivery.py` |
+| [长回复发到一半时迁移](docs/BRIDGE-FILES.md#私聊长回复迁移)，只保留原私聊未发的文字段 | `go test ./cmd/station -run TestNativeRemainingText` |
 | [工作区出件](docs/OUTPUTS.md)、重启、答复提及与多人归属 | `python scripts/outputs.py` |
 | [多会话调度](docs/DISPATCH.md)、自检、暂停和重启后继续确认 | `python scripts/dispatch.py` |
 | 逐项复测[管理面板](docs/PANEL.md)的 47 个请求示例 | `python scripts/panel_examples.py` |
