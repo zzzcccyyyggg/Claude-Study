@@ -104,8 +104,9 @@ type zoneSession struct {
 	egress      workspace.EgressState
 	telemetry   map[string]workspace.TelemetryFixture
 
-	store  *wxbridge.Store
-	fenced bool
+	store      zoneStorage
+	supervised *workspacePipe
+	fenced     bool
 
 	history        *zoneHistory
 	replaying      bool
@@ -449,11 +450,12 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			attempt = s.uploadAttempt(t, interrupt)
+			attempt.request = q.ID
 			if !viaBackend {
 				attempt.begin = func() bool { return z.queue.Begin(q.ID) }
 			}
 			job, err = s.executeFixed(run, background, attempt, q.Task, t.inputs, q.Params...)
-			snapshot := s.gateway.LocalStatus()
+			snapshot := s.lastStatus()
 			job.Status = &snapshot
 			received := s.region
 			job.Region = &received
@@ -741,31 +743,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if z.hasPendingJob() {
 			return nil, errNoTurn
 		}
-		// Only restart the handoff queue. The enclosing process retains
-		// the temporary station, files and recipients.
-		saved, e := z.queue.Snapshot()
-		if e != nil {
-			return nil, e
-		}
-		restored, e := orca.RestoreWithClock(saved, func() time.Time { return z.now })
-		if e != nil {
-			return nil, e
-		}
-		pending := z.queue.Pending()
-		z.queue = restored
-		for _, p := range pending {
-			if _, ok := restored.Progress(p.ID); !ok {
-				if t := z.turns[p.ID]; t != nil {
-					z.completed(t, false)
-					t.closeTransfer()
-					t.inputs = nil
-					t.output = nil
-					t.canCompute = false
-					z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
-				}
-			}
-		}
-		return row{"action": "recovered", "pending": len(z.turns)}, nil
+		return z.recoverQueue(nil)
 	case "status":
 		slot, _ := z.manager.SelectStation(z.work, 0)
 		return row{"action": "status", "work": z.work, "comm": z.comm, "mode": z.wechat.Mode(), "linked": z.manager.Authorize(z.comm, z.work) == nil, "files": z.manager.AuthorizeFiles(z.comm, z.work) == nil, "slot": slot.Slot, "pending": len(z.turns), "notices": len(z.dispatch.notes)}, nil
@@ -996,7 +974,11 @@ func (z *zoneSession) prepareStation(ctx context.Context, slot int, region proto
 		s = nil
 	}
 	if s == nil {
-		s, e = z.openStation()
+		if z.supervised != nil {
+			s, e = z.supervised.open(z.address(slot))
+		} else {
+			s, e = z.openStation()
+		}
 		if e != nil {
 			return nil, errors.New("站端没有就绪")
 		}

@@ -11,11 +11,11 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | 九组基础流程及十二组助手联调 | 1229 | 59 |
+| `python scripts/three_zones.py --all` | 九组基础流程、十二组助手联调及一次重启验收 | 1275 | 61 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 13 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 21 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 14 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 22 组。新增的 [reattach](REATTACH.md) 使用两个外层会话，计 46 次交互。三次管理子进程替换不另计会话。默认九组的 JSON 字段保持不变。
 
 ### 分别复测
 

@@ -45,6 +45,7 @@ def exercise(binary, root, *, include_all=False):
     cases = [(*case, 1) for case in CASES]
     if include_all:
         cases.extend(ASSISTANT_CASES)
+        cases.append(("reattach", "三次重启工作区，续传并按原站任务编号领取 ZIP", 46, 2, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:
@@ -77,7 +78,7 @@ def exercise(binary, root, *, include_all=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调")
+    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调和工作区重启验收")
     parser.add_argument("--json", action="store_true", help="向标准输出写入汇总 JSON，过程写入标准错误")
     args = parser.parse_args()
     with redirect_stdout(sys.stderr if args.json else sys.stdout):

@@ -120,6 +120,13 @@ func (j *journal) valid() bool {
 
 func Restore(raw []byte) (*Bridge, error) { return RestoreWithClock(raw, time.Now) }
 func RestoreWithClock(raw []byte, now func() time.Time) (*Bridge, error) {
+	return RestoreWithPendingJobs(raw, now, nil)
+}
+
+// RestoreWithPendingJobs keeps a direct submission in flight only when the
+// caller still has a station job for the exact queue head returned by Pending.
+// A retry token or an accepted assistant request already has its own receipt.
+func RestoreWithPendingJobs(raw []byte, now func() time.Time, keep []Receipt) (*Bridge, error) {
 	if len(raw) > maxSnapshot {
 		return nil, ErrSnapshot
 	}
@@ -134,14 +141,36 @@ func RestoreWithClock(raw []byte, now func() time.Time) (*Bridge, error) {
 	if e != nil || !bytes.Equal(bytes.TrimSpace(raw), canonical) {
 		return nil, ErrSnapshot
 	}
+	if len(keep) > len(j.Queue) {
+		return nil, ErrSnapshot
+	}
+	jobs := make(map[string]Receipt, len(keep))
+	for _, r := range keep {
+		if _, exists := jobs[r.ID]; exists {
+			return nil, ErrSnapshot
+		}
+		jobs[r.ID] = r
+	}
 	b.data = j
 	for i := 0; i < len(b.data.Queue); {
 		q := b.data.Queue[i]
-		if q.Phase == "sending" && q.RetryID == "" {
+		uncertain := q.Phase == "sending" && q.RetryID == ""
+		if expected, ok := jobs[q.Receipt.ID]; ok {
+			// A promoted head may have entered the queue at position > 1.
+			// valid() requires every sending item to be first in its session.
+			q.Receipt.Position = 1
+			if !uncertain || q.Receipt != expected {
+				return nil, ErrSnapshot
+			}
+			delete(jobs, expected.ID)
+		} else if uncertain {
 			b.finish(i, "error", "上次提交的结果无法确认，已停止自动重发。")
 			continue
 		}
 		i++
+	}
+	if len(jobs) != 0 {
+		return nil, ErrSnapshot
 	}
 	return b, nil
 }

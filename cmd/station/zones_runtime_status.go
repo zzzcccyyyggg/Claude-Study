@@ -23,7 +23,7 @@ func (z *zoneSession) runtimeStatus(ctx context.Context, q zoneInput) (row, erro
 		if !z.manager.CanCollectStationJob(z.comm, z.work, n) {
 			continue
 		}
-		stations = append(stations, row{"slot": n, "process": s.worker != nil, "connected": s.gateway.LocalStatus().Online, "outstanding": z.stationInUse(n)})
+		stations = append(stations, row{"slot": n, "process": s.worker != nil || s.proxy != nil, "connected": s.liveStatus().Online, "outstanding": z.stationInUse(n)})
 	}
 	out := row{"action": "runtime-status", "work": z.work, "comm": z.comm, "stations": stations}
 	if z.cli != nil {

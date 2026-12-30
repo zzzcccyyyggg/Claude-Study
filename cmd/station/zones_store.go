@@ -43,7 +43,15 @@ func (p *savedZones) checksum() [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-func (s *zoneSession) save(store *wxbridge.Store, id string) error {
+// The supervisor can keep the writer lock while replacing its workspace child.
+type zoneStorage interface {
+	Created() bool
+	ReadBytes(string) ([]byte, error)
+	Save(string, any) error
+	Close() error
+}
+
+func (s *zoneSession) save(store zoneStorage, id string) error {
 	if !s.roomForRecovery(id) {
 		return errHistoryCapacity
 	}
@@ -89,7 +97,7 @@ func loadStoredForExport(ctx context.Context, s *wxbridge.Store) (*zoneSession, 
 	return readStoredHost(ctx, s, false, false, true)
 }
 
-func readStoredHost(ctx context.Context, s *wxbridge.Store, newDir, empty, export bool) (*zoneSession, error) {
+func readStoredHost(ctx context.Context, s zoneStorage, newDir, empty, export bool) (*zoneSession, error) {
 	var prev savedZones
 	raw, err := s.ReadBytes("session.json")
 	if errors.Is(err, os.ErrNotExist) && newDir && s.Created() {
@@ -189,25 +197,34 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 	in.Buffer(make([]byte, 4096), historyLimit)
 	out := json.NewEncoder(w)
 	for in.Scan() {
-		var q zoneInput
-		var reply row
-		switch {
-		case station.DecodeStrict(in.Bytes(), &q) != nil || len(in.Bytes()) > 512<<10 && !q.carriesFile() || q.Op == "resume" || q.Op == "checkpoint":
-			reply = row{"action": "error", "error": "此输入不能写入持久会话"}
-		default:
-			reply, e = z.persistEvent(ctx, q)
-			if e != nil {
-				if z.fenced {
-					return e
-				}
-				reply = row{"action": "error", "error": e.Error()}
-			}
+		reply, err := z.storedRequest(ctx, in.Bytes())
+		if err != nil {
+			return err
 		}
 		if e = out.Encode(reply); e != nil {
 			return e
 		}
 	}
 	return in.Err()
+}
+
+func (z *zoneSession) storedRequest(ctx context.Context, raw []byte) (row, error) {
+	var e error
+	var q zoneInput
+	var reply row
+	switch {
+	case station.DecodeStrict(raw, &q) != nil || len(raw) > 512<<10 && !q.carriesFile() || q.Op == "resume" || q.Op == "checkpoint":
+		reply = row{"action": "error", "error": "此输入不能写入持久会话"}
+	default:
+		reply, e = z.persistEvent(ctx, q)
+		if e != nil {
+			if z.fenced {
+				return nil, e
+			}
+			reply = row{"action": "error", "error": e.Error()}
+		}
+	}
+	return reply, nil
 }
 
 // persistEvent is shared by the streaming CLI and the stored panel. Once

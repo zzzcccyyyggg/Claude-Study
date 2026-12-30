@@ -359,7 +359,7 @@ func (s *localSlot) receiveOutput(ctx context.Context, t *labTask, file station.
 		return data, response.Trace, nil
 	}
 	data, trace, err := s.gateway.GetLocalBlocksVia(ctx, s.seq, file.Path, file.Bytes, receive)
-	if !gate.IsLocalDisconnect(err) && ctx.Err() == nil {
+	if !gate.IsLocalDisconnect(err) && !errors.Is(err, gate.ErrLocalBusy) && ctx.Err() == nil {
 		s.clearReceiver(t.ID)
 	}
 	return data, trace, err

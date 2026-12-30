@@ -160,6 +160,10 @@ func startStationProcessMode(cmd *exec.Cmd, vm bool) (*localSlot, error) {
 }
 
 func (s *localSlot) close() {
+	if s.proxy != nil {
+		_, _ = s.remote(stationCall{Op: "close"}, nil)
+		return
+	}
 	s.gateway.Close()
 	if s.worker != nil {
 		s.cleanup()
@@ -180,7 +184,7 @@ func (s *localSlot) close() {
 }
 
 func (s *localSlot) disconnected() bool {
-	return s.worker != nil && !s.gateway.LocalStatus().Online
+	return (s.worker != nil || s.proxy != nil) && !s.liveStatus().Online
 }
 
 func (z *zoneSession) stationInUse(slot int) bool {

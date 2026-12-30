@@ -218,6 +218,8 @@ func run() error {
 		switch os.Args[1] {
 		case "-offline-vm-station-worker":
 			return stationWorkerMode("", true)
+		case "-offline-workspace-worker":
+			return workspaceWorker()
 		case "-offline-pc-receiver":
 			return pcDownloadWorker()
 		case "-offline-xfer-worker":
@@ -248,6 +250,9 @@ func run() error {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "-zones-orca" {
 		return runLocalOrca(ctx, os.Args[2:], os.Stdin, os.Stdout)
+	}
+	if len(os.Args) == 3 && (os.Args[1] == "-offline-zones-supervised" || os.Args[1] == "-offline-zones-empty-supervised") {
+		return runSupervised(ctx, os.Stdin, os.Stdout, os.Args[2], os.Args[1] == "-offline-zones-empty-supervised")
 	}
 	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-store" {
 		return runStored(ctx, os.Stdin, os.Stdout, os.Args[2])

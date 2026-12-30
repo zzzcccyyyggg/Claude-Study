@@ -4,17 +4,17 @@
 
 **[运行联调](#运行联调) · [打开本机面板](#打开本机面板) · [逐步看消息和回执](docs/ZONES.md) · [分区覆盖](docs/ZONE-COVERAGE.md) · [站端功能表](docs/COVERAGE.md) · [验证记录](docs/VALIDATION.md)**
 
-本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器在主进程运行。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。默认助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
+本项目依据留存部署、公开参考实现和二进制行为独立重写。当前可在本机运行三部分的离线组合。微信通信区接收合成事件或本地测试截图。工作区管理器默认在主进程运行，也可以[独立重启并接回原站任务](docs/REATTACH.md)。[隔离区模拟助手、文件收发和算力站](docs/WORKERS.md)分别在独立子进程运行。默认助手从测试输入或本轮算力结果生成终端回执，算力站实际打包和校验测试文件。真实账号、宿主机隔离、线上模型会话、跨机配对和生产安装仍有缺口。
 
 ## 运行联调
 
-在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 21 组联调**。
+在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 22 组联调**。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。通过时共 **1229 次交互、59 个有效会话**。脚本只使用合成数据和临时目录。
+脚本先跑九组三区流程，再用本地测试助手验证两种 ZIP 交接、七种工作树配置和三种多目标配置。最后一组在上传中断、提交后和下载中断时分别重启工作区，检查原私聊能否领到同一份 ZIP。通过时共 **1275 次交互、61 个有效会话**。脚本只使用合成数据和临时目录。
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -133,6 +133,7 @@ flowchart LR
 | [并行私聊和群聊，重启后继续等待原回合](docs/WORKERS.md) | `python scripts/workers.py` |
 | [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
 | [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
+| [上传、受理和下载时分别重启工作区，按原编号领取](docs/REATTACH.md) | `python scripts/reattach.py` |
 | [恢复聊天记录，核对磁盘收件、独立站端和重启领取](docs/RUNTIME.md) | `python scripts/runtime.py` |
 | [原文存档、失败重试、跨进程恢复和到期清理](docs/ARCHIVES.md) | `python scripts/archives.py` |
 | [微信窗口五点校准和恢复](docs/CALIBRATION.md) | `python scripts/calibration.py` |

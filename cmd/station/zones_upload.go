@@ -57,6 +57,7 @@ func (t *zoneTurn) keepUpload(q zoneInput, slot int, s *localSlot, attempt *uplo
 // Keep the original directory across retry even if other jobs and polling
 // requests advanced the message counter. Files before first were committed.
 type uploadAttempt struct {
+	request                        string
 	batch                          uint64
 	first                          int
 	interrupt, resuming, restarted bool

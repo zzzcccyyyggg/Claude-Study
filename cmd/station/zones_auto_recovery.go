@@ -6,6 +6,9 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"time"
+
+	"wscompute/orca"
 )
 
 // Do not commit a store image that could not record its own cold start.
@@ -78,6 +81,35 @@ func (z *zoneSession) autoRecover(ctx context.Context, q zoneInput) (row, error)
 	return out, nil
 }
 
+// Only restart the handoff queue. A cold start may already have confirmed
+// that the station owns some direct submissions. Manual recovery passes nil.
+func (z *zoneSession) recoverQueue(keep []orca.Receipt) (row, error) {
+	saved, err := z.queue.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	restored, err := orca.RestoreWithPendingJobs(saved, func() time.Time { return z.now }, keep)
+	if err != nil {
+		return nil, err
+	}
+	pending := z.queue.Pending()
+	z.queue = restored
+	for _, p := range pending {
+		if _, ok := restored.Progress(p.ID); ok {
+			continue
+		}
+		if t := z.turns[p.ID]; t != nil {
+			z.completed(t, false)
+			t.closeTransfer()
+			t.inputs = nil
+			t.output = nil
+			t.canCompute = false
+			z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
+		}
+	}
+	return row{"action": "recovered", "pending": len(z.turns)}, nil
+}
+
 // A cold start covers inactive routes as well as the selected route. Use
 // queue order within each allocation and keep the selected route unchanged.
 // An opaque retry ID means the handoff can still be reconciled by the owner.
@@ -96,6 +128,7 @@ func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
 			reset++
 		}
 		start := len(ids)
+		var keep []orca.Receipt
 		for _, item := range r.queue.Pending() {
 			p, ok := r.queue.Progress(item.ID)
 			if !ok {
@@ -105,8 +138,12 @@ func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
 				continue
 			}
 			t := r.turns[item.ID]
-			if t == nil || t.work != r.work || t.session != item.Session || t.thread != item.Sender || t.agent != item.Agent {
+			if t == nil || t.id != item.ID || t.work != r.work || t.work != item.Workspace || t.session != item.Session || t.thread != item.Sender || t.agent != item.Agent {
 				return nil, errRestore
+			}
+			if t.job != nil {
+				keep = append(keep, item)
+				continue
 			}
 			ids = append(ids, item.ID)
 		}
@@ -114,7 +151,7 @@ func (z *zoneSession) recoverUncertain(ctx context.Context) (row, error) {
 			continue
 		}
 		z.zoneRoute = r
-		if _, e := z.step(ctx, zoneInput{Op: "recover"}); e != nil {
+		if _, e := z.recoverQueue(keep); e != nil {
 			return nil, e
 		}
 	}

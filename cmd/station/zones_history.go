@@ -192,7 +192,14 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.replaying = false
 	z.history = &h
 	z.pairs.restored = true
-	if e := z.resolveStationSnapshot(); e != nil {
+	// Only a live parent holding the original store lock and its station
+	// channels can supply a handover. Exported snapshots always start cold.
+	if pipe, ok := ctx.Value(handoverKey{}).(*workspacePipe); ok && pipe.boot.Warm {
+		if err := pipe.reattach(z); err != nil {
+			z.close()
+			return nil, err
+		}
+	} else if e := z.resolveStationSnapshot(); e != nil {
 		z.close()
 		return nil, e
 	}

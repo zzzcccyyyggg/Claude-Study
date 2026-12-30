@@ -373,3 +373,34 @@ func TestLocalFolderDownloadDisconnectClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadBusyOnGrantOrReceiverLane(t *testing.T) {
+	r := new(Replay)
+	for range len(r.window.stamps) {
+		r.window.take(time.Now().Add(time.Minute))
+	}
+	ctx := t.Context()
+	if _, _, e := r.GetLocalBlocks(ctx, 41, downloadPath, station.InlineBytes+1); !errors.Is(e, ErrLocalBusy) {
+		t.Fatal(e)
+	}
+	grant := DownloadGrant{Token: "test", Lanes: 1}
+	worker := func(ctx context.Context, g DownloadGrant, serve func(net.Conn)) ([]byte, []string, error) {
+		a, b := net.Pipe()
+		defer a.Close()
+		go serve(b)
+		mustSend(t, a, "xfer.pc", 0, proto.XferAttach{Xfer: g.Token})
+		msg := mustRead(t, a)
+		if !errors.Is(localFolderError(msg), ErrLocalBusy) {
+			t.Fatal(msg)
+		}
+		return nil, []string{"xfer.pc"}, io.EOF
+	}
+	_, _, err := r.receiveFromWorker(ctx, grant, worker)
+	if !errors.Is(err, ErrLocalBusy) || IsLocalDisconnect(err) {
+		t.Fatal(err)
+	}
+	spoof, _ := proto.NewMsg("error", 0, proto.ErrorBody{Code: "invalid", Msg: ErrLocalBusy.Error()})
+	if errors.Is(localFolderError(spoof), ErrLocalBusy) {
+		t.Fatal("classified by error text")
+	}
+}

@@ -34,9 +34,15 @@ func (r *Replay) recordFolderTransfer(kind string, size int64, started time.Time
 	r.peer.mu.Unlock()
 }
 
+// ErrLocalBusy is a temporary refusal, not a terminal job outcome.
+var ErrLocalBusy = errors.New("算力站正忙，请稍后再试")
+
 func localFolderError(m proto.Msg) error {
 	var body proto.ErrorBody
 	if m.T == "error" && m.Decode(&body) == nil {
+		if body.Code == "busy" {
+			return ErrLocalBusy
+		}
 		return fmt.Errorf("%s %s", body.Code, body.Msg)
 	}
 	return errors.New("分块传输回复无效")

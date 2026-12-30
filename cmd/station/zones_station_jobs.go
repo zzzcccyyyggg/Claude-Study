@@ -31,7 +31,14 @@ func validSlotJob(id, task, state string) bool {
 	return slotJobID.MatchString(id) && !strings.HasPrefix(id, "vm-") && task != "" && (slotJobPending(state) || state == "done" || state == "failed" || state == "cancelled")
 }
 
-func (s *localSlot) forget(id string) { s.clearReceiver(id); delete(s.checks, id) }
+func (s *localSlot) forget(id string) {
+	if s.proxy != nil {
+		_, _ = s.remote(stationCall{Op: "forget", ID: id}, nil)
+		return
+	}
+	s.clearReceiver(id)
+	delete(s.checks, id)
+}
 
 // launch makes no follow-up wait/get request, even if the initial reply
 // already reports a terminal state. The caller explicitly collects via wait.
@@ -116,6 +123,10 @@ func (s *localSlot) list(ctx context.Context) ([]proto.ActiveJob, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
+	if s.proxy != nil {
+		v, e := s.remote(stationCall{Op: "list"}, nil)
+		return v.Jobs, e
+	}
 	var reply struct {
 		Jobs []proto.ActiveJob `json:"jobs"`
 	}
@@ -150,6 +161,9 @@ func (s *localSlot) cancel(ctx context.Context, id string) (labTask, error) {
 }
 
 func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, error) {
+	if s.proxy != nil {
+		return s.remoteAction(ctx, action, id)
+	}
 	ref, ok := s.checks[id]
 	if !ok || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" {
 		return labTask{}, errSlotJob
@@ -179,6 +193,9 @@ func (s *localSlot) run(ctx context.Context, kind string, files []labFile, param
 }
 
 func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *uploadAttempt, kind string, files []labFile, params ...string) (labTask, error) {
+	if s.proxy != nil {
+		return s.remoteRun(ctx, background, attempt, kind, files, params)
+	}
 	var job station.JobInfo
 	t, e := s.submitFixed(ctx, &job, attempt, kind, files, params...)
 	if background {

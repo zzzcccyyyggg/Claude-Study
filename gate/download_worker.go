@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 	"wscompute/proto"
 	"wscompute/station"
@@ -48,6 +49,9 @@ func (r *Replay) receiveFromWorker(ctx context.Context, info DownloadGrant, work
 	if controlPC == nil {
 		controlPC = &control{replay: r}
 	}
+	// A throttled attachment may only show up as a closed receiver
+	// stream in the child. Preserve the gate's own refusal independently.
+	var throttled atomic.Bool
 	serve := func(conn net.Conn) {
 		defer conn.Close()
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -62,6 +66,7 @@ func (r *Replay) receiveFromWorker(ctx context.Context, info DownloadGrant, work
 			return
 		}
 		if !r.window.allow() {
+			throttled.Store(true)
 			reply, _ := tooManyRequests(first)
 			_ = proto.WriteMsg(conn, reply)
 			return
@@ -70,6 +75,9 @@ func (r *Replay) receiveFromWorker(ctx context.Context, info DownloadGrant, work
 	}
 	data, trace, err := worker(ctx, info, serve)
 	if err != nil {
+		if throttled.Load() {
+			err = ErrLocalBusy
+		}
 		return nil, trace, r.downloadWireError(ctx, err)
 	}
 	// The process cannot attest its own bytes. Match the original station's

@@ -16,6 +16,7 @@ import (
 
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
+	proxy     *slotProxy
 	vmEnabled bool
 	receivers map[string]receiverScratch
 	worker    *os.Process
@@ -107,6 +108,10 @@ func (s *localSlot) configure(ctx context.Context, next proto.WorkspaceRegion) e
 	if !next.Valid() {
 		return errors.New("无效的工作区区域设置")
 	}
+	if s.proxy != nil {
+		_, e := s.remote(stationCall{Op: "configure", Region: next}, nil)
+		return e
+	}
 	if s.region == next {
 		return nil
 	}
@@ -170,6 +175,9 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 	if r.T == "error" {
 		var body proto.ErrorBody
 		if r.Decode(&body) == nil {
+			if body.Code == "busy" {
+				return gate.ErrLocalBusy
+			}
 			return fmt.Errorf("%s %s", body.Code, body.Msg)
 		}
 	}

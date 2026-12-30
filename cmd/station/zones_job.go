@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -183,6 +184,19 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		job, failed = z.outcome.Job, z.outcome.Failed
 		z.outcome = nil
 	} else {
+		// pc checks the selected station first. Only "notfound" can
+		// fall through to another station. Attribution lets us skip a
+		// negative lookup, but an offline first hop is not a miss.
+		current, selectionErr := z.manager.SelectStation(t.work, 0)
+		if selectionErr != nil {
+			return nil, errNoTurn
+		}
+		if current.Slot != t.stationSlot {
+			first := z.slots[current.Slot]
+			if !current.Online || current.Expired || first != nil && first.disconnected() {
+				return nil, errors.New("当前选择的算力站离线，请恢复连接或切换到原站后重试。")
+			}
+		}
 		s := z.slots[t.stationSlot]
 		if s == nil {
 			return nil, errNoTurn
@@ -206,6 +220,11 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				if run.Err() != nil {
 					return nil, run.Err()
 				}
+				// A refusal of wait, get or a download lane says nothing
+				// about the task. Keep its receipt and any checked blocks.
+				if errors.Is(err, gate.ErrLocalBusy) {
+					return nil, gate.ErrLocalBusy
+				}
 				if gate.IsLocalDisconnect(err) && !s.disconnected() && job.State == "done" && job.File == nil && job.ID == q.ID && job.Task == p.task {
 					// The job remains collectible. Do not submit it again or materialize
 					// a new receipt while only a subset of the output is available.
@@ -228,7 +247,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 			}
 			job.Trace = traces
 		}
-		snap := s.gateway.LocalStatus()
+		snap := s.lastStatus()
 		region := s.region
 		job.Status, job.Region = &snap, &region
 		if z.history != nil {
