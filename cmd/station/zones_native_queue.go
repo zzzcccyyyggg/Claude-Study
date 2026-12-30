@@ -218,6 +218,8 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	var uncertain []*zoneTurn
 	for _, p := range peers {
 		known[p.Name] = true
+		turns, haveTurns := tree[peerPath(p, "turns.json")]
+		var waiting []string
 		for _, target := range z.wechat.DispatchTargets(p.Name) {
 			key := peerPath(p, "queue/"+target.Agent+".json")
 			expected[key] = true
@@ -304,13 +306,19 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 						z.terminalOwners = map[string]string{}
 					}
 					z.terminalOwners[t.session] = t.peer
-					if !p.Group {
+					if haveTurns {
+						waiting = append(waiting, t.thread)
+					} else {
+						// Older snapshots kept only the sent queue head.
 						z.activity.Start(p.Name, t.thread, sent)
 					}
 				default:
 					return errNative
 				}
 			}
+		}
+		if haveTurns && z.activity.ImportTurns(p.Name, turns, z.turnTargets(p.Name), waiting, z.now) != nil {
+			return errNative
 		}
 	}
 	if len(meta.Tasks) != 0 {

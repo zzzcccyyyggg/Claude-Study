@@ -32,6 +32,7 @@ type hostManifest struct {
 	Names       map[string]string `json:"names,omitempty"`
 	Replay      []string          `json:"replay_only,omitempty"`
 	History     bool              `json:"with_history,omitempty"`
+	Turns       bool              `json:"with_turns,omitempty"`
 	Hashes      map[string]string `json:"sha256"`
 }
 
@@ -68,7 +69,7 @@ func checkHostFiles(tree wxbridge.BridgeTree) (hostManifest, error) {
 		}
 		return m, nil
 	}
-	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && len(m.Replay) != 0 || len(m.Hashes) != len(tree)-1 {
+	if station.DecodeStrict(index, &m) != nil || m.Version != 1 || !hostTime(m.At) || m.History != history || !history && (len(m.Replay) != 0 || m.Turns) || len(m.Hashes) != len(tree)-1 {
 		return m, errHostTree
 	}
 	for k, data := range tree {
@@ -99,12 +100,18 @@ func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
 }
 
 func (z *zoneSession) projectHost(backup, includeFiles bool) (wxbridge.BridgeTree, error) {
+	return z.projectHostFormat(backup, includeFiles, includeFiles)
+}
+
+// A backup can still contain the older projection without activity files.
+// The session transcript remains authoritative for all backup formats.
+func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool) (wxbridge.BridgeTree, error) {
 	state, e := z.manager.NativeState()
 	if e != nil {
 		return nil, errHostTree
 	}
 	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.manager.NativeLimits()}
-	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Hashes: map[string]string{}}
+	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Turns: backup && includeTurns, Hashes: map[string]string{}}
 	if includeFiles {
 		index.Next = z.serial
 		index.Allocations = make(map[string]uint32)
@@ -158,7 +165,7 @@ func (z *zoneSession) projectHost(backup, includeFiles bool) (wxbridge.BridgeTre
 			}
 			tree[hostControl(c.ID)+"mode.json"] = data
 		}
-		route, e := z.routeSnapshot(true, includeFiles, backup)
+		route, e := z.routeSnapshotWithTurns(true, includeFiles, backup, includeTurns)
 		if e != nil {
 			if !backup || !errors.Is(e, errNative) && !errors.Is(e, errHistoryCapacity) {
 				return nil, errors.Join(errHostReplay, e)

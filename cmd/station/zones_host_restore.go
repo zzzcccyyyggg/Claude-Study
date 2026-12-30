@@ -189,8 +189,10 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 		if e != nil {
 			return nil, e
 		}
-		projected, e := z.hostFiles(true)
-		if (e != nil || !maps.EqualFunc(projected, tree, bytes.Equal)) && z.preFileBackup() {
+		// Rebuild every allocation under one format. Omitting a single
+		// peer history must not be mistaken for a legacy backup.
+		projected, e := z.projectHostFormat(true, true, m.Turns)
+		if (e != nil || !maps.EqualFunc(projected, tree, bytes.Equal)) && !m.Turns && z.preFileBackup() {
 			// Earlier projections omitted file ledgers. Compare the old
 			// projection as a whole; never mix fields across the formats.
 			projected, e = z.projectHost(true, false)

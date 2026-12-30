@@ -67,7 +67,7 @@ func treeEntry(dir, leaf string, folder bool) bool {
 	}
 	if dir == ".wxbridge" || path.Dir(dir) == ".wxbridge/peers" {
 		switch leaf {
-		case "route.json", "bubbles.json", "batch.json", "pending.json", "inflight.json", "got.json", "files.json":
+		case "route.json", "bubbles.json", "batch.json", "pending.json", "inflight.json", "got.json", "files.json", "turns.json":
 			return true
 		}
 	}

@@ -280,3 +280,53 @@ func TestHostFilesNativeWithoutMetadata(t *testing.T) {
 		t.Fatal(workspace.ErrDenied)
 	}
 }
+
+func TestHostTurnProjectionVersions(t *testing.T) {
+	f := collectionStart(t, false)
+	msg := f.send(assistMessage("origin", "检查迁移"), "forward")
+	f.send(assistCommand(msg["id"].(string), ""), "assistant")
+	legacy, err := f.z.projectHostFormat(true, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.z.hostFiles(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	for key := range current {
+		if strings.HasSuffix(key, "/turns.json") {
+			name = key
+			break
+		}
+	}
+	if name == "" || legacy[name] != nil || bytes.Equal(legacy[wxbridge.HostIndexFile], current[wxbridge.HostIndexFile]) {
+		t.Fatal("expected distinct complete projections")
+	}
+	for _, tree := range []wxbridge.BridgeTree{legacy, current} {
+		g, err := readHostSnapshot(t.Context(), tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := g.hostFiles(true)
+		g.close()
+		if err != nil || !maps.EqualFunc(again, current, bytes.Equal) {
+			t.Fatal("backup did not reconstruct the original activity", err)
+		}
+	}
+	// Both internally consistent formats must be rejected if the
+	// activity flag is swapped independently of the actual files.
+	for _, tree := range []wxbridge.BridgeTree{legacy, current} {
+		index, err := checkHostFiles(tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mixed := maps.Clone(tree)
+		index.Turns = !index.Turns
+		mixed[wxbridge.HostIndexFile] = nativeJSON(index)
+		if g, err := readHostSnapshot(t.Context(), mixed); err == nil {
+			g.close()
+			t.Fatal("mixed generations")
+		}
+	}
+}

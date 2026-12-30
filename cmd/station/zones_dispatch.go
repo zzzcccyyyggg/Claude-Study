@@ -153,9 +153,7 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 	if kind == "send" && next.Next == "wait" && (next.Signal == "delivered" || next.Signal == "started") {
 		d.sent = z.now
 		d.marks = d.marks.Submitted(z.now)
-		if t.member == "" {
-			z.activity.Start(t.peer, t.thread, z.now)
-		}
+		z.activity.Start(t.peer, t.thread, z.now)
 		if !z.legacyEvents && d.lastProblem == "unreachable" {
 			z.progress(t, "reconnected", "又连上工作区了", true)
 		}

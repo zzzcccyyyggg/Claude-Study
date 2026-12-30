@@ -8,15 +8,17 @@
 
 ## 先跑一条完整链路
 
-安装 Go 1.26+ 和 Python 3.10+ 后，在仓库根目录执行以下命令。它只编译一次，依次验证未读会话与消息派发、配对与撤权、四分区迁移、待发附件、原会话领取，以及下载和上传中断后的续传。全程使用临时目录和合成消息。
+安装 Go 1.26+ 和 Python 3.10+ 后，在仓库根目录执行以下命令。它只编译一次，依次验证未读会话与消息派发、配对与撤权、四分区迁移、待发附件、原会话领取、双向断点续传和迁移后延迟生成的文件归属。全程使用临时目录和合成消息。
 
 ```sh
 python scripts/three_zones.py
 ```
 
-七组都通过时，会看到 **480 次交互，31 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
+八组都通过时，会看到 **613 次交互，41 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
 
 **跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 36 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
+
+**会话结束后才生成的文件交给谁？** 运行 `python scripts/turns.py`。两个联系人先后完成对话，调换名单顺序后迁移。任务结束后第 60 秒生成的文件仍交给原联系人，第 61 秒的文件留在工作区。两人的时间窗口重叠时只发提醒。[查看边界和撤权规则](docs/TURNS.md)。
 
 **只跑多分区示例**可直接运行 `python scripts/host_files.py`。示例使用两个工作区、两个通信区和不同的算力站。先让甲区保留待确认消息、乙区接收附件，再导出、移除源目录并恢复。最终核对站点选择、文件摘要、跨区拒领和重启回执。详见[整机目录与恢复](docs/HOST-FILES.md)。
 
@@ -126,6 +128,7 @@ flowchart LR
 | [恢复微信待发文件，核对同名替换与重复投递](docs/STAGED-FILES.md) | `python scripts/staged_files.py` |
 | [两次迁移后确认同一份算力站成果](docs/STAGED-FILES.md) | `python scripts/offer_files.py` |
 | [复查通信区创建重试、巡检补配与撤权](docs/PAIR-RETRY.md) | `python scripts/pair_retry.py` |
+| [迁移后延迟生成的文件归属](docs/TURNS.md) | `python scripts/turns.py` |
 | [上传中断后补齐缺块并取回结果](docs/STATION-CHUNKS.md#从上传中断继续打包) | `python scripts/upload_resume.py` |
 | [三路上传、两路下载与接收进程重启](docs/STATION-CHUNKS.md#分块中断与续传) | `python scripts/resume.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |

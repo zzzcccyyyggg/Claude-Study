@@ -190,7 +190,7 @@ func (z *zoneSession) visibleOutputs(peer string) ([]string, error) {
 // instant. Queuing, waiting for a connection and cancelled unsent turns
 // must never make a contact the owner of a file.
 func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
-	if t == nil || t.member != "" {
+	if t == nil {
 		return
 	}
 	if t.dispatch.sent.IsZero() {
@@ -200,7 +200,8 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		z.activity.Start(t.peer, t.thread, z.now)
 	}
 	z.activity.End(t.peer, t.thread, z.now)
-	if !answered || z.outputs == nil {
+	// Groups keep their own activity history but never receive files.
+	if t.member != "" || !answered || z.outputs == nil {
 		return
 	}
 	reply, ok := z.queue.PendingReply(t.id)

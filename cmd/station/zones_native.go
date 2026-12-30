@@ -160,6 +160,10 @@ func (z *zoneSession) nativeRouteSnapshot(host bool) (wxbridge.BridgeTree, error
 }
 
 func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.BridgeTree, error) {
+	return z.routeSnapshotWithTurns(host, includeFiles, backup, includeFiles)
+}
+
+func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, includeTurns bool) (wxbridge.BridgeTree, error) {
 	if z.wechat == nil || !host && z.manager.Authorize(z.comm, z.work) != nil || z.yield.Blocked() || z.roster == "" {
 		return nil, errNative
 	}
@@ -229,6 +233,11 @@ func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.B
 	meta := newNativeIndex(z.now)
 	if e := z.exportNativeQueues(tree, meta, includeFiles, backup); e != nil {
 		return nil, e
+	}
+	if includeTurns {
+		if e := z.exportNativeTurns(tree); e != nil {
+			return nil, e
+		}
 	}
 	if includeFiles {
 		if e := z.storeNativeFiles(tree, meta); e != nil {
@@ -360,7 +369,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			return errNative
 		}
 		switch key {
-		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json", nativeRoot + "got.json", nativeRoot + "files.json":
+		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json", nativeRoot + "got.json", nativeRoot + "files.json", nativeRoot + "turns.json":
 			if !live[path.Dir(key)] {
 				return errNative
 			}
