@@ -117,7 +117,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	ref := slotJobCheck{task: kind}
 	if kind == "文件校验" {
 		if staged != nil {
-			info := staged.entries[attempt.sources[0]]
+			_, info, _ := staged.source(attempt.sources[0])
 			ref.name, ref.size, ref.digest = path.Base(attempt.sources[0]), info.size, info.digest
 		} else {
 			ref.name = files[0].Name

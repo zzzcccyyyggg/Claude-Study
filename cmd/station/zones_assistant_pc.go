@@ -60,7 +60,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return bad()
 		}
 		switch cmd.Op {
-		case "jobs", "select", "pc-stations", "pc-status":
+		case "jobs", "select", "pc-stations", "pc-status", "pc-tasks":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot}
 			if cmd.JSON {
 				out.Mode = "json"
@@ -72,11 +72,14 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
-		case "pc-put", "pc-mv", "pc-rm":
+		case "pc-put", "pc-mv", "pc-rm", "pc-vm-put", "pc-vm-get", "pc-vm-stop":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" || t.stationJobID != "" {
 				return bad()
 			}
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
+			if cmd.Yes {
+				out.Mode = "yes"
+			}
 			if cmd.Force {
 				out.Mode = "f"
 			}

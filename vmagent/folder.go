@@ -19,12 +19,15 @@ import (
 // objects below the dedicated offline station tree can be addressed.
 type FolderService struct {
 	*FileArea
-	tools     *desktopTools
-	parts     *os.Root
-	running   map[string]*folderTransfer
-	known     map[string]string
-	now       func() time.Time
-	nextSweep time.Time
+	// ArchivePath may be set before serving to remove a private staging
+	// prefix. It affects ZIP names only. Reads still use the original paths.
+	ArchivePath func(string) string
+	tools       *desktopTools
+	parts       *os.Root
+	running     map[string]*folderTransfer
+	known       map[string]string
+	now         func() time.Time
+	nextSweep   time.Time
 }
 
 func OpenFolderService(area *FileArea) (*FolderService, error) {

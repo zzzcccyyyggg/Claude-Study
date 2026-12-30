@@ -96,6 +96,7 @@ func openStationFolder(tools string) (*vmagent.FolderService, func(), error) {
 		os.RemoveAll(dir)
 		return nil, nil, e
 	}
+	f.ArchivePath = pcArchivePath
 	cleanup := func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
 	if tools != "" {
 		if e = f.UseWindowsTools(tools); e != nil {

@@ -74,7 +74,7 @@ func (s *localSlot) stagedFolder(ctx context.Context, st *pcStage, q pcFolderReq
 // needs a merged view of the two independent trees.
 func (s *localSlot) stageWithResult(ctx context.Context, st *pcStage, f stationFolder, q pcFolderRequest) (*pcFolderReply, error) {
 	v, err := s.stagedFolder(ctx, st, q)
-	if err != nil || q.Path != "" || f.result == "" {
+	if err != nil || q.Path != "" || !f.hasResult() {
 		return v, err
 	}
 	if v.List != nil {

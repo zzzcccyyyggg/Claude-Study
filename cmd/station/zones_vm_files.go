@@ -178,26 +178,9 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 	if err != nil {
 		return t, err
 	}
-	var st proto.PcStatus
-	if err = s.call(&t, "status", struct{}{}, &st); err != nil {
-		return t, err
-	}
-	t.Status = &st
-	ensure, err := vmFileStartup(st)
+	st, err := s.ensureCopyGuest(ctx, &t)
 	if err != nil {
 		return t, err
-	}
-	if ensure {
-		if err = ctx.Err(); err != nil {
-			return t, err
-		}
-		if err = s.call(&t, "vm.ensure", struct{}{}, &struct{}{}); err != nil {
-			return t, err
-		}
-		st = s.gateway.LocalStatus()
-	}
-	if !vmFilesAllowed(st) || st.VMState != "running" {
-		return t, errors.New("虚拟机尚未就绪")
 	}
 
 	var id [16]byte
@@ -212,6 +195,7 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 			}
 		}
 		st = s.gateway.LocalStatus()
+		t.Status = &st
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -270,4 +254,30 @@ func (s *localSlot) vmFiles(ctx context.Context, mode, name string, data []byte)
 	}
 	t.State = "done"
 	return t, nil
+}
+
+func (s *localSlot) ensureCopyGuest(ctx context.Context, t *labTask) (proto.PcStatus, error) {
+	var st proto.PcStatus
+	var err error
+	if err = s.call(t, "status", struct{}{}, &st); err != nil {
+		return st, err
+	}
+	defer func() { t.Status = &st }()
+	ensure, err := vmFileStartup(st)
+	if err != nil {
+		return st, err
+	}
+	if ensure {
+		if err = ctx.Err(); err != nil {
+			return st, err
+		}
+		if err = s.call(t, "vm.ensure", struct{}{}, &struct{}{}); err != nil {
+			return st, err
+		}
+		st = s.gateway.LocalStatus()
+	}
+	if !vmFilesAllowed(st) || st.VMState != "running" {
+		return st, errors.New("虚拟机尚未就绪")
+	}
+	return st, nil
 }

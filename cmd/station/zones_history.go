@@ -238,7 +238,8 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
+	if q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
+		q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
 		return nil, errNoTurn
 	}
 	var queryOwner *zoneTurn
@@ -254,6 +255,14 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errNoTurn
 		}
 		switch q.Op {
+		case "pc-tasks":
+			return z.pcTasks(q)
+		case "pc-vm-put", "pc-vm-get", "pc-vm-stop":
+			return z.pcVM(ctx, q)
+		case "pc-get":
+			if len(q.Params) == 2 && flatPCResult(q.Params[0]) {
+				return z.pcVM(ctx, q)
+			}
 		case "pc-mv", "pc-rm":
 			return z.pcManage(ctx, q)
 		case "pc-put":

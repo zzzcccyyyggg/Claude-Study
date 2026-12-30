@@ -21,6 +21,8 @@ type pcStage struct {
 	request, prefix, job string
 	entries              map[string]pcStagedFile
 	dirs                 map[string]bool
+	guests               map[string]pcVMFile
+	results              map[string]pcStagedFile
 }
 type pcStagedFile struct {
 	size   int64

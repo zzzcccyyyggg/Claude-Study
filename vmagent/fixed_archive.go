@@ -67,7 +67,14 @@ func memberNames(files []string) ([]string, error) {
 	return out, nil
 }
 func (f *FolderService) pack(ctx context.Context, w io.Writer, files []string) error {
-	names, e := memberNames(files)
+	display := files
+	if f.ArchivePath != nil {
+		display = make([]string, len(files))
+		for i, name := range files {
+			display[i] = f.ArchivePath(name)
+		}
+	}
+	names, e := memberNames(display)
 	if e != nil {
 		return e
 	}

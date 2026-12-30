@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"wscompute/station"
@@ -12,6 +13,20 @@ import (
 // References are used only for a single dispatch. The durable event is the
 // normal compute outcome, so replay cannot open an expired station folder.
 type pcPreparedPaths struct{}
+
+// A VM result lives directly under 成果, outside the private input batch.
+// Remove exactly one generated prefix before finding the shared directory
+// of the archive members. Preserve all logical user subdirectories.
+func pcArchivePath(name string) string {
+	tail, found := strings.CutPrefix(name, "素材/批次-")
+	if found {
+		batch, relative, ok := strings.Cut(tail, "/")
+		if n, err := strconv.ParseUint(batch, 10, 64); ok && err == nil && batchDir(n)+relative == name {
+			return relative
+		}
+	}
+	return name
+}
 
 func (z *zoneSession) pcPreparedRun(ctx context.Context, q zoneInput) (context.Context, zoneInput, error) {
 	t, n, err := z.pcFolderOwner(q)
@@ -25,6 +40,15 @@ func (z *zoneSession) pcPreparedRun(ctx context.Context, q zoneInput) (context.C
 	count, e := s.pcPlan(t.id, q.Task, q.Params)
 	if e != nil || count < 1 || count > len(q.Params) {
 		return ctx, q, errNoTurn
+	}
+	for _, name := range q.Params[:count] {
+		if flatPCResult(name) {
+			slot, e := z.manager.RouteVMFiles(z.comm, t.work, n)
+			if !s.vmEnabled || e != nil || slot.Slot != n || !vmFilesAllowed(s.gateway.LocalStatus()) {
+				return ctx, q, errNoTurn
+			}
+			break
+		}
 	}
 	ctx = context.WithValue(ctx, pcPreparedPaths{}, slices.Clone(q.Params[:count]))
 	q.Params = slices.Clone(q.Params[count:])
@@ -44,7 +68,7 @@ func (s *localSlot) pcPlan(id, kind string, args []string) (int, error) {
 		return 0, errNoTurn
 	}
 	for i, p := range args {
-		if _, ok := st.entries[p]; !ok {
+		if _, _, ok := st.source(p); !ok {
 			break
 		}
 		if _, _, err := st.task(kind, args[:i+1], args[i+1:]); err == nil {
@@ -52,6 +76,17 @@ func (s *localSlot) pcPlan(id, kind string, args []string) (int, error) {
 		}
 	}
 	return 0, errNoTurn
+}
+
+// Only the station's receipt can make a guest result a task input.
+// The caller cannot choose the physical prefix of staged attachments.
+func (st *pcStage) source(name string) (string, pcStagedFile, bool) {
+	if flatPCResult(name) {
+		meta, ok := st.results[name]
+		return name, meta, ok
+	}
+	meta, ok := st.entries[name]
+	return st.prefix + name, meta, ok
 }
 
 func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest, []string, error) {
@@ -64,7 +99,7 @@ func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest,
 	var files []labFile
 	seen := map[string]bool{}
 	for _, p := range src {
-		if _, ok := st.entries[p]; !ok || !strings.Contains(p, "/") {
+		if _, _, ok := st.source(p); !ok || !strings.Contains(p, "/") {
 			return bad()
 		}
 		key := pcZIPKey(path.Base(p))
@@ -84,7 +119,7 @@ func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest,
 		return bad()
 	}
 	for i, p := range src {
-		paths[i] = st.prefix + p
+		paths[i], _, _ = st.source(p)
 		q.Args[i] = paths[i]
 	}
 	if q.Validate() != nil {

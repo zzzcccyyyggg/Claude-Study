@@ -65,10 +65,12 @@ func parsePCFileCommand(c pcCommand, args []string) (pcCommand, error) {
 	return c, nil
 }
 
+func flatPCResult(rel string) bool { return path.Dir(rel) == "成果" }
+
 func validPCNames(rel, dest string) bool {
 	clean, e := station.CleanRel(rel)
 	base := path.Base(rel)
-	return e == nil && clean == rel && strings.HasPrefix(rel, "成果/unpacked-") &&
+	return e == nil && clean == rel && (flatPCResult(rel) || strings.HasPrefix(rel, "成果/unpacked-")) &&
 		station.ValidSharedName(dest) && !station.InternalLeaf(dest) && wxbridge.VisibleOutputName(dest) && wxbridge.VisibleOutputName(base) &&
 		path.Ext(base) != "" && strings.EqualFold(path.Ext(base), path.Ext(dest))
 }

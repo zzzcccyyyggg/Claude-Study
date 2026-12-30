@@ -17,6 +17,7 @@ type pcCommand struct {
 	Job        string
 	JSON       bool
 	Force      bool
+	Yes        bool
 	Recursive  bool
 }
 
@@ -42,6 +43,14 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		args = args[2:]
 	}
 	switch args[0] {
+	case "tasks":
+		if len(args) != 1 {
+			return pcCommand{}, errNoTurn
+		}
+		c.Op = "pc-tasks"
+		return c, nil
+	case "vm":
+		return parsePCVM(c, args[1:])
 	case "mv", "rm":
 		return parsePCManage(c, args)
 	case "put":

@@ -64,12 +64,8 @@ func (z *zoneSession) vmFileEvent(ctx context.Context, q zoneInput) (row, error)
 			return row{"action": "failed", "id": q.ID, "slot": n}, nil
 		}
 	}
-	if q.Mode == "stop" {
-		for _, other := range z.turns {
-			if other != t && other.guest != nil && other.guest.owner == t.guest.owner {
-				return nil, errNoTurn
-			}
-		}
+	if q.Mode == "stop" && !z.canStopGuest(t, t.guest.owner) {
+		return nil, errNoTurn
 	}
 	file := t.inputs[0]
 	if !station.ValidSharedName(file.Name) || len(file.Data) > gate.LocalAttachmentLimit {

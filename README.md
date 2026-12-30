@@ -8,13 +8,13 @@
 
 ## 运行联调
 
-在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 28 组联调**。
+在 Windows x64 或 64 位 Linux 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行一条命令即可**跑完 29 组联调**。
 
 ```sh
 python scripts/three_zones.py --all
 ```
 
-完整联调使用合成数据和临时目录，预期 **1,799 次交互、85 个外层会话**。
+完整联调使用合成数据和临时目录，预期 **1,883 次交互、87 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -24,7 +24,8 @@ python scripts/three_zones.py --all
 | 24–25 | 两位助手分站打包和校验，重启后临时查询一号站，默认仍选二号站 |
 | 26 | [同站解包取件](docs/ASSISTANT-FOLDER.md)，两份 ZIP 包含同名文本，重启后分别核对领到的字节 |
 | 27 | [分步上传与文件管理](docs/ASSISTANT-PUT.md)，两站各自保留目录，改名、移动和清理后按指定顺序打包，不重传附件 |
-| 28 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
+| 28 | [查询任务和客机取件](docs/ASSISTANT-VM.md)，两位助手分开存取同名文件，再由原私聊领取 |
+| 29 | 两位助手等待答复时迁移目录，原私聊领取 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可解压 Windows x64 体验包，双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -146,6 +147,7 @@ flowchart LR
 | [导出通信区、独立导入并跨区完成打包](docs/BRIDGE-FILES.md) | `python scripts/bridge_files.py` |
 | [四个分区和站点一起迁移，核对两种恢复方式](docs/HOST-FILES.md) | `python scripts/host_files.py` |
 | [从私聊选站、打包和领取结果](docs/ASSISTANT-STATIONS.md) | `python scripts/assistant_stations.py` |
+| [查任务、停机再恢复、取回同名文件](docs/ASSISTANT-VM.md) | `python scripts/assistant_vm.py` |
 | [先上传，整理站端文件，再指定顺序打包](docs/ASSISTANT-PUT.md) | `python scripts/assistant_put.py` |
 | [同站查询目录、解包并取回单个文件](docs/ASSISTANT-FOLDER.md) | `python scripts/assistant_folder.py` |
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |

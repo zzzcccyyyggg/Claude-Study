@@ -20,6 +20,7 @@ type stationFolder struct {
 	inputs              []string
 	result              string
 	tree                bool
+	vmResults           map[string]pcStagedFile
 }
 
 func (s *localSlot) recordFolder(id string, a *uploadAttempt, paths []string) {
@@ -54,9 +55,15 @@ type pcFolderReply struct {
 	Member *labTask
 }
 
+func (f stationFolder) hasResult() bool { return f.result != "" || len(f.vmResults) != 0 }
+
 func (f stationFolder) contains(rel string) bool {
+	_, copied := f.vmResults[rel]
+	if copied || rel == "成果" && f.hasResult() {
+		return true
+	}
 	return rel == "" || f.batch != "" && (rel == "素材" || rel == f.batch || slices.Contains(f.inputs, rel)) ||
-		f.result != "" && (rel == "成果" || rel == f.result || f.tree && strings.HasPrefix(rel, f.result+"/"))
+		f.result != "" && (rel == f.result || f.tree && strings.HasPrefix(rel, f.result+"/"))
 }
 
 func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFolderReply, error) {
@@ -78,8 +85,11 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			}
 		}
 	}
-	if st := s.pcStageFor(q.Request); st != nil && st.job == q.Job && st.contains(rel) {
-		return s.stageWithResult(ctx, st, f, q)
+	if st := s.pcStageFor(q.Request); st != nil && st.job == q.Job {
+		f.vmResults = st.results
+		if st.contains(rel) {
+			return s.stageWithResult(ctx, st, f, q)
+		}
 	}
 	if !f.contains(rel) {
 		return nil, errNoTurn
@@ -96,7 +106,7 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			return nil, errNoTurn
 		}
 		list := station.LsReply{Path: rel, Dir: true, Entries: []station.Entry{}}
-		if f.batch != "" || f.result != "" {
+		if f.batch != "" || f.hasResult() {
 			if err := s.call(&labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
 				return nil, errNoTurn
 			}
@@ -167,8 +177,14 @@ func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string
 				u.Dirs++
 			}
 		}
-		if f.result != "" && (rel == "" || rel == "成果") {
-			paths = append(paths, f.result)
+		if f.hasResult() && (rel == "" || rel == "成果") {
+			for name := range f.vmResults {
+				paths = append(paths, name)
+			}
+			slices.Sort(paths)
+			if f.result != "" {
+				paths = append(paths, f.result)
+			}
 			if f.tree {
 				u.Dirs++
 			}
