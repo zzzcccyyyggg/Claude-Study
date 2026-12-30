@@ -60,6 +60,7 @@ python scripts/package_source.py
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
 | [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
 | [orca_tool.py](../scripts/orca_tool.py) | 助手提出 ZIP 请求，39 次交互。普通和 `--large` 两种输入分别核对小文件与分块传输。单独的 [13 项交接测试](../scripts/orca_tool_test.py) 已纳入 `check.py` |
+| [orca_targets.py](../scripts/orca_targets.py) | 155 次交互，3 个工作区会话进程，69 次测试 CLI 调用，另有 12 组启动拒绝。核对两位私聊联系人和群聊的隔离、换模型、ZIP 交付及名单撤销。[按目标配置](ORCA-TARGETS.md) |
 | [orca_worktree.py](../scripts/orca_worktree.py) | 7 种有效启动，273 次交互和 154 次 CLI 调用。另核对 14 种错误启动及 7 份独立列表。[目录选择与复用](ORCA-WORKTREE.md) |
 | [orca_cli.py](../scripts/orca_cli.py) | 39 次交互，13 次独立 CLI 调用。先建终端，再复用并自动读取测试程序画面，核对 ZIP 内容和原会话归属。[实测边界](ORCA-PROCESS.md) |
 | [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |

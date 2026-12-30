@@ -12,6 +12,7 @@ type Backend struct {
 	bindings map[string]*terminalBinding
 	isolated bool
 	worktree string
+	targets  *TargetConfig
 }
 
 // NewIsolatedBackend only reuses panes created on this binding. A matching
@@ -153,7 +154,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 		// name any handle already present, including disconnected ones.
 		for _, item := range items {
 			if item.Handle != "" && item.Handle == state.handle {
-				if item.Title != t.receipt.Sender || !b.MatchesWorktree(t.receipt.Session, t.receipt.Workspace, item.Worktree) {
+				if item.Title != t.receipt.Sender || !b.MatchesTarget(t.receipt.Session, t.receipt.Workspace, t.receipt.Agent, item.Title, item.Worktree) {
 					state.retire(state.handle)
 					state.handle = ""
 					return t.fail(q, now, "no-terminal", "")
@@ -322,6 +323,13 @@ func (b *Bridge) resetCollectNotices(id, session string) error {
 func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, legacy, collect bool) (Transition, error) {
 	if q == nil {
 		return Transition{}, ErrNotReady
+	}
+	// Direct Step callers need the same target and queue-head checks as
+	// callers that preview a frame before passing it to the CLI.
+	if b.targets != nil {
+		if _, err := b.Next(q, id, t, now); err != nil {
+			return Transition{}, err
+		}
 	}
 	p, ok := q.Progress(id)
 	if !ok || t == nil || now.Before(t.notBefore) || now.Before(p.Next) {

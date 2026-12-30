@@ -21,6 +21,7 @@ type zoneCLI struct {
 	allocation       uint32
 	work, comm       string
 	selector, source string
+	targets          *orca.TargetConfig
 	call             func(orca.Receipt, orca.Transition, string) (orca.Frame, error)
 }
 
@@ -118,7 +119,7 @@ func (z *zoneSession) closeOrca(session string, r wxbridge.Result) bool {
 		if pane.Handle != h {
 			continue
 		}
-		if found || !pane.Connected || pane.Title != r.Thread || !z.backend.MatchesWorktree(session, z.work, pane.Worktree) {
+		if found || !pane.Connected || pane.Title != r.Thread || !z.backend.MatchesTarget(session, z.work, r.Agent, r.Thread, pane.Worktree) {
 			return false
 		}
 		found = true

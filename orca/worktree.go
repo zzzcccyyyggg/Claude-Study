@@ -104,6 +104,43 @@ func NewIsolatedBackendAt(selector string) (Backend, error) {
 	return Backend{isolated: true, worktree: selector}, nil
 }
 
+// NewIsolatedBackendForTargets binds one operator configuration for the
+// lifetime of an isolated backend. It is never stored in the message queue.
+func NewIsolatedBackendForTargets(config TargetConfig) (Backend, error) {
+	if !worktreeEnvironment(config.Workspace()) {
+		return Backend{}, ErrInvalid
+	}
+	return Backend{isolated: true, targets: &config}, nil
+}
+
+func (b *Backend) targetSelector(owner route) (string, error) {
+	if b.targets == nil {
+		return b.worktree, nil
+	}
+	if owner.Workspace != b.targets.Workspace() {
+		return "", ErrConflict
+	}
+	selector, err := b.targets.Select(owner.Agent, owner.Sender)
+	if err != nil {
+		return "", err
+	}
+	if !ValidWorktree(selector) {
+		return "", ErrInvalid
+	}
+	return selector, nil
+}
+
+// MatchesTarget additionally checks the identity behind a listed title.
+// Do this before any physical path is learned, including on model changes.
+func (b *Backend) MatchesTarget(session, workspace, agent, thread, observed string) bool {
+	if b == nil {
+		return false
+	}
+	s := b.bindings[session]
+	return s != nil && s.owner == (route{Workspace: workspace, Sender: thread, Agent: agent}) &&
+		b.MatchesWorktree(session, workspace, observed)
+}
+
 // MatchesWorktree is for the caller's already matched handle and title.
 // A symbolic selector can resolve to a path outside the selector grammar.
 // Remember that exact path on its first observation for this session.
@@ -115,11 +152,15 @@ func (b *Backend) MatchesWorktree(session, workspace, observed string) bool {
 	if s.owner.Workspace != workspace {
 		return false
 	}
-	if b.worktree == "" {
+	selector, err := b.targetSelector(s.owner)
+	if err != nil {
+		return false
+	}
+	if selector == "" || b.targets != nil && b.targets.Source(s.owner.Agent, s.owner.Sender) == "workspace" {
 		// Older CLI listings can omit the optional worktreePath field.
 		return observed == "" || observed == "/home/"+workspace
 	}
-	if path, ok := strings.CutPrefix(b.worktree, "path:"); ok {
+	if path, ok := strings.CutPrefix(selector, "path:"); ok {
 		return observed == path
 	}
 	if s.physical != "" {

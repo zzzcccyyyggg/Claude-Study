@@ -12,11 +12,13 @@ import (
 type orcaLaunch struct {
 	user, worktree string
 	client         *orca.CLIProcess
+	targets        *orca.TargetConfig
 }
 
 func parseOrcaOptions(args []string) (orcaLaunch, error) {
 	var config orcaLaunch
-	invalid := errors.New("用法 -zones-orca 绝对路径 [-target-home /home/用户名] [-worktree 选择器]")
+	var file string
+	invalid := errors.New("用法 -zones-orca 绝对路径 [-target-home /home/用户名] [-worktree 选择器 | -target-config 配置绝对路径]")
 	if len(args)%2 != 0 {
 		return config, invalid
 	}
@@ -33,8 +35,13 @@ func parseOrcaOptions(args []string) (orcaLaunch, error) {
 				return orcaLaunch{}, invalid
 			}
 			config.user = user
+		case "-target-config":
+			if file != "" || value == "" || config.worktree != "" {
+				return orcaLaunch{}, invalid
+			}
+			file = value
 		case "-worktree":
-			if config.worktree != "" || !orca.ValidWorktree(value) {
+			if file != "" || config.worktree != "" || !orca.ValidWorktree(value) {
 				return orcaLaunch{}, invalid
 			}
 			config.worktree = value
@@ -45,15 +52,29 @@ func parseOrcaOptions(args []string) (orcaLaunch, error) {
 	if config.user == "ws01" {
 		config.user = ""
 	}
+	if file != "" {
+		var err error
+		config.targets, err = readOrcaTargets(file, config.user)
+		if err != nil {
+			return orcaLaunch{}, err
+		}
+	}
 	return config, nil
 }
 
 // A communication account and its target may have different Unix users.
 // Use the same owner the manager uses when rendering target-home.
-func (z *zoneSession) assistantTarget() (selector, source string, err error) {
+func (z *zoneSession) assistantTarget(agent, thread string) (selector, source string, err error) {
 	if z.cli != nil {
 		if !z.cliBound() {
 			return "", "", errNoTurn
+		}
+		if c := z.cli.targets; c != nil {
+			selector, e := c.Select(agent, thread)
+			if e != nil {
+				return "", "", e
+			}
+			return selector, c.Source(agent, thread), nil
 		}
 		return z.cli.selector, z.cli.source, nil
 	}

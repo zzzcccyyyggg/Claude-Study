@@ -53,6 +53,15 @@ func (b *Backend) Next(q *Bridge, id string, t *Turn, now time.Time) (Transition
 	if t.receipt.ID != "" && (t.receipt.ID != id || t.receipt.Session != p.Receipt.Session || t.binding != b.bindings[p.Receipt.Session]) {
 		return Transition{}, ErrConflict
 	}
+	if b.targets != nil {
+		owner := p.Receipt.route()
+		if s := b.bindings[p.Receipt.Session]; s != nil && s.owner != (route{}) && s.owner != owner {
+			return Transition{}, ErrConflict
+		}
+		if _, err := b.targetSelector(owner); err != nil {
+			return Transition{}, err
+		}
+	}
 	phase := t.phase
 	switch phase {
 	case "", "open":

@@ -137,7 +137,7 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 			return orca.Frame{}, orca.ErrConflict
 		}
 	}
-	selector, _, err := z.assistantTarget()
+	selector, _, err := z.assistantTarget(p.Agent, p.Sender)
 	if err != nil {
 		return orca.Frame{}, err
 	}

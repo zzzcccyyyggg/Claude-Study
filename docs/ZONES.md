@@ -4,7 +4,7 @@
 
 ## 选择入口
 
-- [Orca 命令行演示](ORCA-PROCESS.md)通过临时测试程序完成两轮私聊和一次 ZIP 领取。专用入口 `-zones-orca` 只绑定初始配属，不接受手工助手回执。用 `{"op":"assistant-status","mode":"target"}` 核对[隔离区工作树](ORCA-WORKTREE.md)及其来源。
+- [Orca 命令行演示](ORCA-PROCESS.md)通过临时测试程序完成两轮私聊和一次 ZIP 领取。专用入口 `-zones-orca` 只绑定初始配属，不接受手工助手回执。用 `{"op":"assistant-status","mode":"target"}` 核对[隔离区工作树](ORCA-WORKTREE.md)及其来源。使用[按助手配置的工作树](ORCA-TARGETS.md)时请同时提供线程编号，例如 `"id":"ext-claude"`。
 
 - [客机文件往返](VM-FILES.md)用专用入口 `-offline-zones-vm`，按隔离区和当前联系人绑定的请求，在选定站点放取单个附件。此入口使用临时文件区，不支持快照。
 

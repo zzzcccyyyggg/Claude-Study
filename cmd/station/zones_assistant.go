@@ -95,14 +95,10 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		(q.Mode != "" && !collectView && !(q.Op == "assistant-status" && q.Mode == "target")) || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
+	if q.Op == "assistant-status" && q.Mode == "target" && q.Assistant == nil {
+		return z.assistantTargetStatus(q.ID)
+	}
 	if q.Op == "assistant-status" && q.Assistant == nil && q.ID == "" {
-		if q.Mode == "target" {
-			selector, source, e := z.assistantTarget()
-			if e != nil {
-				return nil, errNoTurn
-			}
-			return row{"action": "assistant-status", "mode": "target", "workspace": z.work, "worktree": selector, "source": source}, nil
-		}
 		states := []row{}
 		for _, p := range z.queue.Pending() {
 			t := z.turns[p.ID]
@@ -220,7 +216,7 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 		return nil, errNoTurn
 	}
 	if !z.legacyHost && need.Next == "open" {
-		selector, _, e := z.assistantTarget()
+		selector, _, e := z.assistantTarget(p.Agent, p.Sender)
 		if e != nil {
 			return nil, errNoTurn
 		}

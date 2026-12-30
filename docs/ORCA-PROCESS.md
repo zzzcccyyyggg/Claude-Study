@@ -18,6 +18,8 @@ python scripts/orca_cli.py
 
 [工作树选择](ORCA-WORKTREE.md)说明如何在启动时设置目标账号或工作树，以及怎样用只读查询核对当前会话的目录。
 
+在[多人多助手演示](ORCA-TARGETS.md)中，`-target-config` 只读一次本地配置。站端按已授权工作区、当前联系人槽位和助手名挑选工作树。重复使用或关闭终端时会再核对所属会话。
+
 ## 绑定与中断
 
 - `-zones-orca` 仅绑定本次启动时分配的 `ws01` 工作区和 `ws02` 通信区。切换到其他配属或销毁后重建同编号分区都不能沿用该权限。`runtime-status` 中的 `assistant.transport` 为 `orca`，`assistant.bound` 表示当前是否仍在原配属。

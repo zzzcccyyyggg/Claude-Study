@@ -26,6 +26,11 @@ func (t *Turn) SavedScreen() (SavedScreen, bool) {
 // It never asks the backend to launch a terminal or send an instruction.
 // Only a fresh queue head can acquire a previously unused binding.
 func (b *Backend) RestoreAccepted(q *Bridge, fixture *Fixture, id string, turn *Turn, before SavedScreen, sent time.Time) error {
+	// A saved synthetic observation cannot establish ownership of a pane
+	// on an operator-configured CLI, even if its handle and text match.
+	if b.targets != nil {
+		return ErrConflict
+	}
 	if turn == nil || fixture == nil || turn.phase != "" || turn.binding != nil || !terminalID.MatchString(before.Handle) ||
 		sent.IsZero() || before.Lines == nil || len(before.Lines) > 4096 {
 		return ErrInvalid

@@ -161,13 +161,16 @@ func newZonesMode(vm bool) (*zoneSession, error) {
 	return newZonesForUser(vm, "")
 }
 func newZonesForUser(vm bool, user string) (*zoneSession, error) {
+	return newZonesLaunch(vm, orcaLaunch{user: user})
+}
+func newZonesLaunch(vm bool, config orcaLaunch) (*zoneSession, error) {
 	var m *workspace.Manager
 	if vm {
 		m = workspace.NewWithVMFiles()
 	} else {
 		m = workspace.New()
 	}
-	w, e := m.Create(workspace.CreateRequest{User: user})
+	w, e := m.Create(workspace.CreateRequest{User: config.user})
 	if e != nil {
 		return nil, e
 	}
@@ -175,7 +178,7 @@ func newZonesForUser(vm bool, user string) (*zoneSession, error) {
 	if e != nil {
 		return nil, e
 	}
-	if e = m.SetContacts(c.ID, []workspace.Contact{{Name: "主控", Agent: "claude"}}, []workspace.Group{{Name: "项目组", Self: "助手", Members: []string{"张三"}, Agent: "codex"}}); e != nil {
+	if e = m.SetContacts(c.ID, []workspace.Contact{{Name: "主控", Agent: config.primary()}}, []workspace.Group{{Name: "项目组", Self: "助手", Members: []string{"张三"}, Agent: "codex"}}); e != nil {
 		return nil, e
 	}
 	for _, id := range []string{w.ID, c.ID} {
@@ -911,7 +914,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 	if empty {
 		z = newZoneHost(workspace.New())
 	} else {
-		z, e = newZonesForUser(!history && ctx.Value(zoneVMFiles{}) == true, config.user)
+		z, e = newZonesLaunch(!history && ctx.Value(zoneVMFiles{}) == true, config)
 		if e != nil {
 			return e
 		}
@@ -923,8 +926,13 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 	}
 	z.processes = ctx.Value(stationProcesses{}) == true
 	if live {
-		if err := z.bindOrcaAt(ctx, config.client, config.worktree); err != nil {
-			return err
+		if config.targets != nil {
+			e = z.bindOrcaTargets(ctx, config.client, *config.targets)
+		} else {
+			e = z.bindOrcaAt(ctx, config.client, config.worktree)
+		}
+		if e != nil {
+			return e
 		}
 	}
 	if len(tools) == 1 {
