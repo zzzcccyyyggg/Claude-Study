@@ -286,14 +286,17 @@ func TestNativeHandoffGuardOwnership(t *testing.T) {
 		if origin, _ := items[0]["origin"].(string); origin == "" {
 			t.Fatal("missing import identity", items)
 		}
+		ack := g.send(zoneInput{Op: "dispatch-peek"}, "notice")
+		if ack["kind"] != "ack" || ack["request"] != items[0]["id"] || ack["to"] != "主控" || ack["attachment"] != nil {
+			t.Fatal("wrong assistant acknowledgement", ack)
+		}
+		g.send(zoneInput{Op: "ack", ID: ack["id"].(string)}, "ack")
 		return g, items[0]
 	}
 	revoked, old := importOnce()
 	revoked.send(zoneInput{Op: "file-unlink"}, "file-unlink")
 	revoked.reject(zoneInput{Op: "assistant", ID: old["id"].(string), Assistant: &assistantInput{UseResult: true}})
-	if out := revoked.send(dispatchMsg("revoked", "/取 z.txt"), "drop"); out["reason"] != "unavailable" || out["attachment"] != nil {
-		t.Fatal("delivered after file access was revoked", out)
-	}
+	confirmUnconfiguredClaim(revoked, "revoked", "/取 z.txt")
 	g, current := importOnce()
 	if old["origin"] == current["origin"] {
 		t.Fatal("two imports must not share a collection identity")
@@ -311,9 +314,11 @@ func TestNativeHandoffGuardOwnership(t *testing.T) {
 	}
 	g.reject(pcObservation(current, "run", "自检"))
 	g.reject(zoneInput{Op: "compute", ID: current["id"].(string), Task: "自检"})
-	if out := g.send(dispatchMsg("early", "/取 z.txt"), "reply"); out["attachment"] != nil {
+	out := g.send(dispatchMsg("early", "/取 z.txt"), "reply")
+	if out["attachment"] != nil {
 		t.Fatal("delivered an attachment before the assistant's reply", out)
 	}
+	confirmTextReply(g, out)
 	if len(g.z.slots) != 0 || len(g.z.offers) != 0 {
 		t.Fatal("the imported handoff reopened a station or offered an attachment early")
 	}

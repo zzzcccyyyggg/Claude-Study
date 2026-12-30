@@ -106,6 +106,7 @@ type zoneSession struct {
 	legacyV21                    bool
 	legacyV22                    bool
 	legacyV23                    bool
+	legacyV24                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool

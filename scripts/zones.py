@@ -14,6 +14,8 @@ import struct
 import zlib
 
 sys.dont_write_bytecode = True
+from bootstrap import reply_notice
+from bootstrap import reply_notice
 from demo import build
 
 
@@ -78,7 +80,8 @@ def exercise(start):
 
     post("ws02/filelink", {"on": False})
     message("withdrawn-file", "drop", attachment={"name": "test.txt", "data": "YQ=="})
-    message("text-ok", "reply", text="/列表")
+    listing = message("text-ok", "reply", text="/列表")
+    reply_notice(step, "主控", listing["text"])
     post("ws02/filelink", {"on": True}, count=2)
     first = panel(["刚才的消息"])
     check(step("observe", "observed", id="first", panel=first)["alignment"] == "first", "Missing baseline")
@@ -202,6 +205,13 @@ def exercise(start):
     reply = step("peek", "outbox")
     check(reply["to"] == "项目组" and "张三" in reply["parts"][0] and "attachment" not in reply, reply)
     step("verify-delivery", "ack", id=reply["id"], delivery=observed_delivery(reply))
+    for kind, text in (("retry", "不用重发"), ("reconnected", "又连上工作区了")):
+        update = step("dispatch-peek", "notice")
+        check(update["kind"] == kind and update["to"] == "主控" and update["request"] == task["id"]
+              and text in update["parts"][0], update)
+        step("ack", "ack", id=update["id"])
+    reply_notice(step, "项目组", refused["text"])
+    reply_notice(step, "主控", offers["text"])
     check(step("status", "status")["pending"] == 0, "Incomplete session")
     print("6. 新进程恢复了未确认的回执，已完成任务不能重跑。群回复独立确认。")
     def admin(*args, payload=None):

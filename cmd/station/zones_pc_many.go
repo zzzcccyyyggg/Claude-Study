@@ -219,6 +219,12 @@ func (z *zoneSession) publishPCMembers(ctx context.Context, t *zoneTurn, files [
 func (z *zoneSession) pcMemberSpace(t *zoneTurn, files []*labFile) bool {
 	offers := 0
 	names := map[string]bool{}
+	for _, c := range z.claims {
+		if z.liveClaimSource(c) {
+			names[c.name] = true
+			offers++
+		}
+	}
 	for _, a := range z.offers {
 		if z.now.Sub(a.at) < 24*time.Hour {
 			offers++
@@ -349,6 +355,11 @@ func (z *zoneSession) downloadPCMembers(ctx context.Context, t *zoneTurn, items 
 func (z *zoneSession) stationNameReserved(name string, includeSingles bool) bool {
 	if z.zoneRoute == nil {
 		return false
+	}
+	for _, c := range z.claims {
+		if z.liveClaimSource(c) && c.retry.multi && strings.EqualFold(c.name, name) {
+			return true
+		}
 	}
 	for _, t := range z.turns {
 		if t.output == nil {

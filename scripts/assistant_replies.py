@@ -9,7 +9,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from assistant_pc import answer, pc, submit_message
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import GROUP_SENT, confirm_notice, tree
 from chunks import PEER
 from demo import build
@@ -41,6 +41,7 @@ def private_denied(step, mid, name):
     reply = message(step, mid, PEER, "reply", text="/取 " + name)
     check(reply["to"] == PEER and reply["file"]["reason"] == "not-found"
           and "attachment" not in reply and "receipt" not in reply, reply)
+    return reply["text"]
 
 
 def requests(step):
@@ -77,8 +78,9 @@ def requests(step):
     name = offer["file"]["name"]
     refused = message(step, "group-get", TITLE, "reply", sender="张三", text="@助手 /取 " + name)
     check(refused["to"] == GROUP and "attachment" not in refused and "receipt" not in refused, refused)
+    reply_notice(step, GROUP, refused["text"], wrong=PEER, title=TITLE)
     claim_zip(step, offer, job)
-    private_denied(step, "repeat", name)
+    reply_notice(step, PEER, private_denied(step, "repeat", name))
     live = step("runtime-status")
     worker, = live["stations"]
     check(worker["process"] and worker["connected"] and not worker["outstanding"]
@@ -171,7 +173,7 @@ def resume(lab, state, entry, text, remaining):
         live = step("runtime-status")
         check(not live["stations"] and "assistant" not in live, "导入时重新启动了任务")
         check(archive(step, text) == entry, "导入改变了群存档的归属、名称或保存时间")
-        private_denied(step, "private-get", name)
+        missing = private_denied(step, "private-get", name)
         item = notice(step, second)
         wrong = step("verify-delivery", "unconfirmed", id=item["id"], delivery=evidence(PEER, second))
         check(wrong["state"]["reason"] == "wrong-chat" and notice(step, second) == item,
@@ -188,6 +190,7 @@ def resume(lab, state, entry, text, remaining):
         step("advance", "flushed", seconds=2)
         drain(step, end, 0, last, "sent", True)
         step("ack", "error", id=end["id"])
+        reply_notice(step, PEER, missing, wrong=TITLE)
         step("dispatch-peek", "error")
     with lab.session(NORMAL, state) as step:
         step("dispatch-peek", "error")
@@ -195,7 +198,7 @@ def resume(lab, state, entry, text, remaining):
         check(status["linked"] and status["files"] and not status["pending"] and not status["notices"] and not live["stations"]
               and "assistant" not in live, (status, live))
         check(archive(step, text) == entry, "投递结束后没有保留原全文及保存时间")
-        private_denied(step, "still-private", name)
+        reply_notice(step, PEER, private_denied(step, "still-private", name))
         roster = dict(contacts=[dict(name=PEER, agent="claude")],
                       groups=[dict(name=GROUP, agent="codex", self="助手", members=["李四"])])
         step("roster", roster=roster)

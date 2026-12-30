@@ -16,6 +16,11 @@ type zoneOffer struct {
 }
 
 func (z *zoneSession) expireOffers() {
+	for i, c := range z.claims {
+		if c.retry != nil && !z.liveClaimSource(c) {
+			z.claims[i].retry = nil
+		}
+	}
 	z.claims = slices.DeleteFunc(z.claims, func(c claimReceipt) bool {
 		if z.now.Sub(c.at) < 24*time.Hour {
 			return false
@@ -62,7 +67,16 @@ func (z *zoneSession) checkOutput(t *zoneTurn) {
 // Private file commands require no new agent turn or station job.
 func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 	t := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender}
-	if r.ReplyTo != t.peer || t.member != "" || !z.authorized(t) || z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+	if r.ReplyTo != t.peer || t.member != "" || !z.authorized(t) {
+		return row{"action": "drop", "reason": "unavailable"}
+	}
+	if z.manager.AuthorizeFiles(z.comm, t.work) != nil {
+		// No listing, filename, file decision or claim may be exposed
+		// without a file grant. The private text path is still available.
+		if !z.legacyV24 && r.Command == "get" && !z.storedFiles(t.peer) {
+			return row{"action": "reply", "command": r.Command, "to": t.peer,
+				"reason": "not-configured", "text": wxbridge.OutputFailure("", "not-configured", false)}
+		}
 		return row{"action": "drop", "reason": "unavailable"}
 	}
 	z.expireOffers()
@@ -117,6 +131,7 @@ func (z *zoneSession) fileCommand(r wxbridge.Result) row {
 			out["attachment"] = &labFile{Name: f.Name, Data: f.Data}
 			if !z.legacyCommands {
 				out["receipt"] = z.registerClaim(t.peer, f.Name, d.ID)
+				z.holdClaimSource(t.peer, f)
 			}
 			z.offers = slices.DeleteFunc(z.offers, func(a zoneOffer) bool {
 				if a.work != t.work || a.peer != t.peer || a.file.Name != f.Name {

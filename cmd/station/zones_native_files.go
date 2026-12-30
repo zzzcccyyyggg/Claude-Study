@@ -9,10 +9,11 @@ import (
 )
 
 type nativeClaim struct {
-	ID   string    `json:"id"`
-	Peer string    `json:"peer"`
-	Name string    `json:"name"`
-	At   time.Time `json:"at"`
+	ID    string            `json:"id"`
+	Peer  string            `json:"peer"`
+	Name  string            `json:"name"`
+	At    time.Time         `json:"at"`
+	Retry *nativeClaimRetry `json:"retry,omitempty"`
 }
 
 var claimPattern = regexp.MustCompile("^claim-[0-9a-f]+-(file-([1-9][0-9]*))$")
@@ -35,6 +36,7 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 			tree[peerPath(p, "got.json")] = v
 		}
 	}
+	remainingRetry := wxbridge.ClaimSourceLimit
 	for _, c := range z.claims {
 		if z.now.Sub(c.at) >= 24*time.Hour {
 			continue
@@ -42,7 +44,13 @@ func (z *zoneSession) storeNativeFiles(tree wxbridge.BridgeTree, meta *nativeInd
 		if c.cursor.started || !z.storedFiles(c.peer) {
 			return errNative
 		}
-		meta.Claims = append(meta.Claims, nativeClaim{ID: c.id, Peer: c.peer, Name: c.name, At: c.at})
+		item := nativeClaim{ID: c.id, Peer: c.peer, Name: c.name, At: c.at}
+		if standalone && c.retry != nil && z.now.Sub(c.retry.at) < 24*time.Hour {
+			if err := z.storeClaimRetry(&item, c.retry, &remainingRetry); err != nil {
+				return err
+			}
+		}
+		meta.Claims = append(meta.Claims, item)
 	}
 	var sent []wxbridge.NativeSent
 	if d := z.outputs; d != nil && d.started {
@@ -110,7 +118,15 @@ func (z *zoneSession) loadNativeFiles(tree wxbridge.BridgeTree, peers []wxbridge
 			return errNative
 		}
 		seen[match[1]] = true
-		z.claims = append(z.claims, claimReceipt{id: c.ID, peer: c.Peer, name: c.Name, fileID: match[1], at: c.At})
+		item := claimReceipt{id: c.ID, peer: c.Peer, name: c.Name, fileID: match[1], at: c.At}
+		if c.Retry != nil {
+			if !z.validClaimRetry(c) {
+				return errNative
+			}
+			item.retry = &zoneOffer{work: z.work, peer: c.Peer, at: c.Retry.At, multi: c.Retry.Multi,
+				file: wxbridge.Attachment{Name: c.Name, Data: c.Retry.Bytes}}
+		}
+		z.claims = append(z.claims, item)
 	}
 	var sent []wxbridge.NativeSent
 	raw, present := tree[nativeRoot+"sent.json"]

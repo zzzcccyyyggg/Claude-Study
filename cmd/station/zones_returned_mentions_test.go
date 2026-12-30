@@ -169,9 +169,11 @@ func TestReturnedMentionPrivateOffer(t *testing.T) {
 			}
 			q := dispatchMsg("other-claim", "/取 "+name)
 			q.Message.Title = peer
-			if x := f.send(q, "reply"); x["attachment"] != nil {
+			denied := f.send(q, "reply")
+			if denied["attachment"] != nil {
 				t.Fatal("cross-peer claim")
 			}
+			confirmTextReply(f, denied)
 		}
 		f.reject(peek)
 	}

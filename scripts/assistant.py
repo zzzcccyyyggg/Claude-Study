@@ -10,7 +10,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 
 
@@ -113,10 +113,12 @@ def exercise(start):
         return reply["handle"]
 
     change = message("select", "/模型 TRIAL-1 HIGH", "reply")
+    reply_notice(step, peer, change["text"])
     check("模型名按小写" in change["text"] and "trial-1" in change["text"], change)
     handle = follow("two", "trial-1", "high", sent["handle"], True)
     follow("three", "trial-1", "high", handle, False)
     failed = message("residual", "/模型 TRIAL-2 ULTRA", "reply", mode="close-failed")
+    reply_notice(step, peer, failed["text"])
     check("旧会话没关掉" in failed["text"] and "trial-2" in failed["text"], failed)
     follow("four", "trial-2", "ultra", handle, True)
     check(step("status")["pending"] == 0, "仍有未完成的回合")

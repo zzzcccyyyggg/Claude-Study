@@ -180,6 +180,18 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if n.cursor.started || n.to != n.peer && !confirmation {
 			return errNative
 		}
+		if n.reply != nil {
+			id := n.nativeID
+			if id == "" {
+				id = allocate(n.id)
+			}
+			item, err := z.nativeTextReply(meta, peers, n, id)
+			if err != nil {
+				return err
+			}
+			pending = append(pending, envelope{n.serial, item})
+			continue
+		}
 		if includeFiles && n.attachment != nil {
 			file, err := z.stageReply(tree, meta, peers[n.peer], n, used)
 			if err != nil {
@@ -525,7 +537,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if err != nil {
 		return err
 	}
-	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil {
+	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil || z.legacyV24 && meta.Replies != nil {
 		return errNative
 	}
 	slots := map[string]wxbridge.PeerSlot{}
@@ -542,6 +554,21 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		}
 		seenIDs[item.ID] = true
 		q, full := meta.QueueFull[item.ID]
+		if c, ok := meta.Replies[item.ID]; ok {
+			_, final := meta.Finals[item.ID]
+			_, confirmation := meta.Confirmations[item.ID]
+			if full || final || confirmation || i < end || linked[item.ID] != nil ||
+				c.Member != owners[item.ID] || !z.validTextReply(c, item, slots) {
+				return errNative
+			}
+			n := z.bridgeNotice("reply", item.Text, item.To, item.To, c.Member, c.Agent, c.Route.Files)
+			if n == nil {
+				return errNative
+			}
+			n.nativeID, n.reply = item.ID, &c.Route
+			delete(meta.Replies, item.ID)
+			continue
+		}
 		if c, ok := meta.Confirmations[item.ID]; ok {
 			_, final := meta.Finals[item.ID]
 			if full || final || i < end || linked[item.ID] != nil ||
@@ -662,7 +689,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			n.request = head.id
 		}
 	}
-	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 || len(meta.Replies) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

@@ -11,7 +11,7 @@ import threading
 
 sys.dont_write_bytecode = True
 import orca_cli as cli
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 from host_files import message
 
@@ -129,6 +129,7 @@ def case(station, peer, options, selector):
               and pane["handle"] == handle and pane["count"] == 2 and not pane["pending"], "创建或复用不符")
 
         change = message(step, "change", cli.PEER, "reply", text="/模型 TRIAL-1 HIGH")
+        reply_notice(step, cli.PEER, change["text"])
         check("trial-1" in change["text"] and "旧会话没关掉" not in change["text"], change)
         panes, calls = snapshot(state)
         check(calls == BASE + REUSED + ["list", "close"] and panes == [dict(pane, closed=True)],

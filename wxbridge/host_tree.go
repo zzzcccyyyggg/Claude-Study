@@ -18,6 +18,8 @@ var homeFolder = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,15}$`)
 
 var hostLayout = treeLayout{HostStateFile, 8 << 20, 1200, 1600, hostEntry, func(key string) int {
 	switch {
+	case path.Dir(key) == "study/bridges" && strings.HasSuffix(key, ".json") && workspaceFolder.MatchString(strings.TrimSuffix(path.Base(key), ".json")):
+		return bridgeIndexLimit
 	case key == HostHistoryFile:
 		return hostSessionBase
 	case strings.Contains(key, "/data/transfer/in/"), strings.Contains(key, "/data/transfer/out/"), strings.Contains(key, "/"+nativeStagePrefix):

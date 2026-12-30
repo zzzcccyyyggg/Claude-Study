@@ -4,7 +4,7 @@
 
 ## 在仓库根目录复测
 
-运行 `python scripts/assistant_receipts.py` 可单独复测[完整联调](../README.md#运行联调)的第 55 组，共 58 次交互、6 个外层会话。[脚本](../scripts/assistant_receipts.py)在每次重启后检查聊天对象和附件内容。
+运行 `python scripts/assistant_receipts.py` 可单独复测[完整联调](../README.md#运行联调)的第 55 组，共 64 次交互、6 个外层会话。[脚本](../scripts/assistant_receipts.py)在每次重启后检查聊天对象和附件内容。
 
 1. 给二号站提交列数不齐的 CSV。[助手终端](ASSISTANT-TABLES.md)收到退出码 1 和具体原因，原私聊收到修正建议。
 2. 查询 20 行、64 列的表格。预览经过 JSON 编码后超出历史记录上限，终端仍能显示行列数。逐格核对全部 1,280 个值，确认完整的 CSV 已经交付。

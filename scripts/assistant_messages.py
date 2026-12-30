@@ -8,7 +8,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from assistant_pc import answer, pc
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import GROUP_SENT, NO_PENDING, confirm_notice
 from chunks import PEER, station
 from demo import build
@@ -114,6 +114,8 @@ def private_reply(step, mid, text):
         expected = "已取消等确认的消息" if text == "/取消" else NO_PENDING
         check(reply["text"] == expected, reply)
         confirm_notice(step, "confirm-result", PEER, expected)
+    else:
+        reply_notice(step, PEER, reply["text"])
 
 
 def private_messages(step):
@@ -195,9 +197,11 @@ def archive(step):
     get = "/取 " + offer["file"]["name"]
     denied = message(step, "group-get", GROUP, "reply", sender="张三", text="@助手 " + get)
     check(denied["to"] == "项目组" and "attachment" not in denied and "receipt" not in denied, denied)
+    reply_notice(step, "项目组", denied["text"], wrong=PEER, title=GROUP)
     claim_zip(step, offer, packed)
     repeat = message(step, "again", PEER, "reply", text=get)
     check("attachment" not in repeat and "receipt" not in repeat, repeat)
+    reply_notice(step, PEER, repeat["text"])
 
 
 def exercise(binary, root):

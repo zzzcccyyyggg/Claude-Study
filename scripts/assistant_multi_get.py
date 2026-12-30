@@ -13,7 +13,7 @@ import zipfile
 sys.dont_write_bytecode = True
 from assistant_folder import SECOND, listing, usage
 from assistant_pc import pc, submit_message, unpacked_path
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -152,10 +152,15 @@ def idle(step):
     step("dispatch-peek", "error")
 
 
-def denied(step, mid, peer, name):
+def denied_text(step, mid, peer, name):
     reply = message(step, mid, peer, "reply", text="/取 " + name)
     check(reply["to"] == peer and reply["file"]["reason"] == "not-found"
           and "attachment" not in reply and "receipt" not in reply, reply)
+    return reply["text"]
+
+
+def denied(step, mid, peer, name):
+    reply_notice(step, peer, denied_text(step, mid, peer, name))
 
 
 def claim(step, name):
@@ -206,6 +211,7 @@ def migrate_claims(lab, root):
             denied(step, "again-" + name, PEER, name)
             delivery(step, receipt, PEER, "error")
         journal = message(step, "log", PEER, "reply", text="/文件")["text"]
+        reply_notice(step, PEER, journal)
         check(all(name in journal for name in SELECTED) and EXTRA not in journal
               and journal.count("已发出") == 2 and not step("status")["pending"], journal)
     print("3. 原私聊领取摘要并分别确认两份回执。其他私聊、未选文件和重复领取均未得到附件。")

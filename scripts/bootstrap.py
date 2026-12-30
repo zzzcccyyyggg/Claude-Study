@@ -21,6 +21,21 @@ def check(ok, detail):
         raise RuntimeError(detail)
 
 
+def reply_notice(step, to, text, *, wrong=None, title=None):
+    """Confirm only the next queued text, independently of the command's inline result."""
+    item = step("dispatch-peek", "notice")
+    check(item["kind"] == "reply" and item["to"] == to and item["parts"] == [text] and text
+          and item["id"] and not item.get("request") and "attachment" not in item and "file" not in item,
+          (to, text, item))
+    if wrong:
+        from workers import verify
+        verify(step, item, wrong, False)
+        verify(step, item, title or to, True)
+    else:
+        step("ack", "ack", id=item["id"])
+    return item
+
+
 def exercise(start):
     proc = start()
     count = 0
@@ -166,7 +181,8 @@ def exercise(start):
 
     rejected = attach("说明.txt", "drop")
     check(rejected["reason"] == "file-link", rejected)
-    message("list", "reply", text="/列表")
+    targets = message("list", "reply", text="/列表")
+    reply_notice(step, "主控", targets["text"])
     panel(c + "/filelink", dict(on=True), completed=2)
     info = admin("files-info", wid)["files"]
     check(info["ok"] and len(info["keys"]) == 1 and step("status")["files"], info)
@@ -224,10 +240,12 @@ def exercise(start):
     check(reply["request"] == group["id"] and reply["to"] == "项目组" and "小明" in reply["parts"][0]
           and "attachment" not in reply, reply)
     confirm(reply, "项目组(3)")
+    reply_notice(step, "项目组", refused["text"], wrong="主控", title="项目组(3)")
     check(step("status")["pending"] == 0, "仍有未确认任务")
     restart(0)
     step("peek", "error")
     listing = message("claimed", "reply", text="/文件")
+    reply_notice(step, "主控", listing["text"])
     check(listing["file"]["reason"] == "list" and not listing["file"].get("choices"), listing)
     print("6. 第二次重启后，已确认的回复和已领取的文件均未再次出现。")
     panel(c + "/destroy", dict(name="名称不符", deleteHome=True), status=400, completed=0)

@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 from assistant_multi_get import OTHER, denied
 from assistant_partial import begin
 from assistant_replies import evidence
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER
 from demo import build
 from host_files import Lab, NORMAL, message
@@ -25,13 +25,20 @@ from results import delivery
 SHORT = "清单已登记。"
 
 
-def pending(step, tag, count):
+def pending(step, tag, count, queued=None):
+    # The status is sampled before this query's own reply joins the queue.
+    if queued is not None:
+        count += len(queued)
     reply = message(step, "pending-" + tag, PEER, "reply", text="/桥")
     text = reply["text"]
     check(reply["command"] == "bridge" and reply["to"] == PEER
           and f"待发回 {count} 条" in text and "codex 0" in text and "claude 0" in text,
           f"{tag} 应有 {count} 条待发项，实际为 {text}")
     check("packed-" not in text and SHORT not in text and "领取说明" not in text, "桥状态含有答复详情")
+    if queued is None:
+        reply_notice(step, PEER, text)
+    else:
+        queued.append(text)
 
 
 def send_part(step, item, index, part, *, done=False, wait=False):
@@ -57,37 +64,42 @@ def exercise(binary, work):
     with tempfile.TemporaryDirectory(prefix="pending-", dir=work) as tmp:
         root = Path(tmp)
         lab, store = Lab(binary, root), root / "store"
+        queued = []
         with lab.session(NORMAL, store) as step:
             # Station 2 packs two inbox files. begin confirms the first of
             # three paragraphs and leaves the single-use ZIP prompt last.
             got, remaining = begin(step, store)
-            pending(step, "首段确认", 3)
+            pending(step, "首段确认", 3, queued)
             item = step("dispatch-peek", "outbox")
             check(item["index"] == 1 and item["parts"] == remaining and item["to"] == PEER,
                   "首段确认后剩余内容不符")
             send_part(step, item, 1, remaining[0], wait=True)
-            pending(step, "发送间隔", 3)
+            pending(step, "发送间隔", 3, queued)
             short_id = second_answer(step)
             step("advance", "flushed", seconds=3)
-            pending(step, "短答加入", 4)
+            pending(step, "短答加入", 4, queued)
             send_part(step, item, 1, remaining[0])
-            pending(step, "第二段确认", 3)
-        print("1. 二号站完成打包。首段确认后剩 3 条，等待发送不扣数，另一位助手的短答入队后共 4 条。")
+            pending(step, "第二段确认", 3, queued)
+        print("1. 二号站完成打包。首段确认后剩 3 条，两次 /桥 回条和短答入队后共 6 条，等待发送不扣数。")
 
         with lab.session(NORMAL, store) as step:
-            pending(step, "重启续发", 3)
+            pending(step, "重启续发", 3, queued)
             for index, text in enumerate(remaining[1:], 2):
                 step("advance", "flushed", seconds=2)
                 row = step("dispatch-peek", "outbox")
                 check(row["id"] == item["id"] and row["index"] == index and row["to"] == PEER
                       and row["parts"] == remaining[index - 1:], "重启后续发顺序改变")
                 send_part(step, row, index, text, done=index == 3)
-                pending(step, "末段确认" if index == 2 else "提示确认", 4 - index)
+                pending(step, "末段确认" if index == 2 else "提示确认", 4 - index, queued)
+            reply_notice(step, PEER, queued.pop(0), wrong=OTHER)
+            reply_notice(step, PEER, queued.pop(0))
             step("advance", "flushed", seconds=2)
             row = step("dispatch-peek", "outbox")
             check(row["request"] == short_id and row["to"] == PEER and row["parts"] == ["[claude] " + SHORT]
                   and "attachment" not in row and "file" not in row, "独立短答混入打包结果")
             send_part(step, row, 0, row["parts"][0], done=True)
+            for text in queued:
+                reply_notice(step, PEER, text)
             pending(step, "等待领取", 0)
             denied(step, "other", OTHER, got["name"])
             pending(step, "他人拒领", 0)
@@ -101,7 +113,7 @@ def exercise(binary, work):
                       and all(archive.read(name) == raw for name, raw in FILES.items()), "压缩包成员不符")
             receipt = claim["receipt"]
             pending(step, "待确认文件", 1)
-        print("2. 重启后末段、领取提示和短答依次确认，待发数从 3 降至 0。原私聊领取 ZIP 后新增 1 条待确认文件。")
+        print("2. 重启后末段、领取提示、/桥 回条和短答按序确认，待发归零。原私聊领取 ZIP 后新增 1 条待确认文件。")
 
         with lab.session(NORMAL, store) as step:
             pending(step, "重启保留回执", 1)

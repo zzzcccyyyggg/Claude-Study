@@ -67,6 +67,41 @@ func TestFileClaimReceiptRestartAndRevocation(t *testing.T) {
 	f.restart()
 }
 
+func TestReplyDeliveryClaimExpiry(t *testing.T) {
+	f := collectionStart(t, false)
+	nativeConnection(f, `{"outAuto":false}`, "")
+	sent, _, dir := assistantFolderUnpack(f, "codex", "甲")
+	q := multiGetInput(sent, dir+"/另一份.txt", dir+"/子目录/汇总.txt")
+	f.send(q, "pc-get")
+	finishGet(f, q.ID)
+	out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+	f.send(zoneInput{Op: "ack", ID: out["id"].(string)}, "ack")
+	other := f.send(zoneInput{Op: "dispatch-peek"}, "notice")
+	f.send(zoneInput{Op: "ack", ID: other["id"].(string)}, "ack")
+	f.send(zoneInput{Op: "advance", Seconds: 3600}, "flushed")
+	r := f.send(dispatchMsg("get", "/取 汇总.txt"), "reply")
+	id := r["receipt"].(string)
+	f.restart()
+	if !f.z.stationNameReserved("汇总.TXT", true) {
+		t.Fatal("lost the pending station filename")
+	}
+	f.reject(zoneInput{Op: "workspace-output", Output: &outputInput{Action: "put", Name: "汇总.txt", Data: []byte("new")}})
+	for range 23 {
+		f.send(zoneInput{Op: "advance", Seconds: 3600}, "flushed")
+	}
+	if len(f.z.claims) != 1 || f.z.claims[0].retry != nil || f.z.stationNameReserved("汇总.TXT", true) {
+		t.Fatal("expired source still held or receipt discarded")
+	}
+	f.restart()
+	uncertain := zoneInput{Op: "drain", ID: id, Delivery: []wxbridge.ChatEvidence{{Title: "主控", Checks: []wxbridge.ChatCheck{{Cleared: true}}}}}
+	expectDrain(f, uncertain, "unsure", true, 1500)
+	n := deliveryIssue(f, "原领取项已不可用")
+	if strings.Contains(n["parts"].([]string)[0], "/取") || len(f.z.offers) != 0 {
+		t.Fatal("expired offer advertised")
+	}
+	f.reject(uncertain)
+}
+
 func TestClaimRejectedAfterExpiryAndAllocationChange(t *testing.T) {
 	f := startZoneFlow(t)
 	id := f.z.registerClaim("主控", "demo.txt", "file-1")

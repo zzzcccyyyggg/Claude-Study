@@ -13,7 +13,7 @@ from assistant_components import admin
 from assistant_desktop import ROWS
 from assistant_pc import pc
 from assistant_replies import evidence
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from turns import transfer
 from chunks import PEER
@@ -70,6 +70,7 @@ def pending(step, tag, n, ids):
     items = step("assistant-status")["items"]
     check(len(items) == 5 and {r["id"] for r in items} == set(ids)
           and all(r["thread"] == "ext-codex-g1" for r in items), "群队列申请缺失或多出任务")
+    return state["text"]
 
 
 def private(step):
@@ -95,9 +96,9 @@ def exercise(binary, work):
             step("bridge-tick", tick={})
             pair(step)
             ids = fill(step)
-            pending(step, "full", 1, ids)
+            first = pending(step, "full", 1, ids)
             private(step)
-            pending(step, "done", 2, ids)
+            second = pending(step, "done", 3, ids)
             note = step("dispatch-peek", "notice")
             check(note["kind"] == "queue-full" and not note.get("request") and note["to"] == GROUP
                   and note["parts"] == [REFUSAL], note)
@@ -109,19 +110,25 @@ def exercise(binary, work):
             wrong = step("verify-delivery", "unconfirmed", id=note["id"], delivery=evidence(PEER, REFUSAL))
             check(wrong["state"]["reason"] == "wrong-chat" and step("dispatch-peek", "notice") == note,
                   "私聊误确认了群提示")
-            pending(step, "wrong", 2, ids)
+            third = pending(step, "wrong", 4, ids)
         folder, moved = root / "host", root / "moved"
         before = tree(store)
         count = transfer(lab, "host-export", store, folder)
         files = tree(folder)
         check(tree(store) == before and len(files) == count and "study/session.bin" not in files,
               "导出修改了原会话或混入历史")
-        refusal, answer = json.loads(files["home/ws02/.wxbridge/sendq.json"])
+        refusal, before_answer, answer, after_answer, after_wrong = json.loads(files["home/ws02/.wxbridge/sendq.json"])
         check(refusal == dict(id=note["id"], to=GROUP, text=REFUSAL)
               and answer["to"] == PEER and answer["text"] == "[claude] " + ANSWER,
               "普通待发目录丢失顺序或泄漏了内部字段")
+        replies = (before_answer, after_answer, after_wrong)
+        check(all(row == dict(id=row["id"], to=PEER, text=text)
+                  for row, text in zip(replies, (first, second, third), strict=True)), "桥状态回条顺序或归属改变")
+        index = json.loads(files["study/bridges/ws02.json"])
+        check(len(index["replies"]) == 3 and set(index["replies"]) == {r["id"] for r in replies},
+              "三份桥状态回条未独立登记")
         check(transfer(lab, "host-import", folder, moved) == count and tree(folder) == files, "导入改变了原目录")
-        print("2. 重启后，私聊无法确认群消息。普通整机目录按顺序保留拒收提示和自检答复。")
+        print("2. 重启后，私聊无法确认群消息。普通整机目录按顺序保留群提示、三份 /桥 回条和自检答复。")
 
         # A plain host migration allocates new delivery IDs. Only use the
         # current queue head for verification, including after another boot.
@@ -131,14 +138,17 @@ def exercise(binary, work):
             check(note["kind"] == "queue-full" and note["to"] == GROUP
                   and not note.get("request") and note["parts"] == [REFUSAL], note)
             verify(step, note, TITLE, True)
-            pending(step, "group", 1, ids)
+            reply_notice(step, PEER, first, wrong=TITLE)
+            fourth = pending(step, "group", 3, ids)
             reply = step("dispatch-peek", "notice")
             check(reply["kind"] == "answer" and reply["to"] == PEER and reply["parts"] == ["[claude] " + ANSWER], reply)
         with lab.session(NORMAL, moved) as step:
             step("ack", "error", id=note["id"])
             check(step("dispatch-peek", "notice") == reply, "群回执重复出现或私聊答复丢失")
             verify(step, reply, PEER, True)
-            pending(step, "empty", 0, ids)
+            for text in (second, third, fourth):
+                reply_notice(step, PEER, text)
+            reply_notice(step, PEER, pending(step, "empty", 0, ids))
             step("dispatch-peek", "error")
             check(not step("runtime-status")["stations"], "重启重新派发了自检")
         print("3. 再次重启后原私聊确认自检答复，待发归零。原群只有五条业务请求，未重派自检。")

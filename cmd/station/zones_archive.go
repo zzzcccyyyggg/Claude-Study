@@ -18,10 +18,19 @@ type bridgeArchive struct {
 	serial  uint64
 }
 type archiveRecord struct {
+	reply                   *replyRoute
+	to                      string
 	item                    wxbridge.ArchiveItem
 	peer, member, agent, id string
 	index                   int
 	needsFiles              bool
+}
+
+func (r archiveRecord) recipient() string {
+	if r.to != "" {
+		return r.to
+	}
+	return r.peer
 }
 
 func (a *bridgeArchive) close() {
@@ -32,7 +41,7 @@ func (a *bridgeArchive) close() {
 }
 func (a *bridgeArchive) withdraw(withdrawn func(dispatchNote) bool) {
 	a.records = slices.DeleteFunc(a.records, func(r archiveRecord) bool {
-		if !withdrawn(dispatchNote{peer: r.peer, to: r.peer, member: r.member, agent: r.agent}) {
+		if !withdrawn(dispatchNote{reply: r.reply, peer: r.peer, to: r.recipient(), member: r.member, agent: r.agent}) {
 			return false
 		}
 		_ = a.disk.Remove(r.item.Store, r.item.Folder, r.item.Name)
@@ -65,7 +74,7 @@ func (z *zoneSession) archiveText(folder string, r archiveRecord, text string) s
 		target = r.agent + "-"
 	}
 	name := fmt.Sprintf("%s-%s%06x.txt", z.now.UTC().Format("20060102-150405"), target, uint64(z.allocation)<<32|a.serial)
-	label := archiveLabel(r.peer)
+	label := archiveLabel(r.recipient())
 	r.item = wxbridge.ArchiveItem{Store: label, Folder: folder, Name: name, Kind: "file", Modified: z.now}
 	if e := a.disk.WriteText(label, folder, name, text); e != nil {
 		z.archiveFault = true
@@ -114,7 +123,10 @@ func (z *zoneSession) archiveFileHold(peer, member, agent, id string, d wxbridge
 }
 
 func (z *zoneSession) archiveAllowed(r archiveRecord) bool {
-	return (!r.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil) && z.authorized(&zoneTurn{work: z.work, peer: r.peer, member: r.member})
+	if r.recipient() != r.peer && (r.recipient() != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: r.recipient()})) {
+		return false
+	}
+	return z.replyAllowed(r.reply, r.recipient()) && (!r.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil) && z.authorized(&zoneTurn{work: z.work, peer: r.peer, member: r.member})
 }
 func (z *zoneSession) unsentCount() int {
 	n := len(z.delivery.unsent)
@@ -134,7 +146,7 @@ func (z *zoneSession) archivedUnsent(q zoneInput) (row, error) {
 			if e != nil {
 				return nil, errNoTurn
 			}
-			return row{"action": "unsent", "id": r.id, "index": r.index, "text": string(b), "to": r.peer}, nil
+			return row{"action": "unsent", "id": r.id, "index": r.index, "text": string(b), "to": r.recipient()}, nil
 		}
 	}
 	return nil, errNoTurn
@@ -153,7 +165,7 @@ func (z *zoneSession) archiveEvent(q zoneInput) (row, error) {
 		if q.Mode != "" && q.Mode != i.Folder || q.ID != "" && q.ID != i.Name || !z.archiveAllowed(r) {
 			continue
 		}
-		entry := row{"name": i.Name, "folder": i.Folder, "to": r.peer, "id": r.id, "index": r.index, "modified": i.Modified.Unix()}
+		entry := row{"name": i.Name, "folder": i.Folder, "to": r.recipient(), "id": r.id, "index": r.index, "modified": i.Modified.Unix()}
 		if q.Op == "archive-read" {
 			b, e := z.archive.disk.Read(i.Store, i.Folder, i.Name)
 			if e != nil {
@@ -182,7 +194,7 @@ func (z *zoneSession) saveFailedPart(p drainPart, q zoneInput) string {
 	if restrictedContent([]byte(p.text)) {
 		return ""
 	}
-	return z.archiveText("unsent", archiveRecord{id: q.ID, index: q.Index, peer: p.peer, member: p.member, agent: p.agent, needsFiles: p.needsFiles}, p.text)
+	return z.archiveText("unsent", archiveRecord{reply: p.reply, to: p.to, id: q.ID, index: q.Index, peer: p.peer, member: p.member, agent: p.agent, needsFiles: p.needsFiles}, p.text)
 }
 
 func archiveNotice(text, name string) string {

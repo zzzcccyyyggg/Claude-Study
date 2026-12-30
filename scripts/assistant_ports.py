@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 from assistant_components import WORK, XFER, admin, unavailable
 from assistant_mode import COMM, FILES, pack
 from assistant_multi_get import OTHER, denied, idle, zip_offer
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER
 from demo import build
 from host_files import Lab, NORMAL, message
@@ -119,6 +119,7 @@ def exercise(binary, work):
             delivery(step, rid, PEER, "error")
             denied(step, "repeat", PEER, name)
             history = message(step, "history", PEER, "reply", text="/文件")["text"]
+            reply_notice(step, PEER, history)
             check(history.count("已发出") == 1 and "发「" + name + "」已发出" in history, history)
         print("3. 原私聊确认一次。再次重启后无重复任务、答复或领取。")
     return lab.count, lab.sessions

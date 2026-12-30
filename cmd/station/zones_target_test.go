@@ -20,13 +20,14 @@ func TestDispatchStopKeepsNoticeAndDeadline(t *testing.T) {
 	dispatchFrame(f, id, "idle", "open", `{"ok":true,"result":{"wait":{"satisfied":false,"status":"running"}}}`)
 	show := zoneInput{Op: "dispatch-peek"}
 	active := f.send(show, "notice")
-	f.send(dispatchMsg("stop", "/停"), "reply")
+	stop := f.send(dispatchMsg("stop", "/停"), "reply")
 	f.reject(zoneInput{Op: "act", ID: id, Answer: "old"})
 	if !reflect.DeepEqual(active, f.send(show, "notice")) {
 		t.Fatal("lost presented item")
 	}
 	f.restart()
-	if got := f.send(dispatchMsg("status", "/状态"), "reply"); got["pending"] != 0 || !strings.Contains(got["text"].(string), "发送中") {
+	got := f.send(dispatchMsg("status", "/状态"), "reply")
+	if got["pending"] != 0 || !strings.Contains(got["text"].(string), "发送中") {
 		t.Fatal(got)
 	}
 	next := f.send(collectionMsg("next"), "forward")["id"].(string)
@@ -40,6 +41,8 @@ func TestDispatchStopKeepsNoticeAndDeadline(t *testing.T) {
 		}
 		f.send(zoneInput{Op: "ack", ID: n["id"].(string)}, "ack")
 	}
+	confirmTextReply(f, stop)
+	confirmTextReply(f, got)
 	f.reject(show)
 	f.restart()
 	f.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")

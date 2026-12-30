@@ -10,7 +10,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 from demo import build
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import NAME, PEER, station
 from host_files import message
 from results import delivery, sample
@@ -138,6 +138,7 @@ def exercise(binary, root):
         filename = offer["file"]["name"]
         cmd = "/取 " + filename
         refused = message(step, "group", GROUP, "reply", sender="张三", text="@助手 " + cmd)
+        reply_notice(step, "项目组", refused["text"])
         check("attachment" not in refused and "receipt" not in refused, "group received a private file")
         visible = with_offer + [dict(side="L", text=cmd)]
         response = tick(step, visible, failed=["项目组"])
@@ -159,8 +160,10 @@ def exercise(binary, root):
         check(delivery(step, receipt, PEER, "ack")["id"] == receipt, "valid receipt lost on restart")
         delivery(step, receipt, PEER, "error")
         repeat = message(step, "again", PEER, "reply", text=cmd)
+        reply_notice(step, PEER, repeat["text"])
         check("attachment" not in repeat and "receipt" not in repeat, "ZIP claimed twice")
         journal = message(step, "journal", PEER, "reply", text="/文件")["text"]
+        reply_notice(step, PEER, journal)
         check(filename in journal and "已发出" in journal, journal)
         step("dispatch-peek", "error")
         live = step("runtime-status")
@@ -168,7 +171,7 @@ def exercise(binary, root):
         check(not live["stations"] and not live["files"]["results"] and not status["pending"]
               and not status["notices"], "pending result or repeated work")
 
-    check(counts == [18, 11, 7], counts)
+    check(counts == [18, 13, 11], counts)
     print(f"1. 切回未读私聊，{fetch['polls']} 次检查后收到 {len(content)} 字节附件。重复画面未触发第二次派发。")
     print(f"2. {task['comm']} 将文字与文件交给 {task['work']}，站点 {worker['slot']} 返回 {size} 字节 ZIP。")
     print("   站端请求顺序为 " + " → ".join(job["requests"] + trace))

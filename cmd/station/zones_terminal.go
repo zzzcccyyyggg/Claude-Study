@@ -41,6 +41,7 @@ func (z *zoneSession) terminalCommand(r wxbridge.Result, id, mode string) row {
 		prior = append(prior, z.accept(item, ""))
 	}
 	out := z.dispatchObserved(r, row{"peer": r.Peer, "agent": r.Agent, "thread": r.Thread}, mode)
+	z.queueDirectReply(r, out)
 	if len(prior) > 0 {
 		out["before"] = prior
 	}

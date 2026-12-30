@@ -10,7 +10,7 @@ import tempfile
 sys.dont_write_bytecode = True
 import orca_cli as cli
 import orca_tool as tool
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 from host_files import message
 from orca_worktree import BASE, REUSED, environment, session, snapshot
@@ -154,6 +154,7 @@ def mixed(step, state):
           "私聊和群聊的终端或工作树不一致")
 
     change = message(step, "change", cli.PEER, "reply", text="/模型 TRIAL-1 HIGH")
+    reply_notice(step, cli.PEER, change["text"])
     check("trial-1" in change["text"] and "旧会话没关掉" not in change["text"], change)
     panes, switched = snapshot(state)
     check(switched == calls + ["list", "close"] and panes == before[:2] + [dict(before[2], closed=True)],
@@ -202,7 +203,8 @@ def fallback(step, state, home):
     check(early["kind"] == "ack", early)
     cli.text_receipt(step, early, task["id"])
     step("assistant", "error", id=task["id"], assistant={})
-    message(step, "cancel", cli.PEER, "reply", text="/停")
+    stopped = message(step, "cancel", cli.PEER, "reply", text="/停")
+    reply_notice(step, cli.PEER, stopped["text"])
     check(not step("status")["pending"], "私聊未成功撤回")
     check(not state.exists(), "私聊没有可用目录时仍调用了 CLI")
     handle = turn(step, "group", GROUP)

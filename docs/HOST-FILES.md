@@ -6,7 +6,7 @@
 
 ## 先验证四个分区
 
-在仓库根目录执行 `python -B scripts/host_files.py`。需要 Go 1.26+ 和 Python 3.10+。[第 3 组](../scripts/host_files.py)共 164 次交互、10 个外层会话，结束后自动清理临时目录。
+在仓库根目录执行 `python -B scripts/host_files.py`。需要 Go 1.26+ 和 Python 3.10+。[第 3 组](../scripts/host_files.py)共 169 次交互、10 个外层会话，结束后自动清理临时目录。
 
 | 路径 | 开始时 | 恢复后核对 |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ $restored = $result | ConvertFrom-Json
 | `run/workspace-compute/wsNN/stations.json` | 工作区可见的登记站点清单。保留高于当前新登记上限的原有编号 |
 | `home/<工作区用户>/.local/state/pc/station` | 电脑端最后一次明确选用的编号 |
 | `study/host.json`、`study/stations/` | 本机附加的模拟时钟、显示名、选区、摘要清单和站点观测。完整备份另含 `study/session.bin` |
-| `study/bridges/wsNN.json` | 对应[单区索引](BRIDGE-FILES.md#索引和兼容范围)。记录 `sendq.json` 中 OCR 提示和处理结果的归属、入件引用、待答复的任务结果、暂存时间和收件人、出件归属、一次性领取标记、文件编号和未确认回执 |
+| `study/bridges/wsNN.json` | 对应[单区索引](BRIDGE-FILES.md#索引和兼容范围)。记录 `sendq.json` 中命令回条、群提示与 OCR 确认通知的归属，另含入件引用、待答复的任务结果、暂存时间和收件人、出件归属、一次性领取标记、文件编号和未确认回执 |
 
 只有原始清单也能建立主机。缺少整个控制目录时按清单重新生成。已有控制目录若指向错误目标或包含不匹配的名单，导入会失败。原格式没有活动区索引时选取首个可用通信区。缺少站点观测时不推断在线。缺少任务授权时不能靠登记状态获得任务权限。缺少任务附件索引时不从聊天文字猜测路径。
 

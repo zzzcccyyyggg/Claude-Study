@@ -11,7 +11,7 @@ python scripts/assistant_multi_get.py
 go test ./cmd/station -run TestZoneMultiGet
 ```
 
-[联调脚本](../scripts/assistant_multi_get.py)共 66 次交互、5 个会话。完整联调中对应第 34 组。
+[联调脚本](../scripts/assistant_multi_get.py)共 84 次交互、5 个会话。完整联调中对应第 34 组。
 
 | 阶段 | 要核对的结果 |
 | --- | --- |

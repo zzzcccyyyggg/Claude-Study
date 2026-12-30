@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import BLOCK, MIB, NAME, PEER, station, upload
 from demo import build
 from host_files import message
@@ -78,6 +78,7 @@ def run_case(step, content, lanes):
     step("compute", "error", **request)
     step("assistant", "error", id=rid, assistant=dict(use_result=True))
     early = message(step, "early", PEER, "reply", text=cmd)
+    reply_notice(step, PEER, early["text"])
     check("attachment" not in early and "receipt" not in early, "未通过整文件校验时已提供下载")
     step("dispatch-peek", "error")
 
@@ -100,6 +101,7 @@ def run_case(step, content, lanes):
     step("ack", id=offer["id"])
 
     refused = message(step, "group", "项目组(3)", "reply", sender="张三", text="@助手 " + cmd)
+    reply_notice(step, "项目组", refused["text"])
     check("attachment" not in refused and "receipt" not in refused, "群聊取得私聊成果")
     claim = message(step, "claim", PEER, "reply", text=cmd)
     check(claim["to"] == PEER and claim["file"]["status"] == "queued"
@@ -119,6 +121,7 @@ def run_case(step, content, lanes):
     check(delivery(step, receipt, PEER, "ack")["id"] == receipt, "原收件人确认失败")
     delivery(step, receipt, PEER, "error")
     again = message(step, "again", PEER, "reply", text=cmd)
+    reply_notice(step, PEER, again["text"])
     check("attachment" not in again and "receipt" not in again, "同一份 ZIP 被重复领取")
     check(not step("status")["pending"], "领取后仍有待发项")
     print(f"合成入件 {len(content)} 字节，打包得到 {size} 字节，已逐字节核对解压结果。")

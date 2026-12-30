@@ -11,7 +11,7 @@ import zipfile
 sys.dont_write_bytecode = True
 from assistant_mode import FILES, pack
 from assistant_multi_get import OTHER, denied, zip_offer
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER
 from demo import build
 from host_files import Lab, NORMAL, message
@@ -108,6 +108,7 @@ def refused(step, name, code, text):
     check(reply["to"] == file["peer"] == PEER and file["status"] == "failed" and file["reason"] == code
           and file["name"] == name and not file.get("id")
           and reply["text"] == text and "attachment" not in reply and "receipt" not in reply, reply)
+    reply_notice(step, PEER, text)
 
 
 def fault_case(step, code, data):

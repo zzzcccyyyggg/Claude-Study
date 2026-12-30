@@ -2,7 +2,7 @@
 
 [助手工具](ASSISTANT-PC.md) · [站点选择](ASSISTANT-STATIONS.md) · [已取回成果的交接](ASSISTANT-HANDOFF.md)
 
-在仓库根目录运行 `python -B scripts/assistant_deferred.py`。需要 Python 3.10 及以上、Go 1.26 及以上和本地依赖。[脚本](../scripts/assistant_deferred.py)共 **69 次交互、4 个外层会话**，含 66 次会话操作和 3 次目录操作。脚本使用临时目录、合成私聊和两个小附件，实际启动本机站端进程。无需登录微信或连接外部电脑。
+在仓库根目录运行 `python -B scripts/assistant_deferred.py`。需要 Python 3.10 及以上、Go 1.26 及以上和本地依赖。[脚本](../scripts/assistant_deferred.py)共 **75 次交互、4 个外层会话**，含 72 次会话操作和 3 次目录操作。脚本使用临时目录、合成私聊和两个小附件，实际启动本机站端进程。无需登录微信或连接外部电脑。
 
 ## 先收路径，再取字节
 

@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 
 
@@ -138,6 +138,8 @@ def exercise(start):
     bridge = message("bridge", "/桥", "reply")
     check("上一条" in bridge["text"] and "不确定" in bridge["text"], bridge)
     advance(10)
+    reply_notice(step, journal["to"], journal["text"])
+    reply_notice(step, bridge["to"], bridge["text"])
     step("dispatch-peek", "error")
     final = step("status")
     check(final["pending"] == 0 and final.get("notices", 0) == 0, "仍有未完成请求或通知")

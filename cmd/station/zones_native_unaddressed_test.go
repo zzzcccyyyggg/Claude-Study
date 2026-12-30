@@ -185,7 +185,7 @@ func TestNativeUnaddressedLegacyReplay(t *testing.T) {
 	for _, confirmed := range []bool{false, true} {
 		seed := &bridgeSeed{Files: unaddressedTree(turnsRoster("主控", "乙方"), unaddressedRows)}
 		f := collectionStart(t, false)
-		f.z.legacyV22 = true
+		f.z.legacyV22, f.z.legacyV23, f.z.legacyV24 = true, true, true
 		f.z.history.QueueClock = true
 		f.z.history.SeedRevision = 22
 		f.z.history.Bridge = seed

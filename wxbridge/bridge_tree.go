@@ -115,6 +115,9 @@ type treeLayout struct {
 }
 
 var bridgeLayout = treeLayout{controlFile, bridgeTreeLimit, 200, 256, treeEntry, func(key string) int {
+	if key == "snapshot.json" {
+		return bridgeIndexLimit
+	}
 	if strings.HasPrefix(key, "data/") || strings.HasPrefix(key, nativeStagePrefix) {
 		return bridgeTreeLimit
 	}

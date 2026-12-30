@@ -13,6 +13,7 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	reply                       *replyRoute
 	nativeID, nativeFolder      string
 	partial                     *nativePartial
 	stagedAt                    time.Time
@@ -58,6 +59,37 @@ func (d *dispatchState) next() uint64 {
 	return d.sequence
 }
 
+// Ordinary commands may fill free slots, but must never displace a
+// confirmation or a task receipt. Give control traffic priority when
+// reclaiming space. Older logs have no reply routes and retain their order.
+func (d *dispatchState) reserveNotice(ordinary bool) bool {
+	if len(d.notes) < 256 {
+		return true
+	}
+	if ordinary {
+		return false
+	}
+	slot := -1
+	for i := range d.notes {
+		n := &d.notes[i]
+		if n.presented || n.kind == "output" || n.partial != nil {
+			continue
+		}
+		if n.reply != nil {
+			slot = i
+			break
+		}
+		if slot < 0 {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		return false
+	}
+	d.notes = slices.Delete(d.notes, slot, slot+1)
+	return true
+}
+
 func queueFullText(agent, member string) string {
 	if member != "" {
 		return fmt.Sprintf("%s：排满了（已经有 %d 条在排队），这条没收，等前面的处理完再发", member, orca.QueueLimit)
@@ -81,12 +113,8 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	}
 	// A client consuming finals only must not accumulate unbounded notices.
 	// Never evict a currently presented (but unconfirmed) receipt.
-	if len(d.notes) >= 256 {
-		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" && n.partial == nil })
-		if i < 0 {
-			return
-		}
-		d.notes = slices.Delete(d.notes, i, i+1)
+	if !d.reserveNotice(false) {
+		return
 	}
 	var marks wxbridge.TimingMarks
 	if kind == "ack" {
@@ -296,6 +324,9 @@ func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
 	if note == nil || !z.authorized(&zoneTurn{work: z.work, peer: note.peer, member: note.member}) {
 		return -1, nil, errNoTurn
 	}
+	if note.reply != nil && !z.replyAllowed(note.reply, note.to) {
+		return -1, nil, errNoTurn
+	}
 	if note.to != note.peer && (note.to != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: note.to})) {
 		return -1, nil, errNoTurn
 	}
@@ -356,6 +387,9 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 	d := &z.dispatch
 	withdrawn := func(n dispatchNote) bool {
+		if n.reply != nil && !n.reply.allowed(next, n.to) {
+			return true
+		}
 		if n.to != n.peer && z.wechat.PrimaryContact() != n.to {
 			return true
 		}

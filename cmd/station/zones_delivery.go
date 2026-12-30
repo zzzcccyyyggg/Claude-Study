@@ -53,6 +53,7 @@ func (z *zoneSession) deliveryDelay() int64 {
 
 // Resolve a previously presented part without opening a new delivery.
 type drainPart struct {
+	reply                                             *replyRoute
 	needsFiles                                        bool
 	cursor                                            *deliveryCursor
 	marks                                             wxbridge.TimingMarks
@@ -87,9 +88,13 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		if !n.presented || n.id != id {
 			return part, errNoTurn
 		}
-		part = drainPart{needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
+		part = drainPart{reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
+		} else if !z.legacyV24 && (n.reply != nil || isConfirmation(n.kind) || n.kind == "queue-full") {
+			// These are plain messages in sendq. A failed text must be
+			// archived once. A warning about that failure stays a notice.
+			part.kind = "text"
 		}
 		if n.attachment != nil {
 			part.kind, part.name, part.fileID = "file", n.attachment.Name, n.file.ID
@@ -226,10 +231,21 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 	if result.KeepText {
 		saved = z.saveFailedPart(p, q)
 	}
+	noSource := false
 	if p.cursor.index == p.count {
 		switch p.source {
 		case "claim":
+			c := z.claims[p.position]
 			z.claims = slices.Delete(z.claims, p.position, p.position+1)
+			if !z.legacyV24 && (result.Status == "failed" || result.Status == "unsure") {
+				if c.retry != nil {
+					noSource = !z.restoreClaimSource(c)
+				} else {
+					// An old, expired or replaced claim cannot recover a file by name.
+					noSource = z.outputs == nil || z.outputs.entries[c.name] == nil ||
+						z.outputs.entries[c.name].fileID != c.fileID
+				}
+			}
 		case "notice":
 			if link := z.dispatch.notes[p.position].partial; link != nil && p.cursor.unconfirmed {
 				link.uncertain = true
@@ -244,32 +260,43 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 	}
 	if result.Notice {
 		text := result.NoticeText(p.name)
+		if noSource {
+			text = "文件没能确认发出去，原领取项已不可用。请检查会话，必要时重新生成文件。"
+		}
 		if result.KeepText && !z.legacyArchive {
 			text = archiveNotice(text, saved)
 		}
 		to := p.to
-		if p.member != "" {
+		if p.member != "" && p.to == p.peer {
 			to = z.wechat.PrimaryContact()
-			text = "群「" + p.peer + "」" + text
+			if p.source == "notice" && p.kind == "text" {
+				text = "[群「" + p.peer + "」] " + text
+			} else {
+				text = "群「" + p.peer + "」" + text
+			}
 		}
 		z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file")
 	}
 }
 
-func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, needsFiles bool) {
+func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, needsFiles bool) *dispatchNote {
 	d := &z.dispatch
 	if to == "" || text == "" {
-		return
+		return nil
 	}
-	if len(d.notes) >= 256 {
-		i := slices.IndexFunc(d.notes, func(n dispatchNote) bool { return !n.presented && n.kind != "output" && n.partial == nil })
-		if i < 0 {
-			return
-		}
-		d.notes = slices.Delete(d.notes, i, i+1)
+	if !d.reserveNotice(kind == "reply") {
+		return nil
 	}
 	seq := d.next()
-	d.notes = append(d.notes, dispatchNote{needsFiles: needsFiles, serial: seq, id: fmt.Sprintf("notice-bridge-%x-%x", z.allocation, seq), kind: kind, text: text, to: to, peer: peer, member: member, agent: agent})
+	id := fmt.Sprintf("notice-bridge-%x-%x", z.allocation, seq)
+	// Import compacts the queue. Scope runtime acknowledgments to the
+	// imported source so a stale receipt cannot consume a new queue head.
+	// Native IDs are kept separately for the next export.
+	if !z.legacyV24 && z.collectSource != "" {
+		id += "-" + z.collectSource[:32]
+	}
+	d.notes = append(d.notes, dispatchNote{needsFiles: needsFiles, serial: seq, id: id, kind: kind, text: text, to: to, peer: peer, member: member, agent: agent})
+	return &d.notes[len(d.notes)-1]
 }
 
 // File suspension leaves text delivery running. Version 1 transcripts

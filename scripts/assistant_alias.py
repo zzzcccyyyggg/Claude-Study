@@ -9,7 +9,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from assistant_pc import answer, pc
 from assistant_vm import TASKS
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER
 from demo import build
 from host_files import Lab, NORMAL, message
@@ -36,6 +36,7 @@ def command(step, mid, text, alias):
     if text == "/列表":
         check("* " + alias + "：" in reply["text"] and len(reply["text"].splitlines()) == 2
               and all(name + "：" in reply["text"] for name in CONFIG["targets"]), reply)
+    reply_notice(step, PEER, reply["text"], wrong="项目组(3)" if mid == "restored" else None)
     return reply["text"]
 
 

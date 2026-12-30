@@ -39,6 +39,7 @@ func (z *zoneSession) receive(r wxbridge.Result, id string) row {
 		prior = append(prior, z.accept(v, ""))
 	}
 	out := z.accept(r, id)
+	z.queueDirectReply(r, out)
 	if len(prior) > 0 {
 		out["before"] = prior
 	}

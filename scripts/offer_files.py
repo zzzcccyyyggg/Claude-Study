@@ -12,7 +12,7 @@ import zipfile
 sys.dont_write_bytecode = True
 import host_files as host
 import results
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from demo import build
 
@@ -80,6 +80,7 @@ def unavailable(step, name, key):
     reply = host.message(step, key, host.B, "reply", text="/取 " + name)
     check("attachment" not in reply and "receipt" not in reply
           and reply["file"]["reason"] == "not-found", "已领取的 ZIP 被重复提供")
+    reply_notice(step, host.B, reply["text"])
 
 
 def exercise(binary, root):
@@ -128,6 +129,7 @@ def exercise(binary, root):
         results.delivery(step, receipt, host.B, "error")
         unavailable(step, name, "after-confirm")
         log = host.message(step, "journal", host.B, "reply", text="/文件")["text"]
+        reply_notice(step, host.B, log)
         check(name in log and log.count("已发出") == 1, log)
         step("advance", "flushed", seconds=20)
         step("dispatch-peek", "error")

@@ -1,6 +1,6 @@
 # 两位助手处理同一份表格
 
-在仓库根目录运行 `python scripts/assistant_tables.py`。它会临时构建站端，并在本地运行隔离区、微信通信区和二号算力站。整个场景有 68 次交互、5 个外层会话，使用合成私聊、固定任务和临时目录。运行 `python scripts/three_zones.py --all` 时它是第 53 组。
+在仓库根目录运行 `python scripts/assistant_tables.py`。它会临时构建站端，并在本地运行隔离区、微信通信区和二号算力站。整个场景有 74 次交互、5 个外层会话，使用合成私聊、固定任务和临时目录。运行 `python scripts/three_zones.py --all` 时它是第 53 组。
 
 ## 从收件到交付
 

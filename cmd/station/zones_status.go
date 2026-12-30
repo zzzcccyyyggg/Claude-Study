@@ -122,7 +122,7 @@ func (z *zoneSession) dispatchCommand(r wxbridge.Result, out row) row {
 }
 
 func (z *zoneSession) dispatchObserved(r wxbridge.Result, out row, mode string) row {
-	if !z.ingressReady() || r.ReplyTo == "" || r.Peer != r.ReplyTo && z.wechat.PrimaryContact() != r.ReplyTo {
+	if !z.ingressReady() || r.ReplyTo == "" || r.Peer != r.ReplyTo && !z.mayQueryGroup(r) {
 		return row{"action": "drop", "reason": "unavailable"}
 	}
 	out["action"], out["command"], out["to"] = "reply", r.Command, r.ReplyTo

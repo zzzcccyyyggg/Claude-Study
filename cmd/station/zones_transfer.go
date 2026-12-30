@@ -105,6 +105,7 @@ func (z *zoneSession) publish(t *zoneTurn, f *labFile) error {
 	if err := c.server.Publish(f.Name, f.Data); err != nil {
 		return err
 	}
+	z.supersedeClaimSource(f.Name)
 	t.output = &labFile{Name: f.Name}
 	t.digest = digestFile(f.Data)
 	t.fileMeta = orca.FileMeta{Name: f.Name, Size: int64(len(f.Data)), ModifiedNS: z.now.UnixNano()}

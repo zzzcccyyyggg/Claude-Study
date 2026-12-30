@@ -10,7 +10,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 
 
@@ -124,6 +124,8 @@ def exercise(start):
     verify(started, wrong=True)
     verify(started)
     verify(peek(tail, "queued", "主控", "前面还有 1 条"))
+    reply_notice(step, "主控", listing)
+    reply_notice(step, "主控", bridge)
     verify(peek(record, "final", "主控", "计划已登记"))
     step("dispatch-peek", "error")
     print("1. 两个助手有三个回合。已完成的答复替代本回合的早期回执，其他助手的开始和排队通知按序保留。")
@@ -144,6 +146,8 @@ def exercise(start):
     check(status["pending"] == 2 and "等答复（2 分钟）" in status["text"], status)
     stop = command("stop", "/停")
     check(stop["pending"] == 2 and stop["discarded"] == 1 and stop["retained"] == 1, stop)
+    reply_notice(step, "主控", status["text"])
+    reply_notice(step, "主控", stop["text"])
     step("act", "error", id=tail["id"], answer="已被清除")
     step("dispatch-peek", "error")
     print("2. 工作区收到后端送达信号后，站端自检成功。/停 清掉队尾，保留已送达的任务和自检结果。")
@@ -154,6 +158,7 @@ def exercise(start):
     step("act", "error", id=tail["id"], answer="被清除的任务不能恢复")
     retained = command("retained", "/状态")
     check(retained["pending"] == 1 and "等答复（2 分钟）" in retained["text"], retained)
+    reply_notice(step, "主控", retained["text"])
     finish(first, result["result"])
     private = peek(first, "final", "主控", result["result"])
     verify(private, wrong=True)
@@ -161,6 +166,7 @@ def exercise(start):
     step("advance", "flushed", seconds=120)
     prior = command("prior", "/状态")
     check(prior["pending"] == 0 and "上次答复：2 分钟前" in prior["text"], prior)
+    reply_notice(step, "主控", prior["text"])
     print("3. 第一次重启后拒绝重复执行，完成原回合。群聊证据无法确认私聊答复，主控确认后回合结束。")
 
     group = message("group", "@助手 请汇总进度", group=True)
@@ -173,6 +179,7 @@ def exercise(start):
     group_status = command("group-status", "/状态 项目组")
     check(group_status["pending"] == 1 and "群「项目组」" in group_status["text"]
           and "等答复（3 分钟）" in group_status["text"], group_status)
+    reply_notice(step, "主控", group_status["text"], wrong="项目组(3)")
     for _ in range(2):
         frame(group, "wait", "wait", wait=dict(satisfied=False, status="running"))
     progress = peek(group, "waiting", "主控", "[群「项目组」的 codex] 还在处理（已 3 分钟）")

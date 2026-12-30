@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 from assistant_folder import SECOND
 from assistant_multi_get import OTHER, denied, idle
 from assistant_pc import pc, submit_message
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -137,6 +137,7 @@ def claim(step, first, second, name, archive):
     blocked(step, "paused-after-import", name)
     resume = message(step, "resume", PEER, "reply", text="/继续")
     check(resume["to"] == PEER and resume["command"] == "resume" and "已恢复" in resume["text"], resume)
+    reply_notice(step, PEER, resume["text"])
     stale = step("mode-poll")
     check(stale["result"] == "stale", stale)
     mode(stale, "auto", "manual", second, second)
@@ -175,6 +176,7 @@ def exercise(binary, work):
             denied(step, "repeat", PEER, name)
             delivery(step, rid, PEER, "error")
             journal = message(step, "history", PEER, "reply", text="/文件")["text"]
+            reply_notice(step, PEER, journal)
             check(name in journal and journal.count("已发出") == 1, journal)
         print("3. 重启后重试成功。私聊发 /继续 后领取 ZIP，核对原始字节并确认一次。再重启未补算或重发。")
     return lab.count, lab.sessions

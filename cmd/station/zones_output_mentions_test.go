@@ -70,13 +70,16 @@ func TestWorkspaceOutputBackendMentions(t *testing.T) {
 			if scope != "private" {
 				other := dispatchMsg("other-claim", "/取 "+name)
 				other.Message.Title = "另一位"
-				if got := f.send(other, "reply"); got["attachment"] != nil || got["receipt"] != nil {
+				got := f.send(other, "reply")
+				if got["attachment"] != nil || got["receipt"] != nil {
 					t.Fatalf("another contact received the private result: %#v", got)
 				}
 				denied := f.send(group("claim", "/取 "+name), "reply")
 				if denied["to"] != "项目组" || denied["attachment"] != nil || denied["file"] != nil || denied["receipt"] != nil || denied["text"] != "张三：群里不能用命令" {
 					t.Fatalf("group file request: %#v", denied)
 				}
+				confirmTextReply(f, got)
+				confirmTextReply(f, denied)
 				f.reject(peek)
 			}
 		})

@@ -74,7 +74,8 @@ func TestZoneLinkDirections(t *testing.T) {
 	f.step("file-unlink", zoneInput{Op: "file-unlink"})
 	file := wxbridge.Event{ID: "same", Side: "L", Title: "主控", Attachment: &wxbridge.Attachment{Name: "test.txt", Data: bytes.Repeat([]byte("abc"), 32768)}}
 	f.message("drop", file)
-	f.private("reply", "query", "/列表")
+	queue := &collectionFlow{t, f.z}
+	confirmTextReply(queue, f.private("reply", "query", "/列表"))
 	f.step("file-link", zoneInput{Op: "file-link"})
 	f.message("buffer", file)
 	f.private("buffer", "caption", "请打包")
@@ -103,12 +104,14 @@ func TestZoneLinkDirections(t *testing.T) {
 	ack := zoneInput{Op: "ack", ID: got["id"].(string)}
 	f.refuse(ack)
 	f.refuse(peek)
-	f.private("drop", "attempt", "/取 "+name)
+	denied := f.private("reply", "attempt", "/取 "+name)
+	checkUnconfiguredClaim(t, denied)
 	f.step("file-link", zoneInput{Op: "file-link"})
 	if retry := f.step("outbox", peek); retry["id"] != ack.ID {
 		t.Fatal("pending receipt changed during revocation", retry)
 	}
 	f.step("ack", ack)
+	confirmTextReply(queue, denied)
 	if r := f.private("reply", "claim", "/取 "+name); r["attachment"] == nil {
 		t.Fatal(r)
 	}

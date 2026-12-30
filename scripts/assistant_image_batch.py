@@ -13,7 +13,7 @@ import zlib
 sys.dont_write_bytecode = True
 from assistant_multi_get import OTHER, denied, idle
 from assistant_pc import pc, submit_message
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -190,6 +190,7 @@ def exercise(binary, root):
                 check(delivery(step, rid, PEER, "ack")["id"] == rid, "回执编号不符")
                 delivery(step, rid, PEER, "error")
             journal = message(step, "history", PEER, "reply", text="/文件")["text"]
+            reply_notice(step, PEER, journal)
             check(all(j["name"] in journal for j in jobs) and journal.count("已发出") == 2, journal)
             status = step("status")
             check(not status["notices"] and not status["pending"], status)

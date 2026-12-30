@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from calibration import example
 from chunks import PEER, station
 from demo import build
@@ -52,7 +52,9 @@ def prepare(step):
     private = [dict(name=p, agent="claude") for p in (PEER, ADMIN)]
     groups = [dict(name=GROUP, agent="codex", self="助手", members=["张三"])]
     step("roster", roster=dict(contacts=private, groups=groups))
-    message(step, "choose", "@codex")
+    selected = message(step, "choose", "@codex")
+    check(selected["to"] == PEER and selected["agent"] == "codex", selected)
+    reply_notice(step, PEER, selected["text"], wrong=ADMIN)
     step("roster", roster=dict(contacts=private[::-1], groups=groups))
     step("mode", mode="auto", seq=17)
     step(**example())
@@ -148,7 +150,9 @@ def collect(step, offer):
     check(step("dispatch-peek", "outbox") == offer, "重启改变了未确认出件")
     step("ack", id=offer["id"])
     command = "/取 " + offer["file"]["name"]
-    check("attachment" not in message(step, "other", command, ADMIN), "其他联系人领取了出件")
+    other = message(step, "other", command, ADMIN)
+    check("attachment" not in other, "其他联系人领取了出件")
+    reply_notice(step, ADMIN, other["text"])
     claim = message(step, "mine", command)
     check(claim["file"]["status"] == "queued", claim["file"])
     raw = base64.b64decode(claim["attachment"]["data"], validate=True)
@@ -158,7 +162,9 @@ def collect(step, offer):
             check(archive.read(name) == data, name)
     proof = [dict(title=PEER, checks=[dict(changed=True, cleared=True)])]
     step("verify-delivery", "ack", id=claim["receipt"], delivery=proof)
-    check("attachment" not in message(step, "redeliver", command), "重复领取了同一文件")
+    repeated = message(step, "redeliver", command)
+    check("attachment" not in repeated, "重复领取了同一文件")
+    reply_notice(step, PEER, repeated["text"])
     final = step("status")
     check(not final["pending"] and not final["notices"], final)
 

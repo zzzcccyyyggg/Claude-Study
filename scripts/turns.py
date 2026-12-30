@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from demo import build
 from host_files import B, HISTORY, Lab, NORMAL, message
@@ -92,6 +92,7 @@ def unavailable(step, peer, name):
     reply = message(step, "claim-" + peer + name, peer, "reply", text="/取 " + name)
     check("attachment" not in reply and "receipt" not in reply
           and reply["file"]["reason"] == "not-found", reply)
+    reply_notice(step, peer, reply["text"])
 
 
 def boundary(step):

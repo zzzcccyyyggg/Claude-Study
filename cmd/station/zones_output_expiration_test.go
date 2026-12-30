@@ -44,12 +44,14 @@ func TestOutputReceiptExpiration(t *testing.T) {
 	g := hostCycle(t, f, false)
 	g.send(zoneInput{Op: "advance", Mode: "offline", Days: 1}, "advanced")
 	checkUnconfirmedOutput(g, first)
-	history := g.send(dispatchMsg("history", "/文件"), "reply")["text"].(string)
+	listed := g.send(dispatchMsg("history", "/文件"), "reply")
+	history := listed["text"].(string)
 	if !strings.Contains(history, "发「摘要.txt」不确定发出去没有（0 分钟前）") ||
 		strings.Count(history, "不确定发出去没有") != 1 || strings.Contains(history, "已发出") {
 		t.Fatal(history)
 	}
 	g.restart()
+	confirmTextReply(g, listed)
 	scanOutputs(g, 2)
 	checkUnconfirmedOutput(g, first)
 	// The stale receipt cannot consume or confirm a subsequent explicit retry.

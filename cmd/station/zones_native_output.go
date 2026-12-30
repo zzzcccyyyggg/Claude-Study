@@ -130,7 +130,7 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 				v.Owners = slices.Clone(z.outputOwners(entry))
 			}
 			for _, c := range z.claims {
-				if c.fileID == entry.fileID && c.name == name && z.now.Sub(c.at) < 24*time.Hour {
+				if c.retry == nil && c.fileID == entry.fileID && c.name == name && z.now.Sub(c.at) < 24*time.Hour {
 					v.Claim = c.id
 				}
 			}
@@ -153,6 +153,9 @@ func (z *zoneSession) storeOutputDirectory(tree wxbridge.BridgeTree, meta *nativ
 		v := nativeOutput{Name: a.file.Name, Owners: []string{a.peer}, ModifiedNS: a.at.UnixNano(), SHA256: digestFile(a.file.Data), State: "offered", Once: true, Multi: a.multi}
 		tree[nativeOutputRoot+v.Name] = slices.Clone(a.file.Data)
 		meta.Outputs = append(meta.Outputs, v)
+	}
+	if !meta.distinctClaimSources() {
+		return errNative
 	}
 	return nil
 }
@@ -213,7 +216,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 			return e
 		}
 	}
-	if len(rows) > 128 {
+	if len(rows) > 128 || !meta.distinctClaimSources() {
 		return errNative
 	}
 	consumed := map[string]bool{}
@@ -292,7 +295,7 @@ func (z *zoneSession) loadOutputDirectory(tree wxbridge.BridgeTree, meta *native
 		}
 		if v.Claim != "" {
 			for _, c := range z.claims {
-				if c.id == v.Claim && c.name == v.Name && slices.Contains(v.Owners, c.peer) {
+				if c.retry == nil && c.id == v.Claim && c.name == v.Name && slices.Contains(v.Owners, c.peer) {
 					entry.fileID = c.fileID
 				}
 			}

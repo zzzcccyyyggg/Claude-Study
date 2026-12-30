@@ -188,12 +188,13 @@ func TestAssistantPromptWait(t *testing.T) {
 
 func TestAssistantModelHint(t *testing.T) {
 	f := collectionStart(t, false)
-	f.send(assistMessage("set", "/模型 PICKED"), "reply")
+	set := f.send(assistMessage("set", "/模型 PICKED"), "reply")
 	id := f.send(assistMessage("msg", "任务"), "forward")["id"].(string)
 	a := f.send(assistCommand(id, "Unknown model"), "assistant")
 	if a["next"] != "completed" {
 		t.Fatal(a)
 	}
+	confirmTextReply(f, set)
 	r := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
 	f.confirm(r)
 	h := f.send(zoneInput{Op: "dispatch-peek"}, "notice")

@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import BLOCK, MIB, NAME, PEER, station, upload
 from demo import build
 from host_files import message
@@ -85,6 +85,7 @@ def download_twice(step, key, jid, lanes):
     item, = step("jobs")["jobs"]
     check(item["id"] == jid and item["state"] == "done" and item["task"] == "ZIP打包", item)
     early = message(step, "early", PEER, "reply", text=f"/取 packed-{jid}.zip")
+    reply_notice(step, PEER, early["text"])
     check("attachment" not in early and "receipt" not in early, "部分数据被当作完整结果交付")
     result = step("wait", "completed", id=jid)
     resumed = download_trace(result, lanes, False)
@@ -110,6 +111,7 @@ def receive(step, result, content):
           and result["result"] in "".join(offer["parts"]) and "attachment" not in offer, offer)
     step("ack", id=offer["id"])
     group = message(step, "group", GROUP, "reply", sender="张三", text="@助手 " + cmd)
+    reply_notice(step, "项目组", group["text"])
     check("attachment" not in group and "receipt" not in group, "群聊领取了私聊成果")
     claim = message(step, "claim", PEER, "reply", text=cmd)
     check(claim["to"] == PEER and claim["file"]["status"] == "queued"
@@ -123,6 +125,7 @@ def receive(step, result, content):
     check(delivery(step, receipt, PEER, "ack")["id"] == receipt, "文件确认失败")
     delivery(step, receipt, PEER, "error")
     duplicate = message(step, "again", PEER, "reply", text=cmd)
+    reply_notice(step, PEER, duplicate["text"])
     check("attachment" not in duplicate and "receipt" not in duplicate, "同一份结果被重复领取")
     final = step("status")
     check(not final["pending"] and not final["notices"], final)

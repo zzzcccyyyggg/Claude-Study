@@ -62,7 +62,7 @@ func TestConfirmationTimeAndPause(t *testing.T) {
 		f.reject(zoneInput{Op: "dispatch-peek"})
 		f.send(zoneInput{Op: "advance", Seconds: sec}, "flushed")
 		f.restart()
-		f.send(assistMessage("r", "/继续"), "reply")
+		resume := f.send(assistMessage("r", "/继续"), "reply")
 		want := "forward"
 		if sec == 600 {
 			want = "reply"
@@ -70,6 +70,7 @@ func TestConfirmationTimeAndPause(t *testing.T) {
 		f.send(assistMessage("s", "/确认"), want)
 		id := confirmHead(f, "confirm-prompt", "主控", "检查资料")
 		f.send(zoneInput{Op: "ack", ID: id}, "ack")
+		confirmTextReply(f, resume)
 		if sec == 600 {
 			confirmHead(f, "confirm-result", "主控", "没有等确认")
 			if len(f.z.turns) != 0 {

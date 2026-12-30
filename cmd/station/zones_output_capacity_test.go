@@ -56,15 +56,13 @@ func TestOutputCapacityAutomaticAndClaim(t *testing.T) {
 	if len(f.z.dispatch.notes) != 4 || len(f.z.outbound.NativeGot("主控")) != 1 || len(f.z.claims) != 0 {
 		t.Fatal("a text notice was lost or counted as a delivered file")
 	}
-	// /取 hands its response to the requester directly; no new queued copy
-	// is retained, and an unavailable link still forbids both routes.
+	// With the file route suspended, only the text warning can be delivered.
 	f.send(zoneInput{Op: "file-unlink"}, "file-unlink")
 	f.reject(peek)
 	ack := zoneInput{Op: "ack", ID: first["id"].(string)}
 	f.reject(ack)
-	if denied := f.send(dispatchMsg("off", "/取 b.txt"), "drop"); denied["attachment"] != nil || denied["receipt"] != nil {
-		t.Fatal("a suspended route issued a copy")
-	}
+	confirmUnconfiguredClaim(f, "off", "/取 b.txt")
+	f.reject(peek)
 	f.send(zoneInput{Op: "file-link"}, "file-link")
 	got := f.send(dispatchMsg("direct", "/取 b.txt"), "reply")
 	file, ok := got["attachment"].(*labFile)

@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 from host_files import A, B, EMPTY, HISTORY, Lab, message, panel, start_pair
 
@@ -101,6 +101,7 @@ def wrong_route(step, name):
     refused = message(step, "wrong-route", A, "reply", text="/取 " + name)
     check("attachment" not in refused and "receipt" not in refused
           and refused["file"]["reason"] == "not-found", "甲区能看到乙区的成果")
+    reply_notice(step, A, refused["text"], wrong=B)
     panel(step, "/ws02/stop", {})
     panel(step, "/ws04/start", {})
     check(step("status")["comm"] == "ws04", "未能恢复乙区")
@@ -155,7 +156,9 @@ def exercise(binary, root):
         delivery(step, receipt, B, "error")
         again = message(step, "again", B, "reply", text="/取 " + name)
         check("attachment" not in again and "receipt" not in again, "同一份 ZIP 被重复领取")
+        reply_notice(step, B, again["text"])
         journal = message(step, "journal", B, "reply", text="/文件")["text"]
+        reply_notice(step, B, journal)
         check(name in journal and "已发出" in journal, journal)
         step("dispatch-peek", "error")
         live = step("runtime-status")

@@ -2,7 +2,7 @@
 
 [运行脚本](../scripts/assistant_pc.py) · [回合绑定](../cmd/station/zones_assistant_pc.go) · [参数解析](../cmd/station/zones_pc_command.go) · [任务与领取](STATION-JOBS.md) · [独立测试终端](ORCA-TOOL.md)
 
-在仓库根目录运行 `python scripts/assistant_pc.py`。需要 Go 1.26 及以上和 Python 3.10 及以上。预期 70 次交互，3 个外层会话。脚本只需要本地临时目录。
+在仓库根目录运行 `python scripts/assistant_pc.py`。需要 Go 1.26 及以上和 Python 3.10 及以上。预期 74 次交互，3 个外层会话。脚本只需要本地临时目录。
 
 | 阶段 | 微信通信区 | 隔离区 | 算力站 |
 |---|---|---|---|

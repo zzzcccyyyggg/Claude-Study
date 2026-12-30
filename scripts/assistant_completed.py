@@ -14,8 +14,8 @@ import zipfile
 sys.dont_write_bytecode = True
 from assistant_deferred import fetch, wait_for_path
 from assistant_handoff import BRIDGE, HOME, OUT
-from assistant_multi_get import OTHER, denied, idle, zip_offer
-from bootstrap import check
+from assistant_multi_get import OTHER, denied, denied_text, idle, zip_offer
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -102,7 +102,7 @@ def deliver(step, got, data, presented=False, legacy=False):
         check(state["pending"] == 1 and not state["notices"], state)
         waiting = step("dispatch-peek", "waiting")
         check(waiting["request"] and "file" not in waiting and "attachment" not in waiting, waiting)
-        denied(step, "before-preview", PEER, got["name"])
+        early = denied_text(step, "before-preview", PEER, got["name"])
         step("advance", "flushed", seconds=3)
         row = step("dispatch-peek", "outbox")
         check(row["request"] == waiting["request"] and row["to"] == PEER and row["parts"] == parts(got, legacy)
@@ -110,6 +110,7 @@ def deliver(step, got, data, presented=False, legacy=False):
               and row["file"]["name"] == got["name"] and row["file"]["size"] == len(data), row)
         check(step("dispatch-peek", "outbox") == row, "重复预览生成了第二份领取提示")
         acknowledge(step, row)
+        reply_notice(step, PEER, early)
     step("dispatch-peek", "error")
     denied(step, "other", OTHER, got["name"])
     reply = message(step, "original", PEER, "reply", text="/取 " + got["name"])

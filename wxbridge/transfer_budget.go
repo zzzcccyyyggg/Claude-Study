@@ -6,6 +6,12 @@ import (
 )
 
 const (
+	// Offline bridge indexes may contain pending one-shot station results.
+	// Their ordinary metadata is still limited to 512 KiB. Reserve at most
+	// 512 KiB of raw payload in up to 64 separate base64 strings. The entire
+	// encoded index still counts against the ordinary transfer budget.
+	ClaimSourceLimit   = 512 << 10
+	bridgeIndexLimit   = (512 << 10) + (ClaimSourceLimit+2)/3*4 + 4*64
 	smallTransfer      = 256 << 10
 	directoryAllowance = 25 << 20
 	// NativeStageLimit is a total for the communication area's queued

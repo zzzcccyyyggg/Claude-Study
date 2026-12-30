@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import confirm_notice, tree
 from demo import build
 from workers import verify
@@ -138,7 +138,9 @@ def start_pair(step, w, c, owner):
 def prepare(step):
     start_pair(step, "ws01", "ws02", A)
     panel(step, "/ws02/wxbridge-mode", dict(mode="manual"))
-    message(step, "resume", A, "reply", text="/继续")
+    resume = message(step, "resume", A, "reply", text="/继续")
+    check(resume["to"] == A and resume["command"] == "resume", resume)
+    reply_notice(step, A, resume["text"], wrong=B)
     status(step, A, 0)
     check(attach(step, A, "drop")["reason"] == "file-link", "甲误获文件授权")
     pending = message(step, "review", A, "reply", ocr="核对甲区状态")

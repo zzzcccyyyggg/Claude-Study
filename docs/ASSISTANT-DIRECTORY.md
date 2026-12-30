@@ -6,7 +6,7 @@
 python scripts/assistant_directory.py
 ```
 
-预期 65 次交互、4 个外层会话。测试使用本地子进程、合成私聊和临时目录。可用 `python scripts/three_zones.py --all --json` 查看 `cases.assistant_directory` 的独立统计。
+预期 73 次交互、4 个外层会话。测试使用本地子进程、合成私聊和临时目录。可用 `python scripts/three_zones.py --all --json` 查看 `cases.assistant_directory` 的独立统计。
 
 ## 一字节的差别在哪里
 

@@ -149,7 +149,7 @@ func validateNative(tree wxbridge.BridgeTree) error {
 		if key == nativeRoot+"pause" && len(v) == 0 {
 			continue
 		}
-		if !strings.HasSuffix(key, ".json") || len(v) > 512<<10 || !utf8.Valid(v) || !json.Valid(v) || !nativeUnique(json.NewDecoder(bytes.NewReader(v)), 0, false) {
+		if !strings.HasSuffix(key, ".json") || !validBridgeJSONSize(key, v) || !utf8.Valid(v) || !json.Valid(v) || !nativeUnique(json.NewDecoder(bytes.NewReader(v)), 0, false) {
 			return errNative
 		}
 		if restrictedJSON(v) {

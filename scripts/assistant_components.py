@@ -13,7 +13,7 @@ import zipfile
 sys.dont_write_bytecode = True
 from assistant_mode import COMM, FILES, HOME, pack
 from assistant_multi_get import OTHER, denied, idle
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -90,10 +90,10 @@ def suspend(step):
     check(tick["result"] == "off" and tick["exit_code"] == 3 and not tick["items"], tick)
     switch(step, COMM, "desktop", False)
     reject(step, "set-component", COMM, "rdp", "on")
-    return offer
+    return offer, help_reply["text"]
 
 
-def migrate(lab, store, root, offer, receipt=None):
+def migrate(lab, store, root, offer, help_text, receipt=None):
     # The first transfer carries an unclaimed offer, the second only its receipt.
     tag = "receipt" if receipt else "offer"
     folder, target = root / (tag + "-directory"), root / (tag + "-store")
@@ -121,6 +121,9 @@ def migrate(lab, store, root, offer, receipt=None):
               and claim["name"] == name and claim["peer"] == PEER and claim["id"] == receipt,
               "已领取成果被重复导出，或回执身份不符")
     else:
+        *queue, help_item = queue
+        check(help_item == dict(id=help_item["id"], text=help_text, to=PEER)
+              and list(index["replies"]) == [help_item["id"]], "帮助文字未跟在文件提示后")
         check([r["kind"] for r in queue] == ["answer", "output"] and [r["text"] for r in queue] == offer["parts"]
               and all(r["to"] == PEER and "path" not in r for r in queue), "待发提示的顺序或联系人改变")
         meta, = index["outputs"]
@@ -134,10 +137,10 @@ def migrate(lab, store, root, offer, receipt=None):
     return target, payload
 
 
-def take(step, offer, archive):
+def take(step, offer, archive, help_text):
     name = offer["file"]["name"]
     status = controls(step, files=False, bridge=False, desktop=False, rdp=False)
-    check(status["notices"] == 2 and not status["pending"], status)
+    check(status["notices"] == 3 and not status["pending"], status)
     step("dispatch-peek", "error")
     switch(step, COMM, "desktop", True)
     switch(step, WORK, "files", True)
@@ -153,6 +156,7 @@ def take(step, offer, archive):
               and "attachment" not in row, row)
         step("ack", id=row["id"])
         step("ack", "error", id=row["id"])
+    reply_notice(step, PEER, help_text, wrong=OTHER)
     idle(step)
     denied(step, "other", OTHER, name)
     got = message(step, "get", PEER, "reply", text="/取 " + name)
@@ -192,7 +196,7 @@ def exercise(binary, work):
         store = root / "initial"
         lab = Lab(binary, root)
         with lab.session(NORMAL, store) as step:
-            offer = suspend(step)
+            offer, help_text = suspend(step)
         name = offer["file"]["name"]
         with lab.session(NORMAL, store) as step:
             status = controls(step, files=False, bridge=False, desktop=False, rdp=False)
@@ -201,11 +205,11 @@ def exercise(binary, work):
             step("ack", "error", id=offer["id"])
             unavailable(step, "restart", name)
         print("1. 二号站打包后依次关闭远程桌面入口、文件通道、微信桥和桌面。冷启动保留原答复，未授权时不能领取。")
-        middle, archive = migrate(lab, store, root, offer)
+        middle, archive = migrate(lab, store, root, offer, help_text)
         with lab.session(NORMAL, middle) as step:
-            rid = take(step, offer, archive)
+            rid = take(step, offer, archive, help_text)
         print("2. 第一次迁移后开回桌面、文件通道和微信桥。远程桌面入口保持关闭，原私聊正常领取并逐文件核对 ZIP。")
-        final, _ = migrate(lab, middle, root, offer, rid)
+        final, _ = migrate(lab, middle, root, offer, help_text, rid)
         with lab.session(NORMAL, final) as step:
             confirm(step, rid)
         with lab.session(NORMAL, final) as step:
@@ -213,6 +217,7 @@ def exercise(binary, work):
             delivery(step, rid, PEER, "error")
             denied(step, "repeat", PEER, name)
             history = message(step, "journal", PEER, "reply", text="/文件")["text"]
+            reply_notice(step, PEER, history)
             check(history.count("已发出") == 1 and name in history, history)
         print("3. 第二次迁移仅保留待确认回执。开回组件后由原私聊确认一次，重启未重复打包或交付。")
     return lab.count, lab.sessions

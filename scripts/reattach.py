@@ -10,7 +10,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import BLOCK, PEER, station
 from demo import build
 from host_files import message
@@ -113,6 +113,7 @@ def collect(step, key, item, size, content):
     jid = item["id"]
     check(step("jobs")["jobs"] == [item], "重启改变了原任务")
     early = message(step, "early", PEER, "reply", text=f"/取 packed-{jid}.zip")
+    reply_notice(step, PEER, early["text"])
     check("attachment" not in early and "receipt" not in early, "尚未校验的 ZIP 可以被领取")
     result = step("wait", "completed", id=jid)
     check(result["id"] == key["id"] and result["job"] == jid and result["slot"] == 1
@@ -133,8 +134,10 @@ def cold(step, request, jid):
     step("dispatch-peek", "error")
     name = f"packed-{jid}.zip"
     duplicate = message(step, "after-restart", PEER, "reply", text="/取 " + name)
+    reply_notice(step, PEER, duplicate["text"])
     check("attachment" not in duplicate and "receipt" not in duplicate, "冷启动后重复发出了 ZIP")
     log = message(step, "journal", PEER, "reply", text="/文件")["text"]
+    reply_notice(step, PEER, log)
     check(name in log and "已发出" in log, log)
     live = step("runtime-status")
     status = step("status")

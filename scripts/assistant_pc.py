@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER, station
 from demo import build
 from host_files import message
@@ -168,6 +168,7 @@ def exercise(binary, root):
         cmd = "/取 " + name
         other = message(step, "group", GROUP, "reply", sender="张三", text="@助手 " + cmd)
         check("attachment" not in other and "receipt" not in other, "群聊取走了私聊附件")
+        reply_notice(step, "项目组", other["text"])
         claim = message(step, "claim", PEER, "reply", text=cmd)
         check(claim["to"] == PEER and claim["attachment"]["name"] == name, "领取对象或文件名错误")
         package = base64.b64decode(claim["attachment"]["data"], validate=True)
@@ -191,6 +192,7 @@ def exercise(binary, root):
         delivery(step, receipt, PEER, "error")
         repeated = message(step, "repeated", PEER, "reply", text=cmd)
         check("attachment" not in repeated and "receipt" not in repeated, "重复领取了压缩包")
+        reply_notice(step, PEER, repeated["text"])
         pc(step, archive[0], ["pc", "wait", archive[1]["job"]])
         pc(step, checksum[0], checksum[2])
         step("dispatch-peek", "error")

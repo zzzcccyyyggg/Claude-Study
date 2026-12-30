@@ -10,59 +10,61 @@
 
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
-| `python scripts/three_zones.py` | 九组基础流程 | 733 | 47 |
-| `python scripts/three_zones.py --all` | [完整 63 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十二组流程 | 4297 | 215 |
+| `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
+| `python scripts/three_zones.py --all` | [完整 65 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表四十四组流程 | 4975 | 231 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 55 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 63 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 57 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 65 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 63 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 65 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
-| 22 | [reattach](REATTACH.md) | 46 | 2 |
+| 22 | [reattach](REATTACH.md) | 56 | 2 |
 | 23 | [connection](BRIDGE-CONNECTION.md) | 44 | 3 |
-| 24 | [assistant_pc](ASSISTANT-PC.md) | 70 | 3 |
+| 24 | [assistant_pc](ASSISTANT-PC.md) | 74 | 3 |
 | 25 | [assistant_stations](ASSISTANT-STATIONS.md) | 57 | 3 |
 | 26 | [assistant_folder](ASSISTANT-FOLDER.md) | 150 | 4 |
 | 27 | [assistant_put](ASSISTANT-PUT.md) | 105 | 3 |
 | 28 | [assistant_vm](ASSISTANT-VM.md) | 84 | 2 |
-| 29 | [assistant_alias](ASSISTANT-ALIAS.md) | 58 | 2 |
+| 29 | [assistant_alias](ASSISTANT-ALIAS.md) | 75 | 2 |
 | 30 | [assistant_sync](ASSISTANT-SYNC.md) | 81 | 1 |
 | 31 | [assistant_toolchain](ASSISTANT-TOOLCHAIN.md) | 79 | 1 |
-| 32 | [assistant_messages](ASSISTANT-MESSAGES.md) | 134 | 1 |
-| 33 | [assistant_replies](ASSISTANT-REPLIES.md) | 117 | 10 |
-| 34 | [assistant_multi_get](ASSISTANT-MULTI-GET.md) | 66 | 5 |
-| 35 | [assistant_image_batch](ASSISTANT-IMAGE-BATCH.md) | 56 | 4 |
-| 36 | [assistant_webp](ASSISTANT-WEBP.md) | 50 | 4 |
-| 37 | [assistant_mode](ASSISTANT-MODE.md) | 54 | 4 |
-| 38 | [assistant_components](ASSISTANT-COMPONENTS.md) | 103 | 5 |
-| 39 | [assistant_policy](ASSISTANT-POLICY.md) | 90 | 4 |
-| 40 | [assistant_handoff](ASSISTANT-HANDOFF.md) | 52 | 4 |
-| 41 | [assistant_deferred](ASSISTANT-DEFERRED.md) | 69 | 4 |
-| 42 | [assistant_completed](ASSISTANT-COMPLETED.md) | 99 | 7 |
-| 43 | [assistant_ports](ASSISTANT-PORTS.md) | 68 | 4 |
-| 44 | [assistant_outputs](ASSISTANT-OUTPUTS.md) | 123 | 4 |
+| 32 | [assistant_messages](ASSISTANT-MESSAGES.md) | 143 | 1 |
+| 33 | [assistant_replies](ASSISTANT-REPLIES.md) | 138 | 10 |
+| 34 | [assistant_multi_get](ASSISTANT-MULTI-GET.md) | 84 | 5 |
+| 35 | [assistant_image_batch](ASSISTANT-IMAGE-BATCH.md) | 68 | 4 |
+| 36 | [assistant_webp](ASSISTANT-WEBP.md) | 68 | 4 |
+| 37 | [assistant_mode](ASSISTANT-MODE.md) | 62 | 4 |
+| 38 | [assistant_components](ASSISTANT-COMPONENTS.md) | 116 | 5 |
+| 39 | [assistant_policy](ASSISTANT-POLICY.md) | 94 | 4 |
+| 40 | [assistant_handoff](ASSISTANT-HANDOFF.md) | 64 | 4 |
+| 41 | [assistant_deferred](ASSISTANT-DEFERRED.md) | 75 | 4 |
+| 42 | [assistant_completed](ASSISTANT-COMPLETED.md) | 115 | 7 |
+| 43 | [assistant_ports](ASSISTANT-PORTS.md) | 74 | 4 |
+| 44 | [assistant_outputs](ASSISTANT-OUTPUTS.md) | 141 | 4 |
 | 45 | [assistant_vm_ports](ASSISTANT-VM-PORTS.md) | 82 | 3 |
 | 46 | [workspace_resources](WORKSPACE-RESOURCES.md) | 47 | 2 |
 | 47 | [assistant_scripts](ASSISTANT-SCRIPTS.md) | 85 | 2 |
 | 48 | [bridge_watch](BRIDGE-WATCH.md) | 48 | 3 |
-| 49 | [assistant_tail](ASSISTANT-TAIL.md) | 59 | 4 |
+| 49 | [assistant_tail](ASSISTANT-TAIL.md) | 63 | 4 |
 | 50 | [assistant_exec](ASSISTANT-EXEC.md) | 106 | 1 |
-| 51 | [assistant_partial](ASSISTANT-PARTIAL.md) | 80 | 5 |
-| 52 | [assistant_intake](ASSISTANT-INTAKE.md) | 35 | 4 |
-| 53 | [assistant_tables](ASSISTANT-TABLES.md) | 68 | 5 |
+| 51 | [assistant_partial](ASSISTANT-PARTIAL.md) | 84 | 5 |
+| 52 | [assistant_intake](ASSISTANT-INTAKE.md) | 39 | 4 |
+| 53 | [assistant_tables](ASSISTANT-TABLES.md) | 74 | 5 |
 | 54 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
-| 55 | [assistant_receipts](RETURNED-MENTIONS.md) | 58 | 6 |
-| 56 | [assistant_desktop](STATION-PREFERENCES.md) | 57 | 4 |
-| 57 | [assistant_join](ASSISTANT-JOIN.md) | 52 | 3 |
-| 58 | [assistant_limits](ASSISTANT-LIMITS.md) | 52 | 4 |
-| 59 | [assistant_directory](ASSISTANT-DIRECTORY.md) | 65 | 4 |
-| 60 | [assistant_pending](ASSISTANT-PENDING.md) | 77 | 3 |
-| 61 | [assistant_poll](ASSISTANT-POLL.md) | 58 | 3 |
-| 62 | [assistant_refusal](ASSISTANT-REFUSAL.md) | 45 | 4 |
+| 55 | [assistant_receipts](RETURNED-MENTIONS.md) | 64 | 6 |
+| 56 | [assistant_desktop](STATION-PREFERENCES.md) | 61 | 4 |
+| 57 | [assistant_join](ASSISTANT-JOIN.md) | 56 | 3 |
+| 58 | [assistant_limits](ASSISTANT-LIMITS.md) | 56 | 4 |
+| 59 | [assistant_directory](ASSISTANT-DIRECTORY.md) | 73 | 4 |
+| 60 | [assistant_pending](ASSISTANT-PENDING.md) | 110 | 3 |
+| 61 | [assistant_poll](ASSISTANT-POLL.md) | 64 | 3 |
+| 62 | [assistant_refusal](ASSISTANT-REFUSAL.md) | 58 | 4 |
 | 63 | [assistant_recipient](ASSISTANT-RECIPIENT.md) | 31 | 4 |
+| 64 | [assistant_command_reply](ASSISTANT-COMMAND-REPLY.md) | 134 | 4 |
+| 65 | [assistant_claim_retry](CLAIMS.md#站端附件如何补取) | 158 | 12 |
 
 ### 分别复测
 
@@ -98,6 +100,8 @@ python scripts/assistant_pending.py
 python scripts/assistant_poll.py
 python scripts/assistant_refusal.py
 python scripts/assistant_recipient.py
+python scripts/assistant_command_reply.py
+python scripts/assistant_claim_retry.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -128,36 +132,38 @@ python scripts/package_source.py
 | 检查 | 预期 |
 | --- | --- |
 | [check.py](../scripts/check.py) | `gofmt -l` 没有待格式化的文件，`go test` 与 `go vet` 成功，并在临时目录构建 11 个目标，最后显示 `Checks passed.` |
-| [zones.py](../scripts/zones.py) | 93 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
-| [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 85 次交互 |
+| [zones.py](../scripts/zones.py) | 103 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
+| [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 94 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
-| [inbound.py](../scripts/inbound.py) | 36 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
+| [inbound.py](../scripts/inbound.py) | 50 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
 | [archives.py](../scripts/archives.py) | 50 次交互、三次重启。核对未删节的原文、投递失败分段、过期和清理 |
 | [workers.py](../scripts/workers.py) | 45 次交互、三次重启。已提交的私聊和群聊分别继续，未投给错误会话 |
-| [host_files.py](../scripts/host_files.py) | 第 3 组，164 次交互、10 个会话进程。四个分区分别从普通目录和完整备份恢复。核对停机、配属、私聊确认提示、站点选择与任务回执 |
-| [bridge_files.py](../scripts/bridge_files.py) | 89 次交互。迁移 29 个文件，核对主控换序后的群提示和成员归属，移除源目录后恢复待确认文字和附件批次。两份同名附件打包后仅原私聊可领取 |
+| [host_files.py](../scripts/host_files.py) | 第 3 组，169 次交互、10 个会话进程。四个分区分别从普通目录和完整备份恢复。核对停机、配属、私聊确认提示、站点选择与任务回执 |
+| [bridge_files.py](../scripts/bridge_files.py) | 98 次交互。迁移 29 个文件，核对主控换序后的群提示和成员归属，移除源目录后恢复待确认文字和附件批次。两份同名附件打包后仅原私聊可领取 |
 | [runtime.py](../scripts/runtime.py) | 32 次交互、两次重启。核对历史去重、独立算力站进程和收发文件在磁盘上的内容 |
 | [calibration.py](../scripts/calibration.py) | 12 次交互、两次重启，使用合成五点鼠标轨迹和 PNG 核对校准 |
 | [startup.py](../scripts/startup.py) | 42 次交互，核对模拟助手启动、等待、重选和终端答复 |
 | [jobs.py](../scripts/jobs.py) | 提交、查询、取消回执、换站领取、权限复查、压缩包逐字节对照。查询次数取决于完成时间 |
-| [orca_tool.py](../scripts/orca_tool.py) | 助手提出 ZIP 请求，39 次交互。普通和 `--large` 两种输入分别核对小文件与分块传输。单独的 [13 项交接测试](../scripts/orca_tool_test.py) 已纳入 `check.py` |
-| [orca_targets.py](../scripts/orca_targets.py) | 155 次交互，3 个有效站端会话，69 次测试 CLI 调用，另有 12 组启动拒绝。核对两位私聊联系人和群聊的隔离、换模型、ZIP 交付及名单撤销。[按目标配置](ORCA-TARGETS.md) |
-| [orca_worktree.py](../scripts/orca_worktree.py) | 7 种有效启动，273 次交互和 154 次 CLI 调用。另核对 14 种错误启动及 7 份独立列表。[目录选择与复用](ORCA-WORKTREE.md) |
-| [orca_cli.py](../scripts/orca_cli.py) | 39 次交互，13 次独立 CLI 调用。先建终端，再复用并自动读取测试程序画面，核对 ZIP 内容和原会话归属。[实测边界](ORCA-PROCESS.md) |
-| [terminal.py](../scripts/terminal.py) | 15 次交互、两次重启。核对助手忙闲、停止排队和回执 |
+| [orca_tool.py](../scripts/orca_tool.py) | 助手提出 ZIP 请求，43 次交互。普通和 `--large` 两种输入分别核对小文件与分块传输。单独的 [13 项交接测试](../scripts/orca_tool_test.py) 已纳入 `check.py` |
+| [orca_targets.py](../scripts/orca_targets.py) | 165 次交互，3 个有效站端会话，69 次测试 CLI 调用，另有 12 组启动拒绝。核对两位私聊联系人和群聊的隔离、换模型、ZIP 交付及名单撤销。[按目标配置](ORCA-TARGETS.md) |
+| [orca_worktree.py](../scripts/orca_worktree.py) | 7 种有效启动，287 次交互和 154 次 CLI 调用。另核对 14 种错误启动及 7 份独立列表。[目录选择与复用](ORCA-WORKTREE.md) |
+| [orca_cli.py](../scripts/orca_cli.py) | 43 次交互，13 次独立 CLI 调用。先建终端，再复用并自动读取测试程序画面，核对 ZIP 内容和原会话归属。[实测边界](ORCA-PROCESS.md) |
+| [terminal.py](../scripts/terminal.py) | 19 次交互、两次重启。核对助手忙闲、停止排队和回执 |
 | [lifecycle.py](../scripts/lifecycle.py) | 53 次交互、三次重启。核对启停故障与资源保留 |
 | [staged_files.py](../scripts/staged_files.py) | 60 次交互、5 个会话进程。迁移后核对待发文件、同名替换、错区拒绝和摘要冲突 |
-| [offer_files.py](../scripts/offer_files.py) | 66 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
+| [offer_files.py](../scripts/offer_files.py) | 77 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
 | [pair_retry.py](../scripts/pair_retry.py) | 40 次交互、4 个会话进程。创建重试、冷启动、定时补配、撤销与编号重用 |
-| [results.py](../scripts/results.py) | 51 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
+| [results.py](../scripts/results.py) | 60 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
 | [vm_files.py](../scripts/vm_files.py) | 57 次交互，两个会话进程。核验两个合成私聊的站点绑定、授权、客机启停、附件回传和确认 |
-| [turns.py](../scripts/turns.py) | 186 次交互。两种目录迁移，核对延迟出件的时间边界和收件人，已撤权的联系人加回后不继承旧记录 |
-| [upload_resume.py](../scripts/upload_resume.py) | 64 次交互。分别验证分块补传和文件全部上传后只补确认，打包只执行一次，原会话核对 ZIP 内容 |
-| [resume.py](../scripts/resume.py) | 60 次交互。让接收进程中断后退出，用新进程完成两块和单块 ZIP 校验，原会话只能确认一次 |
+| [turns.py](../scripts/turns.py) | 206 次交互。两种目录迁移，核对延迟出件的时间边界和收件人，已撤权的联系人加回后不继承旧记录 |
+| [upload_resume.py](../scripts/upload_resume.py) | 76 次交互。分别验证分块补传和文件全部上传后只补确认，打包只执行一次，原会话核对 ZIP 内容 |
+| [resume.py](../scripts/resume.py) | 72 次交互。让接收进程中断后退出，用新进程完成两块和单块 ZIP 校验，原会话只能确认一次 |
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
-| [integrated_route.py](../scripts/integrated_route.py) | 36 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
-| [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
-| [assistant_replies.py](../scripts/assistant_replies.py) | 117 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群内不能确认主控的私聊提示。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
+| [integrated_route.py](../scripts/integrated_route.py) | 42 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
+| [assistant.py](../scripts/assistant.py) | 44 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
+| [assistant_command_reply.py](../scripts/assistant_command_reply.py) | 导出并恢复私聊命令回条和群提示，核对顺序、限流和错收件人，再通过原私聊领取二号站自检结果。见[第 64 组](ASSISTANT-COMMAND-REPLY.md) |
+| [assistant_claim_retry.py](../scripts/assistant_claim_retry.py) | 二号站生成 ZIP，交付失败或状态不明后核对原联系人、明确补取、文件字节和回执。见[第 65 组](CLAIMS.md#站端附件如何补取) |
+| [assistant_replies.py](../scripts/assistant_replies.py) | 138 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群内不能确认主控的私聊提示。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
 | [assistant_tables.py](../scripts/assistant_tables.py) | [表格交付](ASSISTANT-TABLES.md)核对助手终端与私聊收到的结果，检查 CSV 行和 Excel 单元格类型 |
 | [assistant_receipts.py](../scripts/assistant_receipts.py) | [回复提及改名文件](RETURNED-MENTIONS.md)、[表格失败与大预览](ASSISTANT-TABLES.md)在重启后仍归原会话。|
@@ -178,12 +184,12 @@ python scripts/package_source.py
 | [assistant_components.py](../scripts/assistant_components.py) | 组件关闭时迁移 ZIP，重新打开后领取，携回执再次迁移并确认一次 |
 | [assistant_mode.py](../scripts/assistant_mode.py) | 二号站打包后暂停，整机迁移、重试和冷启动后，原联系人领取并核对 ZIP 内容。检查回执只能确认一次 |
 | [assistant_webp.py](../scripts/assistant_webp.py) | 两张合成 WebP 入件、二号站转 PNG、两次私聊领取。逐像素核对 18 个像素的颜色和透明度 |
-| [assistant_image_batch.py](../scripts/assistant_image_batch.py) | 56 次交互、4 个外层会话。两张合成 PNG 在二号站分别生成 JPEG。核对任务归属、格式、尺寸和摘要。迁移通信区后先领竖图，重启后领横图，拒绝代领和重复确认。另见[图片批量](ASSISTANT-IMAGE-BATCH.md) |
-| [assistant_multi_get.py](../scripts/assistant_multi_get.py) | 66 次交互、5 个外层会话。二号站解包三份文件，助手用一次 [`pc get` 选取两份](ASSISTANT-MULTI-GET.md)。通信区迁移后先领 300 KiB 明细，整机迁移后再领摘要。核对两份文件的原始字节、逆序确认回执、未选文件和其他私聊的拒领结果 |
+| [assistant_image_batch.py](../scripts/assistant_image_batch.py) | 68 次交互、4 个外层会话。两张合成 PNG 在二号站分别生成 JPEG。核对任务归属、格式、尺寸和摘要。迁移通信区后先领竖图，重启后领横图，拒绝代领和重复确认。另见[图片批量](ASSISTANT-IMAGE-BATCH.md) |
+| [assistant_multi_get.py](../scripts/assistant_multi_get.py) | 84 次交互、5 个外层会话。二号站解包三份文件，助手用一次 [`pc get` 选取两份](ASSISTANT-MULTI-GET.md)。通信区迁移后先领 300 KiB 明细，整机迁移后再领摘要。核对两份文件的原始字节、逆序确认回执、未选文件和其他私聊的拒领结果 |
 | [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
-| [delivery.py](../scripts/delivery.py) | 46 次交互及 3 次进程重启，覆盖分段位置、等待、失败保留与不确定送达 |
+| [delivery.py](../scripts/delivery.py) | 50 次交互及 3 次进程重启，覆盖分段位置、等待、失败保留与不确定送达 |
 | [outputs.py](../scripts/outputs.py) | 51 次交互及一次进程重启，含稳定扫描、领取、答复提及和多人歧义 |
-| [dispatch.py](../scripts/dispatch.py) | 98 次交互，含群聊提醒、重复确认、真实自检与两次重启 |
+| [dispatch.py](../scripts/dispatch.py) | 115 次交互，含群聊提醒、重复确认、真实自检与两次重启 |
 | [maintenance.py](../scripts/maintenance.py) | 74 次交互，模拟更新失败，两次重启后确认旧回复、执行站端自检并核对区域 |
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |

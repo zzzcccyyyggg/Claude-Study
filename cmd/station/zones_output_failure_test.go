@@ -212,10 +212,11 @@ func TestOutputFailureManual(t *testing.T) {
 		t.Run(code, func(t *testing.T) {
 			f := failedOutputFixture(t, code)
 			got := f.send(dispatchMsg("try", "/取 摘要"), "reply")
+			var list row
 			want := failedOutputRequested(code)
 			if code == "list" {
 				want = "没法看工作区 out/ 里有什么：文件通道出错（list），稍后再试"
-				list := f.send(dispatchMsg("list", "/取"), "reply")
+				list = f.send(dispatchMsg("list", "/取"), "reply")
 				if list["text"] != want || list["attachment"] != nil || list["receipt"] != nil {
 					t.Fatal(list)
 				}
@@ -234,6 +235,10 @@ func TestOutputFailureManual(t *testing.T) {
 			}
 			failedOutputLedger(f, previous...)
 			f.restart()
+			id := confirmTextReply(f, got)
+			if list != nil && confirmTextReply(f, list) == id {
+				t.Fatal("listing and named retrieval shared a receipt")
+			}
 			simulateFault(f, "")
 			failedOutputRecover(f, previous...)
 		})
@@ -301,9 +306,7 @@ func TestOutputFailureAuthorization(t *testing.T) {
 	f.send(zoneInput{Op: "file-unlink"}, "file-unlink")
 	scanOutputs(f, 4)
 	f.reject(directoryOp("poll"))
-	if r := f.send(dispatchMsg("denied", "/取 摘要.txt"), "drop"); r["attachment"] != nil || r["receipt"] != nil {
-		t.Fatal("revocation still allowed a claim", r)
-	}
+	confirmUnconfiguredClaim(f, "denied", "/取 摘要.txt")
 	f.restart()
 	failedOutputJournal(f)
 	failedOutputNoFile(f)
@@ -352,6 +355,7 @@ func TestOutputFailureStageAfterOffer(t *testing.T) {
 	failedOutputLedger(f, digest, digest)
 	failedOutputJournal(f, "offered", "failed")
 	failedOutputNoFile(f)
+	confirmTextReply(f, request)
 	simulateFault(f, "")
 	failedOutputRecover(f, digest, digest)
 }
@@ -407,6 +411,7 @@ func TestOutputFailureListTimeout(t *testing.T) {
 	failedOutputLedger(f)
 	failedOutputNoFile(f)
 	f.restart()
+	confirmTextReply(f, got)
 	simulateFault(f, "")
 	scanOutputs(f, 2)
 	f.reject(peek)

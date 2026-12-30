@@ -1,6 +1,6 @@
 # 一条微信消息如何变成站端任务
 
-运行 `python scripts/assistant_messages.py`。[第 32 组](../scripts/assistant_messages.py)在一个临时工作区验证 134 次交互。最后一次请求由隔离区测试助手发起，算力站把两份附件打成 ZIP。取回后脚本检查成员名称、文件内容和领取人的会话。测试使用合成消息和本地进程，不读取剪贴板、不打开微信窗口。
+运行 `python scripts/assistant_messages.py`。[第 32 组](../scripts/assistant_messages.py)在一个临时工作区验证 143 次交互。最后一次请求由隔离区测试助手发起，算力站把两份附件打成 ZIP。取回后脚本检查成员名称、文件内容和领取人的会话。测试使用合成消息和本地进程，不读取剪贴板、不打开微信窗口。
 
 ## 谁决定采用哪段文字
 
@@ -54,6 +54,8 @@
 [记录回放](STORE.md)按单条事件的版本选择规则。第 10 版及以前的记录使用原有清洗、大小写和回复行为。第 11 版开始使用本页的消息判定规则。第 12 版还会[清洗答复并恢复长文](ASSISTANT-REPLIES.md)。旧版正在等待的请求可以在升级后确认，已经写入的历史保留原摘要。
 
 第 24 版起，确认提示和处理结果进入持久待发队列。重放第 23 版及以前的记录时不补发旧提示。旧会话仍有效的待确认文字可以继续处理。[普通目录](BRIDGE-FILES.md#索引和兼容范围)也可分别恢复待确认文字和待发通知。
+
+第 25 版起，[普通命令回条](ASSISTANT-COMMAND-REPLY.md)单独使用 `kind=reply`。本例会确认不支持的名片提示、群内禁止取件的提示和私聊重复领取的回复。OCR 确认保留上述三种类型，每份文字只投递一次。
 
 - [确认顺序与撤权](../cmd/station/zones_confirmation_test.go)和[旧记录恢复](../cmd/station/zones_ocr_revision_test.go)可用 `go test ./cmd/station -run '^(TestConfirmation|TestOCRRevision)'` 复测。
 - [新旧消息混合恢复](../cmd/station/zones_message_revision_test.go)使用旧程序产生的固定结果，检查重启与损坏记录。

@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 63 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 65 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [55 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **4,297 次交互、215 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [57 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **4,975 次交互、231 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -62,8 +62,10 @@ python scripts/three_zones.py --all
 | 61 | [二号站巡检与显式取件](docs/ASSISTANT-POLL.md)，对照工作区最近传输、站端实测和迁移后的文件回执 |
 | 62 | [群队列已满，私聊仍可自检](docs/ASSISTANT-REFUSAL.md)，跨目录核对拒收通知、二号站答复和各自回执 |
 | 63 | [旧目录缺少收件人](docs/ASSISTANT-RECIPIENT.md)，保留有明确收件人的通知，向乙方交付二号站自检结果 |
+| 64 | [微信命令回条与群提示](docs/ASSISTANT-COMMAND-REPLY.md)，迁移后按原顺序核对收件人，再将二号站自检答复交给原私聊 |
+| 65 | [原私聊补取二号站 ZIP](docs/CLAIMS.md#站端附件如何补取)，两次切错会话或微信未确认送达后，由原联系人主动补取，核对原件和新回执 |
 
-- **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 733 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
+- **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
 
 ### 单独复测某个流程
@@ -78,7 +80,7 @@ python scripts/three_zones.py --all
 
 **复测收件清理后的派单**可运行 `python scripts/assistant_intake.py`。两份材料经过整机迁移、到期清理和通信区迁移，二号站打包后由原私聊领取。详见[时间与所有权](docs/ASSISTANT-INTAKE.md)。
 
-**复测带附件的私聊答复发到一半时迁移**可运行 `python scripts/assistant_partial.py`。第一段确认且发送间隔结束后，依次迁移普通整机目录和通信区目录。恢复后只发余下两段及领取提示，文件权限同时约束剩余正文和 ZIP。[这组测试](docs/ASSISTANT-PARTIAL.md)有 80 次交互、5 个外层会话。若送达结果不确定或仍待重试，应保留[含历史的完整备份](docs/HOST-FILES.md)。
+**复测带附件的私聊答复发到一半时迁移**可运行 `python scripts/assistant_partial.py`。第一段确认且发送间隔结束后，依次迁移普通整机目录和通信区目录。恢复后只发余下两段及领取提示，文件权限同时约束剩余正文和 ZIP。[这组测试](docs/ASSISTANT-PARTIAL.md)有 84 次交互、5 个外层会话。若送达结果不确定或仍待重试，应保留[含历史的完整备份](docs/HOST-FILES.md)。
 
 **复测微信桥恢复后的第一条消息**可运行 `python scripts/bridge_watch.py`。微信桥暂停收件让出桌面后，脚本检查[主机准备情况](docs/HOST-STATUS.md)、[桌面状态](docs/BRIDGE-STATUS.md)和[内存峰值](docs/BRIDGE-MEMORY.md)。两次重启后，旧消息只用来定位，新增附件交给一号站校验，原私聊只确认一次。
 
@@ -92,7 +94,7 @@ python scripts/three_zones.py --all
 
 **检查消息落在哪个工作目录**可运行 `python scripts/orca_worktree.py`。同一个工作区可以有不同于编号的账号名。示例核对默认家目录、自定义账号、路径、名称和分支，并验证换模型时只关闭该会话自己的终端。[查看目录优先级与查询方法](docs/ORCA-WORKTREE.md)。
 
-**核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 39 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
+**核对隔离区的终端调用**可单独运行 `python scripts/orca_cli.py`。站端实际启动临时 Orca 测试程序，完成初次提交、终端复用和第二轮自动收取。共 43 次交互、13 次 CLI 调用。演示由脚本把 ZIP 结果放入合成终端画面。[调用顺序、进程权限与限制](docs/ORCA-PROCESS.md)说明了如何区分命令执行、助手答复和微信送达回执。
 
 **更换工作区端口**可在[本机面板](docs/PANEL.md#更换工作区端口)的分区详情中操作。用 `python scripts/assistant_ports.py` 复测[自动选择、手动指定、重新配对和私聊确认](docs/ASSISTANT-PORTS.md)。
 
@@ -108,7 +110,7 @@ python scripts/three_zones.py --all
 
 **核对人工接管**可运行 `python scripts/assistant_mode.py`。在二号站完成打包后切换到人工模式，迁移整机目录，模拟两种写入失败，再由原联系人恢复并领取同一份 ZIP。[模式时序](docs/ASSISTANT-MODE.md) · [名单变化和会话保留](docs/ROSTER-RELOAD.md)
 
-**跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 36 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
+**跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 42 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
 
 **私聊附件能经隔离区送到指定客机，再交回原联系人吗？** 运行 `python scripts/vm_files.py`。两位联系人分别使用一号和二号站。示例将第一台临时客机关机后再取件，核对原文、收件人及回执。只有专用离线入口可以使用此文件服务。[查看权限、实际请求与限制](docs/VM-FILES.md)。
 
@@ -164,7 +166,7 @@ go run ./cmd/station -offline-panel demo
 
 ## 单独运行消息与面板示例
 
-以下是独立的 93 步示例。准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。Linux 可将 `python` 换成 `python3`。
+以下是独立的 103 步示例。准备 Go 1.26+ 和 Python 3.10+，确认两者都在 PATH 中。Linux 可将 `python` 换成 `python3`。
 
 ```sh
 git clone https://github.com/zzzcccyyyggg/Claude-Study.git
@@ -172,7 +174,7 @@ cd Claude-Study
 python scripts/zones.py
 ```
 
-脚本会执行 93 次交互，并在结束时清理测试目录。
+脚本会执行 103 次交互，并在结束时清理测试目录。
 
 1. 用合成截图、识别框和独立的复制文本确认新增说明，把它和两个附件合并。群消息走另一条会话。
 2. 模拟助手发送时连接中断，带原请求编号重试。收到开始信号后，将两个文件送到第二台算力站，实际打包并取回 ZIP。

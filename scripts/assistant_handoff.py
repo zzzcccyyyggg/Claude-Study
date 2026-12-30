@@ -16,7 +16,7 @@ from assistant_components import unavailable
 from assistant_folder import SECOND
 from assistant_multi_get import OTHER, denied, idle
 from assistant_pc import pc, submit_message
-from bootstrap import check
+from bootstrap import check, reply_notice
 from bridge_files import tree
 from chunks import PEER
 from demo import build
@@ -104,7 +104,13 @@ def check_access(step, key, name):
     step("file-unlink")
     check(not step("assistant-status", mode="collect")["items"], "文件通道撤权后仍能收取")
     step("assistant", "error", id=key["id"], assistant=dict(use_result=True))
-    unavailable(step, "no-files", name)
+    denied_file = message(step, "no-files", PEER, "reply", text="/取 " + name)
+    expected = "没法取文件：文件通道没打开（管理页面里这个通讯区的「文件通道」开关）"
+    check(denied_file["reason"] == "not-configured" and denied_file["text"] == expected
+          and denied_file["to"] == PEER and "attachment" not in denied_file and "receipt" not in denied_file
+          and name not in json.dumps(denied_file, ensure_ascii=False), "文件通道未授权时暴露文件信息")
+    reply_notice(step, PEER, expected, wrong=OTHER)
+    step("dispatch-peek", "error")
     step("file-link")
     check(pending(step, key) == origin, "恢复授权改变了待答复回合")
     return origin

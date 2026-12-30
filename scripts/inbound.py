@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import build
 
 
@@ -71,16 +71,19 @@ def exercise(start):
           and denied["inbound"]["attempts"] == 0 and "拒绝示例" not in denied["text"], denied)
     check(not step("bridge-tick", tick=tick)["items"], "重复处理同一屏的附件")
 
+    reply_notice(step, peer, denied["text"])
     step("file-unlink")
     disabled = message("disabled", fetch=dict(kind="file", ready_ms=5000, **payload("关闭.txt", b"test")))
     check(disabled["reason"] == "not-configured" and disabled["inbound"]["polls"] == 0
           and disabled["inbound"]["elapsed_ms"] == 0, disabled)
     step("file-link")
+    reply_notice(step, peer, disabled["text"])
     late = dict(kind="file", ready_ms=20001, **payload("超时文件.txt", b"late"))
     timeout = message("late", fetch=late)
     check(timeout["reason"] == "not-downloaded" and timeout["inbound"]["polls"] == 21
           and timeout["inbound"]["elapsed_ms"] == 20000 and "超时文件.txt" not in timeout["text"], timeout)
 
+    reply_notice(step, peer, timeout["text"])
     name, alternative = "日报.txt", "日报-2.txt"
     expected = {name: "第一份合成记录\n".encode(), alternative: "同名的第二份记录\n".encode()}
     first = dict(kind="file", ready_ms=20000, **payload(name, expected[name]))
@@ -109,6 +112,7 @@ def exercise(start):
     early = step("dispatch-peek", "notice")
     check(early["request"] == rid and early["kind"] == "ack", early)
     verify_text(early)
+    reply_notice(step, peer, journal)
 
     job = step("compute", "completed", id=rid, task="ZIP打包")
     trace = job["requests"]
@@ -132,6 +136,7 @@ def exercise(start):
     refused = step("message", "reply", message=dict(id="group", title="项目组(3)", side="L",
                    sender="张三", text="@助手 /取 " + archive_name))
     check("attachment" not in refused and "receipt" not in refused, "群聊取得了私聊文件")
+    reply_notice(step, "项目组", refused["text"])
     claim = message("claim", text="/取 " + archive_name)
     check(claim["file"]["status"] == "queued" and claim["attachment"]["name"] == archive_name, claim["file"])
     raw = base64.b64decode(claim["attachment"]["data"], validate=True)
@@ -146,8 +151,11 @@ def exercise(start):
     proof[0]["title"] = peer
     check(step("verify-delivery", "ack", id=receipt, delivery=proof)["id"] == receipt, "领取回执不一致")
     step("verify-delivery", "error", id=receipt, delivery=proof)
-    check("attachment" not in message("again", text="/取 " + archive_name), "已领取的 ZIP 再次出现")
+    again = message("again", text="/取 " + archive_name)
+    check("attachment" not in again, "已领取的 ZIP 再次出现")
+    reply_notice(step, peer, again["text"])
     journal = message("after", text="/文件")["text"]
+    reply_notice(step, peer, journal)
     check(archive_name in journal and "已发出" in journal, journal)
     step("dispatch-peek", "error")
     final = step("status")

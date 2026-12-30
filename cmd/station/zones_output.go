@@ -184,6 +184,7 @@ func (z *zoneSession) workspaceOutput(ctx context.Context, q zoneInput) (row, er
 			e.contacts = append(e.contacts, c.Name)
 		}
 		d.entries[v.Name] = e
+		z.supersedeClaimSource(v.Name)
 	}
 	return z.outputView(), nil
 }

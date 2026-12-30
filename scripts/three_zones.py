@@ -15,24 +15,24 @@ from demo import build
 
 # Counts describe the outer sessions. Each can start other local workers.
 CASES = (
-    ("integrated_route", "从未读私聊到隔离区、算力站和原会话回执", 36, 3),
+    ("integrated_route", "从未读私聊到隔离区、算力站和原会话回执", 42, 3),
     ("pair_retry", "通信区配对、冷启动和撤权", 40, 4),
-    ("host_files", "两个隔离区、两个通信区和指定算力站", 164, 10),
+    ("host_files", "两个隔离区、两个通信区和指定算力站", 169, 10),
     ("staged_files", "发送前暂存、同名替换和接收人核验", 60, 5),
-    ("offer_files", "隔离区收取 ZIP，跨两次迁移确认领取", 66, 5),
-    ("resume", "接收进程重新启动，只取回缺少的块", 60, 2),
-    ("upload_resume", "上传中断后只补缺块，取回同一份打包结果", 64, 2),
-    ("turns", "迁移后按处理时间核对延迟生成的文件归属", 186, 14),
+    ("offer_files", "隔离区收取 ZIP，跨两次迁移确认领取", 77, 5),
+    ("resume", "接收进程重新启动，只取回缺少的块", 72, 2),
+    ("upload_resume", "上传中断后只补缺块，取回同一份打包结果", 76, 2),
+    ("turns", "迁移后按处理时间核对延迟生成的文件归属", 206, 14),
     ("vm_files", "隔离区把两份私聊附件放入指定客机，停机再取并核对收件人", 57, 2),
 )
 
 # Each worktree or target configuration is a separate group. These scripts
 # return their combined event and session counts, not per-configuration counts.
 ASSISTANT_CASES = (
-    ("orca_tool", "助手请求打包，原私聊领取小文件", 39, 1, 1),
-    ("orca_tool_large", "助手请求打包，分块传输 650 KiB 附件", 39, 1, 1),
-    ("orca_worktree", "七种工作树配置、终端复用和模型切换", 273, 7, 7),
-    ("orca_targets", "三种多目标配置、联系人隔离和群聊回退", 155, 3, 3),
+    ("orca_tool", "助手请求打包，原私聊领取小文件", 43, 1, 1),
+    ("orca_tool_large", "助手请求打包，分块传输 650 KiB 附件", 43, 1, 1),
+    ("orca_worktree", "七种工作树配置、终端复用和模型切换", 287, 7, 7),
+    ("orca_targets", "三种多目标配置、联系人隔离和群聊回退", 165, 3, 3),
 )
 
 
@@ -45,48 +45,50 @@ def exercise(binary, root, *, include_all=False):
     cases = [(*case, 1) for case in CASES]
     if include_all:
         cases.extend(ASSISTANT_CASES)
-        cases.append(("reattach", "三次重启工作区，续传并按原站任务编号领取 ZIP", 46, 2, 1))
+        cases.append(("reattach", "三次重启工作区，续传并按原站任务编号领取 ZIP", 56, 2, 1))
         cases.append(("connection", "空名单、断连提醒、恢复重发和新附件校验", 44, 3, 1))
-        cases.append(("assistant_pc", "双助手分站查单与多附件后台领取", 70, 3, 1))
+        cases.append(("assistant_pc", "双助手分站查单与多附件后台领取", 74, 3, 1))
         cases.append(("assistant_stations", "助手列站和选站，换进程后领取二号站任务", 57, 3, 1))
         cases.append(("assistant_folder", "同站分回合查看目录、按成员取件并交还原私聊", 150, 4, 1))
         cases.append(("assistant_put", "双站独立上传，复用站端文件并按指定顺序打包", 105, 3, 1))
         cases.append(("assistant_vm", "查任务并用两个助手分别存取同名客机文件", 84, 2, 1))
-        cases.append(("assistant_alias", "同站点两个自定义助手分队列办理附件，重启后原私聊领取", 58, 2, 1))
+        cases.append(("assistant_alias", "同站点两个自定义助手分队列办理附件，重启后原私聊领取", 75, 2, 1))
         cases.append(("assistant_sync", "微信附件经隔离区同步到虚拟机，检查去重、冲突备份与跨会话隔离", 81, 1, 1))
         cases.append(("assistant_toolchain", "双站工具链版本核对、回合任务归属与客机取件", 79, 1, 1))
-        cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 134, 1, 1))
-        cases.append(("assistant_replies", "核对文件授权、私聊打包、群长答复跨目录接续和成员撤权", 117, 10, 1))
-        cases.append(("assistant_multi_get", "二号站多件取回，分两次迁移私聊领取与确认", 66, 5, 1))
-        cases.append(("assistant_image_batch", "二号站批量转图，跨目录逆序私聊领取", 56, 4, 1))
-        cases.append(("assistant_webp", "二号站 WebP 入件与透明度核对", 50, 4, 1))
-        cases.append(("assistant_mode", "二号站打包后暂停投递，迁移整机并由原联系人领回", 54, 4, 1))
-        cases.append(("assistant_components", "关停组件后两次迁移，原联系人领回二号站的 ZIP", 103, 5, 1))
-        cases.append(("assistant_policy", "二号站过期、续期和恢复任务授权后交付原私聊", 90, 4, 1))
-        cases.append(("assistant_handoff", "二号站成果已取回，助手答复前迁移整机", 52, 4, 1))
-        cases.append(("assistant_deferred", "二号站先等待任务完成，再显式取回 ZIP 并迁移整机", 69, 4, 1))
-        cases.append(("assistant_completed", "助手已答复，在微信首次检查文件前后分别迁移整机", 99, 7, 1))
-        cases.append(("assistant_ports", "二号站打包后更换工作区端口、重新配对与原私聊确认", 68, 4, 1))
-        cases.append(("assistant_outputs", "二号站 ZIP 副本的普通出件、故障补取与私聊确认", 123, 4, 1))
+        cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 143, 1, 1))
+        cases.append(("assistant_replies", "核对文件授权、私聊打包、群长答复跨目录接续和成员撤权", 138, 10, 1))
+        cases.append(("assistant_multi_get", "二号站多件取回，分两次迁移私聊领取与确认", 84, 5, 1))
+        cases.append(("assistant_image_batch", "二号站批量转图，跨目录逆序私聊领取", 68, 4, 1))
+        cases.append(("assistant_webp", "二号站 WebP 入件与透明度核对", 68, 4, 1))
+        cases.append(("assistant_mode", "二号站打包后暂停投递，迁移整机并由原联系人领回", 62, 4, 1))
+        cases.append(("assistant_components", "关停组件后两次迁移，原联系人领回二号站的 ZIP", 116, 5, 1))
+        cases.append(("assistant_policy", "二号站过期、续期和恢复任务授权后交付原私聊", 94, 4, 1))
+        cases.append(("assistant_handoff", "二号站成果已取回，助手答复前迁移整机", 64, 4, 1))
+        cases.append(("assistant_deferred", "二号站先等待任务完成，再显式取回 ZIP 并迁移整机", 75, 4, 1))
+        cases.append(("assistant_completed", "助手已答复，在微信首次检查文件前后分别迁移整机", 115, 7, 1))
+        cases.append(("assistant_ports", "二号站打包后更换工作区端口、重新配对与原私聊确认", 74, 4, 1))
+        cases.append(("assistant_outputs", "二号站 ZIP 副本的普通出件、故障补取与私聊确认", 141, 4, 1))
         cases.append(("assistant_vm_ports", "双站客机端口登记、冲突、停机与私聊确认", 82, 3, 1))
         cases.append(("workspace_resources", "隔离区调额、内存压力、重连与私聊附件校验", 47, 2, 1))
         cases.append(("assistant_scripts", "私聊解包、受控样例核验与后台批次逆序领取", 85, 2, 1))
         cases.append(("bridge_watch", "看守让出与重载后，私聊新增附件交给算力站复核", 48, 3, 1))
-        cases.append(("assistant_tail", "正文送达后跨区迁移，仅原私聊领取剩余附件", 59, 4, 1))
+        cases.append(("assistant_tail", "正文送达后跨区迁移，仅原私聊领取剩余附件", 63, 4, 1))
         cases.append(("assistant_exec", "二号站核对两个独立项目，原私聊分别领取结果", 106, 1, 1))
-        cases.append(("assistant_partial", "首段确认后两次迁移，原私聊继续收取余文与 ZIP", 80, 5, 1))
-        cases.append(("assistant_intake", "收件到期清理，两次迁移后按原任务打包并交回", 35, 4, 1))
-        cases.append(("assistant_tables", "双助手复核表格与列统计，按原私聊交付 CSV 和 Excel", 68, 5, 1))
+        cases.append(("assistant_partial", "首段确认后两次迁移，原私聊继续收取余文与 ZIP", 84, 5, 1))
+        cases.append(("assistant_intake", "收件到期清理，两次迁移后按原任务打包并交回", 39, 4, 1))
+        cases.append(("assistant_tables", "双助手复核表格与列统计，按原私聊交付 CSV 和 Excel", 74, 5, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
-        cases.append(("assistant_receipts", "核对失败回执、缩减大预览并取回改名成果", 58, 6, 1))
-        cases.append(("assistant_desktop", "从空主机清点资源，按电脑与工作区许可打包交付", 57, 4, 1))
-        cases.append(("assistant_join", "两个助手按各自的表格顺序联表，重启后取回分组结果", 52, 3, 1))
-        cases.append(("assistant_limits", "大文件仅传摘要，撤权清理失败后重启并重新授权", 52, 4, 1))
-        cases.append(("assistant_directory", "二号站生成明细，普通出件随通信区和整机迁移后确认", 65, 4, 1))
-        cases.append(("assistant_pending", "两位助手分段回复，微信待发条数随确认和取件变化", 77, 3, 1))
-        cases.append(("assistant_poll", "二号站收件、巡检与显式取回，迁移后原私聊确认 ZIP", 58, 3, 1))
-        cases.append(("assistant_refusal", "群队列满后跨目录续发拒收提示和二号站的私聊自检答复", 45, 4, 1))
+        cases.append(("assistant_receipts", "核对失败回执、缩减大预览并取回改名成果", 64, 6, 1))
+        cases.append(("assistant_desktop", "从空主机清点资源，按电脑与工作区许可打包交付", 61, 4, 1))
+        cases.append(("assistant_join", "两个助手按各自的表格顺序联表，重启后取回分组结果", 56, 3, 1))
+        cases.append(("assistant_limits", "大文件仅传摘要，撤权清理失败后重启并重新授权", 56, 4, 1))
+        cases.append(("assistant_directory", "二号站生成明细，普通出件随通信区和整机迁移后确认", 73, 4, 1))
+        cases.append(("assistant_pending", "两位助手分段回复，微信待发条数随确认和取件变化", 110, 3, 1))
+        cases.append(("assistant_poll", "二号站收件、巡检与显式取回，迁移后原私聊确认 ZIP", 64, 3, 1))
+        cases.append(("assistant_refusal", "群队列满后跨目录续发拒收提示和二号站的私聊自检答复", 58, 4, 1))
         cases.append(("assistant_recipient", "清理缺少收件人的旧答复，再向第二位联系人交付二号站自检结果", 31, 4, 1))
+        cases.append(("assistant_command_reply", "私聊答复和群提示迁移，再把二号站自检结果交回原会话", 134, 4, 1))
+        cases.append(("assistant_claim_retry", "二号站 ZIP 发送失败或状态不明，原私聊明确补取并确认", 158, 12, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

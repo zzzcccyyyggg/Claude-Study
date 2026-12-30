@@ -12,6 +12,7 @@ import (
 // Original queues refer to files indirectly through a prompt. Preserve the
 // actual binding on our exports. Never parse a prompt as a list of paths.
 type nativeIndex struct {
+	Replies       map[string]nativeTextReply    `json:"replies,omitempty"`
 	Receipts      map[string]nativeReceipt      `json:"input_receipts,omitempty"`
 	resultFiles   map[string]nativeResultFile   // validated files reserved for a submitted or completed turn
 	Version       int                           `json:"version"`

@@ -11,7 +11,7 @@ import (
 
 // The D5 heartbeat can legitimately lag the live queue until its next tick.
 // Outside of an active loop bridge-status returns the initial live state.
-func checkSendCount(f *collectionFlow, want int) {
+func checkSendStatus(f *collectionFlow, want int) {
 	f.t.Helper()
 	before := len(f.z.history.Events)
 	for _, op := range []string{"bridge-status-file", "bridge-status"} {
@@ -25,10 +25,44 @@ func checkSendCount(f *collectionFlow, want int) {
 	if len(f.z.history.Events) != before {
 		f.t.Fatal("status read added a history event")
 	}
-	msg := dispatchMsg(fmt.Sprintf("count-%d", before), "/桥")
+}
+
+func checkSendCount(f *collectionFlow, want int) {
+	f.t.Helper()
+	checkSendStatus(f, want)
+	// A live /桥 appends its own delivery. Ask on a replay of this exact
+	// boundary so that the next assertion can follow the original cursor.
+	probe, err := replayConnectionHistory(f.t, f.z.history)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	checkCountReply(probe, want)
+}
+
+func checkCountReply(f *collectionFlow, want int) {
+	f.t.Helper()
+	msg := dispatchMsg(fmt.Sprintf("count-%d", len(f.z.history.Events)), "/桥")
+	before := len(f.z.dispatch.notes)
 	out := f.send(msg, "reply")
-	if out["command"] != "bridge" || !strings.Contains(out["text"].(string), fmt.Sprintf("待发回 %d 条", want)) || f.z.sendCount() != want {
-		f.t.Fatalf("want %d pending after /桥: %v", want, out)
+	if out["command"] != "bridge" || !strings.Contains(out["text"].(string), fmt.Sprintf("待发回 %d 条", want)) {
+		f.t.Fatalf("want %d pending before /桥: %v", want, out)
+	}
+	if f.z.legacyV24 {
+		if f.z.sendCount() != want || len(f.z.dispatch.notes) != before {
+			f.t.Fatal("legacy /桥 created a pending reply")
+		}
+		return
+	}
+	if f.z.sendCount() != want+1 || len(f.z.dispatch.notes) != before+1 {
+		f.t.Fatal("expected one new /桥 delivery")
+	}
+	added := f.z.dispatch.notes[before]
+	if added.kind != "reply" || added.to != "主控" || added.text != out["text"] || added.presented || added.id == "" {
+		f.t.Fatal("wrong queued /桥 response")
+	}
+	if want == 0 {
+		confirmTextReply(f, out)
+		f.reject(zoneInput{Op: "dispatch-peek"})
 	}
 }
 
@@ -194,18 +228,21 @@ func TestBridgeSendCountCachedStatus(t *testing.T) {
 func TestBridgeSendCountRevision(t *testing.T) {
 	f := collectionStart(t, false)
 	f.z.legacyV19 = true
+	f.z.legacyV24 = true
 	sendCountAnswer(f)
-	checkSendCount(f, 1)
+	checkSendStatus(f, 1)
+	checkCountReply(f, 1)
 	for i := range f.z.history.Events {
 		f.z.history.Events[i].Revision = 19
 	}
 	n := len(f.z.history.Events)
 	oldHash := f.z.history.Events[n-1].Result
 	f.restart()
-	if f.z.legacyV19 {
+	if f.z.legacyV19 || f.z.legacyV24 {
 		t.Fatal("replay mode leaked to a live session")
 	}
-	checkSendCount(f, 3)
+	checkSendStatus(f, 3)
+	checkCountReply(f, 3)
 	f.send(zoneInput{Op: "advance", Seconds: 1}, "flushed")
 	f.restart()
 	events := f.z.history.Events

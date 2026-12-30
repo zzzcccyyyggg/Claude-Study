@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 from assistant_image_batch import SECOND, present
 from assistant_multi_get import OTHER, denied, idle
 from assistant_pc import pc, submit_message
-from bootstrap import check
+from bootstrap import check, reply_notice
 from chunks import PEER
 from demo import build
 from host_files import Lab, NORMAL, message
@@ -116,6 +116,7 @@ def convert(step):
         refused = message(step, "reject-" + name, PEER, "reply", attachment=packet)
         check(refused["to"] == PEER and refused["reason"] == reason and refused["inbound"]["attempts"] == 0
               and "name" not in refused["inbound"], refused)
+        reply_notice(step, PEER, refused["text"])
 
     def intake(op, *args, **kw):
         reply = step(op, *args, **kw)
@@ -181,6 +182,7 @@ def exercise(binary, work):
                 check(delivery(step, rid, PEER, "ack")["id"] == rid, "领取回执编号错误")
                 delivery(step, rid, PEER, "error")
             journal = message(step, "history", PEER, "reply", text="/文件")["text"]
+            reply_notice(step, PEER, journal)
             check(all(j["name"] in journal for j in jobs) and journal.count("已发出") == 2, journal)
             status = step("status")
             check(not status["notices"] and not status["pending"], status)

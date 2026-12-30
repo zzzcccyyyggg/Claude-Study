@@ -11,7 +11,7 @@ python scripts/assistant_image_batch.py
 go test ./cmd/station -run '^(TestPCImageArgs|TestZoneImageBatch)'
 ```
 
-[联调脚本](../scripts/assistant_image_batch.py)对应[完整联调](../README.md#运行联调)第 35 组，共 56 次交互、4 个外层会话。脚本验证前台转格式和私聊领取。[参数测试](../cmd/station/zones_pc_image_args_test.go)和[任务测试](../cmd/station/zones_pc_images_test.go)另验后台、逆序等待、重复输入、暂存、部分失败、取消和断线。
+[联调脚本](../scripts/assistant_image_batch.py)对应[完整联调](../README.md#运行联调)第 35 组，共 68 次交互、4 个外层会话。脚本验证前台转格式和私聊领取。[参数测试](../cmd/station/zones_pc_image_args_test.go)和[任务测试](../cmd/station/zones_pc_images_test.go)另验后台、逆序等待、重复输入、暂存、部分失败、取消和断线。
 
 | 阶段 | 预期观察 |
 | --- | --- |
@@ -40,7 +40,7 @@ go test ./cmd/station -run '^(TestPCImageArgs|TestZoneImageBatch)'
 
 数字用十进制整数，不带正负号或多余前导零。[站端处理器](../vmagent/fixed_image.go)接受 JPEG、PNG、静态 WebP 和 BMP。改尺寸和裁剪时，JPEG 输出 `.jpg`，其余输出 `.png`。批量放大未开放。
 
-[第 36 组](ASSISTANT-WEBP.md)用 50 次交互、4 个外层会话验证两张 WebP 转 PNG，并逐像素核对原私聊领取的文件。站端可以直接处理 BMP，微信通信区仍拒绝接收 BMP。
+[第 36 组](ASSISTANT-WEBP.md)用 68 次交互、4 个外层会话验证两张 WebP 转 PNG，并逐像素核对原私聊领取的文件。站端可以直接处理 BMP，微信通信区仍拒绝接收 BMP。
 
 - `data/transfer/in/<文件名>` 必须与本轮实际入件同名。微信区每批最多接收五份新附件，每份图片上限 10 MiB。批量命令按路径出现次数计数，重复引用也占一个位置。
 - 本轮尚未在所选站暂存文件时，`素材/a.png` 可指向同名入件。[用 `pc put` 暂存](ASSISTANT-PUT.md)后，`素材/` 下的路径必须实际存在于本轮在该站的暂存目录。改名或移除后，旧路径不会回退到同名入件。

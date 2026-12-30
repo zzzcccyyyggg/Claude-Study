@@ -83,6 +83,8 @@ func TestDispatchStopRetainsAcceptedOrUncertain(t *testing.T) {
 			t.Fatal(queued)
 		}
 		f.send(zoneInput{Op: "ack", ID: queued["id"].(string)}, "ack")
+		confirmTextReply(f, check)
+		confirmTextReply(f, stop)
 		out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
 		if out["request"] != id || !strings.Contains(fmt.Sprint(out["parts"]), "结果仍可交付") {
 			t.Fatal(out)
@@ -94,6 +96,7 @@ func TestDispatchStopRetainsAcceptedOrUncertain(t *testing.T) {
 			t.Fatal(status)
 		}
 		f.restart()
+		confirmTextReply(f, status)
 		f.reject(zoneInput{Op: "dispatch-peek"})
 	}
 }

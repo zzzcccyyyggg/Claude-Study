@@ -94,6 +94,9 @@ func completedNamesCycle(t *testing.T, migrate func(*collectionFlow) *collection
 	// A receipt confirms the old delivery. It must neither reserve the
 	// basename after collection nor mark a new publication as delivered.
 	g.send(put, "workspace-output")
+	if len(g.z.claims) != 1 || g.z.claims[0].retry != nil {
+		t.Fatal("new publication left an older source available for retry")
+	}
 	g.send(zoneInput{Op: "verify-delivery", ID: claim["receipt"].(string), Delivery: []wxbridge.ChatEvidence{{
 		Title: "主控", Checks: []wxbridge.ChatCheck{{Changed: true, Cleared: true}},
 	}}}, "ack")

@@ -15,7 +15,7 @@ import threading
 import zipfile
 
 sys.dont_write_bytecode = True
-from bootstrap import check
+from bootstrap import check, reply_notice
 from demo import ROOT, build
 from host_files import message
 from integrated_route import GROUP, PEER, tick
@@ -143,6 +143,7 @@ def claim_zip(step, offer, content=CONTENT):
     filename = offer["file"]["name"]
     cmd = "/取 " + filename
     refused = message(step, "wrong-group", GROUP, "reply", sender="张三", text="@助手 " + cmd)
+    reply_notice(step, "项目组", refused["text"])
     check("attachment" not in refused and "receipt" not in refused, "群聊领到了私聊文件")
     claim = message(step, "claim", PEER, "reply", text=cmd)
     check(claim["to"] == PEER and claim["file"]["status"] == "queued"
@@ -155,7 +156,9 @@ def claim_zip(step, offer, content=CONTENT):
     check(wrong["state"]["reason"] == "wrong-chat", wrong)
     check(delivery(step, receipt, PEER, "ack")["id"] == receipt, "领取回执不符")
     delivery(step, receipt, PEER, "error")
-    check("attachment" not in message(step, "again", PEER, "reply", text=cmd), "重复领取了文件")
+    again = message(step, "again", PEER, "reply", text=cmd)
+    check("attachment" not in again, "重复领取了文件")
+    reply_notice(step, PEER, again["text"])
     return len(raw)
 
 

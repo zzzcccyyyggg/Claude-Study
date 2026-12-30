@@ -6,7 +6,7 @@
 
 ## 复测
 
-在仓库根目录运行 `python -B scripts/assistant_completed.py`。需要 Python 3.10 及以上、Go 1.26 及以上和本地依赖。[脚本](../scripts/assistant_completed.py)共 **99 次交互、7 个外层会话**，含 93 次会话操作和 6 次目录操作。
+在仓库根目录运行 `python -B scripts/assistant_completed.py`。需要 Python 3.10 及以上、Go 1.26 及以上和本地依赖。[脚本](../scripts/assistant_completed.py)共 **115 次交互、7 个外层会话**，含 109 次会话操作和 6 次目录操作。
 
 脚本只使用合成私聊、两个小附件和临时目录。二号站实际执行一次 ZIP 打包，工作区显式取回文件。脚本把同一回合在三个时点分别保存，独立导入三个新会话，再清理源会话和中转目录。
 

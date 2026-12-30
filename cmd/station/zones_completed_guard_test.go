@@ -67,7 +67,8 @@ func TestCompletedGuardBatch(t *testing.T) {
 			peek := zoneInput{Op: "dispatch-peek"}
 			wait := g.send(peek, "waiting")
 			g.reject(assistCommand(wait["request"].(string), "重复答复"))
-			if r := g.send(dispatchMsg("early", "/取 z.txt"), "reply"); r["attachment"] != nil {
+			early := g.send(dispatchMsg("early", "/取 z.txt"), "reply")
+			if early["attachment"] != nil {
 				t.Fatal("offered an unstable file")
 			}
 			g.send(zoneInput{Op: "advance", Seconds: 2}, "flushed")
@@ -92,7 +93,8 @@ func TestCompletedGuardBatch(t *testing.T) {
 					if n["request"] != wait["request"] || !slices.Equal(n["parts"].([]string), parts) {
 						t.Fatal("changed the assistant's reply")
 					}
-					if again := g.send(peek, action); again["id"] != n["id"] || len(g.z.dispatch.notes) != len(names)-1 {
+					// One failed claim predates the six trailing output notices.
+					if again := g.send(peek, action); again["id"] != n["id"] || len(g.z.dispatch.notes) != len(names) {
 						t.Fatal("duplicate output on repeated presentation")
 					}
 				} else if n["kind"] != "output" {
@@ -109,15 +111,18 @@ func TestCompletedGuardBatch(t *testing.T) {
 				g.send(zoneInput{Op: "ack", ID: n["id"].(string)}, "ack")
 				if i == 0 {
 					g.restart()
+					confirmTextReply(g, early)
 				}
 			}
 			g.reject(peek)
 			if !auto {
 				other := dispatchMsg("different-private", "/取 b.txt")
 				other.Message.Title = "乙方"
-				if got := g.send(other, "reply"); got["attachment"] != nil {
+				got := g.send(other, "reply")
+				if got["attachment"] != nil {
 					t.Fatal("cross-contact claim")
 				}
+				confirmTextReply(g, got)
 				for i := len(names) - 1; i >= 0; i-- {
 					name := path.Base(names[i])
 					c := g.send(dispatchMsg("claim-"+name, "/取 "+name), "reply")

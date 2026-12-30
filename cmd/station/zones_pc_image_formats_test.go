@@ -82,8 +82,9 @@ func TestImageFormatsPCBridge(t *testing.T) {
 	nativeConnection(f, `{"outAuto":true}`, "")
 	bmp, webp := pcImageFormatSamples(t)
 	// The station supports BMP. The original private chat intake does not.
-	if out := f.send(inboundMsg("bmp", bmp.Name, string(bmp.Data), 0), "reply"); out["reason"] != "type" {
-		t.Fatal(out)
+	rejected := f.send(inboundMsg("bmp", bmp.Name, string(bmp.Data), 0), "reply")
+	if rejected["reason"] != "type" {
+		t.Fatal(rejected)
 	}
 	sent := assistantPutTurn(f, "claude", webp)
 	f.reject(pcObservation(sent, "run", "图片改尺寸", nativeInput+bmp.Name, "16"))
@@ -96,6 +97,7 @@ func TestImageFormatsPCBridge(t *testing.T) {
 	}
 	f.restart()
 	finishGet(f, launch.ID)
+	confirmTextReply(f, rejected)
 	out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
 	file := out["attachment"].(*labFile)
 	im, format, err := image.Decode(bytes.NewReader(file.Data))
