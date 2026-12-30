@@ -187,23 +187,17 @@ func ExtractScreen(before, after []string, sent, agent string) string {
 // CollectScreen consumes an idle observation. Empty screens get a grace
 // period before Split supplies its no-answer text. It does not poll or sleep.
 func CollectScreen(before, after []string, sent, agent string, elapsed time.Duration) (text string, ready bool) {
-	text, _, _, ready = collectReply(before, after, sent, agent, elapsed)
+	text, _, _, ready = collectReply(before, after, sent, agent, elapsed, false)
 	return text, ready
 }
 
 // Keep the pre-formatting copy only when it can change the archive.
 // Sensitive screen contents must never be passed to an archive writer.
-func collectReply(before, after []string, sent, agent string, elapsed time.Duration) (text, original string, withheld, ready bool) {
+func collectReply(before, after []string, sent, agent string, elapsed time.Duration, oldProcess bool) (text, original string, withheld, ready bool) {
 	text = ExtractScreen(before, after, sent, agent)
 	if text == "" && elapsed < 30*time.Second {
 		return "", "", false, false
 	}
-	if ScreenSensitive(text) {
-		return "（答复可能包含敏感信息，已暂缓投递）", "", true, true
-	}
-	shown := stripScreenProcess(text)
-	if shown != text {
-		original = text
-	}
-	return shown, original, false, true
+	text, original, withheld = formatReply(text, oldProcess)
+	return text, original, withheld, true
 }

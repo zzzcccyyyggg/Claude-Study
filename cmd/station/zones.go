@@ -60,7 +60,7 @@ type zoneTurn struct {
 	stagedAt                              time.Time
 	outboxName                            string
 	withheld                              bool
-	legacySplit                           bool
+	legacySplit, legacyReply              bool
 	job                                   *pendingStationJob
 	stationJobID, stationTask             string
 	stationSlot                           int
@@ -83,21 +83,21 @@ type zoneTurn struct {
 	fileMeta                              orca.FileMeta
 }
 type zoneSession struct {
-	cli                     *zoneCLI
-	vmEnabled               bool
-	pairs                   pairClock
-	legacyConnection        bool
-	legacyMessages          bool
-	legacyPair              bool
-	legacyHost, workerFault bool
-	archiveFault            bool
-	legacyArchive           bool
-	legacyStorage           bool
-	processes               bool
-	jobsLost                bool
-	legacyWorkflow          bool
-	legacyInbound           bool
-	legacyModel             bool
+	cli                         *zoneCLI
+	vmEnabled                   bool
+	pairs                       pairClock
+	legacyConnection            bool
+	legacyMessages, legacyReply bool
+	legacyPair                  bool
+	legacyHost, workerFault     bool
+	archiveFault                bool
+	legacyArchive               bool
+	legacyStorage               bool
+	processes                   bool
+	jobsLost                    bool
+	legacyWorkflow              bool
+	legacyInbound               bool
+	legacyModel                 bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -534,7 +534,13 @@ func (z *zoneSession) finishStationTurn(t *zoneTurn, viaBackend bool, out row, t
 		out["result"] = text
 		return out, nil
 	}
-	if e := z.queue.Complete(t.id, text); e != nil {
+	var completionErr error
+	if z.legacyReply {
+		completionErr = z.queue.Complete(t.id, text)
+	} else {
+		completionErr = t.terminal.CompleteReply(z.queue, t.id, text)
+	}
+	if e := completionErr; e != nil {
 		return nil, e
 	}
 	z.completed(t, true)

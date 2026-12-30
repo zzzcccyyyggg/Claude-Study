@@ -1,6 +1,7 @@
 package wxbridge
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"os"
@@ -61,6 +62,22 @@ func (a *ArchiveStore) WriteText(store, folder, name, text string) error {
 }
 
 func (a *ArchiveStore) WriteBytes(store, folder, name string, data []byte) error {
+	return a.writeBytes(store, folder, name, data, time.Time{})
+}
+
+// RestoreReply preserves the original cleanup deadline across a cold import.
+func (a *ArchiveStore) RestoreReply(store, name string, data []byte, modified time.Time) error {
+	if len(data) > 512<<10 {
+		return ErrStoreLimit
+	}
+	if modified.IsZero() || modified.Unix() < 0 || !replyFileName.MatchString(name) ||
+		len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return ErrStoreUnsafe
+	}
+	return a.writeBytes(store, "outbox", name, data, modified)
+}
+
+func (a *ArchiveStore) writeBytes(store, folder, name string, data []byte, modified time.Time) error {
 	if len(data) > storeLimit {
 		return ErrStoreLimit
 	}
@@ -84,7 +101,10 @@ func (a *ArchiveStore) WriteBytes(store, folder, name string, data []byte) error
 	if err != nil {
 		return err
 	}
-	record.modified = a.now()
+	if modified.IsZero() {
+		modified = a.now()
+	}
+	record.modified = modified
 	dir.files[name] = record
 	return nil
 }

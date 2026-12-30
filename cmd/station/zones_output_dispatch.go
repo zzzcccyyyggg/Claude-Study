@@ -148,7 +148,13 @@ func (z *zoneSession) outputFailure(id, peer, name string) {
 
 func (z *zoneSession) sendOutput(id, peer string, e *outputEntry, data []byte, how string) {
 	name := e.item.Name
-	d := z.outbound.Check(z.now, peer, how, wxbridge.Attachment{Name: name, Data: data})
+	file := wxbridge.Attachment{Name: name, Data: data}
+	var d wxbridge.FileDecision
+	if how == "auto" && !z.legacyReply {
+		d = z.outbound.CheckPolled(z.now, peer, file)
+	} else {
+		d = z.outbound.Check(z.now, peer, how, file)
+	}
 	e.state = d.Status
 	switch d.Status {
 	case "queued":

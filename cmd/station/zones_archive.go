@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"wscompute/orca"
 	"wscompute/wxbridge"
 )
 
@@ -41,15 +40,23 @@ func (a *bridgeArchive) withdraw(withdrawn func(dispatchNote) bool) {
 	})
 }
 
-func (z *zoneSession) archiveText(folder string, r archiveRecord, text string) string {
+func (z *zoneSession) openReplyArchive() error {
 	a := &z.archive
 	if a.disk == nil {
 		disk, e := wxbridge.NewArchiveStore(func() time.Time { return z.now })
 		if e != nil {
-			z.archiveFault = true
-			return ""
+			return e
 		}
 		a.disk = disk
+	}
+	return nil
+}
+func archiveLabel(peer string) string { return fmt.Sprintf("p%x", sha256.Sum256([]byte(peer))) }
+func (z *zoneSession) archiveText(folder string, r archiveRecord, text string) string {
+	a := &z.archive
+	if z.openReplyArchive() != nil {
+		z.archiveFault = true
+		return ""
 	}
 	// Keep names stable across replay, including multiple failures in one second.
 	a.serial++
@@ -58,7 +65,7 @@ func (z *zoneSession) archiveText(folder string, r archiveRecord, text string) s
 		target = r.agent + "-"
 	}
 	name := fmt.Sprintf("%s-%s%06x.txt", z.now.UTC().Format("20060102-150405"), target, uint64(z.allocation)<<32|a.serial)
-	label := fmt.Sprintf("p%x", sha256.Sum256([]byte(r.peer)))
+	label := archiveLabel(r.peer)
 	r.item = wxbridge.ArchiveItem{Store: label, Folder: folder, Name: name, Kind: "file", Modified: z.now}
 	if e := a.disk.WriteText(label, folder, name, text); e != nil {
 		z.archiveFault = true
@@ -81,10 +88,13 @@ func (z *zoneSession) archiveReply(t *zoneTurn) {
 	}
 	r := archiveRecord{id: msg.ID, peer: t.peer, member: t.member, agent: t.agent, needsFiles: t.output != nil || t.decision != nil}
 	if t.withheld || withheld {
+		if !z.legacyReply {
+			t.withheld = true
+		}
 		z.archiveText("held", r, heldMarker)
 		return
 	}
-	if _, over := orca.Split(msg.Text, t.agent, t.member); !over {
+	if _, over := z.splitReply(msg.Text, t); !over {
 		return
 	}
 	if original == "" {

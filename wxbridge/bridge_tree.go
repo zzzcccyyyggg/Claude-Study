@@ -24,6 +24,18 @@ const controlFile = "control/contacts.json"
 
 var peerFolder = regexp.MustCompile(`^g?[1-9][0-9]{0,19}$`)
 
+// Full replies belong to the peer's own outbox. Never treat the
+// redaction or failed-delivery directories as ordinary transferable data.
+var replyFileName = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-(?:[a-zA-Z0-9_.-]{1,64}-)?[A-Za-z0-9]{1,16}\.txt$`)
+
+func IsReplyArchive(key string) bool {
+	dir := path.Dir(key)
+	base := path.Dir(dir)
+	return key == path.Clean(key) && path.Base(dir) == "outbox" &&
+		(base == ".wxbridge" || path.Dir(base) == ".wxbridge/peers" && peerFolder.MatchString(path.Base(base))) &&
+		replyFileName.MatchString(path.Base(key))
+}
+
 func treeEntry(dir, leaf string, folder bool) bool {
 	if !validTreeLeaf(leaf) {
 		return false
@@ -39,13 +51,13 @@ func treeEntry(dir, leaf string, folder bool) bool {
 		case ".wxbridge/peers":
 			return peerFolder.MatchString(leaf)
 		case ".wxbridge":
-			return leaf == "peers" || leaf == "queue" || leaf == "xfer"
+			return leaf == "peers" || leaf == "queue" || leaf == "xfer" || leaf == "outbox"
 		case ".wxbridge/xfer":
 			return leaf == "out"
 		case ".wxbridge/xfer/out":
 			return stageFolder.MatchString(leaf)
 		default:
-			return path.Dir(dir) == ".wxbridge/peers" && leaf == "queue"
+			return path.Dir(dir) == ".wxbridge/peers" && (leaf == "queue" || leaf == "outbox")
 		}
 	}
 	switch dir {
@@ -60,6 +72,9 @@ func treeEntry(dir, leaf string, folder bool) bool {
 		case "config.json", "peers.json", "group-slots.json", "pause", "modeseq.json", "layout.json", "status.json", "sendq.json", "sent.json":
 			return true
 		}
+	}
+	if path.Base(dir) == "outbox" {
+		return IsReplyArchive(path.Join(dir, leaf))
 	}
 	if path.Dir(dir) == ".wxbridge/xfer/out" {
 		return stageFolder.MatchString(path.Base(dir)) && nativeSafeName(leaf)

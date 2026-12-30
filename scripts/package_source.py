@@ -45,6 +45,7 @@ REQUIRED = CATALOG | {
     "cmd/station/zones_pc_toolchain.go", "cmd/station/zones_pc_toolchain_test.go",
     "cmd/station/zones_vm_toolchain_test.go", "vmproto/toolchain_client.go", "vmproto/toolchain_client_test.go",
     "scripts/assistant_messages.py", "docs/ASSISTANT-MESSAGES.md",
+    "scripts/assistant_replies.py", "docs/ASSISTANT-REPLIES.md",
     "scripts/assistant_toolchain.py", "docs/ASSISTANT-TOOLCHAIN.md",
     "scripts/assistant_sync.py", "docs/ASSISTANT-SYNC.md",
     "scripts/assistant_alias.py", "docs/ASSISTANT-ALIAS.md",

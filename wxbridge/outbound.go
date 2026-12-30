@@ -59,6 +59,19 @@ func VisibleOutputName(name string) bool { return safeOutputName(name) && !heldN
 // Check distinguishes automatic discovery, a reply mentioning a file, and
 // an explicit /get. None of the three suppresses name or content checks.
 func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileDecision {
+	return o.inspect(now, peer, how, file, false)
+}
+
+// CheckPolled is only for an authorized, verified directory download whose
+// OutputPoller.Finish returned "new". That poller's 500 entries include
+// skips and unchanged content. The in-memory history also sees station
+// deliveries, so consulting it again could suppress a new directory entry.
+// The normal content, confirmation and recipient checks still apply.
+func (o *Outbound) CheckPolled(now time.Time, peer string, file Attachment) FileDecision {
+	return o.inspect(now, peer, "auto", file, true)
+}
+
+func (o *Outbound) inspect(now time.Time, peer, how string, file Attachment, polled bool) FileDecision {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.expire(now)
@@ -84,7 +97,7 @@ func (o *Outbound) Check(now time.Time, peer, how string, file Attachment) FileD
 	}
 	d.Media = media
 	stamp := fileStamp{file.Name, sha256.Sum256(file.Data)}
-	if how == "auto" && slices.Contains(o.seen, stamp) {
+	if how == "auto" && !polled && slices.Contains(o.seen, stamp) {
 		d.Reason = "duplicate"
 		return d
 	}

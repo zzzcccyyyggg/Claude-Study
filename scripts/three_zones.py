@@ -56,6 +56,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_sync", "微信附件经隔离区同步到虚拟机，检查去重、冲突备份与跨会话隔离", 81, 1, 1))
         cases.append(("assistant_toolchain", "双站工具链版本核对、回合任务归属与客机取件", 79, 1, 1))
         cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 109, 1, 1))
+        cases.append(("assistant_replies", "群任务长答复跨目录接续，私聊领取附件并核对群成员撤权", 91, 7, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

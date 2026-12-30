@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 11
+const zoneRevision = 12
 
 type recordedJob struct {
 	Job    labTask
@@ -154,6 +154,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyPair = rec.Revision < 9
 		z.legacyConnection = rec.Revision < 10
 		z.legacyMessages = rec.Revision < 11
+		z.legacyReply = rec.Revision < 12
 		if rec.PairRestart {
 			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
 				z.close()
@@ -219,6 +220,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyPair = false
 	z.legacyConnection = false
 	z.legacyMessages = false
+	z.legacyReply = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

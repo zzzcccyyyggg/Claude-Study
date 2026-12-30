@@ -32,10 +32,13 @@ func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
 	if z.legacyStorage || t.legacySplit {
 		return orca.SplitV5(text, t.agent, t.member)
 	}
-	if t.outboxName != "" {
-		return orca.SplitArchived(text, t.agent, t.member, t.outboxName)
+	if z.legacyReply || t.legacyReply {
+		if t.outboxName != "" {
+			return orca.SplitArchivedV11(text, t.agent, t.member, t.outboxName)
+		}
+		return orca.SplitV11(text, t.agent, t.member)
 	}
-	return orca.Split(text, t.agent, t.member)
+	return orca.SplitArchived(text, t.agent, t.member, t.outboxName)
 }
 
 func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (orca.Transition, error) {
@@ -48,8 +51,13 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 	step := z.backend.Step
 	if collecting {
 		step = z.backend.StepCollect
+		if z.legacyReply {
+			step = z.backend.StepCollectV11
+		}
 	} else if z.legacyStorage {
 		step = z.backend.StepV5
+	} else if z.legacyReply {
+		step = z.backend.StepV11
 	}
 	next, e := step(z.queue, z.now, t.id, &t.terminal, f)
 	if e != nil {

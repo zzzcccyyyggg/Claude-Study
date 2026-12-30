@@ -125,6 +125,12 @@ func validateNative(tree wxbridge.BridgeTree) error {
 		if room < 0 || len(key) > 512 {
 			return errHistoryCapacity
 		}
+		if wxbridge.IsReplyArchive(key) {
+			if len(v) == 0 || len(v) > 512<<10 || !utf8.Valid(v) || bytes.IndexByte(v, 0) >= 0 || restrictedContent(v) {
+				return errHistorySensitive
+			}
+			continue
+		}
 		if strings.HasPrefix(key, nativeInput) {
 			name := strings.TrimPrefix(key, nativeInput)
 			if !station.ValidSharedName(name) || !wxbridge.VisibleOutputName(name) || restrictedAttachment(name, v) || wxbridge.CheckInbound(time.Time{}, 0, wxbridge.Attachment{Name: name, Data: v}).Reason != "" {
@@ -245,6 +251,11 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 		}
 	}
 	meta := newNativeIndex(z.now)
+	if !backup {
+		if e := z.exportReplyArchives(tree, meta); e != nil {
+			return nil, e
+		}
+	}
 	if e := z.exportNativeQueues(tree, meta, includeFiles, backup, includeTargets); e != nil {
 		return nil, e
 	}
@@ -380,6 +391,9 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	if e = z.loadNativeQueues(tree, peers, meta, staged, user); e != nil {
 		return e
 	}
+	if e = z.loadReplyArchives(tree, peers, meta); e != nil {
+		return e
+	}
 	if e = z.loadNativeFiles(tree, peers, meta); e != nil {
 		return e
 	}
@@ -395,7 +409,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 		}
 		if strings.HasPrefix(key, nativeRoot+"peers/") {
 			dir := path.Dir(key)
-			if path.Base(dir) == "queue" {
+			if path.Base(dir) == "queue" || path.Base(dir) == "outbox" {
 				dir = path.Dir(dir)
 			}
 			if !live[dir] {

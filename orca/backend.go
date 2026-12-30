@@ -302,18 +302,33 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, lega
 // Step binds each reply to the expected phase, queue head and terminal.
 // The caller owns the clock and must recheck workspace access on each step.
 func (b *Backend) Step(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
-	return b.step(q, now, id, t, f, false, false)
+	return b.step(q, now, id, t, f, currentReply, false)
 }
 
 // StepV5 replays recorded responses from the earlier observation protocol.
 func (b *Backend) StepV5(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
-	return b.step(q, now, id, t, f, true, false)
+	return b.step(q, now, id, t, f, replyV5, false)
+}
+
+// StepV11 replays the previous screen process filter without changing
+// terminal ownership, timing or observation protocol.
+func (b *Backend) StepV11(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	return b.step(q, now, id, t, f, replyV11, false)
 }
 
 // StepCollect consumes a post-submit observation. Use it for every wait,
 // probe and after frame of a collection. Only an empty reply uses this
 // attempt's elapsed time. Waiting notices still use the original receipt.
 func (b *Backend) StepCollect(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	return b.stepCollect(q, now, id, t, f, currentReply)
+}
+
+// StepCollectV11 keeps the old process filtering for recorded collections.
+func (b *Backend) StepCollectV11(q *Bridge, now time.Time, id string, t *Turn, f Frame) (Transition, error) {
+	return b.stepCollect(q, now, id, t, f, replyV11)
+}
+
+func (b *Backend) stepCollect(q *Bridge, now time.Time, id string, t *Turn, f Frame, version replyVersion) (Transition, error) {
 	need, err := b.Next(q, id, t, now)
 	if err != nil {
 		return Transition{}, err
@@ -324,7 +339,7 @@ func (b *Backend) StepCollect(q *Bridge, now time.Time, id string, t *Turn, f Fr
 	if f.Kind != need.Next || need.Next != "wait" && t.collectSince == nil {
 		return Transition{}, ErrConflict
 	}
-	return b.step(q, now, id, t, f, false, true)
+	return b.step(q, now, id, t, f, version, true)
 }
 
 // The dispatcher's reminder counters are local to one collection call.
@@ -344,7 +359,8 @@ func (b *Bridge) resetCollectNotices(id, session string) error {
 	return nil
 }
 
-func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, legacy, collect bool) (Transition, error) {
+func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, version replyVersion, collect bool) (Transition, error) {
+	legacy := version == replyV5
 	if q == nil {
 		return Transition{}, ErrNotReady
 	}
@@ -503,7 +519,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		} else if !legacy && !t.idleAt.IsZero() {
 			elapsed = t.idleAt.Sub(t.submitted)
 		}
-		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.screenAgent(), elapsed)
+		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.screenAgent(), elapsed, version != currentReply)
 		if !ready {
 			t.notBefore = now.Add(3 * time.Second)
 			next := t.next("wait")

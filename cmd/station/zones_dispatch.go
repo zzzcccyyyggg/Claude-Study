@@ -111,6 +111,7 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	z.releaseAssistant(t)
 	d := &z.dispatch
 	t.dispatch.completed = d.next()
+	t.legacyReply = z.legacyReply
 	if answered {
 		z.archiveReply(t)
 	}

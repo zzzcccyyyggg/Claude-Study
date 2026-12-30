@@ -163,18 +163,19 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			(t.decision.Status != "offered" && t.decision.Status != "queued")) {
 			return errNative
 		}
-		if !ok || t.withheld || t.outboxName != "" {
+		archived := !backup && t.outboxName != "" && meta.hasReply(t, r.ID)
+		if !ok || t.withheld || t.outboxName != "" && !archived {
 			return errNative
 		}
 		parts, truncated := z.splitReply(r.Text, t)
-		if truncated || len(parts) == 0 {
+		if truncated && !archived || len(parts) == 0 {
 			return errNative
 		}
 		// sendq.json contains one record per unsent segment. Format the whole
 		// answer before slicing to keep its original part labels and IDs.
 		// A full backup keeps its replay-only route and original cursor.
 		c := t.dispatch.cursor
-		if c.started && (backup || withFile || t.member != "" || c.unconfirmed ||
+		if c.started && (backup || withFile || c.unconfirmed ||
 			c.failures != 0 || c.index <= 0 || c.index >= len(parts) || z.deliveryDelay() > 0) {
 			return errNative
 		}
@@ -205,6 +206,13 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	replies := make([]nativeReply, len(pending))
 	for i, v := range pending {
 		replies[i] = v.reply
+	}
+	if !backup {
+		_, parts, err := z.groupReplyParts(replies, z.wechat.PeerSlots())
+		if err != nil {
+			return err
+		}
+		meta.Groups = parts
 	}
 	tree[nativeRoot+"sendq.json"] = nativeJSON(replies)
 	return nil
@@ -365,7 +373,10 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if e != nil {
 		return e
 	}
-	rec, _ := z.manager.Get(z.comm)
+	owners, err := z.checkedReplyOwners(replies, peers, meta)
+	if err != nil {
+		return err
+	}
 	for _, item := range replies {
 		if item.To == "" {
 			if item.Kind == "file" && len(peers) != 1 {
@@ -386,22 +397,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if item.Media != "" || item.Path != "" {
 			return errNative
 		}
-		member, thread := "", ""
-		for _, g := range rec.Groups {
-			if g.Name == item.To {
-				for _, m := range g.Members {
-					if strings.HasPrefix(item.Text, m+"：") {
-						if member != "" {
-							return errNative
-						}
-						member = m
-					}
-				}
-				if member == "" {
-					return errNative
-				}
-			}
-		}
+		member, thread := owners[item.ID], ""
 		for _, t := range z.wechat.DispatchTargets(item.To) {
 			if item.Target == t.Agent {
 				thread = t.Thread
@@ -413,6 +409,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		switch item.Kind {
 		case "":
 			item.Kind = "notice"
+			if member != "" && !strings.HasPrefix(item.Text, member+"：") || archiveNoticeName(item.Text, item.Target, member) != "" {
+				item.Kind = "answer"
+			}
 		case "ack", "notice", "queued", "answer", "waiting", "blocked", "reconnected", "restarted", "warning", "reply", "retry":
 		case "output":
 			if member != "" || item.Target != "" || item.Times != nil {
