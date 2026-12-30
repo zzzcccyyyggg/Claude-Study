@@ -17,26 +17,56 @@ type orcaCaller interface {
 // The executable is a process-level capability. No event, saved queue,
 // imported host or panel operation can create one or change its target.
 type zoneCLI struct {
-	route      *zoneRoute
-	allocation uint32
-	work, comm string
-	call       func(orca.Receipt, orca.Transition, string) (orca.Frame, error)
+	route            *zoneRoute
+	allocation       uint32
+	work, comm       string
+	selector, source string
+	call             func(orca.Receipt, orca.Transition, string) (orca.Frame, error)
 }
 
-func runLocalOrca(ctx context.Context, path string, r io.Reader, w io.Writer) error {
-	client, err := orca.NewCLIProcess(path)
+func runLocalOrca(ctx context.Context, args []string, r io.Reader, w io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("请指定本地 Orca 的路径")
+	}
+	config, err := parseOrcaOptions(args[1:])
+	if err != nil {
+		return err
+	}
+	config.client, err = orca.NewCLIProcess(args[0])
 	if err != nil {
 		return errors.New("需指定可信的本地 Orca 可执行文件的绝对路径")
 	}
-	return runZones(context.WithValue(ctx, orcaCLIKey{}, client), r, w)
+	return runZones(context.WithValue(ctx, orcaCLIKey{}, config), r, w)
 }
 
-func (z *zoneSession) bindOrca(ctx context.Context, client orcaCaller) {
-	z.backend = orca.NewIsolatedBackend()
-	z.cli = &zoneCLI{route: z.zoneRoute, allocation: z.allocation, work: z.work, comm: z.comm,
+func (z *zoneSession) bindOrcaAt(ctx context.Context, client orcaCaller, override string) error {
+	selector, source, err := z.resolveAssistantTarget(override)
+	if err != nil {
+		return err
+	}
+	bound := selector
+	if source == "workspace" {
+		bound = ""
+	}
+	backend, err := orca.NewIsolatedBackendAt(bound)
+	if err != nil {
+		return err
+	}
+	if process, ok := client.(*orca.CLIProcess); ok {
+		if process == nil {
+			return errNoTurn
+		}
+		client, err = process.WithWorktree(bound)
+		if err != nil {
+			return err
+		}
+	}
+	z.backend = backend
+	z.cli = &zoneCLI{route: z.zoneRoute, allocation: z.allocation, work: z.work, comm: z.comm, selector: selector, source: source,
 		call: func(p orca.Receipt, n orca.Transition, cmd string) (orca.Frame, error) {
 			return client.Call(ctx, p, n, cmd)
 		}}
+	return nil
 }
 
 func (z *zoneSession) cliBound() bool {
@@ -88,7 +118,7 @@ func (z *zoneSession) closeOrca(session string, r wxbridge.Result) bool {
 		if pane.Handle != h {
 			continue
 		}
-		if found || !pane.Connected || pane.Title != r.Thread || pane.Worktree != "" && pane.Worktree != "/home/"+z.work {
+		if found || !pane.Connected || pane.Title != r.Thread || !z.backend.MatchesWorktree(session, z.work, pane.Worktree) {
 			return false
 		}
 		found = true

@@ -11,6 +11,7 @@ import (
 type Backend struct {
 	bindings map[string]*terminalBinding
 	isolated bool
+	worktree string
 }
 
 // NewIsolatedBackend only reuses panes created on this binding. A matching
@@ -26,6 +27,8 @@ func (b *Backend) OwnedHandle(session string) string {
 }
 
 type terminalBinding struct {
+	owner            route
+	physical         string
 	handle, mode     string
 	created, lastTry time.Time
 	replace          bool
@@ -150,7 +153,7 @@ func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBindi
 		// name any handle already present, including disconnected ones.
 		for _, item := range items {
 			if item.Handle != "" && item.Handle == state.handle {
-				if item.Title != t.receipt.Sender || item.Worktree != "" && item.Worktree != "/home/"+t.receipt.Workspace {
+				if item.Title != t.receipt.Sender || !b.MatchesWorktree(t.receipt.Session, t.receipt.Workspace, item.Worktree) {
 					state.retire(state.handle)
 					state.handle = ""
 					return t.fail(q, now, "no-terminal", "")
@@ -240,6 +243,9 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, lega
 	if t.binding != nil && t.binding != b.bindings[r.Session] {
 		return Transition{}, ErrConflict
 	}
+	if previous := b.bindings[r.Session]; b.isolated && previous != nil && previous.owner != (route{}) && previous.owner != r.route() {
+		return Transition{}, ErrConflict
+	}
 	if p.Phase == "queued" {
 		if !q.Begin(id) {
 			return Transition{}, ErrNotReady
@@ -255,6 +261,9 @@ func (b *Backend) start(q *Bridge, id string, t *Turn, p Progress, f Frame, lega
 	}
 	t.receipt, t.mode = r, mode
 	t.binding = b.bindings[r.Session]
+	if b.isolated {
+		t.binding.owner = r.route()
+	}
 	t.startup = startupWindow{}
 	cached := !legacy && mode == "attach" && t.binding.mode == mode && t.binding.handle != "" && !t.binding.retired[t.binding.handle]
 	t.binding.mode = mode

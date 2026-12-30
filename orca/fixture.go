@@ -52,9 +52,10 @@ func (s AssistantInput) Validate() error {
 // Its zero value is ready to use. It keeps only routing labels, synthetic
 // terminal IDs and status metadata. Questions and answers are never cached.
 type Fixture struct {
-	serial uint64
-	panes  map[string]fixturePane
-	views  map[string]terminalView
+	serial       uint64
+	panes        map[string]fixturePane
+	views        map[string]terminalView
+	worktreePath string
 }
 
 type fixturePane struct {
@@ -78,10 +79,14 @@ func (f *Fixture) Relaunch(session string, closed bool) {
 	f.panes[session] = p
 }
 
-func (p fixturePane) list() []cliFields {
+func (p fixturePane) list(worktreePath string) []cliFields {
 	rows := make([]cliFields, 0, len(p.remaining)+1)
 	add := func(id string) {
-		rows = append(rows, cliFields{"handle": id, "paneTitle": p.owner.Sender, "connected": true})
+		row := cliFields{"handle": id, "paneTitle": p.owner.Sender, "connected": true}
+		if worktreePath != "" {
+			row["worktreePath"] = worktreePath
+		}
+		rows = append(rows, row)
 	}
 	for _, old := range p.remaining {
 		add(old)
@@ -163,7 +168,7 @@ func (f *Fixture) Frame(_ time.Time, item Receipt, need Transition, spec Assista
 	case "open":
 		return frame, nil
 	case "list", "relist":
-		result["terminals"] = pane.list()
+		result["terminals"] = pane.list(f.worktreePath)
 	case "create":
 		result["pane"] = cliFields{"handle": pane.current}
 	case "before", "probe", "after":

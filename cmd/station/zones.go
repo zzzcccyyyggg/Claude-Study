@@ -158,13 +158,16 @@ func newZones() (*zoneSession, error) {
 	return newZonesMode(false)
 }
 func newZonesMode(vm bool) (*zoneSession, error) {
+	return newZonesForUser(vm, "")
+}
+func newZonesForUser(vm bool, user string) (*zoneSession, error) {
 	var m *workspace.Manager
 	if vm {
 		m = workspace.NewWithVMFiles()
 	} else {
 		m = workspace.New()
 	}
-	w, e := m.Create(workspace.CreateRequest{})
+	w, e := m.Create(workspace.CreateRequest{User: user})
 	if e != nil {
 		return nil, e
 	}
@@ -901,10 +904,14 @@ func runZoneStream(ctx context.Context, r io.Reader, w io.Writer, history bool, 
 func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empty bool, tools ...string) error {
 	var z *zoneSession
 	var e error
+	config, live := ctx.Value(orcaCLIKey{}).(orcaLaunch)
+	if live && (history || empty || len(tools) != 0 || ctx.Value(zoneVMFiles{}) == true) {
+		return errNoTurn
+	}
 	if empty {
 		z = newZoneHost(workspace.New())
 	} else {
-		z, e = newZonesMode(!history && ctx.Value(zoneVMFiles{}) == true)
+		z, e = newZonesForUser(!history && ctx.Value(zoneVMFiles{}) == true, config.user)
 		if e != nil {
 			return e
 		}
@@ -915,11 +922,10 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		z.now = z.history.Epoch
 	}
 	z.processes = ctx.Value(stationProcesses{}) == true
-	if client, ok := ctx.Value(orcaCLIKey{}).(orcaCaller); ok {
-		if history || empty || len(tools) != 0 || z.vmEnabled {
-			return errNoTurn
+	if live {
+		if err := z.bindOrcaAt(ctx, config.client, config.worktree); err != nil {
+			return err
 		}
-		z.bindOrca(ctx, client)
 	}
 	if len(tools) == 1 {
 		z.tools = tools[0]

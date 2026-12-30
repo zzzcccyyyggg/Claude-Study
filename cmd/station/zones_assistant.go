@@ -92,10 +92,17 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 	// pending request across upgrades. Only the collection view needs a handle.
 	collectView := q.Op == "assistant-status" && q.Mode == "collect"
 	if z.legacyModel || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" ||
-		(q.Mode != "" && !collectView) || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
+		(q.Mode != "" && !collectView && !(q.Op == "assistant-status" && q.Mode == "target")) || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
 	if q.Op == "assistant-status" && q.Assistant == nil && q.ID == "" {
+		if q.Mode == "target" {
+			selector, source, e := z.assistantTarget()
+			if e != nil {
+				return nil, errNoTurn
+			}
+			return row{"action": "assistant-status", "mode": "target", "workspace": z.work, "worktree": selector, "source": source}, nil
+		}
 		states := []row{}
 		for _, p := range z.queue.Pending() {
 			t := z.turns[p.ID]
@@ -213,7 +220,11 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 		return nil, errNoTurn
 	}
 	if !z.legacyHost && need.Next == "open" {
-		if _, e := orca.CLIPlanFor(p, orca.Transition{Next: "send", Handle: "term_preflight"}, t.choice.Command()); e != nil {
+		selector, _, e := z.assistantTarget()
+		if e != nil {
+			return nil, errNoTurn
+		}
+		if _, e := orca.CLIPlanForWorktree(p, orca.Transition{Next: "send", Handle: "term_preflight"}, t.choice.Command(), selector); e != nil {
 			return nil, errNoTurn
 		}
 	}

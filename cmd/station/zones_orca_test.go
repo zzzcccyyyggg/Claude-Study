@@ -75,7 +75,9 @@ func localOrcaFlow(t *testing.T) (*collectionFlow, *localOrcaTest, string) {
 	f := collectionStart(t, false)
 	f.z.history = nil
 	c := new(localOrcaTest)
-	f.z.bindOrca(t.Context(), c)
+	if err := f.z.bindOrcaAt(t.Context(), c, ""); err != nil {
+		t.Fatal(err)
+	}
 	id := f.send(assistMessage("first", "处理这条消息"), "forward")["id"].(string)
 	return f, c, id
 }

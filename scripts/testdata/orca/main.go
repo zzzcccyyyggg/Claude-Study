@@ -31,7 +31,10 @@ var (
 	title     = regexp.MustCompile(`^ext-(claude|codex)(?:-(g?)([1-9][0-9]{0,19}))?$`)
 	claude    = regexp.MustCompile(`^claude( --model ` + model + `)?( --effort (low|medium|high|xhigh|max))?$`)
 	codex     = regexp.MustCompile(`^codex( -m ` + model + `)?( -c model_reasoning_effort=(minimal|low|medium|high|xhigh|max|ultra))?$`)
-	invalid   = errors.New("invalid offline terminal data")
+	// Python's Unicode \w covers letters, numbers and underscore. These
+	// selectors are opaque fixture values, never host filesystem paths.
+	selector = regexp.MustCompile(`^(path:/[\p{L}\p{N}_.@+/-]{1,200}|name:[\p{L}\p{N}_.@+ -]{1,80}|branch:[\p{L}\p{N}_.@+/-]{1,80})$`)
+	invalid  = errors.New("invalid offline terminal data")
 )
 
 func agent(t string) string {
@@ -64,6 +67,20 @@ type call struct {
 type request struct {
 	call
 	handle, retry, attachment string
+	worktree, command         string
+}
+
+func validCreate(title, worktree, command string) bool {
+	if !selector.MatchString(worktree) || len(command) > 120 {
+		return false
+	}
+	switch agent(title) {
+	case "claude":
+		return claude.MatchString(command)
+	case "codex":
+		return codex.MatchString(command)
+	}
+	return false
 }
 
 // Parse exactly the argv subset produced by CLIPlanFor. Text is consumed
@@ -82,13 +99,10 @@ func parse(args []string) (request, error) {
 			return q, invalid
 		}
 	case "create":
-		if len(a) != 6 || a[0] != "--worktree" || a[1] != "path:/home/"+q.Workspace || a[2] != "--title" || a[4] != "--command" || len(a[5]) > 120 {
+		if len(a) != 6 || a[0] != "--worktree" || a[2] != "--title" || a[4] != "--command" || !validCreate(a[3], a[1], a[5]) {
 			return q, invalid
 		}
-		q.Title = a[3]
-		if !(agent(q.Title) == "claude" && claude.MatchString(a[5]) || agent(q.Title) == "codex" && codex.MatchString(a[5])) {
-			return q, invalid
-		}
+		q.Title, q.worktree, q.command = a[3], a[1], a[5]
 	case "read", "wait", "send", "close":
 		if len(a) < 2 || a[0] != "--terminal" || len(a[1]) != len("term_lab-00000000") || !strings.HasPrefix(a[1], "term_lab-") {
 			return q, invalid
@@ -130,12 +144,26 @@ func parse(args []string) (request, error) {
 type pane struct {
 	Workspace string `json:"workspace"`
 	Title     string `json:"title"`
+	Selector  string `json:"selector,omitempty"`
+	Command   string `json:"command,omitempty"`
 	Handle    string `json:"handle"`
 	Count     int    `json:"count"`
 	Pending   bool   `json:"pending"`
 	Closed    bool   `json:"closed,omitempty"`
 	Archive   bool   `json:"archive,omitempty"`
 }
+
+// The CLI lists physical locations, not the name: or branch: input.
+func (p pane) worktreePath() string {
+	if p.Selector == "" {
+		return "/home/" + p.Workspace // State saved by the original test peer.
+	}
+	if path, ok := strings.CutPrefix(p.Selector, "path:"); ok {
+		return path
+	}
+	return "/home/" + p.Workspace + "/fixture-checkout"
+}
+
 type state struct {
 	Format string `json:"format"`
 	Panes  []pane `json:"panes"`
@@ -239,7 +267,7 @@ func (s *state) dispatch(root *os.Root, q *request) (object, string, error) {
 		items := []object{}
 		for _, p := range s.Panes {
 			if !p.Closed && p.Workspace == q.Workspace {
-				items = append(items, object{"handle": p.Handle, "paneTitle": p.Title, "connected": true, "worktreePath": "/home/" + p.Workspace})
+				items = append(items, object{"handle": p.Handle, "paneTitle": p.Title, "connected": true, "worktreePath": p.worktreePath()})
 			}
 		}
 		result["terminals"] = items
@@ -248,7 +276,8 @@ func (s *state) dispatch(root *os.Root, q *request) (object, string, error) {
 		if len(s.Panes) >= 256 {
 			return nil, "", invalid
 		}
-		p := pane{Workspace: q.Workspace, Title: q.Title, Handle: handle(len(s.Panes))}
+		p := pane{Workspace: q.Workspace, Title: q.Title, Handle: handle(len(s.Panes)),
+			Selector: q.worktree, Command: q.command}
 		s.Panes = append(s.Panes, p)
 		result["pane"] = object{"handle": p.Handle}
 	default:
@@ -343,6 +372,7 @@ func run(dir string, args []string) (object, error) {
 		}
 		for i, p := range s.Panes {
 			if p.Handle != handle(i) || !workspace.MatchString(p.Workspace) || agent(p.Title) == "" ||
+				(p.Selector != "" || p.Command != "") && !validCreate(p.Title, p.Selector, p.Command) ||
 				p.Count < 0 || p.Count > 1<<20 || p.Pending && (p.Closed || p.Count == 0) ||
 				p.Archive && (!p.Pending || p.Count != 2) {
 				return nil, invalid
@@ -365,7 +395,7 @@ func run(dir string, args []string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(trace)+len(entry)+1 > 2<<20 {
+	if len(body) > 128<<10 || len(trace)+len(entry)+1 > 2<<20 {
 		return nil, invalid
 	}
 	if err = save(root, "state.json", body); err != nil {

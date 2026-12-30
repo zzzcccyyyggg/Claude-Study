@@ -48,12 +48,13 @@ func (f *Fixture) BindCreated(p Receipt, frame Frame) error {
 // The question travels only with send. Resume is a prompt anchor taken
 // from an already confirmed local receipt after a process restart.
 type TerminalRequest struct {
-	Plan    CLIPlan
-	Route   Receipt
-	Need    Transition
-	State   PaneState
-	Observe AssistantInput
-	Resume  string
+	Plan     CLIPlan
+	Worktree string
+	Route    Receipt
+	Need     Transition
+	State    PaneState
+	Observe  AssistantInput
+	Resume   string
 }
 
 type TerminalStats struct {
@@ -70,6 +71,7 @@ type submission struct {
 
 type OfflineTerminals struct {
 	workspace string
+	worktree  string
 	sent      map[string]submission
 	stats     TerminalStats
 }
@@ -93,7 +95,13 @@ func promptAnchor(s string) string {
 }
 
 func (f *Fixture) PrepareCLI(p Receipt, need Transition, command string, a AssistantInput, resume bool) (TerminalRequest, error) {
-	plan, e := CLIPlanFor(p, need, command)
+	return f.PrepareCLIAt(p, need, command, "", a, resume)
+}
+
+// PrepareCLIAt carries the binding on the private request only, including
+// operations whose CLI arguments do not themselves identify a worktree.
+func (f *Fixture) PrepareCLIAt(p Receipt, need Transition, command, selector string, a AssistantInput, resume bool) (TerminalRequest, error) {
+	plan, e := CLIPlanForWorktree(p, need, command, selector)
 	if e != nil || len(plan.Args) == 0 || !label(p.Session) || !label(p.ID) || a.Validate() != nil {
 		return TerminalRequest{}, ErrInvalid
 	}
@@ -101,7 +109,7 @@ func (f *Fixture) PrepareCLI(p Receipt, need Transition, command string, a Assis
 	if e != nil {
 		return TerminalRequest{}, e
 	}
-	q := TerminalRequest{Plan: plan, Route: p, Need: need, State: state}
+	q := TerminalRequest{Plan: plan, Worktree: selector, Route: p, Need: need, State: state}
 	q.Route.Text = ""
 	var ok bool
 	if q.Observe, ok = projectObservation(need.Next, a); !ok {
@@ -164,7 +172,11 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 	default:
 		return Frame{}, ErrInvalid
 	}
-	expected, e := CLIPlanFor(p, n, command)
+	worktree, e := ResolveWorktree(p.Workspace, "", q.Worktree)
+	if e != nil || r.worktree != "" && worktree != r.worktree {
+		return Frame{}, ErrInvalid
+	}
+	expected, e := CLIPlanForWorktree(p, n, command, worktree)
 	if e != nil || !slices.Equal(expected.Args, args) || expected.TimeoutMS != q.Plan.TimeoutMS {
 		return Frame{}, ErrInvalid
 	}
@@ -212,6 +224,10 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 	}
 	var render Fixture
 	render.serial = q.State.Serial
+	// Do not invent a physical path for a name or branch selector.
+	if path, ok := strings.CutPrefix(q.Worktree, "path:"); ok {
+		render.worktreePath = path
+	}
 	if q.State.Handle != "" || len(q.State.Previous) > 0 {
 		render.panes = map[string]fixturePane{p.Session: {owner: p.route(), current: q.State.Handle, remaining: q.State.Previous}}
 	}
@@ -220,6 +236,7 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 		return Frame{}, e
 	}
 	r.workspace = p.Workspace
+	r.worktree = worktree
 	r.stats.Calls++
 	if n.Next == "send" && !active || restoring {
 		if r.sent == nil {

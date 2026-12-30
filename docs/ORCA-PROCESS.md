@@ -16,6 +16,8 @@ python scripts/orca_cli.py
 
 子进程直接接收参数数组，标准输入和标准错误连接空设备，标准输出最多 2 MiB。正常回执必须是包含 `ok` 的 JSON 对象。
 
+[工作树选择](ORCA-WORKTREE.md)说明如何在启动时设置目标账号或工作树，以及怎样用只读查询核对当前会话的目录。
+
 ## 绑定与中断
 
 - `-zones-orca` 仅绑定本次启动时分配的 `ws01` 工作区和 `ws02` 通信区。切换到其他配属或销毁后重建同编号分区都不能沿用该权限。`runtime-status` 中的 `assistant.transport` 为 `orca`，`assistant.bound` 表示当前是否仍在原配属。

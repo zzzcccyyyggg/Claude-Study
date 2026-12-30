@@ -23,6 +23,7 @@ func (b *Backend) Relaunch(session string, closed bool) string {
 		return "ok"
 	}
 	fresh.mode, fresh.retired = old.mode, old.retired
+	fresh.owner, fresh.physical = old.owner, old.physical
 	for h := range old.owned {
 		fresh.retire(h)
 	}

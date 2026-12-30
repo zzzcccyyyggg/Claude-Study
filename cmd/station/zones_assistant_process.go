@@ -137,7 +137,11 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 			return orca.Frame{}, orca.ErrConflict
 		}
 	}
-	request, err := z.fixture.PrepareCLI(p, n, t.choice.Command(), a, resume)
+	selector, _, err := z.assistantTarget()
+	if err != nil {
+		return orca.Frame{}, err
+	}
+	request, err := z.fixture.PrepareCLIAt(p, n, t.choice.Command(), selector, a, resume)
 	if err != nil {
 		return orca.Frame{}, err
 	}

@@ -21,9 +21,21 @@ import (
 // CLIProcess binds an operator-supplied local binary. It holds no messages
 // or handles. The caller owns authorization, queue ordering and retries.
 type CLIProcess struct {
-	path   string
-	info   os.FileInfo
-	digest [sha256.Size]byte
+	path     string
+	info     os.FileInfo
+	digest   [sha256.Size]byte
+	worktree string
+}
+
+// WithWorktree binds the validated selector to a copy. It retains the
+// executable's verified identity and does not reopen or launch anything.
+func (c *CLIProcess) WithWorktree(selector string) (*CLIProcess, error) {
+	if c == nil || c.info == nil || selector != "" && !ValidWorktree(selector) {
+		return nil, ErrInvalid
+	}
+	bound := *c
+	bound.worktree = selector
+	return &bound, nil
 }
 
 // NewCLIProcess does not search PATH or launch a program. Only native
@@ -139,7 +151,7 @@ func (c *CLIProcess) Call(ctx context.Context, p Receipt, need Transition, comma
 	if err := ctx.Err(); err != nil {
 		return Frame{}, err
 	}
-	plan, err := CLIPlanFor(p, need, command)
+	plan, err := CLIPlanForWorktree(p, need, command, c.worktree)
 	if err != nil {
 		return Frame{}, err
 	}

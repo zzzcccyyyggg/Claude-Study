@@ -24,8 +24,7 @@ var (
 )
 
 func cliTarget(item Receipt, command string) bool {
-	ws := item.Workspace
-	if len(ws) != 4 || ws[:3] != "ws0" || ws[3] < '1' || ws[3] > '8' || len(command) > 120 {
+	if !worktreeEnvironment(item.Workspace) || len(command) > 120 {
 		return false
 	}
 	switch item.Agent {
@@ -97,6 +96,16 @@ func cliMessage(agent, text string) string {
 // Empty command means the agent default. "probe-idle" and "close" are
 // explicit diagnostics, never inferred from an assistant message.
 func CLIPlanFor(item Receipt, need Transition, command string) (CLIPlan, error) {
+	return CLIPlanForWorktree(item, need, command, "")
+}
+
+// CLIPlanForWorktree validates the operator's selector for every operation.
+// Only create includes it in argv, as a single argument.
+func CLIPlanForWorktree(item Receipt, need Transition, command, selector string) (CLIPlan, error) {
+	worktree, err := ResolveWorktree(item.Workspace, "", selector)
+	if err != nil {
+		return CLIPlan{}, err
+	}
 	if command == "" {
 		command = item.Agent
 	}
@@ -129,7 +138,7 @@ func CLIPlanFor(item Receipt, need Transition, command string) (CLIPlan, error) 
 	case "list", "relist":
 		args = append(args, "list")
 	case "create":
-		args = append(args, "create", "--worktree", "path:/home/"+item.Workspace, "--title", item.Sender, "--command", command)
+		args = append(args, "create", "--worktree", worktree, "--title", item.Sender, "--command", command)
 		timeout = 60_000
 	case "close":
 		args = append(args, "close", "--terminal", h)
