@@ -3,7 +3,9 @@ package wxbridge
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"regexp"
 	"strings"
 	"time"
@@ -158,15 +160,22 @@ func inboundGB18030(p []byte) bool {
 	return true
 }
 
-// Use only the first 20,000 central-directory names. No member is opened.
+// The reference first reads the complete central directory, then uses
+// the first 20,000 names for classification. No member is opened.
 func inboundArchive(data []byte) string {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil && err != zip.ErrInsecurePath {
 		return ""
 	}
 	var manifest, word, sheet, slides bool
-	for _, entry := range z.File[:min(len(z.File), 20000)] {
-		name, _, _ := strings.Cut(entry.Name, "\x00")
+	for i, entry := range z.File {
+		name, ok := archiveLabel(entry)
+		if !ok {
+			return ""
+		}
+		if i >= 20000 {
+			continue
+		}
 		switch {
 		case name == "[Content_Types].xml":
 			manifest = true
@@ -187,4 +196,49 @@ func inboundArchive(data []byte) string {
 		return "pptx"
 	}
 	return "zip"
+}
+
+// archive/zip preserves raw names and treats extra fields as best effort.
+// zipfile rejects malformed UTF-8 declarations and truncated extra fields.
+// A version-1 Unicode Path overrides the legacy spelling only when bound
+// to that exact raw name. CP437 preserves ASCII, sufficient for the Office
+// markers. Never use either spelling as a filesystem path.
+func archiveLabel(entry *zip.File) (string, bool) {
+	raw := entry.Name
+	if entry.Flags&0x800 != 0 && !utf8.ValidString(raw) {
+		return "", false
+	}
+	name := raw
+	var crc uint32
+	var haveCRC bool
+	for p := entry.Extra; len(p) >= 4; {
+		tag, n := binary.LittleEndian.Uint16(p), int(binary.LittleEndian.Uint16(p[2:]))
+		if n > len(p)-4 {
+			return "", false
+		}
+		field := p[4 : 4+n]
+		p = p[4+n:]
+		if tag != 0x7075 {
+			continue
+		}
+		if n < 5 {
+			return "", false
+		}
+		if field[0] != 1 {
+			continue
+		}
+		if !haveCRC {
+			crc = crc32.ChecksumIEEE([]byte(raw))
+			haveCRC = true
+		}
+		if binary.LittleEndian.Uint32(field[1:]) != crc || n == 5 {
+			continue
+		}
+		if !utf8.Valid(field[5:]) {
+			return "", false
+		}
+		name = string(field[5:])
+	}
+	name, _, _ = strings.Cut(name, "\x00")
+	return name, true
 }

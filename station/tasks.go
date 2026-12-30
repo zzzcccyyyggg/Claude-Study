@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 	"wscompute/proto"
 )
 
@@ -68,7 +69,7 @@ func (q TaskRequest) Validate() error {
 		}
 		files = n - 1
 		sql := args[files]
-		if len(sql) == 0 || len(sql) > 8<<10 || strings.IndexFunc(sql, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\r' && c != '\t' }) >= 0 {
+		if len(sql) == 0 || len(sql) > 8<<10 || !utf8.ValidString(sql) || strings.IndexFunc(sql, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\r' && c != '\t' }) >= 0 {
 			return bad
 		}
 		for _, v := range args[:files] {

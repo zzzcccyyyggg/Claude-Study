@@ -171,9 +171,12 @@ func (f *FolderService) externalTask(ctx context.Context, id string, q station.T
 			return out, e
 		}
 		defer w.close()
+		if w.tools != nil && w.tools.tableOnly {
+			w.tools = nil
+		}
 		return w.modelTask(ctx, id, q)
 	}
-	if f.tools != nil {
+	if f.tools != nil && !f.tools.tableOnly {
 		switch q.Task {
 		case "PDF合并", "PDF拆分", "PDF转图片", "文档转Word", "文档转PDF", "工具自检":
 			w, e := f.workspace()

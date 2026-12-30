@@ -177,10 +177,10 @@ func readStoredHost(ctx context.Context, s zoneStorage, newDir, empty, export bo
 }
 
 func runStored(ctx context.Context, r io.Reader, w io.Writer, dir string) error {
-	return runStoredHost(ctx, r, w, dir, false)
+	return runStoredHost(ctx, r, w, dir, false, stationToolset{})
 }
 
-func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool) error {
+func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool, tools stationToolset) error {
 	s, e := wxbridge.OpenStore(dir)
 	if e != nil {
 		return e
@@ -192,6 +192,7 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 	}
 	defer z.close()
 	z.processes = ctx.Value(stationProcesses{}) == true
+	z.tools = tools
 	z.store = s
 	in := bufio.NewScanner(r)
 	in.Buffer(make([]byte, 4096), historyLimit)

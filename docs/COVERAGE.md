@@ -60,8 +60,8 @@
 | 自检 | `selfTest` | 1 | 0 | 仅临时目录读写 |
 | 工具自检 | `toolSelfTest` | 1 | 1 | 校验本地成员与工具包，未执行数据库查询 |
 | 表格概览 | `submitCSV` | 1 | 0 | UTF-8 CSV 行数与列名 |
-| 表格统计 | `submitCSVStats` | 1 | 0 | 数值和文本，类型与估算算法与 DuckDB 有差异 |
-| 表格查询 | `submitTableQuery` | 2 | 1 | CSV 与 JSON 的有限 SELECT、分组和等值连接，不支持 Parquet |
+| 表格统计 | `submitCSVStats` | 1 | 0 | 内置统计或选用固定版 DuckDB，核对类型、空值、极值和平均值 |
+| 表格查询 | `submitTableQuery` | 2 | 1 | [CSV 与 JSON 的 SELECT、分组和等值连接](ASSISTANT-JOIN.md)，选用固定工具后站端可读 Parquet |
 | 表格转Excel | `submitExcel` | 1 | 0 | [单表](TABLE-TASKS.md)，按列类型及字面格式写数值或内联文本，跳过空值 |
 | 视频信息 | `submitVideo` | 1 | 1 | 容器、时长、编码与尺寸 |
 | 视频抽帧 | `submitFrame` | 1 | 1 | PNG 与原版 get 回读 |
@@ -96,7 +96,7 @@
 
 - [图片放大](../vmagent/model_espcn.go) 用 224 × 224 的灰度输入生成 672 × 672 输出。对照 ONNX Runtime CPU 推理，451,584 个像素里有 7 个相差一级灰度。只验证了这一组输入。
 - [OCR](../vmagent/model_tasks.go) 回读合成图中文字和编号。[语音识别](../vmagent/model_speech.go) 使用匹配摘要的模型和另一个构建的同版官方 CLI，测试英文合成语音。未拿到原版单文件程序。
-- 表格查询和图像编码使用有限的本地实现。工具自检核对 DuckDB 包与成员，未验证真实 DuckDB 查询兼容性。
+- 表格查询仍限受支持的 SELECT 子集。测过原清单固定摘要的 DuckDB 统计和查询，未验证任意语法、超大数据和全部类型。图像编码仍有差异。
 
 ## 18 条设置页路径
 

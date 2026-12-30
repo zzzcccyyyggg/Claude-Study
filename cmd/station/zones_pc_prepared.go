@@ -90,6 +90,9 @@ func (st *pcStage) source(name string) (string, pcStagedFile, bool) {
 }
 
 func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest, []string, error) {
+	if kind == "表格查询" {
+		return st.tableQuery(src, params)
+	}
 	bad := func() (station.TaskRequest, []string, error) { return station.TaskRequest{}, nil, errNoTurn }
 	// The edit list embeds additional filenames. It needs the separate
 	// rewrite performed by zoneTask on the original inbound attachments.

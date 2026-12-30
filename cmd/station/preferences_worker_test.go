@@ -120,7 +120,7 @@ func TestPreferenceStationGuestPolicy(t *testing.T) {
 }
 
 func TestPreferenceUnobservedStation(t *testing.T) {
-	f, closeFolder, e := openStationFolder("")
+	f, closeFolder, e := openStationFolder(stationToolset{})
 	if e != nil {
 		t.Fatal(e)
 	}

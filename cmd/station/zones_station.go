@@ -15,6 +15,39 @@ import (
 	"wscompute/vmagent"
 )
 
+// Tools belong to the launcher. A request, imported directory or replayed
+// event cannot select a program on the current machine.
+type stationToolset struct {
+	dir       string
+	tableOnly bool
+}
+
+// Verify before opening a saved session. Each newly started station
+// independently checks the same executable before accepting any requests.
+func storedToolset(args []string) (stationToolset, error) {
+	if len(args) == 0 {
+		return stationToolset{}, nil
+	}
+	if len(args) != 2 || args[0] != "-table-tools" || args[1] == "" {
+		return stationToolset{}, errors.New("expected -table-tools ABSOLUTE_LOCAL_DIRECTORY")
+	}
+	tools := stationToolset{dir: args[1], tableOnly: true}
+	if err := tools.bind(new(vmagent.FolderService)); err != nil {
+		return stationToolset{}, err
+	}
+	return tools, nil
+}
+
+func (t stationToolset) bind(f *vmagent.FolderService) error {
+	if t.tableOnly {
+		return f.UseWindowsTableTool(t.dir)
+	}
+	if t.dir != "" {
+		return f.UseWindowsTools(t.dir)
+	}
+	return nil
+}
+
 // Every workstation has an independent gateway, private folder and queue.
 type localSlot struct {
 	proxy      *slotProxy
@@ -38,12 +71,12 @@ type localSlot struct {
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
 func openSlotWithTools(tools string) (*localSlot, error) {
-	return openSlotMode(tools, false)
+	return openSlotMode(stationToolset{dir: tools}, false)
 }
 func openSlotWithVM(tools string) (*localSlot, error) {
-	return openSlotMode(tools, true)
+	return openSlotMode(stationToolset{dir: tools}, true)
 }
-func openSlotMode(tools string, vm bool) (*localSlot, error) {
+func openSlotMode(tools stationToolset, vm bool) (*localSlot, error) {
 	f, cleanup, e := openStationFolder(tools)
 	if e != nil {
 		return nil, e
@@ -78,7 +111,7 @@ func newSlot() *localSlot {
 	return s
 }
 
-func openStationFolder(tools string) (*vmagent.FolderService, func(), error) {
+func openStationFolder(tools stationToolset) (*vmagent.FolderService, func(), error) {
 	dir, e := os.MkdirTemp("", "zones-slot-")
 	if e != nil {
 		return nil, nil, e
@@ -103,11 +136,9 @@ func openStationFolder(tools string) (*vmagent.FolderService, func(), error) {
 	}
 	f.ArchivePath = pcArchivePath
 	cleanup := func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
-	if tools != "" {
-		if e = f.UseWindowsTools(tools); e != nil {
-			cleanup()
-			return nil, nil, e
-		}
+	if e = tools.bind(f); e != nil {
+		cleanup()
+		return nil, nil, e
 	}
 	return f, cleanup, nil
 }

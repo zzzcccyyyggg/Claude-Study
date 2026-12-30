@@ -20,6 +20,18 @@ func zoneTask(kind, dir string, files []labFile, params []string) (station.TaskR
 	if len(files) > 5 {
 		return q, nil, nil, errJobArgs
 	}
+	var tables []string
+	if kind == "表格查询" && len(params) > 1 {
+		selected, err := querySelection(files, params)
+		if err != nil {
+			return q, nil, nil, err
+		}
+		files = selected
+		for _, name := range params[:len(params)-1] {
+			tables = append(tables, dir+strings.TrimPrefix(name, nativeInput))
+		}
+		params = params[len(params)-1:]
+	}
 	paths := []string{}
 	used := map[string]bool{}
 	for _, f := range files {
@@ -30,6 +42,10 @@ func zoneTask(kind, dir string, files []labFile, params []string) (station.TaskR
 		paths = append(paths, dir+f.Name)
 	}
 	inputs := paths
+	if tables != nil {
+		// The query can refer to one uploaded file in multiple positions.
+		inputs = tables
+	}
 	if kind == "按剪辑单渲染" {
 		if len(files) < 2 {
 			return q, nil, nil, errJobArgs

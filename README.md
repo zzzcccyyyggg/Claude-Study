@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 56 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 57 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [48 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,872 次交互、190 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [49 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **3,924 次交互、193 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -55,6 +55,7 @@ python scripts/three_zones.py --all
 | 54 | [两位助手等待答复时迁移目录](docs/NATIVE-TARGETS.md)，原私聊领取 ZIP |
 | 55 | [失败回执、超大预览和文件改名](docs/RETURNED-MENTIONS.md)，重启后核对原私聊收到的内容 |
 | 56 | [从空主机到原私聊取件](docs/STATION-PREFERENCES.md)，清点资源、分配分区、设置二号站并检查双向授权 |
+| 57 | [跨表查询和重启后交付](docs/ASSISTANT-JOIN.md)，两个助手分别汇总区域和门店，按原任务领取 CSV |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 723 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -125,7 +126,7 @@ python scripts/three_zones.py --all
 
 **要试一台电脑的权限**，在工作区卡片中打开「本地算力站」，再选「2 号电脑设置」。暂停或取消固定任务只影响这台电脑。恢复后，电脑和工作区都允许的任务才可提交。详见[本机设置和队列](docs/STATION-PREFERENCES.md)。
 
-**首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再打包示例文件。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
+**首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再试试[合并两张表](docs/ASSISTANT-JOIN.md)或打包示例文件。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
 
 从源码运行[可保存的面板](docs/PANEL-STORE.md)时，在仓库根目录用 PowerShell 或 Bash 执行以下命令。
 
@@ -135,7 +136,7 @@ go run ./cmd/station -offline-panel-store "$HOME/Claude-Study-State/demo"
 
 保存目录使用仓库外的专用绝对路径，路径中不能有 `..`。使用 Windows 命令提示符时，将下文各示例中的 `$HOME` 换成 `%USERPROFILE%`。面板与命令行共用同一份本机记录，切换前先关闭占用目录的进程。要把当前通信区换到另一份测试环境，请按[原格式目录迁移](docs/BRIDGE-FILES.md)操作。
 
-在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。选择「运行算力站自检」或「打包示例文件」。后者会将两份合成附件交给算力站，取回真实 ZIP 并提供下载。微信输入和回执都由本机模拟。
+在仓库根目录用 Go 1.26+ 启动，打开终端打印的本机地址。可运行算力站自检、打包示例文件，或点击「合并两张表」。最后一项按门店合并销量和区域表，从已确认的 CSV 显示汇总结果并提供下载。微信输入和回执都由本机模拟。
 
 自检和打包会让[隔离区助手](docs/ASSISTANT.md)接收任务、从模拟终端读取当前任务的结果并回给原会话。连续点击两次自检可观察会话复用。在「调度状态」点 `/模型` 可查看设置。[模型切换](docs/MODEL.md)和[旧终端处理](docs/RELAUNCH.md)均使用本机测试数据。
 
@@ -240,6 +241,7 @@ flowchart LR
 | [两个助手等待答复时迁移工作目录](docs/NATIVE-TARGETS.md) | `python scripts/native_targets.py` |
 | [表格失败与改名交付](docs/RETURNED-MENTIONS.md) | `python scripts/assistant_receipts.py` |
 | [从分配工作区到二号站打包](docs/STATION-PREFERENCES.md) | `python scripts/assistant_desktop.py` |
+| [两份附件合表，选用固定版 DuckDB](docs/ASSISTANT-JOIN.md) | `python scripts/assistant_join.py` |
 | [双助手多站任务和后台领取](docs/ASSISTANT-PC.md) | `python scripts/assistant_pc.py` |
 | [微信桥断连提示、空名单与重连后校验新附件](docs/BRIDGE-CONNECTION.md) | `python scripts/connection.py` |
 | [上传、受理和下载时分别重启工作区，按原编号领取](docs/REATTACH.md) | `python scripts/reattach.py` |

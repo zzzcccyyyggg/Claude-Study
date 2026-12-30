@@ -40,6 +40,7 @@ type workspaceUp struct {
 type workspaceCounts struct{ Stations, Jobs, Uploads int }
 
 type zoneSupervisor struct {
+	tools     stationToolset
 	store     *wxbridge.Store
 	empty     bool
 	child     *lineWorker
@@ -184,12 +185,12 @@ func (p *zoneSupervisor) input(ctx context.Context, raw []byte) (json.RawMessage
 	return up.Result, nil
 }
 
-func runSupervised(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool) error {
+func runSupervised(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool, tools stationToolset) error {
 	store, err := wxbridge.OpenStore(dir)
 	if err != nil {
 		return err
 	}
-	p := zoneSupervisor{store: store, empty: empty, stations: map[stationAddress]*ownedStation{}}
+	p := zoneSupervisor{store: store, empty: empty, tools: tools, stations: map[stationAddress]*ownedStation{}}
 	defer p.close()
 	if _, err = p.start(ctx); err != nil {
 		return err

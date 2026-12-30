@@ -139,7 +139,7 @@ type zoneSession struct {
 	legacyEvents   bool
 	legacyDelivery bool
 	outcome        *recordedJob
-	tools          string
+	tools          stationToolset
 
 	now     time.Time
 	manager *workspace.Manager
@@ -399,7 +399,17 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	if t.upload != nil && (!t.upload.matches(q, t.inputs) || !validBackground(q)) {
 		return nil, errNoTurn
 	}
-	if interrupt && !canInterruptUpload(q, t.inputs) {
+	files := t.inputs
+	if q.Task == "表格查询" && len(q.Params) > 1 {
+		// Keep the worker payload and resumable upload indices scoped to
+		// the selected inputs. Older rejected requests keep their outcome.
+		if chosen, err := querySelection(files, q.Params); err == nil {
+			files = chosen
+		} else if !z.replaying {
+			return nil, errNoTurn
+		}
+	}
+	if interrupt && !canInterruptUpload(q, files) {
 		return nil, errNoTurn
 	}
 	if viaBackend {
@@ -486,7 +496,6 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			if !viaBackend {
 				attempt.begin = func() bool { return z.queue.Begin(q.ID) }
 			}
-			files := t.inputs
 			if paths, ok := ctx.Value(pcPreparedPaths{}).([]string); ok {
 				attempt.sources = paths
 				files = nil
@@ -518,7 +527,7 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			out["resumed_blocks"] = job.Reused
 		}
 		if receipt := job.Upload; receipt != nil {
-			if !receipt.valid(t.inputs) || receipt.Restarted && t.upload == nil {
+			if !receipt.valid(files) || receipt.Restarted && t.upload == nil {
 				return nil, errRestore
 			}
 			out["upload"], out["trace"] = *receipt, job.Trace
@@ -1002,7 +1011,7 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 		}
 	}
 	if len(tools) == 1 {
-		z.tools = tools[0]
+		z.tools = stationToolset{dir: tools[0]}
 	}
 	in := bufio.NewScanner(r)
 	// A single 20 MiB file plus base64 and event metadata. Checkpoint

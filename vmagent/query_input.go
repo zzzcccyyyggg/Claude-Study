@@ -152,7 +152,13 @@ func (f *FolderService) loadTable(ctx context.Context, name string) (r relation,
 	if check := checkedClose(in, st); check != nil {
 		return r, check
 	}
-	if e != nil || int64(len(b)) != st.Size() || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+	if e != nil || int64(len(b)) != st.Size() {
+		return r, errTable
+	}
+	return parseQueryTable(ctx, b, ext)
+}
+func parseQueryTable(ctx context.Context, b []byte, ext string) (r relation, err error) {
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return r, errTable
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
@@ -169,6 +175,7 @@ func (f *FolderService) loadTable(ctx context.Context, name string) (r relation,
 		return r, errTable
 	}
 	reader := csv.NewReader(bytes.NewReader(b))
+	var e error
 	r.columns, e = reader.Read()
 	if e != nil || !r.headerOK() {
 		return r, errTable

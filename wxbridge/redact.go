@@ -51,6 +51,11 @@ func RedactAttachment(f Attachment) RedactDecision {
 	if !VisibleOutputName(f.Name) {
 		return RedactDecision{[]string{}, true, "name"}
 	}
+	// The bounded diagnostic rejects oversized samples before inspection,
+	// independently of the delivery guard's format-first reason.
+	if len(f.Data) > 20<<20 {
+		return RedactDecision{[]string{}, true, "too-big"}
+	}
 	_, reason, _ := checkOutput(f)
 	if reason != "" && reason != "secret" {
 		return RedactDecision{[]string{}, true, reason}

@@ -29,8 +29,10 @@ func (z *zoneSession) openStation() (*localSlot, error) {
 	args := []string{"-offline-station-worker"}
 	if z.vmEnabled {
 		args[0] = "-offline-vm-station-worker"
-	} else if z.tools != "" {
-		args = append(args, z.tools)
+	} else if z.tools.tableOnly {
+		args = append(args, "-table-tools", z.tools.dir)
+	} else if z.tools.dir != "" {
+		args = append(args, z.tools.dir)
 	}
 	// Isolate every station in its own parent-owned temporary directory.
 	// A killed child cannot run the defers in stationWorkerMode.
@@ -65,8 +67,8 @@ func removeWorkerScratch(dir string) error {
 
 // Keep the existing framed station protocol on stdin/stdout. The separate
 // observation pipe acknowledges only a region actually applied by the worker.
-func stationWorker(tools string) error { return stationWorkerMode(tools, false) }
-func stationWorkerMode(tools string, vm bool) error {
+func stationWorker(tools string) error { return stationWorkerMode(stationToolset{dir: tools}, false) }
+func stationWorkerMode(tools stationToolset, vm bool) error {
 	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
 		info, e := f.Stat()
 		if e != nil || info.Mode()&os.ModeNamedPipe == 0 {

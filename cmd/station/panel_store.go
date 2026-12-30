@@ -8,6 +8,10 @@ import (
 )
 
 func serveStoredPanel(dir string, empty bool, ocr *localOCR) error {
+	return serveStoredPanelTools(dir, empty, ocr, stationToolset{})
+}
+
+func serveStoredPanelTools(dir string, empty bool, ocr *localOCR, tools stationToolset) error {
 	store, e := wxbridge.OpenStore(dir)
 	if e != nil {
 		return e
@@ -19,6 +23,7 @@ func serveStoredPanel(dir string, empty bool, ocr *localOCR) error {
 		return e
 	}
 	z.store = store
+	z.tools = tools
 	return servePanelSession(z, ocr)
 }
 

@@ -100,7 +100,7 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 					numeric[i] = false
 				}
 			}
-		} else if q.Task == "表格统计" {
+		} else if q.Task == "表格统计" && f.tools == nil {
 			for i, v := range record {
 				stats[i].add(v)
 			}
@@ -119,6 +119,10 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 		return f.stageResult(ctx, "成果/sheet-"+id+".xlsx", archiveLimit, func(w io.Writer) error {
 			return writeSheet(ctx, w, cols, records, numeric)
 		})
+	}
+	if f.tools != nil && q.Task == "表格统计" {
+		out.Stats, err = f.desktopStats(ctx, data, rows, len(cols))
+		return out, err
 	}
 	out.Stats = &station.CSVStats{Rows: rows}
 	for i, col := range stats {

@@ -770,13 +770,13 @@ async function refresh(){
     ownerOff?"请在「"+slot.slot+" 号电脑设置」中勾选「固定任务」。":
     !work.compute.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
-    (status.files?"打包使用两份示例文件。":"打包需在通讯区详情中开启文件通道。"));
+    (status.files?"可打包两份附件，或按门店合并销量和区域表。":"打包和合表需在通讯区详情中开启文件通道。"));
   $("dispatch").disabled=!status.linked||comm?.wxbridge?.state!=="running"||!comm.contacts?.length;
   const pending=status.pending+(status.notices||0);
   $("review").hidden=!pending;
   $("review").textContent="待处理 "+pending+" 条";
   $("run").disabled=!!reason||!!status.pending;
-  $("zip").disabled=!!reason||!status.files||!!status.pending;
+  $("join").disabled=$("zip").disabled=!!reason||!status.files||!!status.pending;
   const restriction=outputRestriction(status,comm,work);
   $("workspaceOutput").disabled=!!restriction;
   $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
@@ -836,7 +836,7 @@ async function exerciseOutput(){
   $("notice").hidden=true;
   events.replaceChildren();
   if(download)URL.revokeObjectURL(download);
-  $("run").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
+  $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     const result=await eventCall("workspace-output",{output:{action:"put",name,data}});
     if(result.action!=="workspace-output")throw Error("示例报告未进入工作区。");
@@ -859,32 +859,53 @@ async function exerciseOutput(){
   }finally{await refresh()}
 }
 
-async function exercise(zip){
+// This preview accepts only the two rows of the built-in synthetic report.
+// It reads the delivered CSV, not the station's earlier terminal summary.
+function joinedSales(bytes){
+  const data=new TextDecoder("utf-8",{fatal:true}).decode(bytes).trimEnd().split(/\r?\n/);
+  const [header,...rows]=data;
+  if(header!=="区域,合计"||rows.length!==2||!rows.includes("东区,15")||!rows.includes("西区,2"))
+    throw Error("返回的分组或合计与两张示例表不符。");
+  const table=node("table","join-result");
+  table.setAttribute("aria-label","按区域汇总的销量");
+  for(const [i,row] of data.entries()){
+    const tag=i===0?"th":"td";
+    table.append(node("tr","",...row.split(",").map(value=>node(tag,"",value))));
+  }
+  return table;
+}
+
+async function exercise(task){
   const events=$("events");
   const log=text=>events.append(node("li","",text));
   const requireStep=(ok,why)=>{if(!ok)throw Error(why)};
   const comm=get(selected.comm), title=comm.contacts[0].name;
   const send=fields=>eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",...fields}});
-  const task=zip?"ZIP打包":"自检";
+  const join=task==="表格查询", files=join||task==="ZIP打包";
   $("notice").hidden=true;
   events.replaceChildren();
   if(download)URL.revokeObjectURL(download);
-  $("run").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
+  $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     await eventCall("advance",{seconds:5});
     let q;
-    if(zip){
-      for(const [name,body] of [["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]]){
-        const ack=await send({attachment:{name,data:btoa(body)}});
+    if(files){
+      const samples=join?[
+        ["销量.csv","门店,件数\n甲,4\n乙,2\n甲,3\n丙,8\n丁,6\n"],
+        ["门店.json",JSON.stringify([{门店:"甲",区域:"东区"},{门店:"乙",区域:"西区"},{门店:"丙",区域:"东区"}])]
+      ]:[["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]];
+      for(const [name,body] of samples){
+        const data=btoa(String.fromCharCode(...new TextEncoder().encode(body)));
+        const ack=await send({attachment:{name,data}});
         requireStep(ack.action==="buffer"&&ack.inbound?.name,"附件未传入隔离区，请检查文件授权。");
         log("隔离区收到 "+ack.inbound.name+"，等待补充说明。");
       }
-      await send({text:"请把这两份材料打包"});
+      await send({text:join?"请按门店匹配区域，汇总各区销量":"请把这两份材料打包"});
       const flushed=await eventCall("advance",{seconds:4});
       q=flushed.items[0];
     }else q=await send({text:"请检查电脑状态"});
     requireStep(q?.action==="forward","消息未转交，请检查联系人和会话状态。");
-    log(comm.name+" 收到「"+title+"」的"+(zip?"两份附件和打包请求。":"自检请求。"));
+    log(comm.name+" 收到「"+title+"」的"+(join?"两份表格和汇总请求。":files?"两份附件和打包请求。":"自检请求。"));
     log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
     const receipt=await eventCall("dispatch-peek");
     requireStep(receipt.action==="notice"&&receipt.kind==="ack"&&receipt.to===title&&receipt.request===q.id,"未匹配到任务的开始回执。");
@@ -894,7 +915,9 @@ async function exercise(zip){
     requireStep(started.next==="wait"&&started.can_compute,"隔离区助手没有确认收到本次任务。");
     const model=started.choice.model||"默认模型";
     log("隔离区模拟助手已"+(started.steps.includes("create")?"新建":"复用")+"会话，使用 "+model+"。");
-    let result=await eventCall("compute",{id:q.id,task,mode:"background"});
+    const compute={id:q.id,task,mode:"background"};
+    if(join)compute.params=["SELECT 区域, sum(件数) AS 合计 FROM 表1 JOIN 表2 USING (门店) GROUP BY 区域"];
+    let result=await eventCall("compute",compute);
     if(result.action==="submitted"){
       const list=await eventCall("jobs");
       const entry=list.jobs.find(v=>v.id===result.job&&v.task===task);
@@ -911,7 +934,7 @@ async function exercise(zip){
     if(runtime.transfer?.connected)log("工作区文件进程已连接。");
     const station=runtime.stations.find(v=>v.slot===result.slot);
     if(station?.process&&station.connected)log("已连接独立算力站进程 · "+station.slot+" 号站。");
-    if(zip&&runtime.files?.disk)log("临时文件通道已核对 · 入件 "+runtime.files.in+" 份，待领取的站端文件 "+runtime.files.results+" 份。");
+    if(files&&runtime.files?.disk)log("临时文件通道已核对 · 入件 "+runtime.files.in+" 份，待领取的站端文件 "+runtime.files.results+" 份。");
     const finished=await eventCall("assistant",{id:q.id,assistant:{use_result:true}});
     requireStep(finished.next==="completed"&&finished.handle===started.handle,"助手未取回本次算力结果。");
     if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
@@ -919,12 +942,26 @@ async function exercise(zip){
     await eventCall("advance",{seconds:3});
     const out=await eventCall("dispatch-peek");
     requireStep(out.action==="outbox"&&out.request===q.id&&out.to===title,"回执与请求不匹配，已保留待确认。");
+    let preview,report;
+    if(join&&result.action==="completed"){
+      requireStep(out.attachment?.name===out.file?.name&&out.attachment?.data&&out.file?.status==="queued",
+                  "尚未收到可核对的 CSV，回执已保留。");
+      report=Uint8Array.from(atob(out.attachment.data),c=>c.charCodeAt(0));
+      requireStep(report.length===out.file.size,"附件大小与回执不一致。");
+      preview=joinedSales(report);
+    }
     await confirmSynthetic(out,title);
     if(result.action==="failed"){
       log("任务未完成，已确认失败回执。"+out.parts.join(" "));
       return;
     }
-    if(zip){
+    if(join){
+      const file=node("a","","下载汇总 CSV");
+      download=URL.createObjectURL(new Blob([report],{type:"text/csv;charset=utf-8"}));
+      file.href=download;
+      file.download="区域销量.csv";
+      log(node("div","","已核对「"+title+"」收到的 CSV。丁店没有匹配的区域，未计入合计。",preview,file));
+    }else if(files){
       const claim=await send({text:"/取 "+out.file.name});
       requireStep(claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
       await confirmSynthetic({id:claim.receipt,parts:[],attachment:claim.attachment},title);
@@ -961,8 +998,9 @@ $("review").onclick=()=>run(async()=>{
       await confirmSynthetic(out,out.to);
     }),"primary")));
 });
-$("run").onclick=()=>run(()=>exercise(false));
-$("zip").onclick=()=>run(()=>exercise(true));
+$("run").onclick=()=>run(()=>exercise("自检"));
+$("zip").onclick=()=>run(()=>exercise("ZIP打包"));
+$("join").onclick=()=>run(()=>exercise("表格查询"));
 $("workspaceOutput").onclick=()=>run(exerciseOutput);
 $("create").onclick=()=>create("work");
 $("close").onclick=()=>dialog.close();

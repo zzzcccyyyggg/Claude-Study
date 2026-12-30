@@ -270,7 +270,7 @@ func run() error {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "-offline-vm-station-worker":
-			return stationWorkerMode("", true)
+			return stationWorkerMode(stationToolset{}, true)
 		case "-offline-workspace-worker":
 			return workspaceWorker()
 		case "-offline-pc-receiver":
@@ -284,6 +284,9 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "-offline-panel-ocr" {
 		return runOCRPanel(os.Args[2:])
 	}
+	if len(os.Args) == 4 && os.Args[1] == "-offline-station-worker" && os.Args[2] == "-table-tools" {
+		return stationWorkerMode(stationToolset{dir: os.Args[3], tableOnly: true}, false)
+	}
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-station-worker" {
 		var tools string
 		if len(os.Args) == 3 {
@@ -295,8 +298,12 @@ func run() error {
 	if len(os.Args) == 4 && (os.Args[1] == "-offline-host-export" || os.Args[1] == "-offline-host-import" || os.Args[1] == "-offline-host-backup") {
 		return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
 	}
-	if len(os.Args) == 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
-		return serveStoredPanel(os.Args[2], os.Args[1] == "-offline-panel-empty-store", nil)
+	if len(os.Args) >= 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
+		tools, err := storedToolset(os.Args[3:])
+		if err != nil {
+			return err
+		}
+		return serveStoredPanelTools(os.Args[2], os.Args[1] == "-offline-panel-empty-store", nil, tools)
 	}
 	if len(os.Args) == 4 && (os.Args[1] == "-offline-bridge-import" || os.Args[1] == "-offline-bridge-export") {
 		return transferBridge(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
@@ -304,17 +311,30 @@ func run() error {
 	if len(os.Args) >= 2 && os.Args[1] == "-zones-orca" {
 		return runLocalOrca(ctx, os.Args[2:], os.Stdin, os.Stdout)
 	}
-	if len(os.Args) == 3 && (os.Args[1] == "-offline-zones-supervised" || os.Args[1] == "-offline-zones-empty-supervised") {
-		return runSupervised(ctx, os.Stdin, os.Stdout, os.Args[2], os.Args[1] == "-offline-zones-empty-supervised")
+	if len(os.Args) >= 3 {
+		switch mode := os.Args[1]; mode {
+		case "-offline-zones-store", "-offline-zones-empty-store", "-offline-zones-supervised", "-offline-zones-empty-supervised":
+			tools, err := storedToolset(os.Args[3:])
+			if err != nil {
+				return err
+			}
+			if mode == "-offline-zones-supervised" || mode == "-offline-zones-empty-supervised" {
+				return runSupervised(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-supervised", tools)
+			}
+			return runStoredHost(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-store", tools)
+		}
 	}
-	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-store" {
-		return runStored(ctx, os.Stdin, os.Stdout, os.Args[2])
-	}
-	if len(os.Args) == 3 && os.Args[1] == "-offline-zones-empty-store" {
-		return runStoredHost(ctx, os.Stdin, os.Stdout, os.Args[2], true)
-	}
-	if (len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "demo") && os.Args[1] == "-offline-panel" {
-		return servePanel(len(os.Args) == 3)
+	if len(os.Args) >= 2 && os.Args[1] == "-offline-panel" {
+		args := os.Args[2:]
+		demo := len(args) > 0 && args[0] == "demo"
+		if demo {
+			args = args[1:]
+		}
+		tools, err := storedToolset(args)
+		if err != nil {
+			return err
+		}
+		return servePanelTools(demo, nil, tools)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-zones-vm" {
 		return runZones(context.WithValue(ctx, zoneVMFiles{}, true), os.Stdin, os.Stdout)

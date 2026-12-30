@@ -153,6 +153,9 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		return pcCommand{}, errNoTurn
 	}
 	c.Task, rest = rest[0], rest[1:]
+	if c.Task == "表格查询" {
+		return parsePCTableQuery(c, rest, files, staged)
+	}
 	if c.Task == "图片批量" {
 		return parsePCImageBatch(c, rest, files, staged)
 	}

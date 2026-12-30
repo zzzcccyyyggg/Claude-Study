@@ -80,6 +80,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
         cases.append(("assistant_receipts", "核对失败回执、缩减大预览并取回改名成果", 58, 6, 1))
         cases.append(("assistant_desktop", "从空主机清点资源，按电脑与工作区许可打包交付", 57, 4, 1))
+        cases.append(("assistant_join", "两个助手按各自的表格顺序联表，重启后取回分组结果", 52, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -19,9 +19,12 @@ from upload_resume import handoff, receive
 
 
 @contextmanager
-def supervised(binary, root, store):
+def supervised(binary, root, store, *, table_tools=None):
     env = dict(os.environ, TEMP=str(root), TMP=str(root), TMPDIR=str(root))
-    with subprocess.Popen([binary, "-offline-zones-supervised", store], cwd=root, env=env,
+    args = [binary, "-offline-zones-supervised", store]
+    if table_tools is not None:
+        args.extend(["-table-tools", table_tools])
+    with subprocess.Popen(args, cwd=root, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         timer = threading.Timer(120, proc.kill)
         timer.start()

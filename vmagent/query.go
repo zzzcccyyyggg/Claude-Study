@@ -5,14 +5,15 @@ import (
 	"encoding/csv"
 	"io"
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"wscompute/station"
 )
 
-// No SQL engine or external resolver. The grammar names only the declared
-// inputs. Filter out all unsupported operations rather than running them.
+// Both backends use this grammar. Only declared inputs may be selected.
+// The optional desktop backend never passes the input statement to a tool.
 const qName = `[\pL_][\pL\pN_]*`
 
 var selectRE = regexp.MustCompile(`(?is)^\s*select\s+([^;]+?)\s+from\s+表([1-8]?)(?:\s+(?:inner\s+)?join\s+表([1-8])\s+using\s*\(\s*(` + qName + `)\s*\))?(?:\s+group\s+by\s+(` + qName + `|[1-9][0-9]?))?(?:\s+limit\s+([0-9]{1,9}))?\s*;?\s*$`)
@@ -91,6 +92,7 @@ func (r relation) selections(list, group string) ([]selection, int, bool, error)
 type subtotal struct {
 	n             int
 	sum, min, max float64
+	intSum        *big.Int
 }
 
 func (a *subtotal) add(v string, op string) error {
@@ -104,6 +106,18 @@ func (a *subtotal) add(v string, op string) error {
 	n, e := strconv.ParseFloat(v, 64)
 	if e != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return errQuery
+	}
+	// Keep the running float total for mixed or fractional groups. Only
+	// all-integer SUM uses the exact total, which can exceed int64.
+	if op == "sum" && (a.n == 1 || a.intSum != nil) {
+		vInt, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			a.intSum = nil
+		} else if a.n == 1 {
+			a.intSum = big.NewInt(vInt)
+		} else {
+			a.intSum.Add(a.intSum, big.NewInt(vInt))
+		}
 	}
 	a.sum += n
 	if a.n == 1 || n < a.min {
@@ -124,6 +138,9 @@ func (a subtotal) value(op string) string {
 	var v float64
 	switch op {
 	case "sum":
+		if a.intSum != nil {
+			return a.intSum.String()
+		}
 		v = a.sum
 	case "avg":
 		v = a.sum / float64(a.n)
@@ -218,9 +235,18 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 	return out, nil
 }
 func (f *FolderService) query(ctx context.Context, id string, args []string) (out station.TaskResult, err error) {
+	if len(args) < 2 {
+		return out, errQuery
+	}
 	m := selectRE.FindStringSubmatch(args[len(args)-1])
 	if m == nil {
 		return out, errQuery
+	}
+	if f.tools != nil {
+		if (station.TaskRequest{Task: "表格查询", Args: args}).Validate() != nil {
+			return out, errQuery
+		}
+		return f.desktopQuery(ctx, id, args[:len(args)-1], m)
 	}
 	inputs := args[:len(args)-1]
 	load := func(idx string) (relation, error) {

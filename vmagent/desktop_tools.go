@@ -20,18 +20,34 @@ type verifiedFile struct {
 	info os.FileInfo
 	pin  station.ToolPin
 }
-type desktopTools struct{ files map[string]verifiedFile }
+type desktopTools struct {
+	files     map[string]verifiedFile
+	tableOnly bool
+}
 
 var desktopDependencies = []string{"ffmpeg.exe", "MediaInfo.exe", "duckdb.exe", "mutool.exe", "pandoc.exe", "pandoc.wasm"}
 var errToolChanged = fileFailure("tool", "工具文件或校验值已变化")
 var errToolRun = fileFailure("tool", "工具处理失败，请核对文件格式和输入内容")
 
 func (f *FolderService) UseWindowsTools(dir string) error {
+	return f.verifyDesktopTools(dir, desktopDependencies, false)
+}
+
+// UseWindowsTableTool opts into the pinned table engine alone. A database
+// directory need not contain any of the optional document or media tools.
+func (f *FolderService) UseWindowsTableTool(dir string) error {
+	if len(filepath.VolumeName(dir)) != 2 {
+		return errors.New("table tools require an absolute local drive path")
+	}
+	return f.verifyDesktopTools(dir, []string{"duckdb.exe"}, true)
+}
+
+func (f *FolderService) verifyDesktopTools(dir string, files []string, tableOnly bool) error {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" || !filepath.IsAbs(dir) {
 		return errors.New("Windows x64 tools require an absolute local tool directory")
 	}
-	t := &desktopTools{files: map[string]verifiedFile{}}
-	for _, name := range desktopDependencies {
+	t := &desktopTools{files: map[string]verifiedFile{}, tableOnly: tableOnly}
+	for _, name := range files {
 		var pin station.ToolPin
 		for _, q := range []string{"视频预览", "视频信息", "工具自检", "文档转PDF", "文档转Word"} {
 			for _, p := range station.ToolPlan(q, false) {
@@ -50,8 +66,7 @@ func (f *FolderService) UseWindowsTools(dir string) error {
 			return e
 		}
 		valid := pin.Verify(fd, false)
-		fd.Close()
-		if !valid {
+		if checkedClose(fd, info) != nil || !valid {
 			return fmt.Errorf("digest mismatch for %s", name)
 		}
 		t.files[name] = verifiedFile{file, info, pin}

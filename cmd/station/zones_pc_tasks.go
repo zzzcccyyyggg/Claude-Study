@@ -9,7 +9,9 @@ var pcTaskExamples = [...]string{
 	"工具自检",
 	"表格概览 素材/清单.csv",
 	"表格统计 素材/清单.csv",
-	"表格查询 素材/清单.csv \"SELECT 类别, sum(数量) FROM 表 GROUP BY 1\"",
+	"表格查询 素材/销量.csv 素材/地区.json \"SELECT * FROM 表1 JOIN 表2 USING (地区)\" [--bg]" +
+		"\n    按文件顺序引用表1至表8，表也指第一份。把一条 SELECT 放在所有文件之后，最长 8 KiB。" +
+		"\n    站端参数支持 CSV、Parquet、JSON、JSONL、NDJSON。实际读取取决于站端工具。微信每轮最多 5 份附件，表格可发 CSV 或 JSON。",
 	"表格转Excel 素材/清单.csv",
 	"视频信息 素材/片段.mp4",
 	"视频抽帧 素材/片段.mp4 1",

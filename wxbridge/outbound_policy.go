@@ -14,8 +14,10 @@ func safeOutputName(s string) bool {
 
 func heldName(name string) bool {
 	name = strings.ToLower(name)
-	if strings.HasPrefix(name, "id_") {
-		return true
+	for _, prefix := range []string{"id_", ".env", ".netrc", ".npmrc", ".pgpass"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
 	}
 	for _, ending := range []string{".key", ".pem", ".env", ".kdbx", ".p12", ".pfx"} {
 		if strings.HasSuffix(name, ending) {
@@ -119,12 +121,50 @@ func checkOutput(f Attachment) (media, reason string, confirm bool) {
 	return checkOutputVersion(f, false)
 }
 
+// OutboundCheck is a read-only policy result. A rejection carries a fixed
+// reason and, for sensitive text, at most the rule categories. No name,
+// matching text, owner or claim handle is exposed.
+type OutboundCheck struct {
+	Kind         string   `json:"kind,omitempty"`
+	Ext          string   `json:"ext,omitempty"`
+	Type         string   `json:"type,omitempty"`
+	NeedsConfirm bool     `json:"needs_confirm"`
+	Reason       string   `json:"reason,omitempty"`
+	Findings     []string `json:"findings,omitempty"`
+}
+
+// CheckOutbound mirrors check_outbound and applies the bridge's additional
+// filename and text restrictions. A successful result does not authorize
+// delivery. GIF is an image here, even though delivery uses file transport.
+func CheckOutbound(f Attachment) OutboundCheck {
+	if !VisibleOutputName(f.Name) {
+		return OutboundCheck{Reason: "name"}
+	}
+	return checkOutputContent(f, false)
+}
+
 func checkOutputVersion(f Attachment, legacy bool) (media, reason string, confirm bool) {
+	check := checkOutputContent(f, legacy)
+	if check.Reason != "" {
+		return "", check.Reason, false
+	}
+	if check.Ext == "gif" {
+		return "file", "", false
+	}
+	return check.Kind, "", check.NeedsConfirm
+}
+
+func checkOutputContent(f Attachment, legacy bool) OutboundCheck {
 	if len(f.Data) == 0 {
-		return "", "empty", false
+		return OutboundCheck{Reason: "empty"}
 	}
 	if len(f.Data) > 20<<20 {
-		return "", "too-big", false
+		// Identify the format before applying its limit, without expanding
+		// oversized GB18030 text into another buffer.
+		if !legacy && inboundType(f.Data) == "" {
+			return OutboundCheck{Reason: "type"}
+		}
+		return OutboundCheck{Reason: "too-big"}
 	}
 	var kind string
 	var text []byte
@@ -137,18 +177,15 @@ func checkOutputVersion(f Attachment, legacy bool) (media, reason string, confir
 		kind, text = inspectAttachment(f.Data)
 	}
 	if kind == "" {
-		return "", "type", false
+		return OutboundCheck{Reason: "type"}
 	}
 	picture := kind == "png" || kind == "jpg" || kind == "gif" || kind == "webp"
 	if picture && len(f.Data) > 10<<20 {
-		return "", "too-big", false
+		return OutboundCheck{Reason: "too-big"}
 	}
 	i := strings.LastIndexByte(f.Name, '.')
-	if i <= 0 {
-		return "", "name-ext-mismatch", false
-	}
-	if !legacy && !asciiFileExtension(f.Name[i+1:]) {
-		return "", "name-ext-mismatch", false
+	if i <= 0 || !legacy && !asciiFileExtension(f.Name[i+1:]) {
+		return OutboundCheck{Reason: "name-ext-mismatch"}
 	}
 	ext := strings.ToLower(f.Name[i+1:])
 	if ext == "jpeg" || ext == "jpe" {
@@ -156,18 +193,24 @@ func checkOutputVersion(f Attachment, legacy bool) (media, reason string, confir
 	}
 	if kind == "text" {
 		if !TextAttachmentExtension(ext) {
-			return "", "name-ext-mismatch", false
+			return OutboundCheck{Reason: "name-ext-mismatch"}
 		}
-		if sensitiveAttachmentText(text, legacy) || !legacy && len(RedactFindings(string(text))) != 0 {
-			return "", "secret", false
+		var findings []string
+		if !legacy {
+			findings = RedactFindings(string(text))
+		}
+		if len(findings) != 0 || sensitiveAttachmentText(text, legacy) {
+			return OutboundCheck{Reason: "secret", Findings: findings}
 		}
 	} else if kind != ext {
-		return "", "name-ext-mismatch", false
+		return OutboundCheck{Reason: "name-ext-mismatch"}
 	}
-	if picture && kind != "gif" {
-		return "image", "", false
+	check := OutboundCheck{Kind: "file", Ext: ext, Type: kind}
+	if picture {
+		check.Kind = "image"
 	}
-	return "file", "", kind == "zip" || kind == "docx" || kind == "xlsx" || kind == "pptx"
+	check.NeedsConfirm = kind == "zip" || kind == "docx" || kind == "xlsx" || kind == "pptx"
+	return check
 }
 
 // EligibleOutput screens a candidate before staging. Delivery still checks

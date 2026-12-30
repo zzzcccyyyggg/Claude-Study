@@ -69,3 +69,55 @@ func TestQueryPreviewAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryIntegerSum(t *testing.T) {
+	f := newTestFolder(t, -1)
+	const name = "素材/总额.csv"
+	const data = "组,金额\na,9007199254740993\na,\na,2\nb,9223372036854775807\nb,1\nc,-9223372036854775808\nc,-2\nd,1.25\nd,-3.75\ne,\nf,9007199254740993\nf,1.5\n"
+	if err := f.desktop.WriteFile(name, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.query(t.Context(), "sum", []string{name, "SELECT 组, sum(金额) AS 总额 FROM 表 GROUP BY 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = out.Finish(true); err != nil {
+		t.Fatal(err)
+	}
+	buf, err := f.desktop.ReadFile(out.Output.Path)
+	const want = "组,总额\na,9007199254740995\nb,9223372036854775808\nc,-9223372036854775810\nd,-2.5\ne,\nf,9007199254740994\n"
+	if err != nil || string(buf) != want || *out.Query.Preview[0][1] != "9007199254740995" || out.Query.Preview[4][1] != nil {
+		t.Fatal(string(buf), err)
+	}
+}
+
+func TestQueryDesktopProjection(t *testing.T) {
+	headers := []relation{{columns: []string{"编号", "金额"}}, {columns: []string{"编号", "地区"}}}
+	m := selectRE.FindStringSubmatch("select 地区, sum(金额) as 合计 from 表1 join 表2 using(编号) group by 1 limit 9")
+	sql, names, err := duckPlan(t.Context(), headers, m)
+	if err != nil || !slices.Equal(names, []string{"地区", "合计"}) || !strings.Contains(sql, "sum(l1)") || !strings.Contains(sql, "GROUP BY r1 LIMIT 9") {
+		t.Fatal(sql, names, err)
+	}
+	for _, s := range []string{"地区", "金额", "合计", "编号", m[0]} {
+		if strings.Contains(sql, s) {
+			t.Fatal(s)
+		}
+	}
+	header := "a;'\n.fake command"
+	m = selectRE.FindStringSubmatch("SELECT * FROM 表")
+	sql, names, err = duckPlan(t.Context(), []relation{{columns: []string{header}}}, m)
+	if err != nil || strings.Contains(sql, "fake") || !slices.Equal(names, []string{header}) {
+		t.Fatal(sql, names, err)
+	}
+	for _, expr := range []string{"100", "version()", "sum(编号) OVER()", "任意列", "* EXCLUDE (编号)", "编号 as 结果, 金额 as 结果"} {
+		m = selectRE.FindStringSubmatch("SELECT " + expr + " FROM 表")
+		if _, _, err = duckPlan(t.Context(), headers[:1], m); err == nil {
+			t.Fatal(expr)
+		}
+	}
+	for _, s := range []string{`[{"n":1}]`, `[{"n":1}][{"v":[null,"unmatched"]}]`, `[{"n":0}][][]`, `[{"n":-1}]`, `[{"n":1}][{"v":["` + strings.Repeat("a", 65) + `"]}]`} {
+		if _, err := duckPreview([]byte(s), names); err == nil {
+			t.Fatal(s)
+		}
+	}
+}

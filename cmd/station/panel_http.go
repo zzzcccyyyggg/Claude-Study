@@ -53,6 +53,10 @@ func servePanel(demo bool) error {
 }
 
 func servePanelWithOCR(demo bool, ocr *localOCR) error {
+	return servePanelTools(demo, ocr, stationToolset{})
+}
+
+func servePanelTools(demo bool, ocr *localOCR, tools stationToolset) error {
 	var z *zoneSession
 	var err error
 	if demo {
@@ -79,6 +83,7 @@ func servePanelWithOCR(demo bool, ocr *localOCR) error {
 			return e
 		}
 	}
+	z.tools = tools
 	return servePanelSession(z, ocr)
 }
 
@@ -286,7 +291,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Do not expose the full stdin API to the browser. It gets an isolated
-// desktop, ordinary chat fixtures and three fixed operations on test data.
+// desktop, ordinary chat fixtures and four fixed operations on test data.
+const panelJoin = "SELECT 区域, sum(件数) AS 合计 FROM 表1 JOIN 表2 USING (门店) GROUP BY 区域"
+
 var sampleReport = regexp.MustCompile("^report-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 func browserEvent(q zoneInput) bool {
@@ -322,6 +329,13 @@ func browserEvent(q zoneInput) bool {
 		return slotJobID.MatchString(q.ID) && reflect.DeepEqual(q, zoneInput{Op: "wait", ID: q.ID})
 	}
 	if q.Op == "compute" {
+		if q.Task == "表格查询" {
+			// The browser can request one built-in example. Neither a query
+			// editor nor a path to a local database is part of the HTTP API.
+			return q.ID != "" && reflect.DeepEqual(q, zoneInput{
+				Op: "compute", ID: q.ID, Task: "表格查询", Mode: "background", Params: []string{panelJoin},
+			})
+		}
 		return q.ID != "" && (q.Task == "自检" || q.Task == "ZIP打包" || q.Task == "文件校验") && (q.Mode == "" || q.Mode == "background") && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task, Mode: q.Mode})
 	}
 	if q.Assistant != nil || q.Tick != nil || q.Output != nil && q.Op != "workspace-output" {

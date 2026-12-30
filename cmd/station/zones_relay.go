@@ -82,7 +82,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		if owner != nil {
 			return stationReply{}, errRestore
 		}
-		s, err := (&zoneSession{processes: true}).openStation()
+		s, err := (&zoneSession{processes: true, tools: p.tools}).openStation()
 		if err != nil {
 			return stationReply{Failed: true}, nil
 		}

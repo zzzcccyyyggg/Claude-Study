@@ -38,6 +38,10 @@ XIMAGE = {
 }
 XIMAGE_DIRS = {p.as_posix() for n in XIMAGE for p in Path(n).parents}
 REQUIRED = CATALOG | XIMAGE | {
+    "cmd/station/panel_join_test.go", "cmd/station/zones_pc_tasks_query.go",
+    "cmd/station/zones_pc_tasks_query_test.go", "station/tasks_query_test.go",
+    "vmagent/desktop_query.go", "vmagent/desktop_query_windows_test.go",
+    "wxbridge/table_guard_test.go", "scripts/assistant_join.py", "docs/ASSISTANT-JOIN.md",
     "cmd/station/preferences_worker.go", "cmd/station/preferences_worker_test.go",
     "cmd/station/zones_desktop.go", "cmd/station/zones_desktop_test.go",
     "cmd/station/zones_list_names_test.go", "docs/BRIDGE-NAMES.md",
