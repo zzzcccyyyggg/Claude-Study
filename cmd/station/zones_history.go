@@ -103,7 +103,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		var e error
-		z, e = restoreNativeHost(ctx, h.Host.Files, h.Epoch)
+		z, e = restoreNativeHost(ctx, h.Host, h.Epoch)
 		if e != nil {
 			return nil, errRestore
 		}

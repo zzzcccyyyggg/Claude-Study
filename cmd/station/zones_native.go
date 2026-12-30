@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,7 +32,24 @@ var errNative = errors.New("通信区目录不完整、包含不支持的状态�
 // These files are carried in the initial history, independently of event
 // records. Restarts never reopen the source directory.
 type bridgeSeed struct {
-	Files wxbridge.BridgeTree `json:"files"`
+	ImportID string              `json:"import_id,omitempty"`
+	Files    wxbridge.BridgeTree `json:"files"`
+}
+
+func validImportID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	b, err := hex.DecodeString(id)
+	return err == nil && hex.EncodeToString(b) == id
+}
+
+// Persist an identity only in the local history. Two fresh stores loaded
+// from identical native files must not share terminal observations.
+func freshImportID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
 }
 
 type bridgeConfig struct {
@@ -247,6 +266,14 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	// A cold import can renumber the queue and reuse a saved terminal
 	// handle. Scope observations to this input tree, including on replay.
 	z.collectSource = digestFile(nativeJSON(tree))
+	// Older histories have no import ID. Keep their exact observation
+	// format so already recorded collections can still replay.
+	if seed.ImportID != "" {
+		if !validImportID(seed.ImportID) {
+			return errNative
+		}
+		z.collectSource = digestFile(nativeJSON([]string{z.collectSource, seed.ImportID}))
+	}
 	z.wechat = b
 	var cfg bridgeConfig
 	if data, ok := tree[nativeRoot+"config.json"]; ok && station.DecodeStrict(data, &cfg) != nil {
@@ -427,7 +454,7 @@ func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) erro
 		if !meta.At.IsZero() {
 			z.now = meta.At.UTC()
 		}
-		seed := &bridgeSeed{Files: tree}
+		seed := &bridgeSeed{Files: tree, ImportID: freshImportID()}
 		z.history = &zoneHistory{Version: 1, Epoch: z.now, Bridge: seed, used: len(nativeJSON(seed)) + 16}
 		if e = z.loadBridgeSeed(seed); e != nil {
 			return e

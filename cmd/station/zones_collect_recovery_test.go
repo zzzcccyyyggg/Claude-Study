@@ -228,3 +228,105 @@ func TestBridgeCollectReusedHandleAfterImport(t *testing.T) {
 		t.Fatal(reply)
 	}
 }
+
+func TestBridgeCollectSeparateColdImports(t *testing.T) {
+	for _, kind := range []string{"bridge", "host"} {
+		t.Run(kind, func(t *testing.T) {
+			base := collectionStart(t, false)
+			tree, err := base.z.nativeSnapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			load := func(id string) (*collectionFlow, row) {
+				var f *collectionFlow
+				if kind == "bridge" {
+					f = nativeStoreFlow(t, nativeFresh(t, tree))
+				} else {
+					f = hostCycle(t, base, false)
+				}
+				f.send(assistMessage(id, "处理相同名称的文件"), "forward")
+				head := tickSent(f)
+				f.restart()
+				return f, collectStatus(f, head)
+			}
+			_, a := load("first-copy")
+			g, b := load("second-copy")
+			for _, key := range []string{"id", "thread", "handle"} {
+				if a[key] != b[key] {
+					t.Fatalf("need matching %s for this test", key)
+				}
+			}
+			cross := observedTurn(a, "answer", "甲区结果")
+			cross["origin"] = a["origin"]
+			if rows := tickCollected(g, 1000, cross); len(rows) > 0 {
+				t.Fatal("accepted another import's result", rows)
+			}
+			if a["origin"] == nil || b["origin"] == nil || a["origin"] == b["origin"] {
+				t.Fatal("no distinct import IDs")
+			}
+			// Full backups retain the precise pending request.
+			h := hostCycle(t, g, true)
+			if collectStatus(h, b)["origin"] != b["origin"] {
+				t.Fatal("backup lost the import ID")
+			}
+			valid := observedTurn(b, "answer", "乙区结果")
+			valid["origin"] = b["origin"]
+			checkCollected(t, tickCollected(h, 1000, valid), b, "completed", "wait", "after")
+			h.restart()
+			out := h.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+			if !strings.Contains(out["parts"].([]string)[0], "乙区结果") {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func TestBridgeCollectLegacyImportReplay(t *testing.T) {
+	base := collectionStart(t, false)
+	tree, err := base.z.nativeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"bridge", "host"} {
+		t.Run(kind, func(t *testing.T) {
+			var f *collectionFlow
+			var id *string
+			if kind == "bridge" {
+				f = nativeStoreFlow(t, nativeFresh(t, tree))
+				id = &f.z.history.Bridge.ImportID
+			} else {
+				f = hostCycle(t, base, false)
+				id = &f.z.history.Host.ImportID
+			}
+			for _, bad := range []string{"broken", strings.Repeat("z", 32), strings.Repeat("A", 32)} {
+				*id = bad
+				cp, err := f.z.history.checkpoint()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if z, e := restoreZones(t.Context(), cp["snapshot"].([]byte)); e == nil {
+					z.close()
+					t.Fatal("malformed identity restored")
+				}
+			}
+			// 026530c stored only files. Its history must still accept the
+			// matching original observation, including on a second replay.
+			*id = ""
+			f.restart()
+			if f.z.collectSource != digestFile(nativeJSON(tree)) && kind == "bridge" {
+				t.Fatal("legacy input digest changed")
+			}
+			f.send(assistMessage("legacy", "处理上次的文档"), "forward")
+			head := collectStatus(f, tickSent(f))
+			seen := observedTurn(head, "answer", "上次的结果")
+			seen["origin"] = head["origin"]
+			f.restart()
+			checkCollected(t, tickCollected(f, 1000, seen), head, "completed", "wait", "after")
+			f.restart()
+			out := f.send(zoneInput{Op: "dispatch-peek"}, "outbox")
+			if !strings.Contains(out["parts"].([]string)[0], "上次的结果") {
+				t.Fatal(out)
+			}
+		})
+	}
+}

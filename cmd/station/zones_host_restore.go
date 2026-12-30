@@ -14,7 +14,11 @@ import (
 
 // Load the primary records first. Controls, homes and station choices are
 // located by allocation, never by a username from an incoming request.
-func restoreNativeHost(ctx context.Context, tree wxbridge.BridgeTree, epoch time.Time) (*zoneSession, error) {
+func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time) (*zoneSession, error) {
+	if seed.ImportID != "" && !validImportID(seed.ImportID) {
+		return nil, errHostTree
+	}
+	tree := seed.Files
 	index, e := checkHostFiles(tree)
 	if e != nil {
 		return nil, e
@@ -128,7 +132,7 @@ func restoreNativeHost(ctx context.Context, tree wxbridge.BridgeTree, epoch time
 		if assigned {
 			z.serial = next
 		}
-		if e = z.loadNativeRoute(&bridgeSeed{Files: route}, true); e != nil {
+		if e = z.loadNativeRoute(&bridgeSeed{Files: route, ImportID: seed.ImportID}, true); e != nil {
 			return nil, e
 		}
 		for _, claim := range z.claims {
@@ -201,12 +205,12 @@ func readHostSnapshot(ctx context.Context, tree wxbridge.BridgeTree) (*zoneSessi
 	if m.Version == 0 {
 		epoch = time.Now().UTC()
 	}
-	seed := &hostSeed{Files: tree}
+	seed := &hostSeed{Files: tree, ImportID: freshImportID()}
 	used := len(nativeJSON(seed)) + 16
 	if used > historyLimit-64*1024 {
 		return nil, errHistoryCapacity
 	}
-	z, e := restoreNativeHost(ctx, tree, epoch)
+	z, e := restoreNativeHost(ctx, seed, epoch)
 	if e != nil {
 		return nil, e
 	}

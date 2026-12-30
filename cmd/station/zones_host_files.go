@@ -19,7 +19,8 @@ var errHostReplay = errors.New("当前会话仍有不能单独迁移的记录，
 // One snapshot at the head of the host history. Neither subsequent requests
 // nor recovery can reopen the directory where the snapshot originated.
 type hostSeed struct {
-	Files wxbridge.BridgeTree `json:"files"`
+	ImportID string              `json:"import_id,omitempty"`
+	Files    wxbridge.BridgeTree `json:"files"`
 }
 
 type hostManifest struct {
