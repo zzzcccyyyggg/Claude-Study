@@ -91,7 +91,7 @@
 | POST `W/filelink` | `{"on":true}` | 开启依次 add、key，关闭 remove。key 只更新合成状态 |
 | POST `W/resources` | `{"cpus":2,"memoryMB":4096}` | set-resources |
 | POST `W/contacts` | `{"contacts":[{"name":"主控"}]}` | set-contacts，整份替换名单 |
-| POST `W/port` | 空请求体、`null`、`{}` 自动选择，也可用 `{"port":6771}` 手动指定 | set-port |
+| POST `W/port` | `{"port":6771}` | set-port，手动指定端口。空请求体、`null` 或 `{}` 自动选择 |
 | POST `W/compute/mode` | `{"mode":"single"}` | compute stations 后查询 compute status |
 | GET `/api/orca-runtime` | 无 | 查看合成版本、缓存和更新任务 |
 | POST `/api/orca-runtime/update` | `{}` | 登记更新，网页自动运行本地模拟任务 |

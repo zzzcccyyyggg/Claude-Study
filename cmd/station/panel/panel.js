@@ -884,12 +884,12 @@ async function refresh(){
   const pending=status.pending+(status.notices||0);
   $("review").hidden=!pending;
   $("review").textContent="待处理 "+pending+" 条";
-  $("run").disabled=!!reason||!!status.pending;
-  $("join").disabled=$("zip").disabled=!!reason||!status.files||!!status.pending;
+  $("run").disabled=!!reason||!!pending;
+  $("join").disabled=$("zip").disabled=!!reason||!status.files||!!pending;
   const restriction=outputRestriction(status,comm,work);
   $("workspaceOutput").disabled=!!restriction;
   $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
-  if(!reason&&status.pending)$("guide").textContent="有未确认的任务，请先查看待处理记录。";
+  if(!reason&&pending)$("guide").textContent="有未确认的任务或答复，请先查看待处理记录。";
 }
 // Reproduce the local chat confirmation check. The evidence is generated
 // from this single demo recipient; nothing touches a real chat window.
@@ -918,9 +918,26 @@ function inspectDispatch(){
   const result=node("div","dispatch-result");
   result.setAttribute("aria-live","polite");
   const query=command=>button(command,()=>run(async()=>{
+    const before=await eventCall("status");
+    if(before.comm!==selected.comm||before.allocation!==selected.allocation)throw Error(failures.STALE_ROUTE);
     const r=await eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",text:command}});
     if(r.action!=="reply"||r.to!==title)throw Error("未收到当前主控的查询结果。");
+    // The command now has a durable text receipt. Simulate delivery only
+    // for this exact reply in an otherwise empty queue. Never consume a
+    // previously pending item, even if the rendered text happens to match.
+    let confirmed=false;
+    try{
+      if(!before.pending&&!before.notices&&before.mode==="auto"&&r.text){
+        const next=await eventCall("dispatch-peek");
+        if(next.action==="notice"&&next.kind==="reply"&&next.to===title&&!next.request&&
+           !next.attachment&&!next.file&&next.parts?.length===1&&next.parts[0]===r.text){
+          await confirmSynthetic(next,title);
+          confirmed=true;
+        }
+      }
+    }finally{await refresh()}
     result.replaceChildren(small(command+" · "+title),node("p","",r.text));
+    if(!confirmed)result.append(small("请在待处理记录中核对尚未确认的答复。"));
   }));
   show("微信调度状态",
     hint("以「"+title+"」的身份发送合成查询。仅展示本机记录，未接入真实终端。"),
