@@ -160,11 +160,21 @@ func (q TelemetryFixture) merge(row *ComputeSlot, observation TelemetryObservati
 // ComputeTelemetry overlays a detached inventory. Only the first slot is
 // projected to the legacy top level, even when a different slot is selected.
 func (m *Manager) ComputeTelemetry(id string, now time.Time, q TelemetryFixture) (ComputeStatus, error) {
+	return m.computeTelemetry(id, now, q, false)
+}
+
+// ComputeTelemetryAllSlots considers pending offers before filtering by
+// maximum. Earlier transcripts used ComputeTelemetry's prefiltered rows.
+func (m *Manager) ComputeTelemetryAllSlots(id string, now time.Time, q TelemetryFixture) (ComputeStatus, error) {
+	return m.computeTelemetry(id, now, q, true)
+}
+
+func (m *Manager) computeTelemetry(id string, now time.Time, q TelemetryFixture, allSlots bool) (ComputeStatus, error) {
 	slots, err := q.index()
 	if err != nil || now.UTC().Year() < 1 || now.UTC().Year() > 9999 {
 		return ComputeStatus{}, ErrInvalid
 	}
-	out, err := m.ComputeStatus(id)
+	out, err := m.computeStatus(id, allSlots)
 	if err != nil {
 		return ComputeStatus{}, err
 	}

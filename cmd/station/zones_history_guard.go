@@ -301,6 +301,8 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 		return 0, false
 	}
 	rec := zoneRecord{Dispatch: true, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q}
+	rec.AllSlots = q.Op == "admin" || q.Op == "panel-api"
+	rec.DispatchDetail = q.Op == "backend" || q.Op == "assistant" || q.Op == "bridge-tick"
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}
@@ -336,6 +338,9 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 					args, _ := json.Marshal(u.params)
 					size += len(args) + 3*(observation+1024)
 					events += 3
+					if tableTask(u.task) {
+						size += 2 * station.InlineBytes
+					}
 					reserveResult(u.op == "compute")
 				}
 				continue
@@ -353,11 +358,20 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 			} else if r != z.zoneRoute || q.Op != "wait" || q.ID != t.stationJobID {
 				events++ // wait is still outstanding
 			}
+			if tableTask(t.job.task) {
+				size += station.InlineBytes
+			}
 			reserveResult(t.job.viaBackend)
 		}
 	}
 	switch {
 	case (q.Op == "act" || q.Op == "compute") && q.Task != "":
+		if tableTask(q.Task) {
+			size += station.InlineBytes
+			if q.Mode != "" {
+				size += station.InlineBytes
+			}
+		}
 		if q.Mode == "interrupt-upload" {
 			events++ // reserve a retry before stopping deliberately
 			size += len(b) + observation + 1024

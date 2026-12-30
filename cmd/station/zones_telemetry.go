@@ -214,5 +214,19 @@ func (z *zoneSession) stationView(id string) (workspace.ComputeStatus, error) {
 	if !has {
 		return base, nil
 	}
-	return z.manager.ComputeTelemetry(id, z.now, q)
+	if z.legacySlotList {
+		return z.manager.ComputeTelemetry(id, z.now, q)
+	}
+	report, err := z.manager.ComputeTelemetryAllSlots(id, z.now, q)
+	if err == nil {
+		// A pending offer on a higher slot is visible even when the host
+		// limit was lowered. Preserve the pre-filtered list for old events.
+		for _, s := range report.Stations {
+			if s.Slot > base.MaxStations && !s.Paired {
+				z.usedSlotList = true
+				break
+			}
+		}
+	}
+	return report, err
 }

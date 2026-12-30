@@ -14,10 +14,13 @@ import (
 func replayV5Startup(f *collectionFlow) {
 	f.t.Helper()
 	for i := range f.z.history.Events {
+		if f.z.history.Events[i].DispatchDetail || f.z.history.Events[i].AllSlots {
+			f.t.Fatal("modern observation in revision 5 fixture")
+		}
 		f.z.history.Events[i].Revision = 5
 	}
 	f.restart()
-	if f.z.legacyStorage {
+	if f.z.legacyStorage || f.z.legacyDispatch || f.z.legacySlotList {
 		f.t.Fatal("old rules leaked into new events")
 	}
 }
@@ -69,7 +72,8 @@ func TestStartupMixedSplit(t *testing.T) {
 
 func TestStartupMixedBefore(t *testing.T) {
 	f := collectionStart(t, false)
-	f.z.legacyStorage = true
+	// This fixture predates the detailed backend failure notices.
+	f.z.legacyStorage, f.z.legacyDispatch = true, true
 	id := f.send(collectionMsg("previous"), "forward")["id"].(string)
 	event := func(kind, handle, raw string) orca.Transition {
 		t.Helper()

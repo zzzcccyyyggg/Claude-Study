@@ -46,7 +46,7 @@ type turnDispatch struct {
 	failure        string
 	cursor         deliveryCursor
 	marks, carried wxbridge.TimingMarks
-	early          bool
+	early, keepAck bool
 	started, sent  time.Time
 	lastProblem    string
 	completed      uint64
@@ -127,7 +127,7 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	// A final result supersedes any undelivered early acknowledgment to
 	// this peer and target. Queue and retry notices retain their order.
 	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {
-		carry := n.kind == "ack" && n.to == t.peer && n.agent == t.agent
+		carry := !t.dispatch.keepAck && n.kind == "ack" && n.to == t.peer && n.agent == t.agent
 		if carry {
 			t.dispatch.carried = n.marks
 		}
@@ -144,12 +144,37 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	}
 }
 
-func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transition, collecting bool) {
+func (z *zoneSession) dispatchFailure(t *zoneTurn, reason, question string, collecting bool) {
+	text, admin := wxbridge.DispatchFailure(reason, question, collecting, t.member != "")
+	t.dispatch.failure = text
+	if admin != "" {
+		z.progress(t, "warning", admin, true)
+	}
+}
+
+func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transition, collecting bool, question string) {
 	d := &t.dispatch
+	// Explicit wait/probe/after frames collect an already accepted request,
+	// even when the caller isn't using the bridge-tick collector.
+	reading := collecting || kind == "wait" || kind == "probe" || kind == "after"
 	switch next.Next {
 	case "completed", "failed":
+		if !z.legacyDispatch && next.Next == "failed" && !reading {
+			// The original submit failure has no target in Outbox.put.
+			// Only a collection failure supersedes the unsent ack.
+			d.keepAck = true
+		}
 		z.completed(t, next.Next == "completed")
-		if collecting && next.Next == "completed" && d.lastProblem == "unreachable" {
+		// The explicit bridge collector already calls collectionExit for a
+		// closed terminal. Do not enqueue a second administrator notice.
+		if !z.legacyDispatch && next.Next == "failed" && !(collecting && next.Reason == "no-terminal") {
+			z.usedDispatchDetail = true
+			z.dispatchFailure(t, next.Reason, question, reading)
+		}
+		if (collecting || !z.legacyDispatch && reading) && next.Next == "completed" && d.lastProblem == "unreachable" {
+			if !collecting {
+				z.usedDispatchDetail = true
+			}
 			// The dispatcher enqueues the answer before the recovery notice.
 			z.progress(t, "reconnected", "又连上工作区了", true)
 			d.lastProblem = ""
@@ -192,7 +217,10 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 		if why == "" {
 			why = "在等人确认"
 		}
-		if collecting && z.cli == nil {
+		if !z.legacyDispatch || collecting && z.cli == nil {
+			if !collecting || z.cli != nil {
+				z.usedDispatchDetail = true
+			}
 			stop := "/停"
 			if t.member != "" {
 				stop += " " + t.peer
@@ -215,7 +243,10 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 			switch next.Reason {
 			case "unreachable":
 				msg = unreachableText + "，这条留着，连上以后自动发，不用重发"
-				if collecting {
+				if collecting || !z.legacyDispatch && reading {
+					if !collecting {
+						z.usedDispatchDetail = true
+					}
 					msg = unreachableText + "，智能体那边照样在做，连上以后自动把答复取回来，不用重发"
 				}
 			case "blocked":

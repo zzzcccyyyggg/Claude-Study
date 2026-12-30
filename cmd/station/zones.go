@@ -91,28 +91,31 @@ type zoneTurn struct {
 	members                               []pcMemberMeta
 }
 type zoneSession struct {
-	cli                         *zoneCLI
-	vmEnabled                   bool
-	pairs                       pairClock
-	legacyConnection            bool
-	legacyMode                  bool
-	legacyClock                 bool
-	legacyComponents            bool
-	legacyStationPolicy         bool
-	legacyOutput                bool
-	unboundModes                map[string]pendingMode
-	legacyMessages, legacyReply bool
-	legacyFileLink, legacyFiles bool
-	legacyPair                  bool
-	legacyHost, workerFault     bool
-	archiveFault                bool
-	legacyArchive               bool
-	legacyStorage               bool
-	processes                   bool
-	jobsLost                    bool
-	legacyWorkflow              bool
-	legacyInbound               bool
-	legacyModel                 bool
+	cli                          *zoneCLI
+	vmEnabled                    bool
+	pairs                        pairClock
+	legacyConnection             bool
+	legacyMode                   bool
+	legacyClock                  bool
+	legacyComponents             bool
+	legacyStationPolicy          bool
+	legacyOutput                 bool
+	legacyDispatch               bool
+	usedDispatchDetail           bool
+	legacySlotList, usedSlotList bool
+	unboundModes                 map[string]pendingMode
+	legacyMessages, legacyReply  bool
+	legacyFileLink, legacyFiles  bool
+	legacyPair                   bool
+	legacyHost, workerFault      bool
+	archiveFault                 bool
+	legacyArchive                bool
+	legacyStorage                bool
+	processes                    bool
+	jobsLost                     bool
+	legacyWorkflow               bool
+	legacyInbound                bool
+	legacyModel                  bool
 	*zoneRoute
 	routes      map[string]*zoneRoute
 	names       map[string]string
@@ -486,6 +489,11 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 				files = nil
 			}
 			job, err = s.executeFixed(run, background, attempt, q.Task, files, q.Params...)
+			if err != nil {
+				job.Table = nil
+			} else if !job.tableOutput(nil, background) {
+				job.Table, job.File, job.Text, err = nil, nil, "", errSlotJob
+			}
 			snapshot := s.lastStatus()
 			job.Status = &snapshot
 			received := s.region
@@ -523,6 +531,9 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		t.upload = nil
 		if !z.legacyWorkflow {
 			z.remember(t, slot.Slot, job)
+		}
+		if err == nil && !job.tableOutput(out, background) {
+			return nil, errRestore
 		}
 		if background && err == nil {
 			return z.startStationJob(t, job, viaBackend, out)

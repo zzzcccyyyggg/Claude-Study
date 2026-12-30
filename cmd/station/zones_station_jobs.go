@@ -154,6 +154,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	}
 	s.recordFolder(job.ID, attempt, paths)
 	t.ID, t.State = job.ID, job.State
+	t.Table = tableObservation(*job)
 	if attempt.imageBatch && t.State == "done" {
 		t.ReadyImage = job.Output
 	}
@@ -241,6 +242,9 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 		return t, errSlotJob
 	}
 	t.State = job.State
+	if action == "wait" && !deferred {
+		t.Table = tableObservation(job)
+	}
 	if action == "wait" && t.State == "done" {
 		return s.collectFixed(ctx, t, job, ref)
 	}
@@ -278,6 +282,9 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 		case <-time.After(25 * time.Millisecond):
 		}
 		next, err := s.wait(ctx, t.ID)
+		if next.Table != nil && t.Table != nil {
+			next.Table.Progress = append(t.Table.Progress, next.Table.Progress...)
+		}
 		next.Trace = append(t.Trace, next.Trace...)
 		next.Upload = t.Upload
 		if err != nil {

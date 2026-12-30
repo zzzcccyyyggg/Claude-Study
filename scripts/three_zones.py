@@ -76,6 +76,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_exec", "二号站核对两个独立项目，原私聊分别领取结果", 106, 1, 1))
         cases.append(("assistant_partial", "首段确认后两次迁移，原私聊继续收取余文与 ZIP", 80, 5, 1))
         cases.append(("assistant_intake", "收件到期清理，两次迁移后按原任务打包并交回", 35, 4, 1))
+        cases.append(("assistant_tables", "双助手复核表格与列统计，按原私聊交付 CSV 和 Excel", 68, 5, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

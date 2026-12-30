@@ -247,9 +247,13 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 			}
 			traces := []string{}
 			var states []string
+			var tableSteps []tableProgress
 			for {
 				job, err = s.wait(run, q.ID)
 				traces = append(traces, job.Trace...)
+				if job.Table != nil {
+					tableSteps = append(tableSteps, job.Table.Progress...)
+				}
 				if deferGet {
 					states = append(states, job.State)
 				}
@@ -282,6 +286,13 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				}
 			}
 			job.Trace = traces
+			if job.Table != nil {
+				job.Table.Progress = tableSteps
+				if !job.tableOutput(nil, false) {
+					failed = true
+					job = labTask{ID: q.ID, Task: p.task, State: "failed", Trace: traces}
+				}
+			}
 			if job.WaitInfo != nil {
 				job.WaitInfo.States = states
 			}
@@ -307,6 +318,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		z.captureStation(t.work, t.stationSlot, job.Status)
 	}
 	out := row{"id": t.id, "work": t.work, "job": job.ID, "slot": t.stationSlot, "task": job.Task, "state": job.State, "requests": job.Trace}
+	if !job.tableOutput(out, false) {
+		return nil, errRestore
+	}
 	if job.ReceiverProcess {
 		out["receiver_process"] = true
 		out["resumed_blocks"] = job.Reused
@@ -451,6 +465,14 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if o := rec.Outcome; o != nil {
+		if slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Table != nil }) {
+			return false
+		}
+		if o.Job.Table != nil && (rec.Revision < 18 || o.Failed || q.Op != "act" && q.Op != "compute" && q.Op != "wait" || !o.Job.tableOutput(nil, q.Mode == "background")) {
+			return false
+		}
+	}
 	if q.Mode == deferredMode {
 		return rec.validDeferred()
 	}

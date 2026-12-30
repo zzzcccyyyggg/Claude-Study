@@ -213,6 +213,10 @@ type ComputeStatus struct {
 }
 
 func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
+	return m.computeStatus(id, false)
+}
+
+func (m *Manager) computeStatus(id string, allSlots bool) (ComputeStatus, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	u, e := m.computeUnit(id)
@@ -238,7 +242,7 @@ func (m *Manager) ComputeStatus(id string) (ComputeStatus, error) {
 		if ok && r.Ready() {
 			v.Effective = slices.Clone(out.Set)
 		}
-		if i <= out.MaxStations || ok {
+		if allSlots || i <= out.MaxStations || ok {
 			out.Stations = append(out.Stations, v)
 		}
 	}

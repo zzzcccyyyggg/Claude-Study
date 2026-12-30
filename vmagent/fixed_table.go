@@ -11,7 +11,9 @@ import (
 	"hash/maphash"
 	"io"
 	"math"
+	"math/big"
 	"math/bits"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -30,7 +32,8 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 	if e != nil || int64(len(data)) != st.Size() || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return out, errTable
 	}
-	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	r := csv.NewReader(bytes.NewReader(data))
 	cols, e := r.Read()
 	if e != nil || len(cols) == 0 || len(cols) > 64 {
 		return out, errTable
@@ -39,6 +42,14 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 	for i, name := range cols {
 		if utf8.RuneCountInString(name) > 128 {
 			return out, errTable
+		}
+		// Overview reads the first record as data. It retains repeated
+		// names and rejects a missing name instead of inventing one.
+		if q.Task == "表格概览" {
+			if name == "" {
+				return out, errTable
+			}
+			continue
 		}
 		if name == "" {
 			name = "column" + strconv.Itoa(i)
@@ -54,8 +65,14 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 		cols[i] = key
 	}
 	r.ReuseRecord = true
-	if q.Task == "表格转Excel" {
-		return f.stageResult(ctx, "成果/sheet-"+id+".xlsx", archiveLimit, func(w io.Writer) error { return writeSheet(ctx, w, cols, r) })
+	excel := q.Task == "表格转Excel"
+	var numeric []bool
+	body := data[r.InputOffset():]
+	if excel {
+		numeric = make([]bool, len(cols))
+		for i := range numeric {
+			numeric[i] = true
+		}
 	}
 	stats := make([]column, len(cols))
 	rows := int64(0)
@@ -71,7 +88,19 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 			return out, errTable
 		}
 		rows++
-		if q.Task == "表格统计" {
+		if excel {
+			if rows >= sheetRows {
+				return out, errTooLarge
+			}
+			for i, v := range record {
+				if utf8.RuneCountInString(v) > sheetTextLimit {
+					return out, errTooLarge
+				}
+				if numeric[i] && v != "" && !inferSheetNumber(v) {
+					numeric[i] = false
+				}
+			}
+		} else if q.Task == "表格统计" {
 			for i, v := range record {
 				stats[i].add(v)
 			}
@@ -80,6 +109,16 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 	if q.Task == "表格概览" {
 		out.CSV = &station.CSVOverview{Rows: rows, Columns: cols}
 		return out, nil
+	}
+	if excel {
+		// The type decision needs every record. Re-read the same snapshot,
+		// not the mutable source path, without retaining all decoded rows.
+		records := csv.NewReader(bytes.NewReader(body))
+		records.FieldsPerRecord = len(cols)
+		records.ReuseRecord = true
+		return f.stageResult(ctx, "成果/sheet-"+id+".xlsx", archiveLimit, func(w io.Writer) error {
+			return writeSheet(ctx, w, cols, records, numeric)
+		})
 	}
 	out.Stats = &station.CSVStats{Rows: rows}
 	for i, col := range stats {
@@ -132,11 +171,13 @@ func (c *cardinality) count(n int64) int64 {
 }
 
 type column struct {
-	card          cardinality
-	n             int64
-	typ           string
-	lo, hi        string
-	min, max, sum float64
+	card           cardinality
+	n              int64
+	typ            string
+	lo, hi         string
+	min, max, sum  float64
+	intMin, intMax int64
+	intSum         big.Int
 }
 
 func (c *column) add(s string) {
@@ -162,8 +203,18 @@ func (c *column) add(s string) {
 	if c.typ == "" {
 		c.typ = "BIGINT"
 	}
-	if _, err := strconv.ParseInt(s, 10, 64); err != nil {
-		c.typ = "DOUBLE"
+	if c.typ == "BIGINT" {
+		if n, err := strconv.ParseInt(s, 10, 64); err != nil {
+			c.typ = "DOUBLE"
+		} else {
+			if c.n == 1 || n < c.intMin {
+				c.intMin = n
+			}
+			if c.n == 1 || n > c.intMax {
+				c.intMax = n
+			}
+			c.intSum.Add(&c.intSum, big.NewInt(n))
+		}
 	}
 	if c.n == 1 || value < c.min {
 		c.min = value
@@ -198,6 +249,11 @@ func (c *column) summary(name string, rows int64) station.CSVColumnStats {
 	case "VARCHAR":
 		col.Min = smallValue(c.lo)
 		col.Max = smallValue(c.hi)
+	case "BIGINT":
+		col.Min = smallValue(strconv.FormatInt(c.intMin, 10))
+		col.Max = smallValue(strconv.FormatInt(c.intMax, 10))
+		avg, _ := new(big.Rat).SetFrac(&c.intSum, big.NewInt(c.n)).Float64()
+		col.Avg = numValue(avg)
 	default:
 		col.Min = numValue(c.min)
 		col.Max = numValue(c.max)
@@ -206,7 +262,30 @@ func (c *column) summary(name string, rows int64) station.CSVColumnStats {
 	return col
 }
 
-func writeSheet(ctx context.Context, w io.Writer, cols []string, r *csv.Reader) error {
+const (
+	sheetRows      = 1 << 20 // includes the header
+	sheetTextLimit = 32767
+)
+
+// Check the emitted lexical form separately from the column type. Only
+// bounded decimal literals may enter <v> without XML escaping.
+var sheetNumber = regexp.MustCompile(`^-?[0-9]{1,300}(\.[0-9]{1,300})?([eE][-+]?[0-9]{1,3})?$`)
+
+// The offline reader has no DESCRIBE stage. Preserve identifiers with
+// leading zeroes and unknown or non-finite forms as text for the whole column.
+func inferSheetNumber(v string) bool {
+	s := strings.TrimPrefix(v, "-")
+	if len(s) > 1 && s[0] == '0' && s[1] >= '0' && s[1] <= '9' {
+		return false
+	}
+	if !sheetNumber.MatchString(v) {
+		return false
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	return err == nil && !math.IsInf(n, 0) && !math.IsNaN(n)
+}
+
+func writeSheet(ctx context.Context, w io.Writer, cols []string, r *csv.Reader, numeric []bool) error {
 	z := zip.NewWriter(w)
 	const relns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 	const ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -237,17 +316,24 @@ func writeSheet(ctx context.Context, w io.Writer, cols []string, r *csv.Reader) 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if row > 1048576 {
+		if row > sheetRows {
 			return errTooLarge
 		}
 		fmt.Fprintf(b, `<row r="%d">`, row)
 		for i, val := range cols {
-			if utf8.RuneCountInString(val) > 32767 {
+			if val == "" {
+				continue
+			}
+			if utf8.RuneCountInString(val) > sheetTextLimit {
 				return errTooLarge
 			}
 			ref := string(rune('A' + i%26))
 			if i >= 26 {
 				ref = string(rune('A'+i/26-1)) + ref
+			}
+			if row > 1 && numeric[i] && sheetNumber.MatchString(val) {
+				fmt.Fprintf(b, `<c r="%s%d"><v>%s</v></c>`, ref, row, val)
+				continue
 			}
 			fmt.Fprintf(b, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">`, ref, row)
 			if e = xml.EscapeText(b, []byte(val)); e != nil {

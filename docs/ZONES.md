@@ -104,7 +104,7 @@
 
 ## 恢复方式
 
-在仓库根目录执行 `go run ./cmd/station -offline-zones-store ../test-session`，选择专用空目录。每次重启使用同一路径可取回已保存状态。若已记录任务受理但还没记下结果，恢复时会提示结果未知，不自动重试。详见[存储边界](STORE.md)。
+在仓库根目录用 PowerShell 或 Bash 执行 `go run ./cmd/station -offline-zones-store "$HOME/Claude-Study-State/demo"`。首次使用时选择仓库外的专用空目录，路径中不能含 `..`。如已运行了使用该目录的面板，先将其关闭。每次重启使用同一路径可取回已保存状态。若已记录任务受理但还没记下结果，恢复时会提示结果未知，不自动重试。详见[存储边界](STORE.md)。
 
 `recover` 只在原进程中恢复 Orca 队列，其他组件留在原地。`-offline-zones-log` 额外记录成功的合成事件和站端结果。用 `{"op":"checkpoint"}` 生成快照。新进程也要使用这个参数，且第一条输入必须为 `{"op":"resume","snapshot":"旧进程返回的值"}` 才能恢复。
 

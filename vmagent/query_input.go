@@ -156,9 +156,17 @@ func (f *FolderService) loadTable(ctx context.Context, name string) (r relation,
 		return r, errTable
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
-	if ext != ".csv" {
-		err = r.readJSON(ctx, b, ext == ".json")
+	switch ext {
+	case ".json", ".jsonl", ".ndjson":
+		// All three suffixes use the same records reader. Infer the
+		// container from its first token, keeping the existing validation
+		// of object fields, cardinality, trailing tokens and scalar values.
+		b = bytes.TrimLeft(b, " \t\r\n")
+		err = r.readJSON(ctx, b, len(b) > 0 && b[0] == '[')
 		return r, err
+	case ".csv":
+	default:
+		return r, errTable
 	}
 	reader := csv.NewReader(bytes.NewReader(b))
 	r.columns, e = reader.Read()

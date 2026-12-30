@@ -16,6 +16,8 @@
 | [隔离区与网关的本地消息帧](COMPUTE-PROTO.md) | 298 项一致，含 27 项编码、125 项增量解码、134 项流读取、12 项单次请求。另有 19 项单列编号范围、零值和未知字段等类型差异。未实测真实套接字、超时或跨机传输。 |
 | [二号站 ZIP 与分段答复](ASSISTANT-PARTIAL.md) | [联调第 51 组](../README.md#运行联调)用 80 次交互、5 个外层会话验证私聊第一段确认后的迁移。发送间隔结束后，迁移剩余两段正文和领取提示。由原联系人领取已取回的 ZIP，无需再运行打包任务。 |
 
+[表格处理与交付](ASSISTANT-TABLES.md)同时核对统计、查询预览和原私聊收到的 CSV、Excel。
+
 [收件到期后的派单](ASSISTANT-INTAKE.md)用两次普通目录迁移验证二号站仍能获取原任务的两份材料，交付 ZIP 后按解压内容核对。
 
 在仓库根目录运行 `go test ./proto -run '^TestFrameReference'` 可单独检查算力协议帧。用 `python scripts/assistant_partial.py` 可复测分段答复。送达结果不确定或仍有待重试、失败记录时，需保留[含历史的完整备份](HOST-FILES.md)。
@@ -60,7 +62,7 @@
 | 表格概览 | `submitCSV` | 1 | 0 | UTF-8 CSV 行数与列名 |
 | 表格统计 | `submitCSVStats` | 1 | 0 | 数值和文本，类型与估算算法与 DuckDB 有差异 |
 | 表格查询 | `submitTableQuery` | 2 | 1 | CSV 与 JSON 的有限 SELECT、分组和等值连接，不支持 Parquet |
-| 表格转Excel | `submitExcel` | 1 | 0 | 单表，所有单元格写成文本 |
+| 表格转Excel | `submitExcel` | 1 | 0 | [单表](TABLE-TASKS.md)，按列类型及字面格式写数值或内联文本，跳过空值 |
 | 视频信息 | `submitVideo` | 1 | 1 | 容器、时长、编码与尺寸 |
 | 视频抽帧 | `submitFrame` | 1 | 1 | PNG 与原版 get 回读 |
 | 视频截取 | `submitClip` | 1 | 0 | 按毫秒指定起点与时长 |

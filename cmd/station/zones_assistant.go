@@ -59,6 +59,17 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 	} else if z.legacyReply {
 		step = z.backend.StepV11
 	}
+	// A permanent error removes the request from the backend queue. Keep
+	// the original question only for this call, for a screened failure gist.
+	var question string
+	if !z.legacyDispatch && f.Kind != "open" {
+		for _, p := range z.queue.Pending() {
+			if p.ID == t.id && p.Session == t.session && p.Sender == t.thread && p.Workspace == t.work {
+				question = p.Text
+				break
+			}
+		}
+	}
 	next, e := step(z.queue, z.now, t.id, &t.terminal, f)
 	if e != nil {
 		return orca.Transition{}, e
@@ -82,7 +93,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 		}
 	}
 	z.fixture.ObserveTerminal(&z.backend, &t.terminal, f.Kind, next)
-	z.backendProgress(t, f.Kind, next, collecting)
+	z.backendProgress(t, f.Kind, next, collecting, question)
 	if !t.managed() || f.Kind == "send" {
 		t.canCompute = f.Kind == "send" && next.Next == "wait"
 	}

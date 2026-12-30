@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -72,40 +71,22 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 		return nil, ErrDenied
 	}
 	s := w.stations
-	mode := s.mode
-	if mode == "" {
-		mode = "single"
+	state, err := s.snapshot(m.profile.MaxStations, nil)
+	if err != nil {
+		return nil, err
 	}
-	slots := map[int]nativeStationMeta{}
-	published := []nativeStationRow{}
 	local := []nativeStationLive{}
 	for n := 1; n <= 3; n++ {
-		meta := nativeStationMeta{Label: s.labels[n]}
-		if !nativeStationLabel(meta.Label) {
-			return nil, ErrInvalid
-		}
-		var date *string
-		if !s.expiry[n].IsZero() {
-			meta.Expires = s.expiry[n].UTC().Format(time.RFC3339)
-			if _, ok := telemetryTime(meta.Expires); !ok {
-				return nil, ErrInvalid
-			}
-			date = &meta.Expires
-		}
-		if meta.Label != "" || date != nil {
-			slots[n] = meta
-		}
 		if r, ok := s.rows[n]; ok {
 			if !validStationJobs(r.Jobs) {
 				return nil, ErrInvalid
 			}
-			published = append(published, nativeStationRow{n, meta.Label, date, r.Expired})
 			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs})
 		}
 	}
 	docs := map[string]any{
-		stationsRegistry:  map[string]any{"mode": mode, "slots": slots},
-		stationsPublished: map[string]any{"v": 1, "mode": mode, "max": m.profile.MaxStations, "stations": published},
+		stationsRegistry:  map[string]any{"mode": state.mode, "slots": state.slots},
+		stationsPublished: map[string]any{"v": 1, "mode": state.mode, "max": state.maximum, "stations": state.rows},
 		stationsLocal:     map[string]any{"v": 1, "stations": local},
 	}
 	// Nil is an untouched inventory. Explicit [] must survive re-pairing.

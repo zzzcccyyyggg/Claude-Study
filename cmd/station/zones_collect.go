@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"wscompute/orca"
-	"wscompute/wxbridge"
 )
 
 // A terminal observation is addressed to the original queue head, not the
@@ -81,15 +80,5 @@ func (z *zoneSession) collectHead(p orca.Receipt, t *zoneTurn, v *bridgeCollecti
 // One blocked collection notifies the owner of the terminal. On exit a
 // group gets a short failure and only the administrator gets the detail.
 func (z *zoneSession) collectionExit(t *zoneTurn, question string) {
-	const reason = "找不到智能体的终端（没在运行，或者终端标题变了）"
-	t.dispatch.failure = "取不到答复：" + reason
-	if t.member == "" {
-		return
-	}
-	t.dispatch.failure = "这条的答复没取到（已经告诉管理员）"
-	detail := "取不到答复：" + reason
-	if preview := wxbridge.InflightGist(question); preview != "" {
-		detail += "。「" + preview + "」"
-	}
-	z.progress(t, "warning", detail, true)
+	z.dispatchFailure(t, "no-terminal", question, true)
 }

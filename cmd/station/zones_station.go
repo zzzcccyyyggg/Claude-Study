@@ -149,6 +149,7 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
+	Table           *tableReceipt          `json:"table_receipt,omitempty"`
 	WaitInfo        *fixedWait             `json:"wait_info,omitempty"`
 	Deferred        *station.OutputFile    `json:"deferred,omitempty"`
 	ReadyImage      *station.OutputFile    `json:"ready_image,omitempty"`

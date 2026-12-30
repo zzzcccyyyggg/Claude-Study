@@ -86,7 +86,7 @@ def exercise(step):
     observe(third)
     failed = observe(third, wait="exited")
     check(failed["next"] == "failed" and failed["reason"] == "no-terminal", failed)
-    check("no-terminal" in collect(third)[0], failed)
+    check(collect(third) == ["[codex] 取不到答复：找不到智能体的终端（没在运行，或者终端标题变了）"], failed)
     check(step("status")["pending"] == 0, "仍有待处理的请求")
     print("3. 同会话复用原句柄，空答复和退出分别结束，均无悬挂请求。")
 

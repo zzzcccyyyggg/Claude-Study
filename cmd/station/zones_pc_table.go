@@ -1,0 +1,265 @@
+package main
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"wscompute/station"
+)
+
+// Keep terminal observations separate from the short, private reply offered
+// to the chat. Old journals without observations retain their original rows.
+type tableReceipt struct {
+	Progress []tableProgress      `json:"progress"`
+	CSV      *station.CSVOverview `json:"csv,omitempty"`
+	Stats    *station.CSVStats    `json:"stats,omitempty"`
+	Query    *station.CSVQuery    `json:"query,omitempty"`
+	Output   *station.OutputFile  `json:"output,omitempty"`
+}
+type tableProgress struct {
+	State   string `json:"state"`
+	Step    string `json:"step,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+func tableTask(name string) bool {
+	switch name {
+	case "表格概览", "表格统计", "表格查询", "表格转Excel":
+		return true
+	}
+	return false
+}
+
+// The original client uses JSON string quoting, then escapes every
+// nonprintable code point, including nonbreaking spaces and format marks.
+func tablePrintable(value any) string {
+	var b strings.Builder
+	for _, r := range pcOutputJSON(value) {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else if r <= 0xffff {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		} else {
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, "\\u%04x\\u%04x", hi, lo)
+		}
+	}
+	return b.String()
+}
+
+var tableType = regexp.MustCompile(`^[A-Z][A-Z0-9_ (),]{0,31}$`)
+
+func validTableSize(rows int64, cols int) bool {
+	return rows >= 0 && rows <= 32<<20 && cols >= 1 && cols <= 64
+}
+
+func tableOverview(v *station.CSVOverview) (string, bool) {
+	if v == nil || !validTableSize(v.Rows, len(v.Columns)) {
+		return "", false
+	}
+	for _, c := range v.Columns {
+		if utf8.RuneCountInString(c) > 128 {
+			return "", false
+		}
+	}
+	return fmt.Sprintf("数据行数：%d\n列名：%s", v.Rows, tablePrintable(v.Columns)), true
+}
+
+func tableStats(v *station.CSVStats) (string, bool) {
+	if v == nil || !validTableSize(v.Rows, len(v.Columns)) {
+		return "", false
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "数据行数：%d", v.Rows)
+	for _, c := range v.Columns {
+		if c.Name == "" || utf8.RuneCountInString(c.Name) > 128 || !tableType.MatchString(c.Type) || c.Distinct < 0 || c.Distinct > 32<<20 {
+			return "", false
+		}
+		fmt.Fprintf(&b, "\n  %s（%s）：不同值约 %d", tablePrintable(c.Name), c.Type, c.Distinct)
+		for i, p := range []*string{c.Nulls, c.Min, c.Max, c.Avg} {
+			if p == nil {
+				continue
+			}
+			if utf8.RuneCountInString(*p) > 64 {
+				return "", false
+			}
+			cell := tablePrintable(*p)
+			if i == 0 {
+				fmt.Fprintf(&b, "，空值 %s%%", cell[1:len(cell)-1])
+			} else {
+				fmt.Fprintf(&b, "，%s %s", [...]string{"", "最小", "最大", "平均"}[i], cell)
+			}
+		}
+	}
+	return b.String(), true
+}
+
+func tableQuery(q *station.CSVQuery) (string, bool) {
+	if q == nil || q.Rows < 0 || len(q.Columns) < 1 || len(q.Columns) > 64 || q.Preview == nil || int64(len(q.Preview)) != min(q.Rows, 20) {
+		return "", false
+	}
+	for _, c := range q.Columns {
+		if c == "" || utf8.RuneCountInString(c) > 128 {
+			return "", false
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "结果行数：%d\n列名：%s", q.Rows, tablePrintable(q.Columns))
+	for _, row := range q.Preview {
+		if len(row) != len(q.Columns) {
+			return "", false
+		}
+		b.WriteByte('\n')
+		for _, v := range row {
+			if v == nil {
+				b.WriteString("  NULL")
+				continue
+			}
+			if utf8.RuneCountInString(*v) > 64 {
+				return "", false
+			}
+			b.WriteString("  " + tablePrintable(*v))
+		}
+	}
+	if int64(len(q.Preview)) < q.Rows {
+		fmt.Fprintf(&b, "\n（只显示前 %d 行，全部结果在上面的 CSV 里，需要时用 pc get 取回）", len(q.Preview))
+	}
+	return b.String(), true
+}
+
+func (r *tableReceipt) summary(j labTask) (string, bool) {
+	done := j.State == "done"
+	if (r.CSV != nil) != (done && j.Task == "表格概览") || (r.Stats != nil) != (done && j.Task == "表格统计") ||
+		(r.Query != nil) != (done && j.Task == "表格查询") || (r.Output != nil) != (done && (j.Task == "表格查询" || j.Task == "表格转Excel")) {
+		return "", false
+	}
+	if !done {
+		return "", true
+	}
+	if r.CSV != nil {
+		return tableOverview(r.CSV)
+	}
+	if r.Stats != nil {
+		return tableStats(r.Stats)
+	}
+	f := r.Output
+	// The CLI can describe a file larger than this lab can download.
+	// The transfer itself still uses the local attachment limit.
+	prefix, ext, ok := strings.Cut(nativeFixedOutput[j.Task], ".")
+	if f == nil || !ok || f.Bytes <= 0 || f.Bytes >= 4<<30 || f.Path != "成果/"+prefix+"-"+j.ID+"."+ext {
+		return "", false
+	}
+	out := fmt.Sprintf("%s：%s\n大小：%s", outputLabel(j.Task), f.Path, pcSize(float64(f.Bytes)))
+	if r.Query != nil {
+		preview, ok := tableQuery(r.Query)
+		if !ok {
+			return "", false
+		}
+		out += "\n" + preview
+	}
+	return out, true
+}
+
+func (r *tableReceipt) stdout(j labTask) (string, bool) {
+	if r == nil || !tableTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || len(r.Progress) == 0 ||
+		r.Progress[len(r.Progress)-1].State != j.State {
+		return "", false
+	}
+	if raw := nativeJSON(r); len(raw) > station.InlineBytes || restrictedJSON(raw) {
+		return "", false
+	}
+	labels := map[string]string{"queued": "排队中", "running": "运行中", "cancelling": "正在取消", "done": "已完成", "cancelled": "已取消", "failed": "失败"}
+	var lines []string
+	for i, p := range r.Progress {
+		if i < len(r.Progress)-1 && !slotJobPending(p.State) || utf8.RuneCountInString(p.Step) > 120 || utf8.RuneCountInString(p.Message) > 300 ||
+			pcVisible(p.Step) != p.Step || pcVisible(p.Message) != p.Message {
+			return "", false
+		}
+		line := j.ID + "  " + j.Task + "  " + labels[p.State]
+		if p.Step != "" {
+			line += "  " + p.Step
+		}
+		if p.Message != "" {
+			line += "  " + p.Message
+		}
+		if len(lines) == 0 || lines[len(lines)-1] != line {
+			lines = append(lines, line)
+		}
+	}
+	summary, ok := r.summary(j)
+	if !ok {
+		return "", false
+	}
+	if summary != "" {
+		lines = append(lines, summary)
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+func tableObservation(info station.JobInfo) *tableReceipt {
+	if !tableTask(info.Task) {
+		return nil
+	}
+	visible := func(s string, n int) string {
+		r := []rune(pcVisible(s))
+		return string(r[:min(len(r), n)])
+	}
+	return &tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output,
+		Progress: []tableProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
+}
+
+// One observation follows each run or wait request. Uploads and downloads
+// only move bytes and must not introduce terminal status lines.
+func (j labTask) tableOutput(out row, background bool) bool {
+	r := j.Table
+	if r == nil {
+		return true
+	}
+	text, ok := r.stdout(j)
+	if !ok || j.Deferred != nil || j.WaitInfo != nil || j.ReadyImage != nil {
+		return false
+	}
+	n := 0
+	for _, request := range j.Trace {
+		if request == "run" || request == "wait" {
+			n++
+		}
+	}
+	if n != len(r.Progress) {
+		return false
+	}
+	if background {
+		if n != 1 || j.Text != "" || j.File != nil {
+			return false
+		}
+	} else if j.State == "done" {
+		var expected string
+		switch {
+		case r.CSV != nil:
+			expected = fmt.Sprintf("表格共 %d 行，%d 列。", r.CSV.Rows, len(r.CSV.Columns))
+		case r.Stats != nil:
+			expected = fmt.Sprintf("统计完成，共 %d 行，%d 列。", r.Stats.Rows, len(r.Stats.Columns))
+		case r.Output != nil:
+			f := r.Output
+			if j.File == nil || !validDeferredOutput(j.ID, j.Task, *f) || j.File.Name != path.Base(f.Path) || int64(len(j.File.Data)) != f.Bytes {
+				return false
+			}
+			expected = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", j.Task, f.Bytes)
+		}
+		if j.Text != expected || (j.File != nil) != (r.Output != nil) {
+			return false
+		}
+	}
+	if out != nil {
+		out["stdout"], out["exit_code"] = text, 0
+		if !background && j.State != "done" {
+			out["exit_code"] = 1
+		}
+	}
+	return true
+}
