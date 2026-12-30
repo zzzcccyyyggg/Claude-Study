@@ -124,7 +124,7 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 		return z.orcaFrame(p, t, n)
 	}
 	if n.Next == "open" || !z.processes || z.replaying {
-		return z.fixture.Frame(z.now, p, n, a)
+		return z.fixture.FrameForChat(p, n, a, t.choice.Agent)
 	}
 	if e := z.openAssistant(); e != nil {
 		return orca.Frame{}, e
@@ -141,7 +141,7 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 	if err != nil {
 		return orca.Frame{}, err
 	}
-	request, err := z.fixture.PrepareCLIAt(p, n, t.choice.Command(), selector, a, resume)
+	request, err := z.fixture.PrepareChat(p, n, t.choice.Command(), selector, t.choice.Agent, a, resume)
 	if err != nil {
 		return orca.Frame{}, err
 	}

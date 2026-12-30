@@ -17,6 +17,7 @@ type bridgeConnectionInput struct {
 	Environments []string        `json:"environments"`
 	NoPeers      bool            `json:"no_peers,omitempty"`
 	Restart      bool            `json:"restart,omitempty"`
+	legacy       bool
 }
 
 type bridgeConnectionState struct {
@@ -62,6 +63,7 @@ func (z *zoneSession) observeConnection(in *bridgeConnectionInput) {
 		l.restart = l.told != nil
 	}
 	s := *in
+	s.legacy = z.legacyConnection
 	s.Environments = slices.Clone(s.Environments)
 	s.Config = bytes.Clone(s.Config)
 	s.Restart = false
@@ -82,7 +84,13 @@ func (z *zoneSession) probeConnection(ready bool) wxbridge.Connection {
 	if target, ok := z.manager.Get(z.work); ok && target.User != "" {
 		home = "/home/" + target.User
 	}
-	v := wxbridge.Connect(wxbridge.ConnectionInput{TargetHome: home, Config: s.Config, Contacts: contacts, Slots: z.wechat.ExportSlots(), Workspace: z.work, Environments: env})
+	connect := wxbridge.Connect
+	// A stored sample retains its original meaning until an explicit new
+	// observation replaces it, even after a worker restarts.
+	if z.legacyConnection || s.legacy {
+		connect = wxbridge.ConnectLegacy
+	}
+	v := connect(wxbridge.ConnectionInput{TargetHome: home, Config: s.Config, Contacts: contacts, Slots: z.wechat.ExportSlots(), Workspace: z.work, Environments: env})
 	if v.Ready && !ready {
 		v.Ready = false
 		v.Why = "no-orca"
@@ -90,9 +98,11 @@ func (z *zoneSession) probeConnection(ready bool) wxbridge.Connection {
 	}
 	// A partially submitted turn stays on its original target. Recovery
 	// requires the pinned selector until the owner collects or cancels it.
-	if v.Ready && len(z.terminalTrees) > 0 {
+	if v.Ready {
 		for _, p := range z.queue.Pending() {
-			if old, ok := z.terminalTrees[p.Session]; ok && old.changed(v) {
+			turn := z.turns[p.ID]
+			old, ok := z.terminalTrees[p.Session]
+			if ok && old.changed(v) || turn != nil && turn.chat != nil && turn.chat.changed(v) {
 				v.Ready = false
 				v.Why = "bad-targets"
 				v.Text = wxbridge.ConnectionText(v.Why)
@@ -103,9 +113,24 @@ func (z *zoneSession) probeConnection(ready bool) wxbridge.Connection {
 	return v
 }
 
-type terminalTree struct{ agent, thread, selector string }
+type terminalTree struct{ agent, thread, selector, engine, attach string }
+
+func (z *zoneSession) chatEngine(name, thread string) string {
+	if x := z.loop.connection; x != nil && x.active.Ready && thread == "ext-"+name {
+		if s, ok := x.active.Targets.Chat(name); ok {
+			return s.Engine
+		}
+	}
+	return name
+}
 
 func (t terminalTree) changed(v wxbridge.Connection) bool {
+	if !t.sameTarget(v) {
+		return true
+	}
+	if t.attach != "" && t.keepForAttach(v) {
+		return false
+	}
 	s, e := v.Targets.Select(t.agent, t.thread)
 	return e != nil || s != t.selector
 }
@@ -113,7 +138,7 @@ func (t terminalTree) changed(v wxbridge.Connection) bool {
 func (z *zoneSession) setConnection(v wxbridge.Connection) {
 	if v.Ready {
 		for session, t := range z.terminalTrees {
-			if !t.changed(v) {
+			if !t.changed(v) || t.keepForAttach(v) {
 				continue
 			}
 			// The worker pins each session even after its receipt is
@@ -170,18 +195,23 @@ func (z *zoneSession) connectionMessage(r *wxbridge.Result) {
 	switch {
 	case r.Command == "resume" && r.Action == "reply":
 		r.Reply = "已恢复。不过微信桥还没连上工作区，发的话转不过去：" + x.active.Text
+	case !z.legacyConnection && (r.Reason == "not-member" || r.Reason == "no-sender"):
+		// The group handler observes arrival before checking membership.
+		// Rejected senders never consume the group's reminder interval.
+		z.dispatch.lastIn = z.now
+		return
 	case r.Reason != "not-ready":
 		return
 	case r.Sender != "":
 		z.dispatch.lastIn = z.now
-		if at, ok := x.groups[r.Peer]; ok && z.now.Sub(at) < time.Minute {
+		if at, ok := x.groups[r.Peer]; ok && l.cycle.ElapsedSeconds(z.now, at) < time.Minute.Seconds() {
 			return
 		}
 		x.groups[r.Peer] = z.now
 		r.Reply = r.Sender + "：微信桥还没连上工作区，这条没有转过去，等一会儿再发"
 	default:
 		z.dispatch.lastIn = z.now
-		if _, ok := l.told[r.Peer]; ok && z.now.Sub(x.toldAt) < time.Minute {
+		if _, ok := l.told[r.Peer]; ok && l.cycle.ElapsedSeconds(z.now, x.toldAt) < time.Minute.Seconds() {
 			return
 		}
 		l.told[r.Peer] = ""

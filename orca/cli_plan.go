@@ -102,14 +102,31 @@ func CLIPlanFor(item Receipt, need Transition, command string) (CLIPlan, error) 
 // CLIPlanForWorktree validates the operator's selector for every operation.
 // Only create includes it in argv, as a single argument.
 func CLIPlanForWorktree(item Receipt, need Transition, command, selector string) (CLIPlan, error) {
+	return planForTarget(item, need, command, selector, item.Agent)
+}
+
+// PlanForChat is an inert plan for the built-in, offline terminal only.
+// Keep the alias in the title, but check the command against its engine.
+func PlanForChat(item Receipt, need Transition, command, selector, engine string) (CLIPlan, error) {
+	return planForTarget(item, need, command, selector, engine)
+}
+
+func planForTarget(item Receipt, need Transition, command, selector, engine string) (CLIPlan, error) {
 	worktree, err := ResolveWorktree(item.Workspace, "", selector)
 	if err != nil {
 		return CLIPlan{}, err
 	}
 	if command == "" {
-		command = item.Agent
+		command = engine
 	}
-	if !cliTarget(item, command) || need.Delay < 0 {
+	check := item
+	if engine != item.Agent {
+		if !validChatEngine(item, engine) {
+			return CLIPlan{}, ErrInvalid
+		}
+		check.Agent, check.Sender = engine, "ext-"+engine
+	}
+	if !cliTarget(check, command) || need.Delay < 0 {
 		return CLIPlan{}, ErrInvalid
 	}
 	if need.Delay > 0 {
@@ -160,7 +177,7 @@ func CLIPlanForWorktree(item Receipt, need Transition, command, selector string)
 		}) >= 0 {
 			return CLIPlan{}, ErrInvalid
 		}
-		args = append(args, "send", "--terminal", h, "--text", cliMessage(item.Agent, item.Text), "--enter", "--wait-submit", "10")
+		args = append(args, "send", "--terminal", h, "--text", cliMessage(engine, item.Text), "--enter", "--wait-submit", "10")
 		if need.Retry != "" {
 			args = append(args, "--retry-request", need.Retry)
 		}

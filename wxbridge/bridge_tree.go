@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"wscompute/orca"
 )
 
 // BridgeTree is a bounded transfer directory. The caller supplies it
@@ -63,6 +65,12 @@ func treeEntry(dir, leaf string, folder bool) bool {
 		return stageFolder.MatchString(path.Base(dir)) && nativeSafeName(leaf)
 	}
 	if path.Base(dir) == "queue" {
+		if dir == ".wxbridge/queue" {
+			// Only the original private slot can have a custom target
+			// table. The importer also checks the exact configured keys.
+			name, ok := strings.CutSuffix(leaf, ".json")
+			return ok && orca.ValidChatName(name)
+		}
 		return leaf == "claude.json" || leaf == "codex.json"
 	}
 	if dir == ".wxbridge" || path.Dir(dir) == ".wxbridge/peers" {

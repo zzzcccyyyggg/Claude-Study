@@ -82,7 +82,7 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 		}
 		return b.confirmLater(now, b.admin, p, r, body)
 	}
-	r.Action, r.Body = "forward", forAgent(r.Agent, body)
+	r.Action, r.Body = "forward", forAgent(p.engine(r.Agent), body)
 	return r
 }
 
@@ -202,7 +202,7 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 		}
 		if q.peer.group() {
 			r = b.result(q.peer, q.peer.current, "forward")
-			r.Sender, r.Body = q.sender, forAgent(r.Agent, q.text)
+			r.Sender, r.Body = q.sender, forAgent(q.peer.engine(r.Agent), q.text)
 			r.ReplyTo, r.Reply = p.name, "已转给 "+q.peer.name+" 的助手。"
 			return r
 		}
@@ -244,7 +244,7 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 			if len(options) == 2 {
 				next.effort = options[1]
 			}
-			if !validModel(r.Agent, next.model, next.effort) {
+			if !validModel(p.engine(r.Agent), next.model, next.effort) {
 				return r.reply(p.name, "模型名称或强度不符合要求。")
 			}
 		}

@@ -42,7 +42,7 @@ python scripts/connection.py
 以下配置可在同一预置会话中试用。后两行分别返回 `branch:演示` 和 `name:公共资料`。工作树是合成助手的目录选择器，不会访问对应目录。
 
 ```jsonl
-{"op":"bridge-tick","tick":{"connection":{"restart":true,"config":{"worktree":"name:公共资料","targets":{"claude":{"environment":"ws01","worktree":"branch:演示"},"codex":{"environment":"ws01"}},"quote":"inline","outAuto":false}}}}
+{"op":"bridge-tick","tick":{"connection":{"restart":true,"config":{"worktree":"name:公共资料","targets":{"claude":{"environment":"ws01","worktree":"branch:演示"},"codex":{"environment":"ws01","agent":"codex"}},"quote":"inline","outAuto":false}}}}
 {"op":"assistant-status","mode":"target","id":"ext-claude"}
 {"op":"assistant-status","mode":"target","id":"ext-codex"}
 ```
@@ -76,9 +76,10 @@ python scripts/connection.py
 
 联系人和群来自当前通信区名单。配置里的 `contact`、一个同名环境或工作树都不能授予访问权限。该入口不读取真实微信、系统环境或 Orca 终端，不能与 `-zones-orca` 的外部客户端模式混用。
 
-常规离线对照共 37 组、694 次事件，另有四项已知差异。
+## 原版行为对照
 
-1. 仅支持标准 `claude` 和 `codex` 目标，拒绝任意助手别名。
-2. 仅支持 `own`，不支持 `attach` 接管终端。
-3. 群聊非成员可能在画面筛选时即被移除，因而没有逐条的 `drop` 结果，双方均不回复。
-4. 时间按整数毫秒计算，满 30000 毫秒即复查。原版浮点秒计算 `90.999 - 60.999` 略小于 30 秒，可能推迟到下一轮。
+共 41 组、182 轮、729 次事件。先前单列的四组差异已通过相同输入复测。
+
+- [自定义助手和已有终端](ASSISTANT-ALIAS.md)支持目标别名与 `attach` 的配置判定。仅允许匹配离线会话中已有的本方测试终端。
+- 无权发言的群成员进入逐条处理后得到 `drop`，不触发助手或回复。
+- 断线复查采用原版的浮点秒时钟。分别读取的 `90.999` 和 `60.999` 相减略小于 30，下一轮 `91.000` 触发复查。

@@ -27,6 +27,13 @@ func (b *Backend) OwnedHandle(session string) string {
 	return ""
 }
 
+// RetainedPane only recognizes a pane created by this offline binding
+// before its owner switched to attach. An observed title cannot grant it.
+func (b *Backend) RetainedPane(session, handle string) bool {
+	s := b.bindings[session]
+	return !b.isolated && s != nil && s.mode == "attach" && s.handle == handle && s.owned[handle] && !s.retired[handle]
+}
+
 type terminalBinding struct {
 	owner            route
 	physical         string
@@ -36,6 +43,7 @@ type terminalBinding struct {
 	owned, retired   map[string]bool
 }
 type Turn struct {
+	engine               string
 	unabridged           string
 	withheld             bool
 	receipt              Receipt
@@ -57,6 +65,22 @@ func (t *Turn) ConsumeArchiveSource() (string, bool) {
 	text, blocked := t.unabridged, t.withheld
 	t.unabridged, t.withheld = "", false
 	return text, blocked
+}
+
+// SetChatEngine pins the screen dialect without changing the queue key.
+func (t *Turn) SetChatEngine(engine string) error {
+	if (engine != "claude" && engine != "codex") || (t.engine != "" && engine != t.engine) {
+		return ErrInvalid
+	}
+	t.engine = engine
+	return nil
+}
+
+func (t *Turn) screenAgent() string {
+	if t.engine != "" {
+		return t.engine
+	}
+	return t.receipt.Agent
 }
 
 type Frame struct {
@@ -413,7 +437,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		}
 		return b.accept(t, state, v.Handle, now, true, legacy)
 	case "before":
-		if p.RetryID == "" && !ScreenLooksLikeAgent(t.receipt.Agent, v.Lines) {
+		if p.RetryID == "" && !ScreenLooksLikeAgent(t.screenAgent(), v.Lines) {
 			if !legacy {
 				return t.observeStartup(q, now, v.Lines)
 			}
@@ -479,7 +503,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, le
 		} else if !legacy && !t.idleAt.IsZero() {
 			elapsed = t.idleAt.Sub(t.submitted)
 		}
-		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.receipt.Agent, elapsed)
+		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.screenAgent(), elapsed)
 		if !ready {
 			t.notBefore = now.Add(3 * time.Second)
 			next := t.next("wait")

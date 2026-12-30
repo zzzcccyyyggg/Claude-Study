@@ -19,6 +19,26 @@ func (s nativeTargetSettings) configured() bool {
 	return s.Worktree != "" || s.Targets != nil || s.DefaultTarget != ""
 }
 
+// A history-free export must carry the active engine explicitly when the
+// old two-target parser inferred it from the name "codex". A full backup
+// retains the original bytes and replays the recorded parser revision.
+func (x *bridgeConnectionState) portableTargets() nativeTargetSettings {
+	s := x.applied
+	if s.DefaultTarget != "" && !x.active.Targets.HasPrimaryTarget(s.DefaultTarget) {
+		s.DefaultTarget = ""
+	}
+	if target, ok := x.active.Targets.Chat("codex"); !ok || target.Engine != "codex" || s.Targets == nil {
+		return s
+	}
+	var table, spec map[string]json.RawMessage
+	if json.Unmarshal(s.Targets, &table) == nil && json.Unmarshal(table["codex"], &spec) == nil && spec != nil && spec["agent"] == nil {
+		spec["agent"] = json.RawMessage(`"codex"`)
+		table["codex"] = nativeJSON(spec)
+		s.Targets = nativeJSON(table)
+	}
+	return s
+}
+
 func (x *bridgeConnectionState) rememberTargets() {
 	var cfg map[string]json.RawMessage
 	_ = json.Unmarshal(x.sample.Config, &cfg)
@@ -33,8 +53,12 @@ func (x *bridgeConnectionState) rememberTargets() {
 		x.applied.Targets = table
 	}
 	var agent string
-	if json.Unmarshal(cfg["defaultTarget"], &agent) == nil && (agent == "claude" || agent == "codex") {
-		x.applied.DefaultTarget = agent
+	if json.Unmarshal(cfg["defaultTarget"], &agent) == nil {
+		if x.sample.legacy && (agent == "claude" || agent == "codex") {
+			x.applied.DefaultTarget = agent
+		} else if _, ok := x.active.Targets.Chat(agent); ok {
+			x.applied.DefaultTarget = agent
+		}
 	}
 }
 
@@ -57,12 +81,16 @@ func (z *zoneSession) restoreNativeConfig(data []byte, cfg bridgeConfig) error {
 		return nil
 	}
 	sample := &bridgeConnectionInput{Config: data}
-	if !z.validConnection(sample) || cfg.DefaultTarget != "" && cfg.DefaultTarget != "claude" && cfg.DefaultTarget != "codex" {
+	if !z.validConnection(sample) {
 		return errNative
 	}
 	z.observeConnection(sample)
 	v := z.probeConnection(true)
 	if !v.Ready || v.ContactsBad {
+		return errNative
+	}
+	if _, ok := v.Targets.Chat(cfg.DefaultTarget); cfg.DefaultTarget != "" && !ok &&
+		(!z.legacyConnection || cfg.DefaultTarget != "claude" && cfg.DefaultTarget != "codex") {
 		return errNative
 	}
 	z.setConnection(v)
@@ -75,6 +103,14 @@ func (z *zoneSession) nativeTerminal(t *zoneTurn) (terminalTree, error) {
 	var selector string
 	var err error
 	if x := z.loop.connection; x != nil {
+		if t.thread == "ext-"+t.agent {
+			// An attach configuration is portable, but a captured handle
+			// must never establish ownership of an attached terminal.
+			spec, ok := x.active.Targets.Chat(t.agent)
+			if !ok || spec.Mode != "own" || spec.Engine != t.choice.Agent {
+				return terminalTree{}, errNative
+			}
+		}
 		selector, err = x.active.Targets.Select(t.agent, t.thread)
 	} else {
 		w, ok := z.manager.Get(z.work)
@@ -86,5 +122,5 @@ func (z *zoneSession) nativeTerminal(t *zoneTurn) (terminalTree, error) {
 	if err != nil {
 		return terminalTree{}, errNative
 	}
-	return terminalTree{t.agent, t.thread, selector}, nil
+	return terminalTree{agent: t.agent, thread: t.thread, selector: selector, engine: t.choice.Agent}, nil
 }

@@ -35,6 +35,9 @@ func (p *route) savedDefault() string {
 	}
 	// An explicit slot-one table can omit the roster's preferred agent.
 	// Keep the preference intact so a later reload can restore it.
+	if p.primary != "" {
+		return p.primary
+	}
 	if len(p.targets) == 1 {
 		return p.targets[0]
 	}

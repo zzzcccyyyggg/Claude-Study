@@ -24,7 +24,7 @@ from turns import transfer
 
 CONFIG = dict(worktree="name:公共资料", quote="inline", outAuto=False, targets={
     "claude": dict(environment="ws01", mode="own", worktree="branch:核对"),
-    "codex": dict(environment="ws01", mode="own", worktree="name:打包"),
+    "codex": dict(environment="ws01", mode="own", agent="codex", worktree="name:打包"),
 })
 CONTENT = b"One separate request.\n"
 DIGEST = hashlib.sha256(CONTENT).hexdigest()

@@ -42,6 +42,9 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 	if t == nil || t.job != nil || t.upload != nil || t.guest != nil {
 		return orca.Transition{}, errNoTurn
 	}
+	if t.choice.Agent != "" && t.terminal.SetChatEngine(t.choice.Agent) != nil {
+		return orca.Transition{}, errNoTurn
+	}
 	step := z.backend.Step
 	if collecting {
 		step = z.backend.StepCollect
@@ -62,7 +65,11 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 				if z.terminalTrees == nil {
 					z.terminalTrees = make(map[string]terminalTree)
 				}
-				z.terminalTrees[t.session] = terminalTree{t.agent, t.thread, selector}
+				tree := terminalTree{agent: t.agent, thread: t.thread, selector: selector, engine: t.choice.Agent}
+				if t.chat != nil {
+					tree.attach = t.chat.attach
+				}
+				z.terminalTrees[t.session] = tree
 			}
 		}
 	}
@@ -228,7 +235,7 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 		if e != nil {
 			return nil, errNoTurn
 		}
-		if _, e := orca.CLIPlanForWorktree(p, orca.Transition{Next: "send", Handle: "term_preflight"}, t.choice.Command(), selector); e != nil {
+		if _, e := orca.PlanForChat(p, orca.Transition{Next: "send", Handle: "term_preflight"}, t.choice.Command(), selector, t.choice.Agent); e != nil {
 			return nil, errNoTurn
 		}
 	}
@@ -265,6 +272,7 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 			}
 			break
 		}
+		frame = z.prepareChatFrame(t, frame)
 		next, e := z.backendStep(t, frame, collecting)
 		if e != nil {
 			if z.cli != nil && need.Next == "send" {

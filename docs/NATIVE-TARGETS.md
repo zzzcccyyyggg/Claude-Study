@@ -22,7 +22,7 @@
   "worktree": "name:公共资料",
   "targets": {
     "claude": {"environment": "ws01", "mode": "own", "worktree": "branch:核对"},
-    "codex": {"environment": "ws01", "mode": "own", "worktree": "name:打包"}
+    "codex": {"environment": "ws01", "agent": "codex", "mode": "own", "worktree": "name:打包"}
   }
 }
 ```
@@ -35,7 +35,7 @@
 
 名单换序不改变[已分配的槽位](PEER-SLOTS.md)。如果槽位 1 的表中只有 Codex，原名单偏好 Claude，此时 `route.json` 的有效默认值为 `codex`。若两个助手都可用，优先采用名单偏好。保存的默认值仍然有效时可以恢复上次选择。显式目标缺少工作树且无全局设置时，保留缺项，不能在其他目录代为启动。
 
-- `.wxbridge/config.json` 写入已生效的 `worktree`、`targets` 和标准 `defaultTarget`。后来的配置尚未重载时不会覆盖它们。允许同一工作区的标准 `own` 目标，拒绝跨工作区、附着已有终端及自定义启动命令。目录选择器仅用于离线匹配。
+- `.wxbridge/config.json` 写入已生效的 `worktree`、`targets` 和有效的 `defaultTarget`。后来的配置尚未重载时不会覆盖它们。允许同一工作区的[自定义目标](ASSISTANT-ALIAS.md)。`own` 可恢复已提交回执。`attach` 只迁移配置和未绑定的队列，不能导入已有终端的句柄。拒绝跨工作区与自定义启动命令。目录选择器仅用于离线匹配。
 - 导出时，额外的目录绑定保存在 `snapshot.json` 的 `tasks` 内。整机迁移时对应 `study/bridges/<通信区编号>.json`。原队列字段不变。缺少索引的原生目录按当前名单和目标重新校验，无法追溯之前是否改过目录。文件摘要只用来检查一致性。
 - 恢复后，修改正在等待结果的终端目录会返回 `bad-targets`。恢复原配置，先收完该请求再切换。切换不会授予已撤销的访问权。
 - 断开连接时不生成普通目录。完整备份可以按事件历史恢复，旧版中仅靠历史保存的自定义目标仍可读。普通目录不会迁移探测计时器、外部助手进程、操作系统账户或真实微信登录状态。

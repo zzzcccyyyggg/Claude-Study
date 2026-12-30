@@ -87,16 +87,21 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if item.ID == "" {
 			item.ID = allocate(r.ID)
 		}
-		var selector string
+		var selector, engine string
 		if x := z.loop.connection; includeTargets && item.State == "sent" && x != nil && x.applied.configured() {
 			pin, err := z.nativeTerminal(t)
 			if err != nil || z.terminalTrees[t.session] != pin {
 				return errNative
 			}
 			selector = pin.selector
+			// Built-in names already identify their engines. For aliases
+			// the selector alone cannot pin a submitted assistant.
+			if pin.agent != pin.engine {
+				engine = pin.engine
+			}
 		}
 		if len(t.inputs) > 0 || t.canCompute || selector != "" {
-			links := nativeLinks{Slot: peers[t.peer].Slot, Thread: t.thread, CanCompute: t.canCompute, Worktree: selector}
+			links := nativeLinks{Slot: peers[t.peer].Slot, Thread: t.thread, CanCompute: t.canCompute, Worktree: selector, Engine: engine}
 			if err := links.storeInputs(z, t, tree); err != nil {
 				return err
 			}
@@ -255,7 +260,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				r := wxbridge.Result{Action: "forward", Peer: p.Name, Sender: item.Sender, Thread: target.Thread, Agent: target.Agent, Model: sel.Model, Effort: sel.Effort, Body: item.Text, SeenAt: observed}
 				links, bound := meta.Tasks[item.ID]
 				if bound {
-					if links.Slot != p.Slot || links.Thread != target.Thread || (links.CanCompute || links.Worktree != "") && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
+					if links.Slot != p.Slot || links.Thread != target.Thread || (links.CanCompute || links.Worktree != "" || links.Engine != "") && item.State != "sent" || p.Group && len(links.Names) > 0 || len(links.Names) > 5 {
 						return errNative
 					}
 					for j, name := range links.Names {
@@ -303,13 +308,19 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 					uncertain = append(uncertain, t)
 				case "sent":
 					sent, ok := wxbridge.NativeTime(item.SentAt)
-					if !ok || sent.IsZero() || sent.Before(at) || sent.After(z.now) || i != 0 || item.Before == nil || z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil {
+					if !ok || sent.IsZero() || sent.Before(at) || sent.After(z.now) || i != 0 || item.Before == nil {
 						return errNative
 					}
 					pin, err := z.nativeTerminal(t)
 					x := z.loop.connection
 					if err != nil || links.Worktree != "" && links.Worktree != pin.selector ||
+						links.Engine != "" && links.Engine != pin.engine ||
+						meta.Version != 0 && pin.agent != pin.engine && links.Engine == "" ||
 						meta.Version != 0 && x != nil && x.applied.configured() && links.Worktree == "" {
+						return errNative
+					}
+					if z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil ||
+						t.terminal.SetChatEngine(pin.engine) != nil {
 						return errNative
 					}
 					if z.terminalTrees == nil {

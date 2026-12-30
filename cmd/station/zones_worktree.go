@@ -87,6 +87,17 @@ func (z *zoneSession) assistantTarget(agent, thread string) (selector, source st
 			return "", "", errNoTurn
 		}
 		tree, e := c.Select(agent, thread)
+		if spec, ok := c.Chat(agent); ok && thread == "ext-"+agent && spec.Mode == "attach" {
+			if e != nil {
+				for _, pane := range z.terminalTrees {
+					if pane.thread == thread && pane.agent == agent && pane.engine == spec.Engine {
+						tree = pane.selector
+						break
+					}
+				}
+			}
+			return tree, "attach", nil
+		}
 		return tree, c.Source(agent, thread), e
 	}
 	return z.resolveAssistantTarget("")

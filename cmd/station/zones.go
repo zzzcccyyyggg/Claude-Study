@@ -66,6 +66,7 @@ type zoneTurn struct {
 	stationSlot                           int
 	manualBackend, synthetic, viaCLI      bool
 	choice                                wxbridge.ModelChoice
+	chat                                  *terminalTree
 	stationAnswer                         string
 	dispatch                              turnDispatch
 	canCompute                            bool
@@ -85,6 +86,7 @@ type zoneSession struct {
 	cli                     *zoneCLI
 	vmEnabled               bool
 	pairs                   pairClock
+	legacyConnection        bool
 	legacyPair              bool
 	legacyHost, workerFault bool
 	archiveFault            bool
@@ -331,7 +333,8 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 		return row{"action": "duplicate", "id": receipt.ID}
 	}
 	t.id, t.session = receipt.ID, receipt.Session
-	t.choice = wxbridge.ModelChoice{Agent: t.agent, Model: r.Model, Effort: r.Effort}
+	t.chat = z.pinChat(t)
+	t.choice = wxbridge.ModelChoice{Agent: z.chatEngine(t.agent, t.thread), Model: r.Model, Effort: r.Effort}
 	z.turns[t.id] = t
 	if !z.legacyCommands {
 		seen := r.SeenAt

@@ -41,7 +41,7 @@ func TestConnectionErrorPriority(t *testing.T) {
 		{`{"targets":{}}`, nil, "bad-targets"},
 		{`{"worktree":"name:目标","targets":{"claude":{"environment":"ws09"}}}`, many, "bad-targets"},
 		{`{"targets":{"claude":{"environment":"ws02"}}}`, many, "bad-targets"},
-		{`{"targets":{"claude":{"environment":"ws01","mode":"attach"}}}`, many, "bad-targets"},
+		{`{"targets":{"claude":{"environment":"ws01","mode":"attach","terminal":" "}}}`, many, "bad-targets"},
 		{`{"targets":{"codex":{"environment":"ws01","command":"secret-label"}}}`, nil, "bad-targets"},
 		{`{"targets":{"codex":{"environment":"ws01","title":"微信"}}}`, nil, "bad-targets"},
 		{`{"targets":null}`, many, "many-orca"},

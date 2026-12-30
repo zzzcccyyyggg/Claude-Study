@@ -14,7 +14,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 9
+const zoneRevision = 10
 
 type recordedJob struct {
 	Job    labTask
@@ -24,6 +24,7 @@ type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
 	// receipts without changing how a subsequent live command is handled.
 	Dispatch bool `json:"Dispatch,omitempty"`
+	// Revision 10 adds named target queues and Python-clock bridge timers.
 	// Revision 9 models creation retries and the per-host pairing timer.
 	PairRestart bool `json:"PairRestart,omitempty"`
 	// Revision 8 validates the offline terminal calls before admission.
@@ -41,14 +42,17 @@ type zoneRecord struct {
 	Outcome  *recordedJob
 }
 type zoneHistory struct {
-	Host    *hostSeed   `json:"Host,omitempty"`
-	Bridge  *bridgeSeed `json:"Bridge,omitempty"`
-	Empty   bool        `json:"Empty,omitempty"`
-	Version int
-	Epoch   time.Time
-	Events  []zoneRecord
-	used    int
-	full    bool
+	Host   *hostSeed   `json:"Host,omitempty"`
+	Bridge *bridgeSeed `json:"Bridge,omitempty"`
+	// Native seeds precede the first event. In particular a history can
+	// contain a configured bridge with no events at all.
+	SeedRevision uint8 `json:"SeedRevision,omitempty"`
+	Empty        bool  `json:"Empty,omitempty"`
+	Version      int
+	Epoch        time.Time
+	Events       []zoneRecord
+	used         int
+	full         bool
 }
 
 var errRestore = errors.New("恢复记录无效或与当前版本不一致")
@@ -93,6 +97,9 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	if station.DecodeStrict(blob[32:], &h) != nil || h.Version != 1 || h.Epoch.IsZero() || len(h.Events) > historyCount {
 		return nil, errRestore
 	}
+	if h.SeedRevision != 0 && (h.SeedRevision < 10 || h.SeedRevision > zoneRevision || h.Host == nil && h.Bridge == nil) {
+		return nil, errRestore
+	}
 	var z *zoneSession
 	if h.Host != nil {
 		if h.Empty || h.Bridge != nil {
@@ -103,7 +110,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			return nil, errRestore
 		}
 		var e error
-		z, e = restoreNativeHost(ctx, h.Host, h.Epoch)
+		z, e = restoreNativeHost(ctx, h.Host, h.Epoch, h.SeedRevision < 10)
 		if e != nil {
 			return nil, errRestore
 		}
@@ -120,6 +127,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.now = h.Epoch
 	z.replaying = true
 	if h.Bridge != nil {
+		z.legacyConnection = h.SeedRevision < 10
 		h.used = len(nativeJSON(h.Bridge)) + 16
 		if h.Empty || h.used > historyLimit-64*1024 || z.loadBridgeSeed(h.Bridge) != nil {
 			z.close()
@@ -131,7 +139,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			z.close()
 			return nil, errRestore
 		}
-		if rec.Revision > zoneRevision || rec.Revision != 0 && !rec.Dispatch {
+		if rec.Revision > zoneRevision || rec.Revision < h.SeedRevision || rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
 		}
@@ -144,6 +152,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyArchive = rec.Revision < 7
 		z.legacyHost = rec.Revision < 8
 		z.legacyPair = rec.Revision < 9
+		z.legacyConnection = rec.Revision < 10
 		if rec.PairRestart {
 			if z.legacyPair || readOnlyZoneEvent(rec.Request) || !z.hasPairTimers() {
 				z.close()
@@ -160,7 +169,20 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		if current != nil && z.legacyModel {
 			current.SetLegacyModel(true)
 		}
+		route := z.zoneRoute
+		if z.legacyConnection && route != nil {
+			route.loop.cycle.SetLegacyClock(true)
+			if current != nil {
+				current.SetLegacyConnection(true)
+			}
+		}
 		result, e := z.step(ctx, rec.Request)
+		if z.legacyConnection && route != nil {
+			route.loop.cycle.SetLegacyClock(false)
+			if current != nil {
+				current.SetLegacyConnection(false)
+			}
+		}
 		if current != nil && z.legacyModel {
 			current.SetLegacyModel(false)
 		}
@@ -188,6 +210,7 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	z.legacyArchive = false
 	z.legacyHost = false
 	z.legacyPair = false
+	z.legacyConnection = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

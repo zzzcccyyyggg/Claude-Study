@@ -28,6 +28,7 @@ type targetTree struct {
 type TargetConfig struct {
 	workspace, primary      string
 	claude, codex, fallback targetTree
+	chat                    *chatTable
 }
 
 func (c TargetConfig) Workspace() string { return c.workspace }
@@ -37,10 +38,17 @@ func (c TargetConfig) Fallback() string  { return c.fallback.selector }
 // HasPrimaryTarget tests membership, even for an explicit target which
 // cannot create a terminal because its worktree was not configured.
 func (c TargetConfig) HasPrimaryTarget(agent string) bool {
+	if c.chat != nil {
+		_, ok := c.chat.specs[agent]
+		return ok
+	}
 	return agent == "claude" && c.claude.present || agent == "codex" && c.codex.present
 }
 
 func (c TargetConfig) tree(agent, thread string) targetTree {
+	if c.chat != nil && thread == "ext-"+agent {
+		return c.chat.specs[agent].tree
+	}
 	if !cliTarget(Receipt{Workspace: c.workspace, Agent: agent, Sender: thread}, agent) {
 		return targetTree{}
 	}
@@ -153,6 +161,10 @@ func explicitTarget(raw json.RawMessage, agent, global string) (targetTree, stri
 // Automatic discovery needs exactly one distinct ws01..ws08. An explicit table
 // may select one of those environments, but cannot establish authorization.
 func ParseTargetConfig(raw []byte, environments []string, targetHome string) (TargetConfig, error) {
+	return parseTargets(raw, environments, targetHome, false)
+}
+
+func parseTargets(raw []byte, environments []string, targetHome string, chat bool) (TargetConfig, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.Trim(raw, " \r\n\t"), []byte("null")) {
 		raw = []byte("{}")
 	}
@@ -194,6 +206,12 @@ func ParseTargetConfig(raw []byte, environments []string, targetHome string) (Ta
 		default:
 			return TargetConfig{}, errManyEnvironments
 		}
+	} else if chat {
+		var err error
+		c.chat, c.workspace, err = parseChatTable(table, global, available)
+		if err != nil {
+			return TargetConfig{}, err
+		}
 	} else {
 		specs, ok := targetObject(table)
 		if !ok || len(specs) == 0 {
@@ -228,6 +246,16 @@ func ParseTargetConfig(raw []byte, environments []string, targetHome string) (Ta
 	c.fallback = targetTree{selector: resolved, source: source, present: true}
 	if !explicit {
 		c.claude, c.codex = c.fallback, c.fallback
+	}
+	if c.chat != nil {
+		c.primary = targetText(root["defaultTarget"])
+		if !c.HasPrimaryTarget(c.primary) {
+			c.primary = "claude"
+			if !c.HasPrimaryTarget(c.primary) {
+				c.primary = c.chat.names[0]
+			}
+		}
+		return c, nil
 	}
 	c.primary = "claude"
 	if !c.claude.present || c.codex.present && targetText(root["defaultTarget"]) == "codex" {

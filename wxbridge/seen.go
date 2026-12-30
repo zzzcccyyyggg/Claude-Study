@@ -201,9 +201,24 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 		} else if i < cut {
 			continue
 		}
-		if strict && p.group() && p.members[fold(e.Sender)] != e.Sender {
-			advance(i)
-			continue
+		if strict && p.group() {
+			member := p.members[fold(e.Sender)]
+			report := b.connectionBlocked && !b.legacyConnection
+			if member != e.Sender || report && e.Sender == "" {
+				advance(i)
+				if report {
+					// A failed identity check is observable while disconnected.
+					// Commit the bubble without copying, marking or routing it.
+					reason := "not-member"
+					if e.Sender == "" {
+						reason = "no-sender"
+					}
+					drop := b.result(p, "", "drop").drop(reason)
+					drop.BubbleIndex = i
+					out = append(out, drop)
+				}
+				continue
+			}
 		}
 		if guard != nil {
 			if i == guard.stop {

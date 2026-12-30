@@ -211,7 +211,7 @@ func (b *Bridge) finish(p *route) Result {
 	for _, a := range q.files {
 		words += " @data/transfer/in/" + a.Name
 	}
-	r.Body = forAgent(r.Agent, strings.TrimSpace(words))
+	r.Body = forAgent(p.engine(r.Agent), strings.TrimSpace(words))
 	r.Attachments = q.files
 	r.Staged = q.staged
 	r.SeenAt = q.seen
@@ -259,7 +259,7 @@ func (b *Bridge) deliver(now time.Time, p *route, r Result, text string) Result 
 		r.Action = "buffer"
 		return r
 	}
-	r.Action, r.Body = "forward", forAgent(r.Agent, text)
+	r.Action, r.Body = "forward", forAgent(p.engine(r.Agent), text)
 	return r
 }
 

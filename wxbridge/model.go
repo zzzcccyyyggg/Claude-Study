@@ -129,7 +129,7 @@ func (b *Bridge) ModelFor(peer, agent string) (ModelChoice, bool) {
 			break
 		}
 		pref := p.prefs[agent]
-		return ModelChoice{agent, pref.model, pref.effort}, true
+		return ModelChoice{p.engine(agent), pref.model, pref.effort}, true
 	}
 	return ModelChoice{}, false
 }
@@ -174,7 +174,7 @@ func (b *Bridge) modelCommand(p *route, r Result) Result {
 	if !slices.Contains(p.targets, r.Agent) {
 		return r.reply(p.name, "没有这个目标。")
 	}
-	agent := modelFamily(r.Agent)
+	agent := modelFamily(p.engine(r.Agent))
 	who, usage := modelUsage(agent)
 	fields := strings.FieldsFunc(r.Arg, modelSpace)
 	if len(fields) == 0 {

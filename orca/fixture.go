@@ -127,9 +127,13 @@ func fixtureScreen(item Receipt, answer string) []string {
 // Frame returns the observation requested by Backend.Next. The backend owns
 // all time gates and retries. Call Step with the same time and request ID.
 func (f *Fixture) Frame(_ time.Time, item Receipt, need Transition, spec AssistantInput) (Frame, error) {
+	return f.FrameForChat(item, need, spec, item.Agent)
+}
+
+func (f *Fixture) FrameForChat(item Receipt, need Transition, spec AssistantInput, engine string) (Frame, error) {
 	if spec.Validate() != nil || !label(item.ID) || !label(item.Session) || !item.route().valid() ||
 		!validText(item.Text) || strings.TrimSpace(item.Text) == "" ||
-		item.Agent != "codex" && item.Agent != "claude" ||
+		!validChatEngine(item, engine) ||
 		need.Retry != "" && (!validRetry(need.Retry) || need.Next != "open" && need.Next != "send") {
 		return Frame{}, ErrInvalid
 	}
@@ -183,7 +187,9 @@ func (f *Fixture) Frame(_ time.Time, item Receipt, need Transition, spec Assista
 			}
 			answer = spec.Answer
 		}
-		lines := fixtureScreen(item, answer)
+		view := item
+		view.Agent = engine
+		lines := fixtureScreen(view, answer)
 		switch spec.Startup {
 		case "loading":
 			lines = []string{"Loading…"}

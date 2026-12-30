@@ -267,7 +267,7 @@ func TestNativeConnectionManagedPairs(t *testing.T) {
 func TestNativeConnectionRefusals(t *testing.T) {
 	for name, cfg := range map[string]string{
 		"cross-workspace": `{"targets":{"codex":{"environment":"ws02"}}}`,
-		"attach":          `{"targets":{"codex":{"environment":"ws01","mode":"attach"}}}`,
+		"unknown-alias":   `{"defaultTarget":"other","targets":{"review":{"environment":"ws01"}}}`,
 		"command":         `{"targets":{"codex":{"environment":"ws01","command":"custom-launcher"}}}`,
 		"wrong-agent":     `{"targets":{"codex":{"environment":"ws01","agent":"claude"}}}`,
 		"wrong-terminal":  `{"targets":{"codex":{"environment":"ws01","terminal":"claude"}}}`,

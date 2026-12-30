@@ -48,6 +48,28 @@ func TestBridgeTreeExclusiveLayout(t *testing.T) {
 	}
 }
 
+func TestBridgeTreePrimaryAliasQueue(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "bridge")
+	tree := BridgeTree{controlFile: []byte("{}"), ".wxbridge/queue/review-2.json": []byte("[]")}
+	if err := tree.WriteNew(root); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := ReadBridgeTree(root); err != nil || !reflect.DeepEqual(read, tree) {
+		t.Fatal("primary alias queue was not preserved", read, err)
+	}
+	for _, key := range []string{
+		".wxbridge/queue/Review-2.json", ".wxbridge/queue/.json", ".wxbridge/queue/test.exe.json",
+		".wxbridge/queue/name.JSON", ".wxbridge/queue/codex-g1.json", ".wxbridge/queue/LPT1.json",
+		".wxbridge/peers/2/queue/review-2.json", ".wxbridge/peers/g1/queue/review-2.json",
+	} {
+		tree[key] = []byte("[]")
+		if err := bridgeLayout.validate(tree); err == nil {
+			t.Fatal("accepted an ambiguous or misplaced alias queue", key)
+		}
+		delete(tree, key)
+	}
+}
+
 func TestBridgeTreeRefusesSharedFiles(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "copy")

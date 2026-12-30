@@ -66,28 +66,52 @@ func (t *cycleTime) stamp(now time.Time) {
 	t.at, t.set = now, true
 }
 
-func (t cycleTime) due(now time.Time, interval time.Duration) bool {
-	return !t.set || now.Sub(t.at) >= interval
-}
-
 // Cycle belongs to one event loop. Its zero value starts on the first
 // Begin call. The owning loop serializes all transitions.
 type Cycle struct {
 	state                                    string
 	step                                     CycleStep
-	now                                      time.Time
+	origin, now                              time.Time
 	checked, configChecked, prepared, status cycleTime
 	holdUntil, switched, read, changed       cycleTime
 	mouseKnown, snapshot, observed           bool
+	legacyClock                              bool
 	errors                                   int
 }
 
 func (c *Cycle) Reset() { *c = Cycle{} }
 
+// SetLegacyClock restores the integer-duration rules for a recorded tick.
+func (c *Cycle) SetLegacyClock(legacy bool) { c.legacyClock = legacy }
+
 func (c *Cycle) Start(now time.Time) {
-	*c = Cycle{state: "starting", now: now}
+	origin := c.origin
+	if c.state == "" || now.Before(origin) {
+		origin = now
+	}
+	*c = Cycle{state: "starting", origin: origin, now: now, legacyClock: c.legacyClock}
 	c.checked.stamp(now)
 	c.configChecked.stamp(now)
+}
+
+// ElapsedSeconds mirrors the bridge's monotonic clock: round each reading
+// to binary64 seconds before subtracting. For example, 90.999 - 60.999 is
+// just below 30. Reload resets the timers but keeps the same clock origin.
+func (c *Cycle) ElapsedSeconds(now, since time.Time) float64 {
+	if c.legacyClock {
+		return now.Sub(since).Seconds()
+	}
+	seconds := func(at time.Time) float64 {
+		return float64(at.Sub(c.origin)) / float64(time.Second)
+	}
+	return seconds(now) - seconds(since)
+}
+
+func (c *Cycle) due(t cycleTime, now time.Time, interval time.Duration) bool {
+	if c.legacyClock {
+		return !t.set || now.Sub(t.at) >= interval
+	}
+	return !t.set || c.ElapsedSeconds(now, t.at) >= interval.Seconds()
 }
 
 func (c *Cycle) State() string {
@@ -101,7 +125,7 @@ func (c *Cycle) HasSnapshot() bool { return c.snapshot }
 
 // RecheckDue lets the owner defer computing a new connection until Begin
 // can consume the observation. Only Begin advances the probe timer.
-func (c *Cycle) RecheckDue(now time.Time) bool { return c.checked.due(now, 30*time.Second) }
+func (c *Cycle) RecheckDue(now time.Time) bool { return c.due(c.checked, now, 30*time.Second) }
 
 func (c *Cycle) healthy() bool {
 	return c.state == "running" || c.state == "paused" || c.state == "not-ready"
@@ -114,7 +138,7 @@ func (c *Cycle) Unsettled(waiting, changed, snapshotError bool) bool {
 }
 
 func (c *Cycle) write(now time.Time, force bool) {
-	if force || c.status.due(now, 10*time.Second) {
+	if force || c.due(c.status, now, 10*time.Second) {
 		c.status.stamp(now)
 		c.step.WriteStatus = true
 		c.step.Writes++
@@ -168,7 +192,7 @@ func (c *Cycle) Begin(now time.Time, in CycleInput) CycleStep {
 			return c.end(now, "reload", 4)
 		}
 	}
-	if c.configChecked.due(now, 30*time.Second) {
+	if c.due(c.configChecked, now, 30*time.Second) {
 		c.configChecked.stamp(now)
 		c.step.ConfigCheck = true
 		if in.ConfigChanged {
@@ -180,7 +204,7 @@ func (c *Cycle) Begin(now time.Time, in CycleInput) CycleStep {
 	if failing {
 		every = 10 * time.Second
 	}
-	if c.prepared.due(now, every) {
+	if c.due(c.prepared, now, every) {
 		c.step.Prepared = true
 		c.prepared.stamp(now)
 		if in.Window != "" && in.Window != "ok" {
@@ -215,7 +239,7 @@ func (c *Cycle) Begin(now time.Time, in CycleInput) CycleStep {
 	if c.holdUntil.set && now.Before(c.holdUntil.at) {
 		return c.end(now, "hold", 0)
 	}
-	c.step.Select = !in.Manual && c.switched.due(now, 15*time.Second)
+	c.step.Select = !in.Manual && c.due(c.switched, now, 15*time.Second)
 	return c.step
 }
 
@@ -226,7 +250,7 @@ func (c *Cycle) Observe(s CycleScreen) CycleStep {
 		return c.step
 	}
 	c.observed = true
-	c.step.Stale = s.Idle && c.read.set && c.read.due(c.now, time.Minute)
+	c.step.Stale = s.Idle && c.read.set && c.due(c.read, c.now, time.Minute)
 	if !c.snapshot || c.step.Stale || s.Changed {
 		if !c.changed.set {
 			c.changed.stamp(c.now)

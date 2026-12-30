@@ -85,12 +85,21 @@ type route struct {
 	name, title, suffix, current, self string
 	targets                            []string
 	members                            map[string]string
+	engines                            map[string]string
+	primary                            string
 	defaults, prefs                    map[string]preference
 	pending                            *confirmation
 	seen                               []string
 	screen                             []bubble
 	batch                              *batch
 	limits                             map[string]*rate
+}
+
+func (p *route) engine(key string) string {
+	if family := p.engines[key]; family != "" {
+		return family
+	}
+	return key
 }
 
 func (p *route) group() bool                { return p.members != nil }
@@ -109,6 +118,7 @@ type rate struct {
 type Bridge struct {
 	intake                   Intake
 	legacyModel              bool
+	legacyConnection         bool
 	mu                       sync.Mutex
 	routes                   []*route
 	admin                    *route
@@ -271,14 +281,20 @@ func (b *Bridge) SetConnection(c Connection) {
 		if p.group() || p.suffix != "" {
 			continue
 		}
-		p.targets = nil
-		for _, a := range []string{"claude", "codex"} {
-			if c.Targets.HasPrimaryTarget(a) {
-				p.targets = append(p.targets, a)
+		prev := p.savedDefault()
+		p.targets = c.Targets.PrimaryNames()
+		p.primary = c.Targets.Default()
+		engines := make(map[string]string)
+		for _, name := range p.targets {
+			spec, _ := c.Targets.Chat(name)
+			engines[name] = spec.Engine
+			if p.engine(name) != spec.Engine {
+				delete(p.prefs, name)
 			}
 		}
-		if !slices.Contains(p.targets, p.current) {
-			p.current = c.Targets.Default()
+		p.engines = engines
+		if !b.legacyConnection && prev != p.savedDefault() || !slices.Contains(p.targets, p.current) {
+			p.current = p.savedDefault()
 		}
 		if p.pending != nil && p.pending.peer == p && !slices.Contains(p.targets, p.pending.target) {
 			p.pending = nil

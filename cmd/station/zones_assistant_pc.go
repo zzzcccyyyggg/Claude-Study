@@ -40,7 +40,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 	t := z.turns[q.ID]
 	if t == nil || !t.managed() || t.manualBackend || t.guest != nil || t.upload != nil ||
 		t.thread != v.Thread || !z.canInspect(t) || z.terminalOwners[t.session] != t.peer ||
-		z.backend.OwnedHandle(t.session) != v.Handle || sensitiveEvent(q) {
+		!z.chatHandle(t, v.Handle) || sensitiveEvent(q) {
 		return bad()
 	}
 	for _, p := range z.queue.Pending() {

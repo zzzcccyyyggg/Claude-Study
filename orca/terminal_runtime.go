@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 // PaneState is the bridge's recovery information for a single session.
@@ -49,6 +48,7 @@ func (f *Fixture) BindCreated(p Receipt, frame Frame) error {
 // from an already confirmed local receipt after a process restart.
 type TerminalRequest struct {
 	Plan     CLIPlan
+	Engine   string
 	Worktree string
 	Route    Receipt
 	Need     Transition
@@ -72,8 +72,8 @@ type submission struct {
 // A worker belongs to one workspace. Within that workspace each session
 // retains its own selector and route, even between submitted turns.
 type offlineBinding struct {
-	owner             route
-	worktree, current string
+	owner                     route
+	worktree, current, engine string
 }
 
 type OfflineTerminals struct {
@@ -109,7 +109,11 @@ func (f *Fixture) PrepareCLI(p Receipt, need Transition, command string, a Assis
 // PrepareCLIAt carries the binding on the private request only, including
 // operations whose CLI arguments do not themselves identify a worktree.
 func (f *Fixture) PrepareCLIAt(p Receipt, need Transition, command, selector string, a AssistantInput, resume bool) (TerminalRequest, error) {
-	plan, e := CLIPlanForWorktree(p, need, command, selector)
+	return f.PrepareChat(p, need, command, selector, p.Agent, a, resume)
+}
+
+func (f *Fixture) PrepareChat(p Receipt, need Transition, command, selector, engine string, a AssistantInput, resume bool) (TerminalRequest, error) {
+	plan, e := PlanForChat(p, need, command, selector, engine)
 	if e != nil || len(plan.Args) == 0 || !label(p.Session) || !label(p.ID) || a.Validate() != nil {
 		return TerminalRequest{}, ErrInvalid
 	}
@@ -118,6 +122,9 @@ func (f *Fixture) PrepareCLIAt(p Receipt, need Transition, command, selector str
 		return TerminalRequest{}, e
 	}
 	q := TerminalRequest{Plan: plan, Worktree: selector, Route: p, Need: need, State: state}
+	if engine != p.Agent {
+		q.Engine = engine
+	}
 	q.Route.Text = ""
 	var ok bool
 	if q.Observe, ok = projectObservation(need.Next, a); !ok {
@@ -127,7 +134,7 @@ func (f *Fixture) PrepareCLIAt(p Receipt, need Transition, command, selector str
 		if need.Next != "wait" && need.Next != "probe" && need.Next != "after" {
 			return TerminalRequest{}, ErrConflict
 		}
-		q.Resume = promptAnchor(cliMessage(p.Agent, p.Text))
+		q.Resume = promptAnchor(cliMessage(engine, p.Text))
 	}
 	return q, nil
 }
@@ -164,7 +171,11 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 		return Frame{}, ErrInvalid
 	}
 	args := q.Plan.Args
-	command := p.Agent
+	engine := p.Agent
+	if q.Engine != "" {
+		engine = q.Engine
+	}
+	command := engine
 	switch n.Next {
 	case "create":
 		if len(args) < 9 || q.State.Handle != "" {
@@ -185,7 +196,7 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 		return Frame{}, ErrInvalid
 	}
 	if bound, ok := r.bindings[p.Session]; ok {
-		if bound.worktree != worktree {
+		if bound.worktree != worktree || bound.engine != engine {
 			return Frame{}, ErrInvalid
 		}
 		if bound.owner != p.route() || q.State.Handle != "" && bound.current != q.State.Handle {
@@ -198,7 +209,7 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 			}
 		}
 	}
-	expected, e := CLIPlanForWorktree(p, n, command, worktree)
+	expected, e := PlanForChat(p, n, command, worktree, engine)
 	if e != nil || !slices.Equal(expected.Args, args) || expected.TimeoutMS != q.Plan.TimeoutMS {
 		return Frame{}, ErrInvalid
 	}
@@ -256,7 +267,7 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 	if q.State.Handle != "" || len(q.State.Previous) > 0 {
 		render.panes = map[string]fixturePane{p.Session: {owner: p.route(), current: q.State.Handle, remaining: q.State.Previous}}
 	}
-	frame, e := render.Frame(time.Time{}, p, n, q.Observe)
+	frame, e := render.FrameForChat(p, n, q.Observe, engine)
 	if e != nil {
 		return Frame{}, e
 	}
@@ -272,7 +283,7 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 		r.handles = make(map[string]string)
 	}
 	r.workspace = p.Workspace
-	r.bindings[p.Session] = offlineBinding{owner: p.route(), worktree: worktree, current: current}
+	r.bindings[p.Session] = offlineBinding{owner: p.route(), engine: engine, worktree: worktree, current: current}
 	if current != "" {
 		r.handles[current] = p.Session
 	}

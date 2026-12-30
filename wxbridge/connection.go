@@ -52,7 +52,7 @@ type ConnectionPeer struct {
 	DefaultTarget string   `json:"defaultTarget,omitempty"`
 }
 
-// ConnectionTarget describes an effective own-mode target for inspection.
+// ConnectionTarget describes an effective chat target for inspection.
 // Command is reconstructed display text, never an executable or a value
 // copied from a supplied command field. Worktree may be missing on an
 // explicit entry: connecting and creating that terminal are separate checks.
@@ -66,7 +66,7 @@ type ConnectionTarget struct {
 	Worktree    string `json:"worktree,omitempty"`
 }
 
-// PeerTargets projects the two default targets per stable slot. A group's
+// PeerTargets projects the configured targets per stable slot. A group's
 // complete configuration is for status only, not permission to switch agent.
 func (c Connection) PeerTargets(name string) map[string]ConnectionTarget {
 	out := map[string]ConnectionTarget{}
@@ -81,19 +81,27 @@ func (c Connection) PeerTargets(name string) map[string]ConnectionTarget {
 		if p.Slot != "1" {
 			suffix = "-" + p.Slot
 		}
-		for _, agent := range []string{"claude", "codex"} {
-			if suffix == "" && !c.Targets.HasPrimaryTarget(agent) {
-				continue
-			}
-			terminal := agent + suffix
+		names := []string{"claude", "codex"}
+		if suffix == "" {
+			names = c.Targets.PrimaryNames()
+		}
+		for _, key := range names {
+			terminal := key + suffix
 			title := "ext-" + terminal
-			tree, _ := c.Targets.Select(agent, title)
-			cmd := agent
-			if p.Agent == agent {
-				cmd = (ModelChoice{Agent: agent, Model: p.Model, Effort: p.Effort}).Command()
+			engine, mode := key, "own"
+			if suffix == "" {
+				spec, _ := c.Targets.Chat(key)
+				engine, mode, terminal = spec.Engine, spec.Mode, spec.Terminal
 			}
-			out[agent] = ConnectionTarget{Environment: c.Targets.Workspace(), Terminal: terminal,
-				Agent: agent, Mode: "own", Title: title, Command: cmd, Worktree: tree}
+			tree, _ := c.Targets.Select(key, title)
+			cmd := engine
+			if p.Agent == key {
+				cmd = (ModelChoice{Agent: engine, Model: p.Model, Effort: p.Effort}).Command()
+			}
+			if mode == "attach" {
+				cmd, title = "", ""
+			}
+			out[key] = ConnectionTarget{Environment: c.Targets.Workspace(), Terminal: terminal, Agent: engine, Mode: mode, Title: title, Command: cmd, Worktree: tree}
 		}
 		break
 	}
@@ -280,8 +288,18 @@ func (c Connection) blocked(why string) Connection {
 
 // Connect preserves the reference order of checks. The no-peer idle path
 // has priority over any connection issue. Explicit targets bypass discovery
-// but are still restricted to the safe own-mode subset of ParseTargetConfig.
+// and must remain in the authorized workspace.
 func Connect(in ConnectionInput) Connection {
+	return connect(in, false)
+}
+
+// ConnectLegacy replays the fixed own-only table used through revision 9.
+// It must never treat an old rejected alias as an authorized live target.
+func ConnectLegacy(in ConnectionInput) Connection {
+	return connect(in, true)
+}
+
+func connect(in ConnectionInput, legacy bool) Connection {
 	config := bytes.TrimSpace(in.Config)
 	// Empty saved values are equivalent to an absent config in load_config.
 	switch string(config) {
@@ -314,7 +332,11 @@ func Connect(in ConnectionInput) Connection {
 			env = []string{"ws01", "ws02", "ws03", "ws04", "ws05", "ws06", "ws07", "ws08"}
 		}
 	}
-	targets, err := orca.ParseTargetConfig(config, env, in.TargetHome)
+	parse := orca.ParseChatTargets
+	if legacy {
+		parse = orca.ParseTargetConfig
+	}
+	targets, err := parse(config, env, in.TargetHome)
 	if err != nil {
 		return c.blocked(err.Error())
 	}
@@ -331,4 +353,12 @@ func Connect(in ConnectionInput) Connection {
 	c.Ready, c.Workspace, c.Targets = true, targets.Workspace(), targets
 	c.DefaultTarget = c.Peers[0].DefaultTarget
 	return c
+}
+
+// SetLegacyConnection scopes the older group filter and selection rules
+// to the duration of a single recorded event.
+func (b *Bridge) SetLegacyConnection(legacy bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.legacyConnection = legacy
 }
