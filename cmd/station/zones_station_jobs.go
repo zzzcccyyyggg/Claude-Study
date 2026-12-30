@@ -36,24 +36,33 @@ func (s *localSlot) forget(id string) { s.clearReceiver(id); delete(s.checks, id
 // launch makes no follow-up wait/get request, even if the initial reply
 // already reports a terminal state. The caller explicitly collects via wait.
 func (s *localSlot) launch(ctx context.Context, kind string, files []labFile, params ...string) (labTask, error) {
-	return s.submitFixed(ctx, &station.JobInfo{}, kind, files, params...)
+	return s.executeFixed(ctx, true, nil, kind, files, params...)
 }
 
 // Only an explicit workspace step selects a fixed task. No paths or
 // executable instructions are taken from chat text.
-func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, kind string, files []labFile, params ...string) (t labTask, e error) {
+func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attempt *uploadAttempt, kind string, files []labFile, params ...string) (t labTask, e error) {
 	t.Task = kind
-	q, paths, files, e := zoneTask(kind, fmt.Sprintf("素材/批次-%d/", s.seq+1), files, params)
+	if attempt == nil {
+		attempt = &uploadAttempt{batch: s.seq + 1}
+	}
+	q, paths, files, e := zoneTask(kind, batchDir(attempt.batch), files, params)
 	if e != nil {
 		return t, e
 	}
 	for i, f := range files {
+		if i < attempt.first {
+			continue
+		}
 		if e = ctx.Err(); e != nil {
 			return t, e
 		}
 		if len(f.Data) > station.InlineBytes {
 			s.seq++
-			trace, err := s.gateway.PutLocalBlocks(ctx, s.seq, paths[i], f.Data)
+			trace, progress, err := s.gateway.PutLocalBlocksProgress(ctx, s.seq, paths[i], f.Data, attempt.interrupt)
+			if receipt := attempt.observe(i, progress, err); receipt != nil {
+				t.Upload = receipt
+			}
 			t.Trace = append(t.Trace, trace...)
 			if err != nil {
 				return t, err
@@ -70,6 +79,9 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, kind 
 	}
 	if e = ctx.Err(); e != nil {
 		return t, e
+	}
+	if attempt.begin != nil && !attempt.begin() {
+		return t, errNoTurn
 	}
 	if e = s.call(&t, "run", q, job); e != nil {
 		return t, e
@@ -163,8 +175,15 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 // run preserves synchronous traces. A complete run result is collected
 // directly, without fabricating an extra wait request for short jobs.
 func (s *localSlot) run(ctx context.Context, kind string, files []labFile, params ...string) (labTask, error) {
+	return s.executeFixed(ctx, false, nil, kind, files, params...)
+}
+
+func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *uploadAttempt, kind string, files []labFile, params ...string) (labTask, error) {
 	var job station.JobInfo
-	t, e := s.submitFixed(ctx, &job, kind, files, params...)
+	t, e := s.submitFixed(ctx, &job, attempt, kind, files, params...)
+	if background {
+		return t, e
+	}
 	if e != nil {
 		return t, e
 	}
@@ -182,6 +201,7 @@ func (s *localSlot) run(ctx context.Context, kind string, files []labFile, param
 		}
 		next, err := s.wait(ctx, t.ID)
 		next.Trace = append(t.Trace, next.Trace...)
+		next.Upload = t.Upload
 		if err != nil {
 			if ctx.Err() != nil && next.State == "" {
 				canceled, _ := s.cancel(context.WithoutCancel(ctx), t.ID)

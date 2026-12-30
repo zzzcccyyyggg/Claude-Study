@@ -21,6 +21,7 @@ CASES = (
     ("staged_files", "发送前暂存、同名替换和接收人核验", 60, 5),
     ("offer_files", "隔离区收取 ZIP，跨两次迁移确认领取", 66, 5),
     ("resume", "接收进程重新启动，只取回缺少的块", 60, 2),
+    ("upload_resume", "上传中断后只补缺块，取回同一份打包结果", 64, 2),
 )
 
 
@@ -38,7 +39,7 @@ def exercise(binary, root):
         if Path(case.__file__).resolve().parent != Path(__file__).resolve().parent:
             raise RuntimeError("示例来源不符合预期")
         result = case.exercise(binary, work)
-        if name == "resume":
+        if name in {"resume", "upload_resume"}:
             result = result["events"], result["processes"]
         elif name == "pair_retry":
             result = sum(result), len(result)

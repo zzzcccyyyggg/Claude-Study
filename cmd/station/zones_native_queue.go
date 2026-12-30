@@ -79,7 +79,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	for _, r := range z.queue.Pending() {
 		t := z.turns[r.ID]
 		state, ok := z.queue.Progress(r.ID)
-		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
+		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || t.stationAnswer != "" || t.output != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
 			return errNative
 		}
 		marks := t.dispatch.marks

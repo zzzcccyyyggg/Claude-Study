@@ -289,12 +289,16 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 // The local station and its private file area are ephemeral. A lost
 // process cannot prove that an accepted task stopped or finished.
 func (z *zoneSession) lostStationJob(t *zoneTurn) error {
-	if e := z.queue.Complete(t.id, "站端任务已提交，但连接中断，结果未知。请核对后再提交。"); e != nil {
+	text := "站端任务已提交，但连接中断，结果未知。请核对后再提交。"
+	if t.upload != nil {
+		text = "原算力站已移除，附件上传已停止，任务未提交。"
+	}
+	if e := z.queue.Complete(t.id, text); e != nil {
 		return e
 	}
 	z.completed(t, false)
 	t.closeTransfer()
-	t.inputs, t.output, t.job = nil, nil, nil
+	t.inputs, t.output, t.job, t.upload = nil, nil, nil, nil
 	t.canCompute = false
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return nil
@@ -312,7 +316,9 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 		z.zoneRoute = r
 		for _, id := range slices.Sorted(maps.Keys(r.turns)) {
 			t := r.turns[id]
-			if t.job != nil && (slot == 0 || t.stationSlot == slot) {
+			// Explicit removal retires the binding even if that slot number is reused.
+			if t.job != nil && (slot == 0 || t.stationSlot == slot) ||
+				t.upload != nil && (slot == 0 || t.upload.slot == slot) {
 				if err := z.lostStationJob(t); err != nil {
 					z.fenced = true
 				}
@@ -323,7 +329,7 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 }
 
 func validBackground(q zoneInput) bool {
-	return q.Task != "" && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task, Slot: q.Slot, Mode: "background", Params: q.Params})
+	return q.Task != "" && (q.Mode == "" || q.Mode == "background" || q.Mode == "interrupt-upload") && reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Task: q.Task, Slot: q.Slot, Mode: q.Mode, Params: q.Params})
 }
 func stationFailure(job labTask, out row) string {
 	if job.ResultTooLarge {
@@ -335,6 +341,9 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if o := rec.Outcome; o != nil && o.Job.Upload != nil && (rec.Revision < 9 || q.Op != "act" && q.Op != "compute") {
+		return false
+	}
 	if o := rec.Outcome; o != nil && o.Job.ResultTooLarge && (!o.Failed || o.Job.File != nil || q.Op == "cancel" || q.Mode == "background") {
 		return false
 	}

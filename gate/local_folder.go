@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"sync"
 	"time"
 	"wscompute/proto"
 	"wscompute/station"
@@ -45,10 +46,37 @@ func localFolderError(m proto.Msg) error {
 // the upload visible. Never retransmit the final operation automatically.
 var ErrCommitUnconfirmed = errors.New("连接已断开，无法确认文件是否已经提交")
 
+// ErrUploadInterrupted reports the requested stop after one new block
+// acknowledgment. The station still owns its partial file, never a commit.
+var ErrUploadInterrupted = errors.New("上传已在确认一个新块后中断")
+
+// UploadProgress counts only the station's initial Have and confirmed
+// blocks. A lost acknowledgment may leave more data on the station than
+// these counters indicate. Only a fresh put can establish the next Have.
+type UploadProgress struct {
+	ReusedBlocks int
+	SavedBlocks  int
+	SavedBytes   int64
+	Resumable    bool
+}
+
 // PutLocalBlocks stages one large attachment on an already attached local
 // station. Every negotiated lane uses an anonymous pipe and the normal PC
 // handler. A later explicit call resumes via the station's verified Have.
 func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, data []byte) ([]string, error) {
+	trace, _, err := r.PutLocalBlocksProgress(ctx, id, path, data, false)
+	return trace, err
+}
+
+// PutLocalBlocksProgress optionally stops after the first new block.
+// Retry explicitly with the same station, path and bytes and a fresh ID.
+// Already complete registrations (all blocks present) proceed to commit.
+func (r *Replay) PutLocalBlocksProgress(ctx context.Context, id uint64, path string, data []byte, interrupt bool) (trace []string, progress UploadProgress, err error) {
+	trace, err = r.putLocalBlocks(ctx, id, path, data, interrupt, &progress)
+	return
+}
+
+func (r *Replay) putLocalBlocks(ctx context.Context, id uint64, path string, data []byte, interrupt bool, progress *UploadProgress) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -84,9 +112,21 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 	if err != nil {
 		return trace, err
 	}
+	progress.ReusedBlocks = station.FolderBlocks(size) - len(missing)
+	progress.SavedBlocks = progress.ReusedBlocks
+	progress.SavedBytes = size
+	for _, i := range missing {
+		progress.SavedBytes -= int64(station.FolderChunk(size, i))
+	}
 	if put.Xfer == "" {
 		return trace, ctx.Err()
 	}
+	if interrupt && len(missing) > 0 {
+		// Open every requested lane but offer just one block. This makes
+		// the interruption point independent of goroutine scheduling.
+		missing = missing[:1]
+	}
+	var confirmed sync.Mutex
 	compress := slices.Contains(put.Z, "zlib")
 	send := func(ctx context.Context, c net.Conn, i int) error {
 		start := i * station.ChunkSize
@@ -109,12 +149,19 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 		if station.DecodeStrict(reply.Body, &ack) != nil || ack.I == nil || *ack.I != i {
 			return errors.New("分块回执序号不一致")
 		}
+		confirmed.Lock()
+		progress.SavedBlocks++
+		progress.SavedBytes += int64(len(block))
+		confirmed.Unlock()
+		if interrupt {
+			return ErrUploadInterrupted
+		}
 		return nil
 	}
 	commit := func(ctx context.Context, c net.Conn) error {
 		trace = append(trace, "commit")
 		reply, e := localFolderExchange(ctx, c, "commit", struct{}{}, nil, "ok")
-		if e != nil && IsLocalDisconnect(r.downloadWireError(ctx, e)) {
+		if IsLocalDisconnect(e) {
 			return ErrCommitUnconfirmed
 		}
 		if e == nil && station.DecodeStrict(reply.Body, &struct{}{}) != nil {
@@ -122,7 +169,23 @@ func (r *Replay) PutLocalBlocks(ctx context.Context, id uint64, path string, dat
 		}
 		return e
 	}
-	err = r.runLocalStreams(ctx, put.Xfer, put.Conns, missing, "chunk", &trace, send, commit)
+	wire := context.WithValue(ctx, localUpload{}, true)
+	err = r.runLocalStreams(wire, put.Xfer, put.Conns, missing, "chunk", &trace, send, commit)
+	// The station can disappear after the last block acknowledgment
+	// but before the pre-commit authorization check. No commit was sent.
+	if errors.Is(err, errStreamsNotAllowed) && r.localUploadClosed(wire) {
+		err = ErrLocalStreamsBroken
+	}
+	if errors.Is(err, ErrUploadInterrupted) || errors.Is(err, ErrLocalStreamsBroken) {
+		if ctx.Err() != nil {
+			return trace, ctx.Err()
+		}
+		status := r.control.ready(r.status())
+		if !folderAllowed(status) && !r.localUploadClosed(wire) {
+			return trace, errStreamsNotAllowed
+		}
+		progress.Resumable = true
+	}
 	return trace, err
 }
 

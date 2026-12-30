@@ -6,7 +6,7 @@
 
 使用 64 位系统。检查脚本要求 Go 1.26+、Python 3.10+，不需要安装 Python 包。下列命令从仓库根目录执行。脚本指定本地 Go 工具链，不会下载缺少的版本。
 
-快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的六个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 416 次交互，启动 29 个会话进程，计数与单独运行相同。以下步骤可分别复测。
+快速验收用 `python scripts/three_zones.py`。它复用下列脚本中的七个场景，只构建一次。`--json` 将每组的交互数和会话进程数写入标准输出，详细日志写入标准错误。完整流程共 480 次交互，启动 31 个会话进程，计数与单独运行相同。以下步骤可分别复测。
 
 ```sh
 python scripts/check.py
@@ -20,6 +20,7 @@ python scripts/assistant.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
+python scripts/upload_resume.py
 python scripts/results.py
 python scripts/staged_files.py
 python scripts/offer_files.py
@@ -62,6 +63,7 @@ python scripts/package_source.py
 | [offer_files.py](../scripts/offer_files.py) | 66 次交互、5 个会话进程。两次无历史迁移后确认算力站 ZIP 的领取回执 |
 | [pair_retry.py](../scripts/pair_retry.py) | 40 次交互、4 个会话进程。创建重试、冷启动、定时补配、撤销与编号重用 |
 | [results.py](../scripts/results.py) | 51 次交互、4 个会话进程。隔离区取回分块 ZIP，整机备份恢复后拒绝跨区领取并核对解压内容 |
+| [upload_resume.py](../scripts/upload_resume.py) | 64 次交互。分别验证分块补传和文件全部上传后只补确认，打包只执行一次，原会话核对 ZIP 内容 |
 | [resume.py](../scripts/resume.py) | 60 次交互。让接收进程中断后退出，用新进程完成两块和单块 ZIP 校验，原会话只能确认一次 |
 | [chunks.py](../scripts/chunks.py) | 14 次交互。发送 8 MiB 加 137 字节的文本，核对两块输入和助手回传的摘要 |
 | [integrated_route.py](../scripts/integrated_route.py) | 36 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
@@ -165,6 +167,7 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | [多路传输与断点](STATION-CHUNKS.md#分块中断与续传) | 35 / 38 | 16 组调度、8 组上传、7 组下载和 7 组接手续传。块长、越界区间、截短文件三处不同 |
 | [原版协议帧互读](STATION-CHUNKS.md#与留存客户端的对照) | 6 / 6 | 用原客户端产生的 28 个请求帧和上传数据块经过网关，原客户端读取实际响应 |
 | [主循环收取助手回执](ASSISTANT.md#主循环收取已提交的答复) | 382 / 382 | 12 个独立会话、530 次交互。对照队首、原终端、私聊和群聊归属、失联重试、空白画面、重连提醒与退出 |
+| [上传续传](STATION-CHUNKS.md#从上传中断继续打包) | 64 次交互 | 私聊附件上传断线，同一站点补传缺块或只确认文件，再打包、断点下载并交还原会话 |
 | [接收进程重启](STATION-CHUNKS.md#一次中断经过哪些进程) | 60 次交互 | 三路上传、两路取回，缺块续传和只补整文件确认，提前领取与重复确认被拒绝 |
 | [创建重试与巡检补配](PAIR-RETRY.md) | 1,666 / 1,666 | 对照原版定时函数的 49 组场景，每组 34 个时点。含占用、五分钟冷却和撤权 |
 | [待发附件与出件记录](STAGED-FILES.md) | 72 / 72 | 原版文件读写对照，核对收件人、摘要、顺序及记录条数 |

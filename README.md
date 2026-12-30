@@ -8,13 +8,13 @@
 
 ## 先跑一条完整链路
 
-安装 Go 1.26+ 和 Python 3.10+ 后，在仓库根目录执行以下命令。它只编译一次，依次验证未读会话与消息派发、配对与撤权、四分区迁移、待发附件、原会话领取和接收进程断点续传。全程使用临时目录和合成消息。
+安装 Go 1.26+ 和 Python 3.10+ 后，在仓库根目录执行以下命令。它只编译一次，依次验证未读会话与消息派发、配对与撤权、四分区迁移、待发附件、原会话领取，以及下载和上传中断后的续传。全程使用临时目录和合成消息。
 
 ```sh
 python scripts/three_zones.py
 ```
 
-六组都通过时，会看到 **416 次交互，29 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
+七组都通过时，会看到 **480 次交互，31 个会话进程**。会话进程数不含内部工作进程。加 `--json` 可只在标准输出读取[各组计数](scripts/three_zones.py)。
 
 **跟踪一条完整消息**可运行 `python scripts/integrated_route.py`。通信区先记住私聊和群聊的旧消息，再切回未读私聊。收到附件和说明后，主循环自动合并并派给隔离区助手。示例指定一个后台打包任务，算力站生成真实 ZIP，隔离区取回并保存。重启后，[主循环](docs/ASSISTANT.md#主循环收取已提交的答复)按原请求编号、线程和终端句柄收取结果，无需再提交问题。再次重启后，只有原会话能确认收件。[查看 36 步的校验条件](scripts/integrated_route.py)。屏幕文字、附件可用时间和回执均为合成观察。
 
@@ -22,7 +22,9 @@ python scripts/three_zones.py
 
 使用 Windows x64 包时可直接双击 `cycle.cmd` 运行[12 步自检](docs/ASSISTANT.md#完整的-12-步自检)。第 4 步派发请求，第 9 步在同一终端收取结果，第 11 步确认原会话收到答复。
 
-要复测传输中断，运行 `python scripts/resume.py`。接收进程在第一块落盘后退出，隔离区按原任务编号取回剩余内容，校验成功才可交给原会话。[查看分块记录和恢复条件](docs/STATION-CHUNKS.md#分块中断与续传)。
+要复测上传中断，运行 `python scripts/upload_resume.py`。同一私聊的 17 MiB 附件上传一块后断线，重试只补两块。另一个小附件已全部上传，重试直接确认。两次打包结果均在下载中断后续传，原会话各确认一次。[查看上传进度和重启限制](docs/STATION-CHUNKS.md#从上传中断继续打包)。
+
+要复测下载中断，运行 `python scripts/resume.py`。接收进程在第一块落盘后退出，隔离区按原任务编号取回剩余内容，校验成功才可交给原会话。[查看分块记录和恢复条件](docs/STATION-CHUNKS.md#分块中断与续传)。
 
 要验证大文件来回传输，运行 `python scripts/results.py`。乙区把文本交给算力站打包，恢复整机备份后再领取 ZIP。原联系人可以解包核对，另一通信区即使有文件权限也不能代领。
 
@@ -124,6 +126,7 @@ flowchart LR
 | [恢复微信待发文件，核对同名替换与重复投递](docs/STAGED-FILES.md) | `python scripts/staged_files.py` |
 | [两次迁移后确认同一份算力站成果](docs/STAGED-FILES.md) | `python scripts/offer_files.py` |
 | [复查通信区创建重试、巡检补配与撤权](docs/PAIR-RETRY.md) | `python scripts/pair_retry.py` |
+| [上传中断后补齐缺块并取回结果](docs/STATION-CHUNKS.md#从上传中断继续打包) | `python scripts/upload_resume.py` |
 | [三路上传、两路下载与接收进程重启](docs/STATION-CHUNKS.md#分块中断与续传) | `python scripts/resume.py` |
 | [大文件分块传输](docs/STATION-CHUNKS.md)，从私聊发到算力站并核对摘要 | `python scripts/chunks.py` |
 | [隔离区助手](docs/ASSISTANT.md)、模型切换、算力结果复用和重启恢复 | `python scripts/assistant.py` |

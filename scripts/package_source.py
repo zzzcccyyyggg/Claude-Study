@@ -15,6 +15,8 @@ CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 REQUIRED = CATALOG | {
     "cmd/station/zones_collect.go", "cmd/station/zones_collect_test.go", "orca/collect_test.go",
     "cmd/station/zones_collect_recovery_test.go",
+    "gate/local_upload_progress_test.go", "cmd/station/zones_upload_test.go",
+    "cmd/station/zones_upload.go", "scripts/upload_resume.py",
     "scripts/three_zones.py", "scripts/integrated_route.py", "scripts/resume.py", "cmd/station/zones_pc_receiver.go", "cmd/station/zones_pc_receiver_test.go",
     "gate/download_state.go", "gate/download_state_test.go", "gate/download_worker.go",
     "gate/local_download_resume_test.go", "gate/local_upload_streams.go", "gate/local_upload_test.go",

@@ -113,6 +113,7 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
+	Upload          *uploadReceipt         `json:"upload,omitempty"`
 	ReceiverProcess bool                   `json:"receiver_process,omitempty"`
 	Reused          int                    `json:"resumed_blocks,omitempty"`
 	Saved           int                    `json:"saved_blocks,omitempty"`

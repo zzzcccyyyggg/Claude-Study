@@ -16,6 +16,8 @@ import (
 // live worker. A fresh explicit request may use the station's resume record.
 var ErrLocalStreamsBroken = errors.New("传输连接断了，再运行一次同样的请求可以接着传")
 
+var errStreamsNotAllowed = errors.New("文件传输不可用")
+
 // Only loss of the local data pipe abandons one worker. Error frames,
 // invalid payloads, permission changes and cancellations are terminal.
 func localStreamLost(err error) bool {
@@ -124,7 +126,7 @@ func runStreamWorkers(ctx context.Context, token string, conns int, missing []in
 	for _, c := range lanes {
 		if c != nil {
 			if !allowed() {
-				return errors.New("文件传输不可用")
+				return errStreamsNotAllowed
 			}
 			return finish(workCtx, c)
 		}

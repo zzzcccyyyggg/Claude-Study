@@ -317,6 +317,18 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	}
 	for _, r := range z.routes {
 		for _, t := range r.turns {
+			if u := t.upload; u != nil {
+				// A pending upload needs a new explicit request, then the same
+				// cancellation, collection and delivery budget as a background job.
+				// Its own retry is charged below, never twice.
+				if r != z.zoneRoute || q.ID != t.id || q.Op != u.op || q.Task != u.task {
+					args, _ := json.Marshal(u.params)
+					size += len(args) + 3*(observation+1024)
+					events += 3
+					reserveResult(u.op == "compute")
+				}
+				continue
+			}
 			if t.job == nil {
 				continue
 			}
@@ -328,7 +340,11 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 	}
 	switch {
 	case (q.Op == "act" || q.Op == "compute") && q.Task != "":
-		if q.Mode == "background" {
+		if q.Mode == "interrupt-upload" {
+			events++ // reserve a retry before stopping deliberately
+			size += len(b) + observation + 1024
+		}
+		if q.Mode == "background" || q.Mode == "interrupt-upload" {
 			// Include one cancellation receipt and a separate collection.
 			events += 2
 			size += 2 * (observation + 1024)
@@ -374,6 +390,11 @@ func (z *zoneSession) tracksStationJobs() bool {
 	for _, r := range z.routes {
 		if r.hasPendingJob() {
 			return true
+		}
+		for _, t := range r.turns {
+			if t.upload != nil {
+				return true
+			}
 		}
 	}
 	return false

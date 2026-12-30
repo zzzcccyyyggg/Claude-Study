@@ -69,6 +69,7 @@ func (z *zoneSession) interrupted(id string) (row, error) {
 	}
 	z.completed(t, false)
 	t.inputs = nil
+	t.upload = nil
 	t.canCompute = false
 	t.closeTransfer()
 	t.output = nil

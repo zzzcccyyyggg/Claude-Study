@@ -53,6 +53,7 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	upload                                *pendingUpload
 	nativeID                              string
 	stagedAt                              time.Time
 	outboxName                            string
@@ -336,11 +337,18 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	t := z.turns[q.ID]
 	viaBackend := q.Op == "compute"
-	background := !z.legacyWorkflow && q.Mode == "background"
+	interrupt := !z.legacyWorkflow && q.Mode == "interrupt-upload"
+	background := !z.legacyWorkflow && (q.Mode == "background" || interrupt)
 	if !z.legacyWorkflow && q.Mode != "" && !validBackground(q) {
 		return nil, errNoTurn
 	}
 	if !z.authorized(t) || t.job != nil {
+		return nil, errNoTurn
+	}
+	if t.upload != nil && (!t.upload.matches(q, t.inputs) || !validBackground(q)) {
+		return nil, errNoTurn
+	}
+	if interrupt && !canInterruptUpload(q, t.inputs) {
 		return nil, errNoTurn
 	}
 	if viaBackend {
@@ -368,6 +376,9 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		slot, e = z.manager.RouteStation(z.comm, t.work, q.Slot)
 		if e != nil {
 			return nil, e
+		}
+		if t.upload != nil && slot.Slot != t.upload.slot {
+			return nil, errNoTurn
 		}
 		if z.replaying && z.outcome == nil {
 			return nil, errRestore
@@ -406,7 +417,9 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			}
 		}
 	}
-	if !viaBackend && !z.queue.Begin(q.ID) {
+	// Direct actions claim the queue just before run. An interrupted
+	// transfer is still queued, never an uncertain terminal submission.
+	if !viaBackend && q.Task == "" && !z.queue.Begin(q.ID) {
 		return nil, errNoTurn
 	}
 	out := row{"action": "completed", "work": t.work, "id": q.ID}
@@ -417,9 +430,13 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 	}
 	if q.Task != "" {
 		var job labTask
+		var attempt *uploadAttempt
 		var err error
 		if z.replaying {
 			job = z.outcome.Job
+			if !viaBackend && (job.Upload == nil || !job.Upload.Interrupted) && !z.queue.Begin(q.ID) {
+				return nil, errRestore
+			}
 			if z.outcome.Failed {
 				err = errNoTurn
 			}
@@ -433,11 +450,11 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			}
 			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
-			if background {
-				job, err = s.launch(run, q.Task, t.inputs, q.Params...)
-			} else {
-				job, err = s.run(run, q.Task, t.inputs, q.Params...)
+			attempt = s.uploadAttempt(t, interrupt)
+			if !viaBackend {
+				attempt.begin = func() bool { return z.queue.Begin(q.ID) }
 			}
+			job, err = s.executeFixed(run, background, attempt, q.Task, t.inputs, q.Params...)
 			snapshot := s.gateway.LocalStatus()
 			job.Status = &snapshot
 			received := s.region
@@ -457,6 +474,22 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 			out["receiver_process"] = true
 			out["resumed_blocks"] = job.Reused
 		}
+		if receipt := job.Upload; receipt != nil {
+			if !receipt.valid(t.inputs) || receipt.Restarted && t.upload == nil {
+				return nil, errRestore
+			}
+			out["upload"], out["trace"] = *receipt, job.Trace
+			if receipt.Interrupted {
+				if err == nil || job.ID != "" || job.File != nil || job.Text != "" || !preRunTrace(job.Trace) {
+					return nil, errRestore
+				}
+				t.keepUpload(q, slot.Slot, s, attempt, *receipt)
+				delete(out, "job")
+				out["action"] = "interrupted"
+				return out, nil
+			}
+		}
+		t.upload = nil
 		if !z.legacyWorkflow {
 			z.remember(t, slot.Slot, job)
 		}
@@ -686,7 +719,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.interrupted(q.ID)
 	case "backend":
 		t := z.turns[q.ID]
-		if q.Backend == nil || !z.authorized(t) || t.job != nil || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
+		if q.Backend == nil || !z.authorized(t) || t.job != nil || t.upload != nil || t.synthetic || q.Task != "" || q.Message != nil || q.Answer != "" || len(q.Params) > 0 {
 			return nil, errNoTurn
 		}
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {

@@ -120,6 +120,11 @@ func (g *Gate) stationLoop() error {
 
 func (g *Gate) forwardContext(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 	fail := func(code, text string) (proto.Msg, error) {
+		// Only the local data channel distinguishes an actual loss of
+		// transport from a station-supplied "offline" error frame.
+		if code == "offline" && ctx.Value(localUpload{}) != nil && ctx.Err() == nil {
+			return proto.Msg{}, ErrLocalStreamsBroken
+		}
 		return proto.NewMsg("error", m.ID, proto.ErrorBody{Code: code, Msg: text})
 	}
 	if ctx.Err() != nil {

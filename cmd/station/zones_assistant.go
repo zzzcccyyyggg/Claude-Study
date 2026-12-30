@@ -39,7 +39,7 @@ func (z *zoneSession) splitReply(text string, t *zoneTurn) ([]string, bool) {
 }
 
 func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (orca.Transition, error) {
-	if t == nil || t.job != nil {
+	if t == nil || t.job != nil || t.upload != nil {
 		return orca.Transition{}, errNoTurn
 	}
 	step := z.backend.Step
@@ -80,7 +80,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 }
 
 func (z *zoneSession) canObserve(t *zoneTurn) bool {
-	return z.canInspect(t) && t.job == nil
+	return z.canInspect(t) && t.job == nil && t.upload == nil
 }
 
 func (z *zoneSession) canInspect(t *zoneTurn) bool {
@@ -103,7 +103,15 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				continue
 			}
 			state := row{"id": p.ID, "thread": p.Sender, "agent": p.Agent, "position": p.Position, "next": "queued", "synthetic": t.synthetic}
-			if t.job != nil {
+			if u := t.upload; u != nil {
+				if _, err := z.manager.RouteStation(z.comm, t.work, u.slot); err != nil {
+					continue
+				}
+				state["next"], state["slot"], state["task"] = "resume-upload", u.slot, u.task
+				state["can_compute"], state["has_result"] = false, false
+				state["upload"] = u.receipt
+				state["station_retained"] = u.owner != nil && u.owner == z.slots[u.slot] && !u.owner.disconnected()
+			} else if t.job != nil {
 				// A receipt is an observation, never a new poll. In particular a
 				// terminal state on submit does not mean the file was collected.
 				if !z.manager.CanCollectStationJob(z.comm, t.work, t.stationSlot) {

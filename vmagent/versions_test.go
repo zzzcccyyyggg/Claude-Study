@@ -24,9 +24,33 @@ func TestDiskMetadataOnlyChange(t *testing.T) {
 	diskStep(t, d, request{Op: "begin"}, false)
 	diskStep(t, d, request{Op: "manifest", Entries: []entry{file("a", "abc")}}, false)
 	diskStep(t, d, request{Op: "plan"}, false)
-	stamp := time.Unix(1234567890, 0)
-	if err := os.Chtimes(filename, stamp, stamp); err != nil {
+	// Linux records ctime, which may still be on the tick of the initial
+	// write. Establish a distinct metadata version before the single commit.
+	before, err := os.Stat(filename)
+	if err != nil {
 		t.Fatal(err)
+	}
+	stamp := time.Unix(1234567890, 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := os.Chtimes(filename, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(before, after) || before.Size() != after.Size() || before.Mode() != after.Mode() {
+			t.Fatal("metadata fixture replaced or resized the file")
+		}
+		if !before.ModTime().Equal(after.ModTime()) && fileVersion(before).change != fileVersion(after).change {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("metadata timestamp did not advance")
+		}
+		time.Sleep(10 * time.Millisecond)
+		stamp = stamp.Add(time.Second)
 	}
 	diskStep(t, d, request{Op: "commit"}, true)
 	diskStep(t, d, request{Op: "abort"}, false)

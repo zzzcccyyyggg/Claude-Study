@@ -16,6 +16,22 @@ import (
 
 func folderAllowed(s proto.PcStatus) bool { return s.Online && !s.Paused && len(s.Effective) > 0 }
 
+// Private marker, not a wire option. In this adapter an upstream disconnect
+// closes the data lane instead of impersonating a station rejection.
+type localUpload struct{}
+
+func (r *Replay) localUploadClosed(ctx context.Context) bool {
+	if ctx.Value(localUpload{}) == nil || r.peer == nil || r.peer.sess == nil {
+		return false
+	}
+	select {
+	case <-r.peer.sess.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 // No PC-supplied transfer ID is forwarded to the station.
 func (r *Replay) forwardFolder(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 	if m.T != "put" && m.T != "get" {
@@ -93,6 +109,9 @@ func (r *Replay) folderSlice(ctx context.Context, b station.FileSlice, v any) er
 	// station frame, including one sent after a blocking PC payload read.
 	// A release must still be allowed to dispose of staged data.
 	if b.Op != "release" && !folderAllowed(r.control.ready(r.status())) {
+		if r.localUploadClosed(ctx) {
+			return ErrLocalStreamsBroken
+		}
 		return errors.New("文件传输不可用")
 	}
 	m, err := proto.NewMsg("fixture.folder", 0, b)
@@ -180,6 +199,9 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 		}
 		refuse := func(s string) { _ = send(m, "error", proto.ErrorBody{Code: "xfer", Msg: s}) }
 		if m.ID != 0 || !folderAllowed(c.ready(r.status())) {
+			if r.localUploadClosed(ctx) {
+				return
+			}
 			refuse("文件传输不可用")
 			return
 		}
@@ -196,6 +218,9 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				return
 			}
 			if e = r.sendBlock(ctx, token, *h.Index, data, h.Hash); e != nil {
+				if errors.Is(e, ErrLocalStreamsBroken) {
+					return
+				}
 				refuse(e.Error())
 				return
 			}
@@ -244,6 +269,9 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				answer = body
 			}
 			if err = r.folderSlice(ctx, station.FileSlice{Xfer: token, Op: m.T}, answer); err != nil {
+				if errors.Is(err, ErrLocalStreamsBroken) {
+					return
+				}
 				refuse(err.Error())
 				return
 			}
