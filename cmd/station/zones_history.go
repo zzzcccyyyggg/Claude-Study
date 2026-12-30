@@ -239,6 +239,7 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	var queryOwner *zoneTurn
+	var choice *pcInventory
 	if q.PC != nil || q.Op == "assistant-pc" {
 		id := q.ID
 		var err error
@@ -246,7 +247,18 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if q.Op == "jobs" {
+		if ctx.Err() != nil {
+			return nil, errNoTurn
+		}
+		switch q.Op {
+		case "pc-status", "pc-stations":
+			return z.pcInspection(q)
+		case "select":
+			choice, err = z.pcInventory(q)
+			if err != nil {
+				return nil, err
+			}
+		case "jobs":
 			queryOwner = z.turns[id]
 			if queryOwner == nil {
 				return nil, errNoTurn
@@ -323,5 +335,10 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		z.pairs.recordRestart = false
 	}
 	z.outcome = nil
+	// Keep the durable select event identical to an operator selection.
+	// Only the caller needs the human-facing text with the previous slot.
+	if choice != nil && err == nil {
+		return pcReply("selected", z.work, q.Slot, 0, choice.useText(q.Slot)), nil
+	}
 	return result, err
 }

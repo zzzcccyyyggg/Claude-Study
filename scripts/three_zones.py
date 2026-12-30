@@ -48,6 +48,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("reattach", "三次重启工作区，续传并按原站任务编号领取 ZIP", 46, 2, 1))
         cases.append(("connection", "空名单、断连提醒、恢复重发和新附件校验", 44, 3, 1))
         cases.append(("assistant_pc", "双助手分站查单与多附件后台领取", 70, 3, 1))
+        cases.append(("assistant_stations", "助手列站和选站，换进程后领取二号站任务", 57, 3, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
@@ -81,7 +82,7 @@ def exercise(binary, root, *, include_all=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调、工作区重启、微信桥重连、双站点验收和目标配置迁移")
+    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调、工作区重启、微信桥重连、双站点验收、助手选站和目标配置迁移")
     parser.add_argument("--json", action="store_true", help="向标准输出写入汇总 JSON，过程写入标准错误")
     args = parser.parse_args()
     with redirect_stdout(sys.stderr if args.json else sys.stdout):

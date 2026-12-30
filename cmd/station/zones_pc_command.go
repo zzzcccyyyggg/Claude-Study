@@ -15,6 +15,7 @@ type pcCommand struct {
 	Params     []string
 	Background bool
 	Job        string
+	JSON       bool
 }
 
 // parsePCCommand reads an already tokenized workspace request. Station
@@ -34,6 +35,24 @@ func parsePCCommand(argv []string, files []labFile) (pcCommand, error) {
 		args = args[2:]
 	}
 	switch args[0] {
+	case "站":
+		if len(args) > 2 || len(args) == 2 && args[1] != "--json" {
+			return pcCommand{}, errNoTurn
+		}
+		// These two subcommands precede ordinary --站 selection.
+		return pcCommand{Op: "pc-stations", JSON: len(args) == 2}, nil
+	case "用":
+		if len(args) != 2 || len(args[1]) != 1 || args[1][0] < '1' || args[1][0] > '3' {
+			return pcCommand{}, errNoTurn
+		}
+		return pcCommand{Op: "select", Slot: int(args[1][0] - '0')}, nil
+	case "status":
+		for _, opt := range args[1:] {
+			if opt != "--json" {
+				return pcCommand{}, errNoTurn
+			}
+		}
+		return pcCommand{Op: "pc-status", Slot: c.Slot, JSON: len(args) > 1}, nil
 	case "jobs":
 		if len(args) != 1 {
 			return pcCommand{}, errNoTurn

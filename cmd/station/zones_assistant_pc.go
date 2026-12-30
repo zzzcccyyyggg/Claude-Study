@@ -19,7 +19,7 @@ type assistantPCInput struct {
 type pcFirstHop struct{}
 
 // Translate before reserving history space or marking the request in flight.
-// The durable event is exactly the authorized compute/wait/cancel action.
+// The durable event is exactly the authorized compute/wait/cancel or select action.
 // Replay consumes its recorded outcome and never repeats an external call.
 func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 	bad := func() (zoneInput, error) { return zoneInput{}, errNoTurn }
@@ -60,8 +60,12 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return bad()
 		}
 		switch cmd.Op {
-		case "jobs":
-			return zoneInput{Op: "jobs", Slot: cmd.Slot}, nil
+		case "jobs", "select", "pc-stations", "pc-status":
+			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot}
+			if cmd.JSON {
+				out.Mode = "json"
+			}
+			return out, nil
 		case "compute":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
 				return bad()

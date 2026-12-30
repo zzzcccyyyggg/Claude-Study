@@ -31,7 +31,7 @@
 | `pc 站` | 1 | 0 | 原版三站列表、未配对及暂停状态 |
 | `pc 用` | 2 | 1 | 原版选择与未完成任务保护 |
 
-通过[助手与算力站交接](ASSISTANT-PC.md)可单独测试本轮入件的 `pc run`、`pc wait` 和 `pc cancel`。该入口的参数解析与下表的站端任务执行分开核验。
+通过[助手选站](ASSISTANT-STATIONS.md)测试 `pc 站`、`pc 用` 和 `pc status`。通过[助手与算力站交接](ASSISTANT-PC.md)可单独测试本轮入件的 `pc run`、`pc jobs`、`pc wait` 和 `pc cancel`。该入口的参数解析与下表的站端任务执行分开核验。
 
 ## 34 项固定任务
 
