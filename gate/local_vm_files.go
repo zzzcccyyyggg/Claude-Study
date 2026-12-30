@@ -3,9 +3,30 @@ package gate
 import (
 	"errors"
 	"slices"
+	"strings"
 	"wscompute/proto"
 	"wscompute/vmagent"
 )
+
+// EnableLocalToolReceipts opts the disposable local VM into synthetic
+// toolchain records before AttachLocal. Neither a received capability nor a
+// policy message can enable this exception to the real stream requirement.
+func (r *Replay) EnableLocalToolReceipts() {
+	if r.peer == nil && r.control == nil && r.State.Paired {
+		r.localToolReceipts = true
+	}
+}
+
+func (r *Replay) localToolChannel(st proto.PcStatus) bool {
+	return r.localToolReceipts && r.control == nil && r.peer != nil && r.State.Paired &&
+		st.StreamSupported && st.VMFilesSupported && !st.VMExecSupported &&
+		slices.Contains(r.peer.sess.Caps, "vm-toolchain")
+}
+
+func localReceiptID(id string) bool {
+	key, guest := strings.CutPrefix(id, "vm-")
+	return guest && validJob.MatchString(key)
+}
 
 // PublishLocalVMFileRegion keeps the fixed-job and guest-file grants on
 // an explicitly paired local slot. It cannot enable a missing tier or

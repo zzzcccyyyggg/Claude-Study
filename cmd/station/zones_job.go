@@ -95,6 +95,9 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 			}
 		}
 	}
+	if owner != nil {
+		result = append(result, z.pcToolJobs(ctx, owner, slot.Slot)...)
+	}
 	return row{"action": "jobs", "work": z.work, "slot": slot.Slot, "jobs": result}, nil
 }
 

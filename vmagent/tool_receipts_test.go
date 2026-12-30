@@ -53,3 +53,30 @@ func TestOfflineReceipts(t *testing.T) {
 		t.Fatal("unexpected installation")
 	}
 }
+
+func TestToolchainListArchiveReceipts(t *testing.T) {
+	pins := []vmproto.ToolchainPin{
+		{ID: "java@21", Version: "21.1", SHA256: "hash"},
+		{ID: "go@1.26", Version: "1.26.11", SHA256: "hash"},
+		{ID: "gradle@8", Version: "8.10", SHA256: "hash"},
+		{ID: "node@22", Version: "22.0", SHA256: "new"},
+	}
+	receipts := []archiveToolReceipt{
+		{ID: "go@1.26", Version: "1.26.10", SHA256: "different"},
+		{ID: "node@20", Version: "20.1", SHA256: "retired"},
+		{ID: "node@22", Version: "22.0", SHA256: "old"},
+		{ID: "java@21", Version: "21.1", SHA256: "hash"},
+		{ID: "go@1.19", Version: "1.19.3", SHA256: "past"},
+	}
+	want := strings.Join([]string{
+		"java@21  已安装 21.1",
+		"go@1.26  已安装 1.26.10，可更新到 1.26.11",
+		"gradle@8  可安装 8.10",
+		"node@22  已安装 22.0，可更新到 22.0",
+		"go@1.19  已安装 1.19.3（该系列已退出固定清单）",
+		"node@20  已安装 20.1（该系列已退出固定清单）",
+	}, "\n")
+	if got := listArchiveTools(pins, receipts); got != want {
+		t.Fatalf("list:\n%s", got)
+	}
+}

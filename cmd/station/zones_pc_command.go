@@ -51,6 +51,12 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		}
 		c.Op = "pc-tasks"
 		return c, nil
+	case "toolchain":
+		if _, err := pcToolRequest(args[1:]); err != nil {
+			return pcCommand{}, err
+		}
+		c.Op, c.Params = "pc-toolchain", args[1:]
+		return c, nil
 	case "sync":
 		return parsePCSync(c, args[1:], files)
 	case "vm":
@@ -86,7 +92,11 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		c.Op = "jobs"
 		return c, nil
 	case "wait", "cancel":
-		// VM jobs are managed on a separate channel.
+		// The temporary guest exposes only this turn's toolchain receipts.
+		if staged && args[0] == "wait" && len(args) == 2 && pcToolID(args[1]) {
+			c.Op, c.Params = "pc-tool-wait", args[1:]
+			return c, nil
+		}
 		if len(args) != 2 || !slotJobID.MatchString(args[1]) || args[1] == "--bg" || strings.HasPrefix(args[1], "vm-") {
 			return pcCommand{}, errNoTurn
 		}

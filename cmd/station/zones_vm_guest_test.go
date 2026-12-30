@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -25,7 +26,7 @@ func zoneGuestTestLink(t *testing.T) (*nativeLink, func()) {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeGuest)
-	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-project-sync", "vm-files"}) {
+	if !n.available() || n.state.VMState != "off" || !slices.Equal(n.session.Caps, []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files"}) {
 		t.Fatal(n.state, n.session.Caps)
 	}
 	return n, closeGuest
@@ -67,7 +68,7 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 		if native {
 			allowed = append(allowed, "native")
 		}
-		if err := n.session.Send(packet(t, "policy", 0, proto.Policy{Allowed: allowed, Region: region})); err != nil {
+		if err := n.applyPolicy(packet(t, "policy", 0, proto.Policy{Allowed: allowed, Region: region})); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,10 +89,13 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 	set(true, &proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"})
 	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "", "configuring", "running")
 	zoneGuestControl(t, n, "sync.project", struct{}{}, "bad_request")
-	for _, op := range []string{"exec", "exec.read", "toolchain", "vm.desktop.open"} {
+	zoneGuestControl(t, n, "toolchain", struct{}{}, "bad_request")
+	zoneGuestControl(t, n, "exec.read", struct{}{}, "bad_request")
+	for _, op := range []string{"exec", "exec.start", "exec.signal", "wait", "cancel", "toolchain.start", "vm.desktop.open"} {
 		zoneGuestControl(t, n, op, struct{}{}, "disabled")
 	}
-	for _, bad := range []string{"put.atomic:1:/home/dev/../x", "get.sized:/home/dev/.pc/private", "put.atomic:1:/tmp/a", "other"} {
+	for _, bad := range []string{"put.atomic:1:/home/dev/../x", "get.sized:/home/dev/.pc/private", "put.atomic:1:/tmp/a", "other",
+		"get.sized:/home/dev/.pc/offline-tools/tools-fixture.json", "put.atomic:1:/home/dev/.pc/offline-tools/tools-fixture.json"} {
 		refused(bad)
 	}
 	stream, err := n.streams.Open(ctx, "put.atomic:8:/home/dev/半份")
@@ -104,6 +108,8 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 	zoneGuestControl(t, n, "vm.stop", struct{}{}, "busy")
 	set(false, nil)
 	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "disabled")
+	zoneGuestControl(t, n, "toolchain", map[string]string{"op": "list"}, "disabled")
+	zoneGuestControl(t, n, "exec.read", map[string]string{"id": "vm-abcdefghijklmnopqrstuvwxyz"}, "disabled")
 	if _, e := stream.Read(make([]byte, 1)); e == nil || errors.Is(e, io.EOF) {
 		t.Fatal("revoked transfer did not reset", e)
 	}
@@ -281,5 +287,46 @@ func TestZoneVMGuestCloseInFlight(t *testing.T) {
 	}
 	if _, e = os.Stat(roots[0]); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("guest directory not removed", e)
+	}
+}
+
+func TestZoneVMGuestPolicyBeforeNextFile(t *testing.T) {
+	n, _ := zoneGuestTestLink(t)
+	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "", "starting", "running")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	const target = "put.atomic:1:/home/dev/permission.bin"
+	set := func(tiers ...string) {
+		t.Helper()
+		if err := n.applyPolicy(packet(t, "policy", 0, proto.Policy{Allowed: tiers})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No intervening control request may be needed to flush a policy.
+	for i := range 20 {
+		set("task")
+		s, err := n.streams.Open(ctx, target)
+		var refused *mux.RefusedError
+		if s != nil || !errors.As(err, &refused) {
+			t.Fatal("revoked", i, err)
+		}
+		set("task", "native")
+		s, err = n.streams.Open(ctx, target)
+		if err != nil {
+			t.Fatal("restored", i, err)
+		}
+		data := []byte{byte(i)}
+		sum := sha256.Sum256(data)
+		if _, err := s.Write(append(data, sum[:]...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		ack, err := io.ReadAll(s)
+		s.Close()
+		if err != nil || string(ack) != "{\"size\":1}\n" {
+			t.Fatal(i, string(ack), err)
+		}
 	}
 }

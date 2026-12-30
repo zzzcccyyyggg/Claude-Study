@@ -271,7 +271,7 @@ func (s *localSlot) ensureCopyGuest(ctx context.Context, t *labTask) (proto.PcSt
 		if err = ctx.Err(); err != nil {
 			return st, err
 		}
-		if err = s.call(t, "vm.ensure", struct{}{}, &struct{}{}); err != nil {
+		if err = s.nativeRequest(ctx, t, "vm.ensure", struct{}{}, &struct{}{}); err != nil {
 			return st, err
 		}
 		st = s.gateway.LocalStatus()

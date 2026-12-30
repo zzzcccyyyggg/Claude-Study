@@ -156,7 +156,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 					guest.cancelLocked()
 					guest.mu.Unlock()
 				}
-				if err := guest.session.Send(m); err != nil {
+				if err := guest.applyPolicy(m); err != nil {
 					guest.session.Close()
 				}
 			}

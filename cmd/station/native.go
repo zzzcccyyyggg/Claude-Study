@@ -43,13 +43,31 @@ func inheritedPipe(s string) (*os.File, error) {
 }
 
 type nativeLink struct {
-	session *proto.Session
-	streams *mux.Session
-	copies  map[string]context.CancelFunc
-	mu      sync.Mutex
-	state   proto.StationStatus
-	pending map[uint64]string
-	offline bool
+	session       *proto.Session
+	streams       *mux.Session
+	copies        map[string]context.CancelFunc
+	mu            sync.Mutex
+	state         proto.StationStatus
+	pending       map[uint64]string
+	offline       bool
+	policyApplied <-chan struct{}
+}
+
+// The station loop is the sole policy writer. The in-process guest processes
+// control and file streams independently, so wait for it to apply the grant
+// before dispatching another operation. No new message goes over the wire.
+func (n *nativeLink) applyPolicy(m proto.Msg) error {
+	if err := n.session.Send(m); err != nil || n.policyApplied == nil {
+		return err
+	}
+	select {
+	case <-n.policyApplied:
+		return nil
+	case <-n.session.Done():
+		return net.ErrClosed
+	case <-time.After(5 * time.Second):
+		return errors.New("local guest policy timed out")
+	}
 }
 
 func connectNative(c net.Conn) (*nativeLink, error) {

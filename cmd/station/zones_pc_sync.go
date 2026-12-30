@@ -81,16 +81,12 @@ func pcSyncFiles(files []labFile, git bool) (pcSyncSource, error) {
 }
 
 func (z *zoneSession) pcSync(ctx context.Context, q zoneInput) (row, error) {
-	if !z.vmEnabled || z.replaying || z.history != nil || z.store != nil || ctx.Err() != nil || len(q.Params) != 1 || q.Params[0]+"/" != nativeInput {
+	if len(q.Params) != 1 || q.Params[0]+"/" != nativeInput {
 		return nil, errNoTurn
 	}
-	t, n, err := z.pcFolderOwner(q)
-	if err != nil || !t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" || t.output != nil || t.decision != nil {
-		return nil, errNoTurn
-	}
-	slot, err := z.manager.RouteVMFiles(z.comm, t.work, q.Slot)
-	if err != nil || slot.Slot != n {
-		return nil, errNoTurn
+	t, n, err := z.pcGuestOwner(ctx, q)
+	if err != nil {
+		return nil, err
 	}
 	src, err := pcSyncFiles(t.inputs, strings.HasSuffix(q.Mode, "git"))
 	if err != nil {
@@ -271,7 +267,9 @@ func (s *localSlot) sendPCProject(ctx context.Context, task *labTask, project st
 		tx := s.unfinished
 		v.ops = append(v.ops, "abort")
 		var r vmproto.ProjectSyncResult
-		err := s.call(task, "sync.project", vmproto.ProjectSyncRequest{Op: "abort", Project: tx.project, ID: tx.id}, &r)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		err := s.nativeRequest(cleanup, task, "sync.project", vmproto.ProjectSyncRequest{Op: "abort", Project: tx.project, ID: tx.id}, &r)
 		if err != nil && !strings.HasPrefix(err.Error(), "sync_expired ") {
 			return err
 		}
@@ -294,7 +292,7 @@ func (s *localSlot) sendPCProject(ctx context.Context, task *labTask, project st
 		}
 		q.Project, q.ID = project, tx.id
 		v.ops = append(v.ops, q.Op)
-		err := s.call(task, "sync.project", q, &r)
+		err := s.nativeRequest(ctx, task, "sync.project", q, &r)
 		return r, err
 	}
 	if _, err := call(vmproto.ProjectSyncRequest{Op: "begin"}); err != nil {

@@ -15,13 +15,14 @@ import (
 // Replay joins the recovered message handlers for offline client verification.
 // In the product, the station keeps the job list and handles sync requests.
 type Replay struct {
-	State     Snapshot
-	Jobs      []proto.ActiveJob
-	window    requestWindow
-	store     vmagent.MemoryProjects
-	peer      *Gate
-	control   *control
-	transfers transfers
+	State             Snapshot
+	Jobs              []proto.ActiveJob
+	window            requestWindow
+	store             vmagent.MemoryProjects
+	peer              *Gate
+	control           *control
+	transfers         transfers
+	localToolReceipts bool
 }
 
 // AttachLocal is explicit test wiring. A station fixture stands in for the
@@ -120,7 +121,11 @@ func (r *Replay) status() proto.PcStatus {
 		snap.StreamActive = false
 	}
 	r.peer.mu.Unlock()
-	return snap.Status()
+	st := snap.Status()
+	if r.localToolChannel(st) {
+		st.VMToolchainSupported = true
+	}
+	return st
 }
 
 func (r *Replay) Handle(m proto.Msg) (proto.Msg, error) {
@@ -213,11 +218,15 @@ func (r *Replay) dispatch(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 			return fail("vm_off", "虚拟机尚未就绪")
 		}
 		if m.T == "toolchain" {
+			local := r.localToolChannel(st)
+			if local && !slices.Contains(st.Effective, "task") {
+				return fail("disabled", "当前不允许离线工具链")
+			}
 			var q vmproto.ToolchainRequest
-			if station.DecodeStrict(m.Body, &q) != nil || q.Validate() != nil {
+			if station.DecodeStrict(m.Body, &q) != nil || local && q.ValidateClient() != nil || !local && q.Validate() != nil {
 				return fail("bad_request", "虚拟机工具链版本、校验值或系统包参数不匹配")
 			}
-			if (q.Op == "add" || q.Op == "apt") && !st.StreamConnected {
+			if (q.Op == "add" || q.Op == "apt") && !st.StreamConnected && !local {
 				return fail("offline", "虚拟机流连接尚未就绪")
 			}
 		} else {
@@ -228,11 +237,12 @@ func (r *Replay) dispatch(ctx context.Context, m proto.Msg) (proto.Msg, error) {
 		}
 		return r.peer.forwardContext(ctx, m)
 	case "exec.read":
-		if r.peer == nil || !st.VMExecSupported || !slices.Contains(st.Effective, "native") {
+		local := r.localToolChannel(st) && slices.Contains(st.Effective, "task") && st.VMState == "running"
+		if r.peer == nil || !slices.Contains(st.Effective, "native") || !(st.VMExecSupported || local) {
 			return fail("denied", "没有可读取的虚拟机任务")
 		}
 		var read vmproto.ExecRead
-		if m.Decode(&read) != nil || read.Validate() != nil {
+		if m.Decode(&read) != nil || read.Validate() != nil || local && !localReceiptID(read.ID) {
 			return fail("bad_request", "输出参数无效")
 		}
 		return r.peer.forwardContext(ctx, m)

@@ -143,18 +143,11 @@ func (j *LocalJobs) tools(q vmproto.ToolchainRequest) (string, int) {
 	idx := slices.IndexFunc(t.Tools, func(p archiveToolReceipt) bool { return p.ID == q.Tool })
 	switch q.Op {
 	case "list":
-		var rows []string
-		for _, p := range t.Tools {
-			rows = append(rows, fmt.Sprintf("%s  %s", p.ID, p.Version))
+		pins, err := vmproto.Catalog(runtime.GOARCH)
+		if err != nil {
+			return "工具链清单不可用", 1
 		}
-		for _, p := range t.Apt.Packages {
-			rows = append(rows, "apt  "+p)
-		}
-		slices.Sort(rows)
-		if len(rows) == 0 {
-			return "没有工具链安装记录", 0
-		}
-		return strings.Join(rows, "\n"), 0
+		return listArchiveTools(pins, t.Tools), 0
 	case "rm":
 		if idx < 0 {
 			return "没有这个工具链的安装记录", 1
@@ -224,4 +217,33 @@ func (j *LocalJobs) toolchainStart(id string, q vmproto.ToolchainRequest) (proto
 	j.prune()
 	j.notify()
 	return job, nil
+}
+
+// The archive list follows the installed guest's catalog in order. Debian
+// package receipts have a separate inventory. A changed checksum alone is
+// sufficient to offer an update, even if the displayed version is unchanged.
+func listArchiveTools(pins []vmproto.ToolchainPin, installed []archiveToolReceipt) string {
+	receipts := make(map[string]archiveToolReceipt, len(installed))
+	for _, r := range installed {
+		receipts[r.ID] = r
+	}
+	rows := make([]string, 0, len(pins)+len(installed))
+	for _, p := range pins {
+		r, found := receipts[p.ID]
+		switch {
+		case !found:
+			rows = append(rows, fmt.Sprintf("%s  可安装 %s", p.ID, p.Version))
+		case r.Version == p.Version && r.SHA256 == p.SHA256:
+			rows = append(rows, fmt.Sprintf("%s  已安装 %s", p.ID, r.Version))
+		default:
+			rows = append(rows, fmt.Sprintf("%s  已安装 %s，可更新到 %s", p.ID, r.Version, p.Version))
+		}
+		delete(receipts, p.ID)
+	}
+	var retired []string
+	for _, r := range receipts {
+		retired = append(retired, fmt.Sprintf("%s  已安装 %s（该系列已退出固定清单）", r.ID, r.Version))
+	}
+	slices.Sort(retired)
+	return strings.Join(append(rows, retired...), "\n")
 }

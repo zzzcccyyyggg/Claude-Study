@@ -112,21 +112,38 @@ func (z *zoneSession) canStopGuest(t *zoneTurn, s *localSlot) bool {
 	return true
 }
 
-func (z *zoneSession) pcVM(ctx context.Context, q zoneInput) (row, error) {
+func (z *zoneSession) pcGuestOwner(ctx context.Context, q zoneInput) (*zoneTurn, int, error) {
 	if !z.vmEnabled || z.replaying || z.history != nil || z.store != nil || ctx.Err() != nil {
-		return nil, errNoTurn
+		return nil, 0, errNoTurn
 	}
 	t, n, err := z.pcFolderOwner(q)
-	if err != nil || !t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" || t.output != nil || t.decision != nil {
-		return nil, errNoTurn
+	if err != nil {
+		return nil, 0, errNoTurn
+	}
+	// Reading an existing receipt must not depend on being able to start
+	// another job. Ownership and both current permissions still apply.
+	if q.Op != "pc-tool-wait" && (!t.canCompute || t.job != nil || t.stationJobID != "" || t.stationAnswer != "" || t.output != nil || t.decision != nil) {
+		return nil, 0, errNoTurn
 	}
 	slot, err := z.manager.RouteVMFiles(z.comm, t.work, q.Slot)
 	if err != nil || slot.Slot != n {
-		return nil, errNoTurn
+		return nil, 0, errNoTurn
+	}
+	return t, n, nil
+}
+
+func (z *zoneSession) pcVM(ctx context.Context, q zoneInput) (row, error) {
+	t, n, err := z.pcGuestOwner(ctx, q)
+	if err != nil {
+		return nil, err
 	}
 	s := z.slots[n]
+	if s == nil || !s.vmEnabled || s.proxy != nil || !vmFilesAllowed(s.gateway.LocalStatus()) {
+		return nil, errNoTurn
+	}
 	st := s.pcStageFor(t.id)
-	if st == nil || st.job != "" || !s.vmEnabled || s.proxy != nil || !vmFilesAllowed(s.gateway.LocalStatus()) {
+	toolStop := q.Op == "pc-vm-stop" && s.hasPCReceipt(t.id)
+	if (st == nil && !toolStop) || (st != nil && st.job != "") {
 		return nil, errNoTurn
 	}
 	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -139,7 +156,7 @@ func (z *zoneSession) pcVM(ctx context.Context, q zoneInput) (row, error) {
 	case "pc-get":
 		return z.collectVMResult(run, t, n, s, st, q)
 	case "pc-vm-stop":
-		if len(st.guests) == 0 || !z.canStopGuest(t, s) {
+		if (!toolStop && len(st.guests) == 0) || !z.canStopGuest(t, s) {
 			return nil, errNoTurn
 		}
 		task, err := s.vmFiles(run, "stop", "", nil)

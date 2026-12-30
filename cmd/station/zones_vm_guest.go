@@ -16,24 +16,25 @@ import (
 	"wscompute/vmproto"
 )
 
-// A file-only guest lives as long as its explicitly enabled local station.
+// A disposable guest lives as long as its explicitly enabled local station.
 // Power cycling replaces its setup session but keeps the same private disk.
 // The only two endpoints are the control connection and mux file streams.
 type zoneVMGuest struct {
-	area   *vmagent.FileArea
-	disk   *vmagent.DiskProjects
-	jobs   *vmagent.LocalJobs
-	guest  *vmagent.GuestSession
-	power  *station.Power
-	region proto.WorkspaceRegion
-	grants grants
+	area          *vmagent.FileArea
+	disk          *vmagent.DiskProjects
+	jobs          *vmagent.LocalJobs
+	guest         *vmagent.GuestSession
+	power         *station.Power
+	region        proto.WorkspaceRegion
+	grants        grants
+	policyApplied chan<- struct{}
 
 	mu     sync.Mutex
 	copies map[uint32]context.CancelFunc
 }
 
 func zoneVMFileCapabilities() []string {
-	return []string{"stream", "workspace-region", "vm-project-sync", "vm-files"}
+	return []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files"}
 }
 
 func openZoneVMGuest() (*nativeLink, func(), error) {
@@ -60,6 +61,19 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 		return nil, nil, err
 	}
 	jobs := vmagent.NewLocalJobs(disk, history)
+	closeDisk := func() {
+		jobs.Close()
+		history.Close()
+		area.Close()
+		disk.Close()
+		os.RemoveAll(root)
+	}
+	// Same synthetic receipts as the offline operator panel. A power cycle
+	// replaces the session only, so removing a receipt survives a restart.
+	if err = jobs.SeedToolReceipts([]string{"go@1.26"}, []string{"jq"}); err != nil {
+		closeDisk()
+		return nil, nil, err
+	}
 	profile := station.DesktopProfile{
 		Host:   station.HostFacts{CPUCount: 4, MemoryMB: 8192, FreeBytes: 32 << 30, HasDisk: true},
 		Region: proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"},
@@ -68,6 +82,8 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 	g := &zoneVMGuest{area: area, disk: disk, jobs: jobs, region: profile.Region, grants: grants{native: true},
 		power: station.NewPower(profile, initial, time.Now()), copies: make(map[uint32]context.CancelFunc)}
 
+	applied := make(chan struct{})
+	g.policyApplied = applied
 	left, right := net.Pipe()
 	local := mux.New(left, mux.Config{Initiator: true, WriteTimeout: 30 * time.Second})
 	remote := mux.New(right, mux.Config{WriteTimeout: 30 * time.Second})
@@ -89,17 +105,14 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 		local.Close()
 		remote.Close()
 		<-done
-		jobs.Close()
-		history.Close()
-		area.Close()
-		disk.Close()
-		os.RemoveAll(root)
+		closeDisk()
 	})
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	link.streams = local
+	link.policyApplied = applied
 	return link, cleanup, nil
 }
 
@@ -130,6 +143,13 @@ func (g *zoneVMGuest) serve(ms *mux.Session) {
 		m, e := sess.Recv()
 		if e != nil || g.handle(ctx, sess, m) != nil {
 			return
+		}
+		if m.T == "policy" && g.policyApplied != nil {
+			select {
+			case g.policyApplied <- struct{}{}:
+			case <-ms.Done():
+				return
+			}
 		}
 	}
 }
@@ -194,6 +214,7 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		}
 		if !next.native {
 			g.grants = next
+			g.jobs.SetNativeAllowed(false)
 			for _, cancel := range g.copies {
 				cancel()
 			}
@@ -208,6 +229,9 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			return nil
 		}
 		g.grants = next
+		if next.native {
+			g.jobs.SetNativeAllowed(true)
+		}
 		if p.Region != nil && *p.Region != g.region {
 			states, err = g.power.SetRegion(time.Now(), *p.Region)
 			if err != nil {
@@ -233,6 +257,39 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			}
 			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies)})
 		}
+	case "toolchain", "exec.read":
+		if !g.grants.native {
+			return sendFailure(s, m.ID, "disabled", "当前不允许查询离线工具链")
+		}
+		if g.guest == nil || g.power.State() != "running" {
+			return sendFailure(s, m.ID, "vm_off", "虚拟机尚未就绪")
+		}
+		if m.ID == 0 {
+			return sendFailure(s, m.ID, "bad_request", "工具链请求编号无效")
+		}
+		if m.T == "toolchain" {
+			var q vmproto.ToolchainRequest
+			// The station accepts the PC catalog. The older guest then
+			// independently checks its own pins in toolchain.start.
+			if station.DecodeStrict(m.Body, &q) != nil || q.ValidateClient() != nil {
+				return sendFailure(s, m.ID, "bad_request", "工具链参数无效")
+			}
+		} else {
+			var q vmproto.ExecRead
+			if station.DecodeStrict(m.Body, &q) != nil || q.Validate() != nil {
+				return sendFailure(s, m.ID, "bad_request", "工具链输出参数无效")
+			}
+			if !g.hasToolReceipt(q.ID) {
+				return sendFailure(s, m.ID, "not_found", "没有这个工具链回执")
+			}
+		}
+		// The local adapter creates a completed receipt synchronously.
+		// Never forward arbitrary command, signal, or owner operations.
+		reply, e := g.jobs.StationRequest(ctx, vmproto.Msg(m), nil)
+		if e != nil {
+			return sendFailure(s, m.ID, "internal", "离线工具链回执不可用")
+		}
+		return s.Send(proto.Msg(reply))
 	case "sync.project":
 		if !g.grants.native {
 			return sendFailure(s, m.ID, "disabled", "当前不允许项目同步")
@@ -265,10 +322,11 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			return sendFailure(s, m.ID, "sync", "项目同步失败")
 		}
 	case "jobs":
-		// nativeLink.pump adds the station's fixed jobs. This guest never runs jobs.
+		// Only nativeLink.pump's fixed jobs are public. Tool receipts are
+		// private and can only be read by their returned job ID.
 		result = map[string][]proto.ActiveJob{"jobs": {}}
 	default:
-		return sendFailure(s, m.ID, "disabled", "仅支持离线开关机和文件传输")
+		return sendFailure(s, m.ID, "disabled", "离线客机不支持此操作")
 	}
 	if err != nil {
 		var power *station.PowerError
@@ -293,6 +351,15 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		return err
 	}
 	return s.Send(reply)
+}
+
+func (g *zoneVMGuest) hasToolReceipt(id string) bool {
+	for _, job := range g.jobs.List(false) {
+		if job.ID == id && job.Task == "虚拟机工具链" && (job.State == "done" || job.State == "failed") {
+			return true
+		}
+	}
+	return false
 }
 
 // A caller can issue stop as soon as it reads the final FIN or refusal.

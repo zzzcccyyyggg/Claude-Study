@@ -129,7 +129,15 @@ func TestGuestToolchainStartReturnsAck(t *testing.T) {
 	if x := guestCall(t, g, "toolchain.start", q, ""); x != nil {
 		t.Fatal(x)
 	}
-	if text, status := readAll(t, j, q.ID); status.Code != 0 || !strings.Contains(text, "没有工具链") {
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) != 10 {
+		t.Fatal(err)
+	}
+	var want strings.Builder
+	for _, p := range pins {
+		fmt.Fprintf(&want, "%s  可安装 %s\n", p.ID, p.Version)
+	}
+	if text, status := readAll(t, j, q.ID); status.Code != 0 || text != want.String() {
 		t.Fatal(text, status)
 	}
 	guestCall(t, g, "toolchain.start", q, "exists")

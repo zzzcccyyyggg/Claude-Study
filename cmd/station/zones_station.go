@@ -30,6 +30,7 @@ type localSlot struct {
 	folders    []stationFolder
 	stages     []*pcStage
 	unfinished *pcSyncSession
+	toolJobs   []pcToolReceipt
 }
 
 func openLocalSlot() (*localSlot, error) { return openSlotWithTools("") }
@@ -162,6 +163,10 @@ type labTask struct {
 }
 
 func (s *localSlot) call(t *labTask, kind string, q, v any) error {
+	return s.callPC(t, kind, q, v, false)
+}
+
+func (s *localSlot) callPC(t *labTask, kind string, q, v any, distinguishRateLimit bool) error {
 	s.seq++
 	m, e := proto.NewMsg(kind, s.seq, q)
 	if e != nil {
@@ -179,6 +184,9 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 	if r.T == "error" {
 		var body proto.ErrorBody
 		if r.Decode(&body) == nil {
+			if body.Code == "busy" && distinguishRateLimit && body.Msg == "每秒请求过多，请稍后再试" {
+				return errPCRate
+			}
 			if body.Code == "busy" {
 				return gate.ErrLocalBusy
 			}
