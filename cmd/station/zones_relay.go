@@ -40,6 +40,7 @@ type stationCall struct {
 	Op, ID                       string
 	Region                       proto.WorkspaceRegion
 	Background, Interrupt, Claim bool
+	ImageBatch                   bool
 	Task                         string
 	Inputs                       []labFile
 	Params                       []string
@@ -106,6 +107,10 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		out.Put, err = s.putPCFiles(ctx, c.ID, c.Inputs, c.Params, c.Force)
 	case "pc-mv", "pc-rm":
 		out.Change, err = s.managePC(ctx, c)
+	case "pc-image-stage":
+		if s.pcStageFor(c.ID) != nil {
+			out.Bound = 1
+		}
 	case "pc-plan":
 		out.Bound, err = s.pcPlan(c.ID, c.Task, c.Params)
 	case "folder":
@@ -117,7 +122,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		out.Jobs, err = s.list(ctx)
 	case "forget":
 		s.forget(c.ID)
-	case "wait", "cancel":
+	case "wait", "cancel", "collect-image":
 		if c.Interrupt {
 			ctx = context.WithValue(ctx, receiveInterrupt{}, true)
 		}
@@ -133,7 +138,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 		} else if c.Batch != s.seq+1 || c.First != 0 {
 			return stationReply{}, errRestore
 		}
-		attempt := &uploadAttempt{request: c.ID, sources: c.Sources, batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
+		attempt := &uploadAttempt{imageBatch: c.ImageBatch, request: c.ID, sources: c.Sources, batch: c.Batch, first: c.First, interrupt: c.Interrupt, resuming: c.Resuming, restarted: c.Restarted}
 		if c.Claim {
 			attempt.begin = begin
 		}
@@ -217,7 +222,7 @@ func (s *localSlot) remoteRun(ctx context.Context, background bool, a *uploadAtt
 	}
 	budget, _ := ctx.Value(stationResultBudget{}).(int64)
 	c := stationCall{Op: "run", ID: a.request, Claim: a.begin != nil, Background: background, Task: kind,
-		Inputs: files, Sources: a.sources, Params: params, Budget: budget, Interrupt: a.interrupt, Resuming: a.resuming, Restarted: a.restarted, Batch: a.batch, First: a.first}
+		Inputs: files, ImageBatch: a.imageBatch, Sources: a.sources, Params: params, Budget: budget, Interrupt: a.interrupt, Resuming: a.resuming, Restarted: a.restarted, Batch: a.batch, First: a.first}
 	v, e := s.remote(c, a.begin)
 	return v.Job, e
 }

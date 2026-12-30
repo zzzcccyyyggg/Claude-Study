@@ -17,9 +17,10 @@ const historyCount = 512
 const zoneRevision = 13
 
 type recordedJob struct {
-	Job     labTask
-	Failed  bool
-	Members []labTask `json:"Members,omitempty"`
+	Job         labTask
+	Failed      bool
+	Members     []labTask `json:"Members,omitempty"`
+	ImageStates []string  `json:"ImageStates,omitempty"`
 }
 type zoneRecord struct {
 	// Older snapshots used different stop semantics. Replay their original
@@ -277,7 +278,7 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
-	if q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
+	if q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
 		q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
 		return nil, errNoTurn
 	}
@@ -370,7 +371,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	if z.store != nil && sensitiveEvent(q) {
 		return nil, errHistorySensitive
 	}
-	resultEvent := q.Op == "pc-get" || q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
+	resultEvent := q.Op == "pc-image-batch" || q.Op == "pc-get" || q.Op == "wait" || (q.Op == "act" || q.Op == "compute") && q.Task != ""
 	if z.history != nil && !readOnlyZoneEvent(q) && (z.store != nil || resultEvent || q.Mode == "background" || z.tracksStationJobs()) {
 		budget, ok := z.eventBudget(q)
 		if !ok {

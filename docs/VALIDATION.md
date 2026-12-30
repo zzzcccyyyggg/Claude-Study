@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 723 | 47 |
-| `python scripts/three_zones.py --all` | [完整 35 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表十四组流程 | 2383 | 107 |
+| `python scripts/three_zones.py --all` | [完整 36 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表十五组流程 | 2439 | 111 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 27 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 35 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 28 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 36 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 35 组。三次管理子进程替换不另计会话。
+`--all` 按下表顺序运行第 22 至 36 组。三次管理子进程替换不另计会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -34,7 +34,8 @@
 | 32 | [assistant_messages](ASSISTANT-MESSAGES.md) | 109 | 1 |
 | 33 | [assistant_replies](ASSISTANT-REPLIES.md) | 107 | 10 |
 | 34 | [assistant_multi_get](ASSISTANT-MULTI-GET.md) | 66 | 5 |
-| 35 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
+| 35 | [assistant_image_batch](ASSISTANT-IMAGE-BATCH.md) | 56 | 4 |
+| 36 | [native_targets](NATIVE-TARGETS.md) | 98 | 8 |
 
 ### 分别复测
 
@@ -53,6 +54,7 @@ python scripts/outputs.py
 python scripts/assistant.py
 python scripts/assistant_replies.py
 python scripts/assistant_multi_get.py
+python scripts/assistant_image_batch.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -113,6 +115,7 @@ python scripts/package_source.py
 | [integrated_route.py](../scripts/integrated_route.py) | 36 次交互。未读私聊的合成附件和说明合并派发，隔离区收回算力站成果。两次重启后只确认原私聊，群聊不能代领 |
 | [assistant.py](../scripts/assistant.py) | 40 次交互及一次进程重启，含自动派发、拒绝重复自检、原结果回传、切换模型和关闭失败 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 107 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
+| [assistant_image_batch.py](../scripts/assistant_image_batch.py) | 56 次交互、4 个外层会话。两张合成 PNG 在二号站分别生成 JPEG。核对任务归属、格式、尺寸和摘要。迁移通信区后先领竖图，重启后领横图，拒绝代领和重复确认。另见[图片批量](ASSISTANT-IMAGE-BATCH.md) |
 | [assistant_multi_get.py](../scripts/assistant_multi_get.py) | 66 次交互、5 个外层会话。二号站解包三份文件，助手用一次 [`pc get` 选取两份](ASSISTANT-MULTI-GET.md)。通信区迁移后先领 300 KiB 明细，整机迁移后再领摘要。核对两份文件的原始字节、逆序确认回执、未选文件和其他私聊的拒领结果 |
 | [cycle.py](../scripts/cycle.py) | 35 次交互，含私聊、群基线、算力站自检、进程重启、断线、窗口重试和故障退避 |
 | [delivery.py](../scripts/delivery.py) | 46 次交互及 3 次进程重启，覆盖分段位置、等待、失败保留与不确定送达 |
@@ -202,8 +205,12 @@ go test -count=1 -tags=stationmodels -run TestWindowsModel ./vmagent
 | 验收项目 | 结果 | 核对内容 |
 | --- | ---: | --- |
 | [管理命令本地调用](../cmd/station/zones_command_coverage_test.go) | 40 / 40 | 按主命令名去重，每项至少有一条成功示例。未穷尽子动作与实机分支 |
-| Go 回归 | 1,120 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
-| [多件取回，断网 Linux 客机](ASSISTANT-MULTI-GET.md) | 11 项专项测试，66 次交互 | amd64 普通用户。8 项取件测试和 3 项链接测试。22 字节摘要直接下载，300 KiB 明细分块校验。冷启动后倒序领取、分别确认，二号站没有重复提交 |
+| Go 回归 | 1,134 项顶层测试通过 | Windows amd64。跳过两个需要目录链接的顶层测试及一个符号链接子测试。子测试不重复计数 |
+| [图片批量，断网 Linux 客机](ASSISTANT-IMAGE-BATCH.md) | 17 项专项测试，56 次交互 | amd64 普通用户。3 项参数测试、11 项批量任务测试和 3 项链接测试。联调使用 4 个外层会话核对两份 JPEG 和逐件回执 |
+| [助手调用固定任务](ASSISTANT-PC.md#原版对照范围) | 444 / 444 | 原客户端和助手均接受 248 条、拒绝 196 条。另列 14 条边界差异。这里只核对命令和参数 |
+| [图片批量对照](ASSISTANT-IMAGE-BATCH.md#与原客户端核对) | 128 项 | 13 批、58 个语法拒绝、57 个本地边界。73 个任务中 2 个裁剪越界，65 张 PNG 和 6 张 JPEG 已逐件核对内容及归属 |
+| [旧版会话接续](ASSISTANT-IMAGE-BATCH.md#与原客户端核对) | 62 次交互，6 个会话 | 保留 `4bd203d` 的 10 条旧记录，增加 18 条新记录。管理进程重启两次，待领任务由 2 项变为 1 项。仅提交一次批量请求 |
+| [多件取回，断网 Linux 客机](ASSISTANT-MULTI-GET.md) | 11 项专项测试，66 次交互 | `4bd203d` 版，amd64 普通用户。8 项取件测试和 3 项链接测试。22 字节摘要直接下载，300 KiB 明细分块校验。冷启动后倒序领取、分别确认，二号站没有重复提交 |
 | [批量取回与拒绝](ASSISTANT-MULTI-GET.md) | 94 项 | 对照原版选择、显示和退出码 22 项。另有 72 项本地边界。12 组共 742 次交互、24 次冷启动，98 次直接传输和 1 次分块传输。包含部分来源缺失、全缺失重试、64 件领取和 65 件拒绝，成功取得的 99 份文件逐字节一致 |
 | [单件记录升级](ASSISTANT-MULTI-GET.md) | 200 次交互，12 个会话 | 保留 `4e1a528` 写入的 24 条记录和原回执。原仓与迁移副本分别按不同顺序领取，10 次确认成功，20 次重复确认被拒。两版都使用第 13 版事件 |
 | [断网 Linux 客机的文件通道专项](ASSISTANT-REPLIES.md#重复开启文件通道会怎样) | 30 项专项测试，107 次交互 | `4e1a528` 版的 amd64 普通用户验收，含 Windows 跳过的链接测试。核对重复开启、撤权再开启、两种目录迁移、5,049 字全文、群内已发段、私聊 ZIP 和成员撤权 |

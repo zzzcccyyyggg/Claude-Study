@@ -177,7 +177,13 @@ func (z *zoneSession) discardWithdrawn(prev, next workspace.Record) (int, int) {
 		}
 		if t.job != nil {
 			if s := z.slots[t.stationSlot]; s != nil {
-				s.forget(t.stationJobID)
+				if t.images != nil {
+					for id := range t.images.pending {
+						s.forget(id)
+					}
+				} else {
+					s.forget(t.stationJobID)
+				}
 			}
 		}
 		z.queue.Discard(id)

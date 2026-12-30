@@ -340,7 +340,14 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 			if t.job == nil {
 				continue
 			}
-			if r != z.zoneRoute || q.Op != "wait" || q.ID != t.stationJobID {
+			if t.images != nil {
+				n := len(t.images.pending)
+				if r == z.zoneRoute && q.Op == "wait" && t.images.pending[q.ID] {
+					n--
+				}
+				size += n * 8192
+				events += n * 3
+			} else if r != z.zoneRoute || q.Op != "wait" || q.ID != t.stationJobID {
 				events++ // wait is still outstanding
 			}
 			reserveResult(t.job.viaBackend)
@@ -358,6 +365,18 @@ func (z *zoneSession) eventBudget(q zoneInput) (int64, bool) {
 			size += 2 * (observation + 1024)
 		}
 		reserveResult(q.Op == "compute")
+	case q.Op == "pc-image-batch":
+		_, paths, err := splitPCImageArgs(q.Task, q.Params)
+		if err != nil {
+			return 0, false
+		}
+		reserveResult(true)
+		events += 2 * (len(paths) - 1)
+		size += len(paths) * 8192
+		if q.Mode == "background" {
+			events += 2 * len(paths)
+			size += len(paths) * 8192
+		}
 	case q.Op == "pc-get":
 		reserveResult(true)
 		if q.Mode != "" {

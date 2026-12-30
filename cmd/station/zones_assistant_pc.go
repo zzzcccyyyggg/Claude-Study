@@ -99,7 +99,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode += "r"
 			}
 			return out, nil
-		case "compute", "pc-run":
+		case "compute", "pc-run", "pc-image-batch":
 			if !t.canCompute || t.job != nil || t.stationAnswer != "" {
 				return bad()
 			}

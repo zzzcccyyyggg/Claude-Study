@@ -16,20 +16,25 @@ import (
 // bindings, then add a result only after collection. The supervisor keeps
 // these grants with the live folder, never in a workspace snapshot.
 type stationFolder struct {
-	job, request, batch string
-	inputs              []string
-	result              string
-	tree                bool
-	vmResults           map[string]pcStagedFile
+	job, request string
+	imageBatch   bool
+	batches      []folderBatch
+	results      []string
+	tree         string
+}
+
+type folderBatch struct {
+	dir    string
+	inputs []string
 }
 
 func (s *localSlot) recordFolder(id string, a *uploadAttempt, paths []string) {
 	if a.request == "" {
 		return
 	}
-	f := stationFolder{job: id, request: a.request, inputs: slices.Clone(paths)}
+	f := stationFolder{job: id, request: a.request, imageBatch: a.imageBatch}
 	if len(paths) > 0 {
-		f.batch = strings.TrimSuffix(batchDir(a.batch), "/")
+		f.batches = []folderBatch{{strings.TrimSuffix(batchDir(a.batch), "/"), slices.Clone(paths)}}
 	}
 	if len(s.folders) >= station.FixedHistory {
 		s.folders = slices.Delete(s.folders, 0, 1)
@@ -40,7 +45,11 @@ func (s *localSlot) recordFolder(id string, a *uploadAttempt, paths []string) {
 func (s *localSlot) folderResult(id, name string, tree bool) {
 	for i := len(s.folders) - 1; i >= 0; i-- {
 		if f := &s.folders[i]; f.job == id {
-			f.result, f.tree = name, tree
+			if tree {
+				f.tree = name
+			} else {
+				f.results = []string{name}
+			}
 			return
 		}
 	}
@@ -55,15 +64,44 @@ type pcFolderReply struct {
 	Member *labTask
 }
 
-func (f stationFolder) hasResult() bool { return f.result != "" || len(f.vmResults) != 0 }
+func (f stationFolder) hasResult() bool { return f.tree != "" || len(f.results) != 0 }
+
+func (f stationFolder) batchDir(rel string) bool {
+	return slices.ContainsFunc(f.batches, func(b folderBatch) bool { return b.dir == rel })
+}
 
 func (f stationFolder) contains(rel string) bool {
-	_, copied := f.vmResults[rel]
-	if copied || rel == "成果" && f.hasResult() {
-		return true
+	return rel == "" || rel == "成果" && f.hasResult() || slices.Contains(f.results, rel) ||
+		f.tree != "" && (rel == f.tree || strings.HasPrefix(rel, f.tree+"/")) ||
+		slices.ContainsFunc(f.batches, func(b folderBatch) bool {
+			return rel == "素材" || rel == b.dir || slices.Contains(b.inputs, rel)
+		})
+}
+
+// A batch has one turn but a separate job for each image. The job selected
+// by the workspace changes as waits arrive. Require that live binding before
+// joining the other image grants for this request on this slot.
+func (s *localSlot) folderFor(q pcFolderRequest) stationFolder {
+	if s == nil || q.Job == "" {
+		return stationFolder{}
 	}
-	return rel == "" || f.batch != "" && (rel == "素材" || rel == f.batch || slices.Contains(f.inputs, rel)) ||
-		f.result != "" && (rel == f.result || f.tree && strings.HasPrefix(rel, f.result+"/"))
+	i := slices.IndexFunc(s.folders, func(f stationFolder) bool {
+		return f.job == q.Job && f.request == q.Request
+	})
+	if i < 0 {
+		return stationFolder{}
+	}
+	f := s.folders[i]
+	if !f.imageBatch {
+		return f
+	}
+	for j, v := range s.folders {
+		if j != i && v.imageBatch && v.request == q.Request {
+			f.batches = append(f.batches, v.batches...)
+			f.results = append(f.results, v.results...)
+		}
+	}
+	return f
 }
 
 func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFolderReply, error) {
@@ -76,19 +114,23 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 		v, e := s.remote(stationCall{Op: "folder", Folder: &q, Budget: budget}, nil)
 		return v.Folder, e
 	}
-	var f stationFolder
-	if s != nil && q.Job != "" {
-		for _, v := range s.folders {
-			if v.job == q.Job && v.request == q.Request {
-				f = v
-				break
-			}
+	f := s.folderFor(q)
+	var staged *pcFolderReply
+	st := s.pcStageFor(q.Request)
+	if st != nil && (st.job == q.Job || st.job == "" && f.imageBatch) {
+		for name := range st.results {
+			f.results = append(f.results, name)
 		}
-	}
-	if st := s.pcStageFor(q.Request); st != nil && st.job == q.Job {
-		f.vmResults = st.results
 		if st.contains(rel) {
-			return s.stageWithResult(ctx, st, f, q)
+			if len(f.batches) == 0 || rel != "" && rel != "素材" {
+				return s.stageWithResult(ctx, st, f, q)
+			}
+			// An image batch can mix pc put paths and direct attachments.
+			// The two views share only the root and possibly 素材.
+			staged, err = s.stagedFolder(ctx, st, q)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if !f.contains(rel) {
@@ -100,13 +142,21 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 		if err != nil {
 			return nil, err
 		}
+		if staged != nil {
+			u.Files += staged.Usage.Files
+			u.Bytes += staged.Usage.Bytes
+			u.Dirs += staged.Usage.Dirs
+			if rel == "" && st.dirs["素材"] {
+				u.Dirs--
+			}
+		}
 		return &pcFolderReply{Usage: &u}, nil
 	case "pc-ls", "pc-get":
-		if q.Op == "pc-get" && (!f.tree || !strings.HasPrefix(rel, f.result+"/")) {
+		if q.Op == "pc-get" && (f.tree == "" || !strings.HasPrefix(rel, f.tree+"/")) {
 			return nil, errNoTurn
 		}
 		list := station.LsReply{Path: rel, Dir: true, Entries: []station.Entry{}}
-		if f.batch != "" || f.hasResult() {
+		if len(f.batches) > 0 || f.hasResult() {
 			if err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
 				return nil, errNoTurn
 			}
@@ -114,7 +164,7 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 				list.Entries = slices.DeleteFunc(list.Entries, func(e station.Entry) bool {
 					return !station.ValidSharedName(e.Name) || station.InternalLeaf(e.Name) || !f.contains(path.Join(rel, e.Name))
 				})
-				if rel == "" || rel == "素材" || rel == "成果" || rel == f.batch {
+				if rel == "" || rel == "素材" || rel == "成果" || f.batchDir(rel) {
 					list.Truncated = false
 				}
 			} else if len(list.Entries) != 1 || list.Entries[0].Name != path.Base(rel) {
@@ -122,6 +172,14 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 			}
 		}
 		if q.Op == "pc-ls" {
+			if staged != nil {
+				for _, entry := range staged.List.Entries {
+					if rel != "" || entry.Name != "素材" {
+						list.Entries = append(list.Entries, entry)
+					}
+				}
+				slices.SortFunc(list.Entries, func(a, b station.Entry) int { return strings.Compare(a.Name, b.Name) })
+			}
 			return &pcFolderReply{List: &list}, nil
 		}
 		if list.Dir || list.Truncated {
@@ -148,17 +206,24 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string) (station.DuReply, error) {
 	u := station.DuReply{Path: rel}
 	var paths []string
-	if rel == "" || rel == "素材" || rel == "成果" || rel == f.batch {
-		if f.batch != "" && rel != "成果" {
+	if rel == "" || rel == "素材" || rel == "成果" || f.batchDir(rel) {
+		if rel == "" && len(f.batches) > 0 {
+			u.Dirs++
+		}
+		for _, b := range f.batches {
+			if rel != "" && rel != "素材" && rel != b.dir {
+				continue
+			}
 			// The batch is flat. A single listing avoids spending one
 			// gateway request per input when several were submitted.
 			var files station.LsReply
-			if ctx.Err() != nil || s.call(&labTask{}, "ls", station.PathReq{Path: f.batch}, &files) != nil ||
-				files.Path != f.batch || !files.Dir || files.Truncated {
+			if s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: b.dir}, &files) != nil ||
+				files.Path != b.dir || !files.Dir || files.Truncated {
 				return u, errNoTurn
 			}
+			before := u.Files
 			for _, entry := range files.Entries {
-				if !slices.Contains(f.inputs, f.batch+"/"+entry.Name) {
+				if !slices.Contains(b.inputs, b.dir+"/"+entry.Name) {
 					continue
 				}
 				if entry.Dir || entry.Other || entry.Size < 0 {
@@ -167,25 +232,18 @@ func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string
 				u.Files++
 				u.Bytes += entry.Size
 			}
-			if u.Files != int64(len(f.inputs)) {
+			if u.Files-before != int64(len(b.inputs)) {
 				return u, errNoTurn
 			}
-			if rel != f.batch {
-				u.Dirs++
-			}
-			if rel == "" {
+			if rel != b.dir {
 				u.Dirs++
 			}
 		}
 		if f.hasResult() && (rel == "" || rel == "成果") {
-			for name := range f.vmResults {
-				paths = append(paths, name)
-			}
+			paths = slices.Clone(f.results)
 			slices.Sort(paths)
-			if f.result != "" {
-				paths = append(paths, f.result)
-			}
-			if f.tree {
+			if f.tree != "" {
+				paths = append(paths, f.tree)
 				u.Dirs++
 			}
 			if rel == "" {
@@ -197,7 +255,7 @@ func (s *localSlot) folderUsage(ctx context.Context, f stationFolder, rel string
 	}
 	for _, p := range paths {
 		var v station.DuReply
-		if ctx.Err() != nil || s.call(&labTask{}, "du", station.PathReq{Path: p}, &v) != nil || v.Path != p || v.Bytes < 0 || v.Files < 0 || v.Dirs < 0 {
+		if s.nativeRequest(ctx, &labTask{}, "du", station.PathReq{Path: p}, &v) != nil || v.Path != p || v.Bytes < 0 || v.Files < 0 || v.Dirs < 0 {
 			return u, errNoTurn
 		}
 		u.Files += v.Files

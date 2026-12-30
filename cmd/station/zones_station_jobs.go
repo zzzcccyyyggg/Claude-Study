@@ -16,6 +16,7 @@ import (
 // The slot event loop is serialized. Retain only the facts necessary to
 // validate a later observation, never the staging buffers or the output.
 type slotJobCheck struct {
+	readyImage                   *station.OutputFile
 	task, name, digest, expected string
 	size                         int64
 }
@@ -68,6 +69,12 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	if e != nil {
 		return t, e
 	}
+	request := func(op string, body, reply any) error {
+		if attempt.imageBatch {
+			return s.nativeRequest(ctx, &t, op, body, reply)
+		}
+		return s.call(&t, op, body, reply)
+	}
 	for i, f := range files {
 		if i < attempt.first {
 			continue
@@ -88,7 +95,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 			continue
 		}
 		var put proto.PutReply
-		if e = s.call(&t, "put", proto.PutReq{Path: paths[i], Size: int64(len(f.Data)), Sha256: digestFile(f.Data), Data: f.Data}, &put); e != nil {
+		if e = request("put", proto.PutReq{Path: paths[i], Size: int64(len(f.Data)), Sha256: digestFile(f.Data), Data: f.Data}, &put); e != nil {
 			return t, e
 		}
 		if !put.Done {
@@ -101,7 +108,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	if attempt.begin != nil && !attempt.begin() {
 		return t, errNoTurn
 	}
-	if e = s.call(&t, "run", q, job); e != nil {
+	if e = request("run", q, job); e != nil {
 		return t, e
 	}
 
@@ -128,13 +135,23 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 			ref.expected = strings.ToLower(params[0])
 		}
 	}
+	if attempt.imageBatch && job.State == "done" {
+		ref.readyImage = job.Output
+	}
 	s.checks[job.ID] = ref
 	if staged != nil {
-		staged.job = job.ID
+		// Multiple independent image jobs use the same validated stage.
+		// The owning turn is consumed as a whole by pcImageRun.
+		if !attempt.imageBatch {
+			staged.job = job.ID
+		}
 		paths = nil
 	}
 	s.recordFolder(job.ID, attempt, paths)
 	t.ID, t.State = job.ID, job.State
+	if attempt.imageBatch && t.State == "done" {
+		t.ReadyImage = job.Output
+	}
 	return t, nil
 }
 
@@ -186,7 +203,7 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 		return s.remoteAction(ctx, action, id)
 	}
 	ref, ok := s.checks[id]
-	if !ok || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" {
+	if !ok || !slotJobID.MatchString(id) || strings.HasPrefix(id, "vm-") || action != "wait" && action != "cancel" && action != "collect-image" {
 		return labTask{}, errSlotJob
 	}
 	t := labTask{ID: id, Task: ref.task}
@@ -194,7 +211,21 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 		return t, e
 	}
 	var job station.JobInfo
-	if e := s.call(&t, action, station.TaskAction{ID: id}, &job); e != nil {
+	if action == "collect-image" {
+		if !isPCImageTask(ref.task) || ref.readyImage == nil {
+			return t, errSlotJob
+		}
+		t.State = "done"
+		job.ID, job.Task, job.State, job.Output = t.ID, t.Task, t.State, ref.readyImage
+		return s.collectFixed(ctx, t, job, ref)
+	}
+	var err error
+	if isPCImageTask(ref.task) && action == "wait" {
+		err = s.nativeRequest(ctx, &t, action, station.TaskAction{ID: id}, &job)
+	} else {
+		err = s.call(&t, action, station.TaskAction{ID: id}, &job)
+	}
+	if e := err; e != nil {
 		return t, e
 	}
 	if !validSlotJob(job.ID, job.Task, job.State) || job.ID != id || job.Task != ref.task {
@@ -341,7 +372,7 @@ func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.Ou
 	}
 	var get proto.GetReply
 	req := proto.GetReq{Path: file.Path, Max: station.InlineBytes}
-	if t.Task == "ZIP解包" {
+	if t.Task == "ZIP解包" || isPCImageTask(t.Task) {
 		// Record one accepted get. Native retries only repeat requests
 		// refused by the gateway before reaching the station.
 		if err := s.nativeRequest(ctx, &labTask{}, "get", req, &get); err != nil {

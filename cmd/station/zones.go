@@ -62,6 +62,7 @@ type zoneTurn struct {
 	withheld                              bool
 	legacySplit, legacyReply              bool
 	job                                   *pendingStationJob
+	images                                *pcImageBatch
 	stationJobID, stationTask             string
 	stationSlot                           int
 	manualBackend, synthetic, viaCLI      bool
@@ -898,6 +899,8 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		return z.stationAction(ctx, q)
 	case "vm-files":
 		return z.vmFileEvent(ctx, q)
+	case "pc-image-batch":
+		return z.pcImageRun(ctx, q)
 	case "act", "compute":
 		return z.act(ctx, q)
 	case "peek", "dispatch-peek", "ack":

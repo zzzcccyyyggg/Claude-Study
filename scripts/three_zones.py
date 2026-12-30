@@ -58,6 +58,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_messages", "微信复制重试、群消息确认和原私聊取回算力站打包结果", 109, 1, 1))
         cases.append(("assistant_replies", "核对文件授权、私聊打包、群长答复跨目录接续和成员撤权", 107, 10, 1))
         cases.append(("assistant_multi_get", "二号站多件取回，分两次迁移私聊领取与确认", 66, 5, 1))
+        cases.append(("assistant_image_batch", "二号站批量转图，跨目录逆序私聊领取", 56, 4, 1))
         cases.append(("native_targets", "自定义工作树迁移后按原回执收取双助手任务", 98, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0

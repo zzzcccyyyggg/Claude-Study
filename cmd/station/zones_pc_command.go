@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// pcCommand contains only a fixed station operation. In particular it
-// retains neither the caller's attachment paths nor a command line to run.
+// pcCommand contains a fixed station operation. Paths are logical names
+// or inbound references, never host paths or a command line to run.
 type pcCommand struct {
 	Op         string
 	Slot       int
@@ -131,6 +131,9 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		return pcCommand{}, errNoTurn
 	}
 	c.Task, rest = rest[0], rest[1:]
+	if c.Task == "图片批量" {
+		return parsePCImageBatch(c, rest, files, staged)
+	}
 	if staged && len(files) > 0 && len(rest) > 0 && !strings.HasPrefix(rest[0], nativeInput) {
 		c.Op, c.Params = "pc-run", rest
 		return c, nil

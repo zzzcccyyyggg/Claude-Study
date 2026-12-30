@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -36,7 +37,7 @@ func (z *zoneSession) startStationJob(t *zoneTurn, job labTask, via bool, out ro
 		return nil, errRestore
 	}
 	for _, other := range z.turns {
-		if other != t && other.stationJobID == job.ID {
+		if other != t && other.ownsStationJob(job.ID) {
 			return nil, errRestore
 		}
 	}
@@ -67,7 +68,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 			return nil, errNoTurn
 		}
 		for _, item := range list {
-			if owner != nil && item.ID != owner.stationJobID {
+			if owner != nil && !owner.ownsStationJob(item.ID) {
 				continue
 			}
 			// The worker evicts completed records first. A running job can
@@ -82,7 +83,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 				if v.slot != slot.Slot || v.id != item.ID || v.task != item.Task {
 					continue
 				}
-				if owner != nil && (owner.job != nil || v.peer != owner.peer || v.member != owner.member) {
+				if owner != nil && (owner.job != nil && owner.images == nil || v.peer != owner.peer || v.member != owner.member) {
 					break
 				}
 				if v.files && z.manager.AuthorizeFiles(z.comm, z.work) != nil {
@@ -166,7 +167,7 @@ func (z *zoneSession) findStationJob(id string) *zoneTurn {
 	}
 	var found *zoneTurn
 	for _, t := range z.turns {
-		if t.job != nil && t.stationJobID == id {
+		if t.job != nil && (t.images == nil && t.stationJobID == id || t.images != nil && t.images.pending[id]) {
 			if found != nil {
 				return nil
 			}
@@ -286,7 +287,12 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		out["resumed_blocks"] = job.Reused
 	}
 	if q.Op == "cancel" {
-		p.state = job.State
+		if t.images != nil {
+			t.images.cancelled(t, job)
+			out["remaining"] = len(t.images.pending)
+		} else {
+			p.state = job.State
+		}
 		out["action"] = "cancel"
 		return out, nil
 	}
@@ -300,6 +306,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		out["action"] = "lost"
 		out["state"] = "unknown"
 		return out, nil
+	}
+	if t.images != nil {
+		return z.pcImageWait(ctx, t, job, failed, out)
 	}
 	t.job = nil
 	out["action"] = "completed"
@@ -332,12 +341,32 @@ func (z *zoneSession) lostStationJob(t *zoneTurn) error {
 	if t.upload != nil {
 		text = "原算力站已移除，附件上传已停止，任务未提交。"
 	}
+	// Only a successful wait proves the workspace actually received the
+	// image. A terminal submission alone cannot reconstruct its bytes.
+	if t.images != nil {
+		var saved []*labFile
+		for _, j := range t.images.jobs {
+			if j.File != nil && !t.images.pending[j.ID] && validPCImageFile(j) {
+				saved = append(saved, j.File)
+			}
+		}
+		if len(saved) > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if !z.pcMemberSpace(t, saved) || z.publishPCMembers(ctx, t, saved) != nil {
+				return errNoTurn
+			}
+			text = fmt.Sprintf("已核对并保留 %d 张图片。另有 %d 张图片未收取，连接中断，结果未知。请核对后再提交。", len(saved), len(t.images.pending))
+		}
+	}
 	if e := z.queue.Complete(t.id, text); e != nil {
 		return e
 	}
 	z.completed(t, false)
-	t.closeTransfer()
-	t.inputs, t.output, t.job, t.upload = nil, nil, nil, nil
+	if t.output == nil {
+		t.closeTransfer()
+	}
+	t.inputs, t.job, t.upload, t.images = nil, nil, nil, nil
 	t.canCompute = false
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return nil
@@ -380,6 +409,12 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if q.Op == "pc-image-batch" {
+		return rec.Revision >= 13 && validPCImages(q, rec.Outcome)
+	}
+	if rec.Outcome != nil && (rec.Outcome.ImageStates != nil || rec.Outcome.Job.ReadyImage != nil || slices.ContainsFunc(rec.Outcome.Members, func(j labTask) bool { return j.ReadyImage != nil })) {
+		return false
+	}
 	if rec.Outcome != nil && rec.Outcome.Members != nil {
 		return rec.Revision >= 13 && q.Op == "pc-get" && validPCBatch(q, rec.Outcome)
 	}

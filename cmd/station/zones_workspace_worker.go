@@ -81,7 +81,11 @@ func (w *workspacePipe) reattach(z *zoneSession) error {
 		w.counts.Stations++
 		for _, t := range r.turns {
 			if t.job != nil && t.stationSlot == a.Slot {
-				w.counts.Jobs++
+				if t.images != nil {
+					w.counts.Jobs += len(t.images.pending)
+				} else {
+					w.counts.Jobs++
+				}
 			}
 			if u := t.upload; u != nil && u.slot == a.Slot && lease.Uploads[t.id] != 0 {
 				u.owner, u.batch = s, lease.Uploads[t.id]

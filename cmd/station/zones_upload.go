@@ -59,6 +59,7 @@ func (t *zoneTurn) keepUpload(q zoneInput, slot int, s *localSlot, attempt *uplo
 type uploadAttempt struct {
 	request                        string
 	sources                        []string
+	imageBatch                     bool
 	batch                          uint64
 	first                          int
 	interrupt, resuming, restarted bool

@@ -11,6 +11,7 @@ import (
 	"time"
 	"wscompute/gate"
 	"wscompute/proto"
+	"wscompute/station"
 	"wscompute/vmagent"
 )
 
@@ -146,6 +147,7 @@ type labFile struct {
 	Data []byte `json:"data"`
 }
 type labTask struct {
+	ReadyImage      *station.OutputFile    `json:"ready_image,omitempty"`
 	Upload          *uploadReceipt         `json:"upload,omitempty"`
 	ReceiverProcess bool                   `json:"receiver_process,omitempty"`
 	Reused          int                    `json:"resumed_blocks,omitempty"`

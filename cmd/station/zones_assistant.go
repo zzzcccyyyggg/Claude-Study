@@ -148,6 +148,9 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				}
 				state["next"], state["can_compute"], state["has_result"] = "wait-station", false, false
 				state["slot"], state["job"], state["task"], state["receipt_state"] = t.stationSlot, t.stationJobID, t.job.task, t.job.state
+				if t.images != nil {
+					state["jobs"] = t.images.outstanding()
+				}
 			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next
 				state["delay"] = next.Delay

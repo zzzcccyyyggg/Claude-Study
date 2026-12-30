@@ -35,7 +35,7 @@
 
 ## 34 项固定任务
 
-通过 [任务参数](../station/tasks.go) 与 [站端队列](../vmagent/fixed_jobs.go) 进入处理器。Windows 函数名为调用关系对照，便于回查样本。图片批量由客户端逐个提交。
+通过 [任务参数](../station/tasks.go) 与 [站端队列](../vmagent/fixed_jobs.go) 进入处理器。Windows 函数名为调用关系对照，便于回查样本。34 个客户端任务名中有 33 种站端请求。[图片批量](ASSISTANT-IMAGE-BATCH.md)由客户端逐张提交。下表保留原版客户端验收次数，助手联调单独统计。
 
 | 任务 | 对照入口 | 成功 | 非零 | 验证范围 |
 | --- | --- | ---: | ---: | --- |
@@ -60,7 +60,7 @@
 | 图片改尺寸 | `submitImage` | 1 | 0 | PNG、JPEG，长边不放大 |
 | 图片转格式 | `submitImage` | 1 | 0 | PNG、JPEG、白底与拍摄方向 |
 | 图片裁剪 | `submitImage` | 1 | 1 | 按拍摄方向纠正后裁剪 |
-| 图片批量 | `submitImage` | 1 | 0 | 原版客户端分拆为独立任务 |
+| 图片批量 | `submitImage` | 1 | 0 | 原版客户端逐张提交。助手也能在前台收齐结果或在后台逐个等待 |
 | 文档转Word | `submitWord` | 1 | 0 | Markdown、表格和图片说明，核对 DOCX 正文 |
 | 文档转PDF | `submitMarkdownPDF` | 1 | 0 | Markdown 转 PDF，核对中文正文 |
 | PDF合并 | `submitPDF` | 1 | 1 | 按顺序合并，检查尺寸和文字 |
