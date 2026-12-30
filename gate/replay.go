@@ -23,6 +23,7 @@ type Replay struct {
 	control           *control
 	transfers         transfers
 	localToolReceipts bool
+	localScripts      bool
 }
 
 // AttachLocal is explicit test wiring. A station fixture stands in for the
@@ -66,13 +67,17 @@ func (r *Replay) AttachLocal(c net.Conn) error {
 	return nil
 }
 
-// PublishLocalRegion delivers only the existing fixed-job grant to a
-// negotiated local station. It never adds a capability or a native tier.
+// PublishLocalRegion keeps existing fixed-queue grants. It never adds
+// a capability or a native tier.
 func (r *Replay) PublishLocalRegion(region proto.WorkspaceRegion) error {
 	if r.peer == nil || !r.State.Paired || !region.Valid() || !slices.Contains(r.peer.sess.Caps, "workspace-region") || !slices.Contains(intersect(r.State.Policy.Server, r.State.Policy.Set), "task") {
 		return errors.New("local region policy unavailable")
 	}
-	msg, e := proto.NewMsg("policy", 0, proto.Policy{Allowed: []string{"task"}, Region: &region})
+	tiers := []string{"task"}
+	if r.localScriptChannel() && slices.Contains(r.status().Effective, "script") {
+		tiers = append(tiers, "script")
+	}
+	msg, e := proto.NewMsg("policy", 0, proto.Policy{Allowed: tiers, Region: &region})
 	if e != nil {
 		return e
 	}

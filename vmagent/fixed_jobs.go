@@ -20,13 +20,14 @@ type taskRow struct {
 	done    chan struct{}
 }
 type FixedJobs struct {
-	mu             sync.Mutex
-	folder         *FolderService
-	rows           []*taskRow
-	changes        chan struct{}
-	workers        sync.WaitGroup
-	limit, running int
-	closed         bool
+	mu                   sync.Mutex
+	folder               *FolderService
+	rows                 []*taskRow
+	changes              chan struct{}
+	workers              sync.WaitGroup
+	limit, running       int
+	closed               bool
+	denyTask, denyScript bool
 }
 
 func NewFixedJobs(folder *FolderService, limit int) *FixedJobs {
@@ -71,6 +72,9 @@ func (j *FixedJobs) List(active bool) []proto.ActiveJob {
 	defer j.mu.Unlock()
 	rows := []proto.ActiveJob{}
 	for i := len(j.rows) - 1; i >= 0; i-- {
+		if !j.allowedLocked(j.rows[i].batch != nil) {
+			continue
+		}
 		a := j.rows[i].info
 		if active && a.State != "running" && a.State != "cancelling" {
 			continue
@@ -116,7 +120,7 @@ func (j *FixedJobs) action(id string, cancel bool) (station.JobInfo, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	for _, r := range j.rows {
-		if r.info.ID == id {
+		if r.info.ID == id && j.allowedLocked(r.batch != nil) {
 			if cancel {
 				j.cancelLocked(r)
 			}
@@ -227,4 +231,29 @@ func (j *FixedJobs) CancelTier(tier string) {
 			j.cancelLocked(r)
 		}
 	}
+}
+
+func (j *FixedJobs) allowedLocked(script bool) bool {
+	if script {
+		return !j.denyScript
+	}
+	return !j.denyTask
+}
+
+// SetPermissions is the disposable station's policy boundary. Resolve
+// wait/cancel permissions from the admitted row, never from caller input.
+// A subsequent grant can reveal the cancelled history but cannot restart it.
+func (j *FixedJobs) SetPermissions(task, script bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.denyTask == !task && j.denyScript == !script {
+		return
+	}
+	j.denyTask, j.denyScript = !task, !script
+	for _, r := range j.rows {
+		if !j.allowedLocked(r.batch != nil) {
+			j.cancelLocked(r)
+		}
+	}
+	j.notify()
 }

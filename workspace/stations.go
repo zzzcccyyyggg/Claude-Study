@@ -112,6 +112,11 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 	// survives inventory refreshes and registering a previously removed slot.
 	if len(rows) > 0 && s.grant == nil {
 		s.grant = m.stationTiers()
+		// The literal verifier is an optional server capability. An explicit
+		// operator grant is required, including on a fresh VM fixture.
+		if m.vmFiles {
+			s.grant = []string{"task", "native"}
+		}
 	}
 	for slot := range s.rows {
 		if row, ok := rows[slot]; !ok {

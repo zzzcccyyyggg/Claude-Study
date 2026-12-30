@@ -7,7 +7,7 @@ import (
 
 func (m *Manager) stationTiers() []string {
 	if m.vmFiles {
-		return []string{"task", "native"}
+		return []string{"task", "script", "native"}
 	}
 	return []string{"task"}
 }

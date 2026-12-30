@@ -21,6 +21,7 @@ func (s *localSlot) enableVMFiles() {
 	s.gateway.State.Caps = zoneVMFileCapabilities()
 	s.gateway.EnableLocalToolReceipts()
 	s.gateway.State.Policy = gate.PolicyFile{Server: []string{"task", "native"}, Set: []string{"task", "native"}}
+	s.gateway.EnableLocalScripts()
 }
 
 // Keep the address private and bind it to this allocation of the slot.

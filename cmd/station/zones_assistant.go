@@ -107,6 +107,10 @@ func (z *zoneSession) canObserve(t *zoneTurn) bool {
 }
 
 func (z *zoneSession) canInspect(t *zoneTurn) bool {
+	if t != nil && t.scripts != nil && (z.manager.AuthorizeFiles(z.comm, t.work) != nil ||
+		!z.manager.CanCollectScriptJob(z.comm, t.work, t.stationSlot)) {
+		return false
+	}
 	return z.authorized(t) && (len(t.inputs) == 0 && t.output == nil && t.decision == nil && t.deferred == nil || z.manager.AuthorizeFiles(z.comm, t.work) == nil)
 }
 
@@ -150,6 +154,8 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 				state["slot"], state["job"], state["task"], state["receipt_state"] = t.stationSlot, t.stationJobID, t.job.task, t.job.state
 				if t.images != nil {
 					state["jobs"] = t.images.outstanding()
+				} else if t.scripts != nil {
+					state["jobs"] = t.scripts.outstanding()
 				}
 			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next

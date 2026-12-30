@@ -5,8 +5,30 @@ import (
 	"slices"
 	"strings"
 	"wscompute/proto"
+	"wscompute/station"
 	"wscompute/vmagent"
 )
+
+// EnableLocalScripts advertises a literal-only station adapter, not a VM
+// interpreter. A separate manager selection is required to grant the tier.
+func (r *Replay) EnableLocalScripts() {
+	if r.peer != nil || r.control != nil || !r.State.Paired ||
+		!slices.Contains(r.State.Caps, "vm-files") || !slices.Contains(r.State.Caps, "workspace-region") ||
+		slices.Contains(r.State.Caps, "vm-exec") {
+		return
+	}
+	r.localScripts = true
+	if !slices.Contains(r.State.Caps, station.LiteralScriptCap) {
+		r.State.Caps = append(slices.Clone(r.State.Caps), station.LiteralScriptCap)
+	}
+	r.State.Policy.Server = clean(append(slices.Clone(r.State.Policy.Server), "script"))
+}
+
+func (r *Replay) localScriptChannel() bool {
+	return r.localScripts && r.control == nil && r.peer != nil && r.State.Paired &&
+		slices.Contains(r.peer.sess.Caps, station.LiteralScriptCap) &&
+		slices.Contains(r.peer.sess.Caps, "vm-files") && !slices.Contains(r.peer.sess.Caps, "vm-exec")
+}
 
 // EnableLocalToolReceipts opts the disposable local VM into synthetic
 // toolchain records before AttachLocal. Neither a received capability nor a
@@ -39,7 +61,11 @@ func (r *Replay) PublishLocalVMFileRegion(region proto.WorkspaceRegion) error {
 	if !st.Online || !st.VMFilesSupported || !slices.Contains(st.Effective, "task") || !slices.Contains(st.Effective, "native") {
 		return errors.New("local VM file policy denied")
 	}
-	msg, err := proto.NewMsg("policy", 0, proto.Policy{Allowed: []string{"task", "native"}, Region: &region})
+	tiers := []string{"task", "native"}
+	if r.localScriptChannel() && slices.Contains(st.Effective, "script") {
+		tiers = []string{"task", "script", "native"}
+	}
+	msg, err := proto.NewMsg("policy", 0, proto.Policy{Allowed: tiers, Region: &region})
 	if err != nil {
 		return err
 	}
@@ -51,7 +77,11 @@ func (r *Replay) PublishLocalVMFileRegion(region proto.WorkspaceRegion) error {
 // unchanged. The dispatcher serializes these updates with local requests.
 func (r *Replay) SetLocalVMFileTiers(tiers []string) error {
 	st := r.status()
-	allowed := intersect(intersect(st.Server, st.Station), []string{"task", "native"})
+	supported := []string{"task", "native"}
+	if r.localScriptChannel() {
+		supported = []string{"task", "script", "native"}
+	}
+	allowed := intersect(intersect(st.Server, st.Station), supported)
 	if r.peer == nil || !st.Online || !st.VMFilesSupported ||
 		!slices.Equal(tiers, intersect(allowed, tiers)) || len(tiers) > 0 && tiers[0] != "task" {
 		return errors.New("local VM file policy denied")

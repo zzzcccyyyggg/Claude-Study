@@ -10,7 +10,7 @@ import (
 // Updated by the same dispatcher that accepts requests, in wire order.
 // Station tiers describe local capacity. Policy is the server-side intersection
 // and never adds a tier to the local profile.
-type grants struct{ task, native bool }
+type grants struct{ task, native, scriptCap, script bool }
 
 func (g *grants) apply(m proto.Msg) (proto.Policy, error) {
 	var p proto.Policy
@@ -18,7 +18,9 @@ func (g *grants) apply(m proto.Msg) (proto.Policy, error) {
 		*g = grants{}
 		return proto.Policy{}, errors.New("invalid station policy")
 	}
-	*g = grants{slices.Contains(p.Allowed, "task"), slices.Contains(p.Allowed, "native")}
+	g.task = slices.Contains(p.Allowed, "task")
+	g.native = slices.Contains(p.Allowed, "native")
+	g.script = g.scriptCap && slices.Contains(p.Allowed, "script")
 	return p, nil
 }
 func (g grants) allows(m proto.Msg) bool {
@@ -28,10 +30,11 @@ func (g grants) allows(m proto.Msg) bool {
 	case "ls", "du", "get", "put", "mv", "rm", "fixture.folder":
 		return g.task || g.native || folderRelease(m)
 	case "script":
-		return false
+		return g.script
 	}
 	if station.UsesFixedQueue(m) {
-		return g.task
+		// FixedJobs checks the stored job's actual tier for wait/cancel.
+		return g.task || g.script && m.T != "run"
 	}
 	return g.native
 }

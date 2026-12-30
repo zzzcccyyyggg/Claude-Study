@@ -19,6 +19,10 @@ type assistantPCInput struct {
 // A saved receipt already records the unique task and its actual owner.
 type pcFirstHop struct{}
 
+func (v *assistantPCInput) isScript() bool {
+	return v != nil && len(v.Argv) >= 2 && (v.Argv[1] == "script" || len(v.Argv) >= 4 && v.Argv[1] == "--站" && v.Argv[3] == "script")
+}
+
 // Translate before reserving history space or marking the request in flight.
 // The durable event is exactly the authorized compute/wait/cancel or select action.
 // Replay consumes its recorded outcome and never repeats an external call.
@@ -27,14 +31,23 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 	v := q.PC
 	if v == nil || !reflect.DeepEqual(q, zoneInput{Op: "assistant-pc", ID: q.ID, PC: v}) ||
 		!collectionLabel(q.ID) || !collectionLabel(v.Handle) || !collectionLabel(v.Thread) ||
-		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 2 || len(v.Argv) > 80 ||
+		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 2 ||
 		z.zoneRoute == nil || z.wechat == nil || !z.ingressReady() || z.legacyWorkflow {
+		return bad()
+	}
+	count, budget := 80, 32<<10
+	if z.vmEnabled && v.isScript() {
+		// Up to 20 programs with 64 arguments each, plus separators,
+		// program names, station selection and the batch options.
+		count, budget = 20*66+8, (1<<20)+128
+	}
+	if len(v.Argv) > count {
 		return bad()
 	}
 	size := 0
 	for _, arg := range v.Argv {
 		size += len(arg)
-		if size > 32<<10 || !utf8.ValidString(arg) {
+		if size > budget || !utf8.ValidString(arg) {
 			return bad()
 		}
 	}
@@ -67,6 +80,8 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 				out.Mode = "json"
 			}
 			return out, nil
+		case "pc-script":
+			return zoneInput{Op: cmd.Op, ID: t.id, Slot: cmd.Slot, Params: cmd.Params}, nil
 		case "pc-ls", "pc-du", "pc-get", "pc-tool-wait":
 			out := zoneInput{Op: cmd.Op, Slot: cmd.Slot, ID: t.id, Params: cmd.Params}
 			if cmd.Op == "pc-get" && t.deferred != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 	"wscompute/mux"
@@ -30,6 +31,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	}
 	if guest != nil {
 		caps = guest.session.Caps
+		if observed != nil && guest.policyApplied != nil {
+			caps = append(slices.Clone(caps), station.LiteralScriptCap)
+		}
 	}
 	n, err := proto.Handshake(conn, proto.Hello{Role: "station", Min: 1, Max: 1, Caps: caps}, 30*time.Second)
 	if err != nil {
@@ -42,6 +46,10 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	defer sess.Close()
 	jobs := vmagent.NewFixedJobs(folder, 4)
 	defer jobs.Close()
+	scripts := slices.Contains(n.Caps, station.LiteralScriptCap)
+	if scripts {
+		jobs.SetPermissions(true, false)
+	}
 	var serial sync.Mutex
 	publish := func() error {
 		serial.Lock()
@@ -56,6 +64,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		st := proto.StationStatus{Version: "offline-station", Tiers: []string{"task"}, VMState: "off", Queue: queued,
 			UsedMB: (folder.AddedBytes() + (1 << 20) - 1) >> 20, LimitMB: 4096,
 			Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048, Running: live}}
+		if scripts {
+			st.Tiers = append(st.Tiers, "script")
+		}
 		if guest != nil {
 			guest.overlay(&st)
 		}
@@ -69,7 +80,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	allowed := grants{true, guest != nil}
+	allowed := grants{task: true, native: guest != nil, scriptCap: scripts}
 	authority := fileAuthority{session: ctx, nativeReady: guest != nil && guest.available()}
 	authority.setPolicy(allowed)
 	files := make(chan folderRequest, 16)
@@ -140,15 +151,17 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 				return err
 			}
 			authority.setPolicy(allowed)
+			if scripts {
+				jobs.SetPermissions(allowed.task, allowed.script)
+			} else if !allowed.task {
+				jobs.CancelTier("task")
+			}
 			if observed != nil && p.Region != nil {
 				select {
 				case observed <- *p.Region:
 				default:
 					return errors.New("unexpected concurrent station policy")
 				}
-			}
-			if !allowed.task {
-				jobs.CancelTier("task")
 			}
 			if guest != nil {
 				if !allowed.native {
@@ -200,7 +213,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 			}
 		case "jobs":
 			out, e = proto.NewMsg("reply", m.ID, map[string]any{"jobs": jobs.List(false)})
-		case "run", "wait", "cancel":
+		case "run", "script", "wait", "cancel":
 			out, e = jobs.Handle(ctx, m)
 		default:
 			out, e = proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "disabled", Msg: "当前只启用固定任务和测试文件夹"})

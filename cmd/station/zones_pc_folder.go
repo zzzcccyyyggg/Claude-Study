@@ -315,6 +315,9 @@ func (z *zoneSession) pcFolder(ctx context.Context, q zoneInput) (row, error) {
 	job := ""
 	if t.stationSlot == n {
 		job = t.stationJobID
+		if t.scripts != nil {
+			job = t.scripts.parent
+		}
 	}
 	v, err := z.slots[n].readPCFolder(ctx, pcFolderRequest{q.Op, job, t.id, rel})
 	if err != nil || v == nil {

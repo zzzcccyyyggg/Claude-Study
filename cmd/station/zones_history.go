@@ -346,7 +346,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Answer = ""
 		}
 	}
-	if q.Mode == deferredMode || q.Op == "pc-port" || q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
+	if q.Mode == deferredMode || q.Op == "pc-script" || q.Op == "pc-port" || q.Op == "pc-image-batch" || q.Op == "pc-toolchain" || q.Op == "pc-tool-wait" || q.Op == "pc-sync" || q.Op == "pc-tasks" || q.Op == "pc-vm-put" || q.Op == "pc-vm-get" || q.Op == "pc-vm-stop" ||
 		q.Op == "pc-get" || q.Op == "pc-put" || q.Op == "pc-run" || q.Op == "pc-mv" || q.Op == "pc-rm" {
 		return nil, errNoTurn
 	}
@@ -365,6 +365,12 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		switch q.Op {
 		case "pc-tasks":
 			return z.pcTasks(q)
+		case "pc-script":
+			return z.pcScript(ctx, q)
+		case "wait", "cancel":
+			if t := z.turns[id]; t != nil && t.scripts != nil {
+				return z.pcScriptAction(ctx, t, q)
+			}
 		case "pc-port":
 			return z.pcPort(ctx, q)
 		case "pc-toolchain", "pc-tool-wait":

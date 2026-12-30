@@ -68,6 +68,9 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 			return nil, errNoTurn
 		}
 		for _, item := range list {
+			if item.Task == scriptTask && (!z.manager.CanCollectScriptJob(z.comm, z.work, slot.Slot) || z.manager.AuthorizeFiles(z.comm, z.work) != nil) {
+				continue
+			}
 			if owner != nil && !owner.ownsStationJob(item.ID) {
 				continue
 			}
@@ -83,7 +86,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 				if v.slot != slot.Slot || v.id != item.ID || v.task != item.Task {
 					continue
 				}
-				if owner != nil && (owner.job != nil && owner.images == nil || v.peer != owner.peer || v.member != owner.member) {
+				if owner != nil && (owner.job != nil && owner.images == nil && owner.scripts == nil || v.peer != owner.peer || v.member != owner.member) {
 					break
 				}
 				if v.files && z.manager.AuthorizeFiles(z.comm, z.work) != nil {
@@ -167,7 +170,8 @@ func (z *zoneSession) findStationJob(id string) *zoneTurn {
 	}
 	var found *zoneTurn
 	for _, t := range z.turns {
-		if t.job != nil && (t.images == nil && t.stationJobID == id || t.images != nil && t.images.pending[id]) {
+		if t.job != nil && (t.scripts != nil && t.scripts.pending[id] || t.images != nil && t.images.pending[id] ||
+			t.scripts == nil && t.images == nil && t.stationJobID == id) {
 			if found != nil {
 				return nil
 			}
@@ -187,6 +191,10 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		return nil, errNoTurn
 	}
 	t := z.findStationJob(q.ID)
+	// Script receipts require the original assistant handle and turn.
+	if t != nil && t.scripts != nil {
+		return nil, errNoTurn
+	}
 	if !z.authorized(t) || !z.manager.CanCollectStationJob(z.comm, t.work, t.stationSlot) ||
 		(len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil) {
 		return nil, errNoTurn
@@ -362,6 +370,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 // process cannot prove that an accepted task stopped or finished.
 func (z *zoneSession) lostStationJob(t *zoneTurn) error {
 	text := "站端任务已提交，但连接中断，结果未知。请核对后再提交。"
+	if t.scripts != nil && t.job == nil {
+		text = "原算力站已移除，已停止交付受控程序结果。"
+	}
 	if t.guest != nil {
 		text = "原算力站已移除，不能从新站点取回该附件。"
 		t.guest = nil
@@ -394,7 +405,7 @@ func (z *zoneSession) lostStationJob(t *zoneTurn) error {
 	if t.output == nil {
 		t.closeTransfer()
 	}
-	t.inputs, t.job, t.upload, t.images = nil, nil, nil, nil
+	t.inputs, t.job, t.upload, t.images, t.scripts = nil, nil, nil, nil, nil
 	t.canCompute = false
 	z.wechat.SetBusy(t.thread, z.hasReady(t.thread))
 	return nil
@@ -416,7 +427,7 @@ func (z *zoneSession) stationDisconnected(id string, slot int) {
 			if t.deferred != nil && (slot == 0 || t.stationSlot == slot) {
 				t.deferred = nil
 			}
-			if t.guest != nil && (slot == 0 || t.guest.slot == slot) || t.job != nil && (slot == 0 || t.stationSlot == slot) ||
+			if t.guest != nil && (slot == 0 || t.guest.slot == slot) || (t.job != nil || t.scripts != nil) && (slot == 0 || t.stationSlot == slot) ||
 				t.upload != nil && (slot == 0 || t.upload.slot == slot) {
 				if err := z.lostStationJob(t); err != nil {
 					z.fenced = true

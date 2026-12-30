@@ -12,7 +12,7 @@
 |---|---|---|
 | `compute/registry.json` | `var/lib/workspace-compute/<工作区>/stations.json` | 管理员所设模式和编号对应的标签、到期时间，可包含未登记的编号。 |
 | `compute/stations.json` | `run/workspace-compute/<工作区>/stations.json` | 当前已登记的站点，按编号从小到大排列。每行含 `slot`、`label`、`expires`、`expired`。 |
-| `compute/policy.json` | `var/lib/workspace-compute/<工作区>/policy.json` | 服务端能力 `server` 与工作区授权 `set`。离线环境只支持固定任务 `task`。 |
+| `compute/policy.json` | `var/lib/workspace-compute/<工作区>/policy.json` | 服务端能力 `server` 与工作区授权 `set`。此目录格式仅支持固定任务 `task`，不迁移[临时会话的其他档位](STATIONS.md)。 |
 | `pc/station` | `home/<合成用户>/.local/state/pc/station` | 显式选择的编号及换行符。未选过时省略。 |
 | `compute/local.json` | `study/stations/<工作区>.json` | 离线扩展，保存每个已登记站点的模拟在线、暂停及作业阶段。 |
 

@@ -109,6 +109,9 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 
 func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	t.deferred = nil
+	if t.scripts != nil {
+		t.scripts, t.stationAnswer = nil, ""
+	}
 	if answered && t.output != nil && t.stationAnswer != "" {
 		t.stationReceipt = t.stationAnswer
 	}

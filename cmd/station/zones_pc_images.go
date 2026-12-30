@@ -34,6 +34,9 @@ func (t *zoneTurn) ownsStationJob(id string) bool {
 	if id == "" {
 		return false
 	}
+	if t.scripts != nil {
+		return t.scripts.parent == id || t.scripts.find(id) != nil
+	}
 	if t.images == nil {
 		return t.stationJobID == id
 	}

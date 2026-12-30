@@ -53,6 +53,12 @@ func parsePCInputs(argv []string, files []labFile, staged bool) (pcCommand, erro
 		}
 		c.Op = "pc-tasks"
 		return c, nil
+	case "script":
+		if !staged {
+			return pcCommand{}, errNoTurn
+		}
+		c.Op, c.Params = "pc-script", args[1:]
+		return c, nil
 	case "port":
 		if _, err := pcPortRequest(args[1:]); err != nil {
 			return pcCommand{}, err

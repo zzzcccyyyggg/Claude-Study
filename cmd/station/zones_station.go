@@ -172,6 +172,8 @@ func (s *localSlot) call(t *labTask, kind string, q, v any) error {
 	return s.callPC(t, kind, q, v, false)
 }
 
+var errPCNotFound = errors.New("notfound")
+
 func (s *localSlot) callPC(t *labTask, kind string, q, v any, distinguishRateLimit bool) error {
 	s.seq++
 	m, e := proto.NewMsg(kind, s.seq, q)
@@ -195,6 +197,9 @@ func (s *localSlot) callPC(t *labTask, kind string, q, v any, distinguishRateLim
 			}
 			if body.Code == "busy" {
 				return gate.ErrLocalBusy
+			}
+			if body.Code == "notfound" {
+				return fmt.Errorf("%w %s", errPCNotFound, body.Msg)
 			}
 			return fmt.Errorf("%s %s", body.Code, body.Msg)
 		}

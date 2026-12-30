@@ -65,6 +65,7 @@ type zoneTurn struct {
 	legacySplit, legacyReply              bool
 	job                                   *pendingStationJob
 	images                                *pcImageBatch
+	scripts                               *pcScriptBatch
 	stationJobID, stationTask             string
 	stationSlot                           int
 	manualBackend, synthetic, viaCLI      bool
@@ -1000,7 +1001,8 @@ func streamWithHost(ctx context.Context, r io.Reader, w io.Writer, history, empt
 				z = restored
 				result = row{"action": "resumed", "pending": len(z.turns)}
 			}
-		} else if len(in.Bytes()) > 512<<10 && !q.carriesFile() {
+		} else if len(in.Bytes()) > 512<<10 && !q.carriesFile() &&
+			!(z.vmEnabled && q.Op == "assistant-pc" && q.PC.isScript() && len(in.Bytes()) <= (1<<20)+4096) {
 			e = errRestore
 		} else {
 			result, e = z.event(ctx, q)

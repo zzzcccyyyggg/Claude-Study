@@ -23,6 +23,9 @@ func (j *FixedJobs) enqueue(requests []station.TaskRequest, batch *scriptBatch) 
 	if j.closed {
 		return nil, context.Canceled
 	}
+	if !j.allowedLocked(batch != nil) {
+		return nil, fileFailure("disabled", "当前策略不允许该操作")
+	}
 	needed := len(j.rows) + len(requests) - station.FixedHistory
 	if needed > 0 {
 		available := 0
@@ -116,7 +119,7 @@ func (f *FolderService) literalOutput(ctx context.Context, q station.TaskRequest
 	var text string
 	if prefix == "" || !ok || !closed || !strings.HasPrefix(literal, "\"") || json.Unmarshal([]byte(literal), &text) != nil {
 		v.Exit = 1
-		v.Error = "离线样例仅支持输出单个字符串，未执行程序"
+		v.Error = station.LiteralUnsupported
 	} else {
 		text += "\n"
 		if len(text) > 64<<10 {
