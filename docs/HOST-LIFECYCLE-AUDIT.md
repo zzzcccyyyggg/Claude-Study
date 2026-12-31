@@ -17,7 +17,7 @@
 | 静态安装 | [`internal/hostinstall/install_linux.go`](../internal/hostinstall/install_linux.go) 的 `Install` | 在 root 持有的私有父目录中创建暂存树，写入字节、属主、模式和 ACL，核验后原子改名。目标不是可启动系统 |
 | 权限修复 | `RepairPermissions`、`checkSharedFDACL`、`checkPrivateACL` | 先核对完整目录、普通文件字节、链接和硬链接，再只修复已核验 inode 的属主、模式和 ACL |
 | 静态升级回退 | `Upgrade` | 旧目录先完整核验，新目录在同一父目录生成，发布失败或复核失败时恢复旧目录 |
-| 安全卸载 | `Remove` | 先核验，再把目录移入隔离名并按清单删除。新增文件、内容漂移、链接和权限漂移会留下现场 |
+| 安全卸载 | `Remove`、`ResumeRemove` | 先核验，再把目录移入隔离名并按清单删除。新增文件、内容漂移、链接和权限漂移会留下现场。删除过程中取消或遇到文件系统错误时返回带路径的 `QuarantineError`，修复后可重新核验并继续删除 |
 | systemd 片段 | `workspace.CommRoleFiles` 和 `Build` | 只生成并核对四类固定 drop-in 内容。没有调用 `systemctl daemon-reload`、`enable`、`start` 或 `stop` |
 | mount、配额和网络 | `docs/HOST-INSTALL.md`、`workspace/resize.go`、`workspace/portgroup.go` | 现有代码只保存规划或合成观察。没有执行 `mount`、`umount`、磁盘配额、cgroup、iptables/nftables 或 DNS 修改 |
 
@@ -33,7 +33,7 @@
 ### H2 服务维护、升级和删除
 
 - `Upgrade` 只替换静态目录，不停止或重启运行中的服务。
-- `Remove` 只删除静态目录，不停用 unit、删除用户、卸载文件系统或清理网络规则。重命名到隔离目录后，每个删除步骤都会检查取消信号，取消或删除失败会保留隔离目录供复核。
+- `Remove` 只删除静态目录，不停用 unit、删除用户、卸载文件系统或清理网络规则。重命名到隔离目录后，每个删除步骤都会检查取消信号，取消或删除失败会保留隔离目录供复核。`ResumeRemove` 只接受 `.station-remove-*` 隔离目录，会再次核对清单、字节、属主、模式和 ACL，核对成功后才继续删除。
 - 磁盘不足、服务重载失败、端口冲突和旧版迁移目前只能通过合成失败注入覆盖。
 
 ### H3 网络和访问隔离

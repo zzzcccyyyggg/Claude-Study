@@ -14,3 +14,4 @@ func (p *Plan) Verify(context.Context, string) error            { return errPlat
 func (p *Plan) RepairPermissions(context.Context, string) error { return errPlatform }
 func (p *Plan) Upgrade(context.Context, *Plan, string) error    { return errPlatform }
 func (p *Plan) Remove(context.Context, string) error            { return errPlatform }
+func (p *Plan) ResumeRemove(context.Context, string) error      { return errPlatform }

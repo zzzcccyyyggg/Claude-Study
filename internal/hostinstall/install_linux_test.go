@@ -80,6 +80,38 @@ func TestRemoveEntriesCancellationLeavesQuarantine(t *testing.T) {
 	}
 }
 
+func TestHostInstallResumeRemove(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	quarantine := filepath.Join(filepath.Dir(dest), ".station-remove-test")
+	if err := os.Rename(dest, quarantine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(quarantine, "unexpected"), []byte("drift"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ResumeRemove(t.Context(), quarantine); err == nil {
+		t.Fatal("resume accepted a changed quarantine")
+	}
+	if _, err := os.Lstat(quarantine); err != nil {
+		t.Fatalf("failed resume did not preserve quarantine: %v", err)
+	}
+	if err := os.Remove(filepath.Join(quarantine, "unexpected")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ResumeRemove(t.Context(), quarantine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(quarantine); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("quarantine remains after retry: %v", err)
+	}
+	if err := p.ResumeRemove(t.Context(), filepath.Join(filepath.Dir(dest), "other")); !errors.Is(err, errLayout) {
+		t.Fatalf("accepted an unrecognized quarantine: %v", err)
+	}
+}
+
 func TestHostInstallRemoveRefusesDrift(t *testing.T) {
 	p, dest := imageFixture(t)
 	if err := p.Install(t.Context(), dest); err != nil {

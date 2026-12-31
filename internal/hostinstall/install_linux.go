@@ -17,6 +17,29 @@ import (
 
 var errLayout = errors.New("hostinstall: invalid filesystem layout")
 
+// QuarantineError identifies a verified image that was detached from its
+// published path but could not yet be fully removed. The path is returned so
+// an operator can inspect the remaining files and retry after fixing the
+// cause. Unwrap keeps errors.Is useful for cancellation and filesystem errors.
+type QuarantineError struct {
+	Path string
+	Err  error
+}
+
+func (e *QuarantineError) Error() string {
+	if e == nil {
+		return "hostinstall: removal paused"
+	}
+	return fmt.Sprintf("hostinstall: removal paused at %s: %v", e.Path, e.Err)
+}
+
+func (e *QuarantineError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 // Reject untrusted staging parents. A root-owned sticky ancestor such as /tmp
 // is fine, but the immediate parent itself must be private to root for writes.
 func (p *Plan) validate(dest string) error {
@@ -292,7 +315,30 @@ func (p *Plan) Remove(ctx context.Context, dest string) error {
 	if err = os.Rename(dest, quarantine); err != nil {
 		return err
 	}
-	return removeEntries(ctx, quarantine, p.Entries, os.Remove)
+	return p.removeQuarantine(ctx, quarantine)
+}
+
+// ResumeRemove re-verifies a detached removal quarantine and finishes deleting
+// it. Only paths created by Remove are accepted. A failed verification or
+// deletion leaves the quarantine untouched for another inspection or retry.
+func (p *Plan) ResumeRemove(ctx context.Context, quarantine string) error {
+	if base := filepath.Base(quarantine); !strings.HasPrefix(base, ".station-remove-") {
+		return errLayout
+	}
+	if err := p.validate(quarantine); err != nil {
+		return err
+	}
+	return p.removeQuarantine(ctx, quarantine)
+}
+
+func (p *Plan) removeQuarantine(ctx context.Context, quarantine string) error {
+	if err := p.verifyTree(ctx, quarantine); err != nil {
+		return err
+	}
+	if err := removeEntries(ctx, quarantine, p.Entries, os.Remove); err != nil {
+		return &QuarantineError{Path: quarantine, Err: err}
+	}
+	return nil
 }
 
 // removeEntries keeps a cancelled removal in quarantine. The callback is
