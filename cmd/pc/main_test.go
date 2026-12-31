@@ -208,6 +208,11 @@ func TestStationSocketPathLeavesUnknownBase(t *testing.T) {
 			t.Fatalf("base %q changed to %q", base, got)
 		}
 	}
+	for _, slot := range []int{0, 4} {
+		if got := stationSocketPath("/run/compute/gate.sock", slot); got != "/run/compute/gate.sock" {
+			t.Fatalf("slot %d changed base to %q", slot, got)
+		}
+	}
 }
 
 func TestStatusJSONIsStable(t *testing.T) {

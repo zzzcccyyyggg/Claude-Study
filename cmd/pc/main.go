@@ -111,7 +111,10 @@ func selectedStation() int {
 // Keep the slash spelling because these are Unix paths even when the client
 // is cross-built on another host.  Unknown base names are returned unchanged.
 func stationSocketPath(base string, slot int) string {
-	if slot <= 1 {
+	if slot < 1 || slot > 3 {
+		return base
+	}
+	if slot == 1 {
 		return base
 	}
 	slash := strings.LastIndexByte(base, '/')
