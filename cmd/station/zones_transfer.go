@@ -21,12 +21,7 @@ func (z *zoneSession) allowFiles(enable bool) error {
 	if !enable {
 		return z.manager.SetFileLink(z.comm, workspace.Xfer{})
 	}
-	state := workspace.Xfer{Enabled: true}
-	if e := z.manager.SetFileLink(z.comm, state); e != nil {
-		return e
-	}
-	state.Keyed = true
-	return z.manager.SetFileLink(z.comm, state)
+	return z.manager.ConnectFileLink(z.comm)
 }
 
 func (z *zoneSession) newTransfer(now func() time.Time) (*xfer.Server, error) {

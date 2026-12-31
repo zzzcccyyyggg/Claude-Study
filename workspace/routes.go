@@ -123,6 +123,16 @@ func (m *Manager) EnableFileLink(id string) error {
 // SetFileLink replaces the entire synthetic readiness observation. File
 // and conversation grants are independent and tied to the same allocation.
 func (m *Manager) SetFileLink(id string, state Xfer) error {
+	return m.setFileLink(id, state, false)
+}
+
+// ConnectFileLink is the single-step session shortcut. Check the entire
+// request before touching either flag, including when the service is down.
+func (m *Manager) ConnectFileLink(id string) error {
+	return m.setFileLink(id, Xfer{Enabled: true, Keyed: true}, true)
+}
+
+func (m *Manager) setFileLink(id string, state Xfer, connect bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !state.Enabled && state.Keyed {
@@ -134,20 +144,31 @@ func (m *Manager) SetFileLink(id string, state Xfer) error {
 			return ErrDenied
 		}
 		*c.Xfer = Xfer{}
+		c.fileRegistered = false
 		return nil
 	}
 	c, w, e := m.fileEndpoints(id)
 	if e != nil {
 		return e
 	}
-	if state.Keyed && (!c.Xfer.Enabled || !livePair(c, w)) {
+	if state.Keyed && ((!connect && !c.Xfer.Enabled) || !livePair(c, w)) {
 		return ErrDenied
 	}
-	if state.Keyed && !c.Xfer.Keyed && len(m.fileSummary(w, FileObservation{}).Files.Keys) >= fileGrantLimit {
+	if state.Keyed && !c.fileRegistered && len(m.fileSummary(w, FileObservation{}).Files.Keys) >= fileGrantLimit {
 		return grantLimitError()
 	}
 	*c.Xfer = state
+	c.fileRegistered = state.Keyed
 	return nil
+}
+
+// StoredFileGrant is for validating queued attachments while services are
+// stopped. It cannot authorize a new read or send.
+func (m *Manager) StoredFileGrant(commID, workID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, w, err := m.endpoints(commID)
+	return err == nil && w.ID == workID && c.Xfer.Enabled && c.Xfer.Keyed && c.fileRegistered
 }
 
 func (m *Manager) AuthorizeFiles(commID, workID string) error {
@@ -157,7 +178,7 @@ func (m *Manager) AuthorizeFiles(commID, workID string) error {
 	if e != nil {
 		return e
 	}
-	if w.ID != workID || !livePair(c, w) || !c.Xfer.Enabled || !c.Xfer.Keyed {
+	if w.ID != workID || !livePair(c, w) || !c.Xfer.Enabled || !c.Xfer.Keyed || !c.fileRegistered {
 		return ErrDenied
 	}
 	return nil

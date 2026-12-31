@@ -209,6 +209,7 @@ func (m *Manager) Destroy(id string, keepHome bool) error {
 		if c.Role == Comm && (c.ID == id || c.Target == id) {
 			*c.Link = Link{}
 			*c.Xfer = Xfer{}
+			c.fileRegistered = false
 		}
 	}
 	u.stations = stationSet{}

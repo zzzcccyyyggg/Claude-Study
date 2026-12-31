@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"wscompute/proto"
@@ -27,6 +28,7 @@ type stationPollBody struct {
 }
 type compatPoll struct {
 	workspace.FWFixture
+	LinkInventory json.RawMessage `json:"linkInventory,omitempty"`
 	// Absent means ask the existing local workers. An explicit, even empty,
 	// batch is a complete observation and never touches a worker.
 	ComputeSeen []stationPoll `json:"computeSeen,omitempty"`
@@ -39,6 +41,20 @@ func parseCompatPoll(raw json.RawMessage) (compatPoll, error) {
 	}
 	if station.DecodeStrict(raw, &q) != nil || !nativeUnique(json.NewDecoder(bytes.NewReader(raw)), 0, false) || len(q.ComputeSeen) > 8*3 {
 		return compatPoll{}, workspace.ErrInvalid
+	}
+	if q.LinkInventory != nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields["linkInventory"] == nil {
+			return compatPoll{}, workspace.ErrInvalid
+		}
+		for name := range fields {
+			if strings.EqualFold(name, "links") || (strings.EqualFold(name, "linkInventory") && name != "linkInventory") {
+				return compatPoll{}, workspace.ErrInvalid
+			}
+		}
+		if _, err := workspace.ParseLinkReconcileInput(q.LinkInventory); err != nil {
+			return compatPoll{}, workspace.ErrInvalid
+		}
 	}
 	var occupied [8][3]bool
 	for _, r := range q.ComputeSeen {
@@ -186,6 +202,16 @@ func (z *zoneSession) prepareStationPoll(q zoneInput) (zoneInput, bool) {
 	batch.ComputeSeen = z.pollChanges(batch.ComputeSeen)
 	a := *q.Admin
 	a.Payload = nativeJSON(batch)
+	if batch.LinkInventory != nil {
+		// The embedded legacy struct emits "links":{} even when omitted.
+		// Keep the two mutually exclusive input forms distinct on replay.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(a.Payload, &fields) != nil {
+			return q, false
+		}
+		delete(fields, "links")
+		a.Payload = nativeJSON(fields)
+	}
 	q.Admin = &a
 	return q, live && len(batch.ComputeSeen) != 0
 }
@@ -229,6 +255,20 @@ func (z *zoneSession) pollAndCheck(raw json.RawMessage) (workspace.FWCompatRepor
 	report, err := z.manager.CheckFWCompat(f.FWFixture)
 	if err != nil {
 		return workspace.FWCompatReport{}, err
+	}
+	if f.LinkInventory != nil {
+		input, err := workspace.ParseLinkReconcileInput(f.LinkInventory)
+		if err != nil {
+			return workspace.FWCompatReport{}, err
+		}
+		links, err := z.manager.ReconcileLinks(input)
+		if err != nil {
+			return workspace.FWCompatReport{}, err
+		}
+		report.OrcaLink = nil
+		if !links.OK || links.Wanted+links.Removed+links.Added != 0 {
+			report.OrcaLink = &links
+		}
 	}
 	for _, item := range z.pollChanges(f.ComputeSeen) {
 		q := z.telemetry[item.ID]

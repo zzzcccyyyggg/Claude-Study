@@ -37,8 +37,11 @@ func (m *Manager) ObserveFileLinkFailure(id, operation string, payload []byte) (
 
 	// Revocation precedes cleanup and also works while stopped. A failed
 	// cleanup must not restore a grant or touch the conversation channel.
-	changed := *c.Xfer != (Xfer{})
+	// An earlier detailed cleanup failure can leave a registration with both
+	// public flags off. Journal this legacy removal even in that state.
+	changed := *c.Xfer != (Xfer{}) || c.fileRegistered
 	*c.Xfer = Xfer{}
+	c.fileRegistered = false
 	if fault == "cleanup" {
 		return changed, &SetupError{6, step, "规则已经撤掉，但目标上的钥匙没有删干净"}
 	}

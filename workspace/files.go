@@ -81,7 +81,7 @@ func (m *Manager) fileSummary(u *unit, o FileObservation) FilesInfoResult {
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.records)) {
 		c := m.records[id]
-		if !c.retired() && c.Target == u.ID && c.targetGeneration == u.generation && c.Xfer != nil && c.Xfer.Enabled && c.Xfer.Keyed {
+		if !c.retired() && c.Target == u.ID && c.targetGeneration == u.generation && c.Xfer != nil && c.fileRegistered {
 			state.Keys = append(state.Keys, FileGrant{Comment: "xfer-" + id})
 		}
 	}

@@ -18,10 +18,9 @@ type nativeStageBinding struct {
 }
 
 func (z *zoneSession) storedFiles(peer string) bool {
-	c, ok := z.manager.Get(z.comm)
 	// The grant survives a file service shutdown. StoredPeer checks the
 	// original allocation. Delivery still requires AuthorizeFiles.
-	return ok && c.Xfer != nil && c.Xfer.Enabled && c.Xfer.Keyed && z.manager.StoredPeer(z.comm, z.work, peer, "")
+	return z.manager.StoredFileGrant(z.comm, z.work) && z.manager.StoredPeer(z.comm, z.work, peer, "")
 }
 
 func (z *zoneSession) stageReply(tree wxbridge.BridgeTree, meta *nativeIndex, p wxbridge.PeerSlot, n dispatchNote, used map[string]bool) (nativeReply, error) {

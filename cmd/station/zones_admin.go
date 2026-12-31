@@ -73,6 +73,27 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	// The explicit fault payload is an offline fixture, never part of
 	// ordinary filelink commands or pre-v18 journal rows.
 	if err == nil && cmd.Name == "filelink" && len(a.Payload) != 0 && !z.legacyOutput {
+		var observation struct {
+			Observe bool `json:"observe"`
+		}
+		if json.Unmarshal(a.Payload, &observation) == nil && observation.Observe {
+			status, _ := z.egress.Status(cmd.ID, z.now.Unix(), z.manager, &z.catalog)
+			result, failure := z.manager.RunFileLink(cmd.ID, cmd.Option, a.Payload, status.Configured)
+			r := row{"action": "admin", "ok": true, "data": result.Data}
+			if failure != nil {
+				r = adminFailure(failure.Code, failure.Step, failure.Message)
+				if result.Changed {
+					r["changed"] = true
+				}
+			}
+			if len(result.Reconciled) != 0 {
+				r["reconciled"] = result.Reconciled
+			}
+			if result.Reassert {
+				r["reassert"] = true
+			}
+			return r
+		}
 		changed, failure := z.manager.ObserveFileLinkFailure(cmd.ID, cmd.Option, a.Payload)
 		r := adminFailure(failure.Code, failure.Step, failure.Message)
 		if changed {

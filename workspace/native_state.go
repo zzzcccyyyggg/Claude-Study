@@ -100,6 +100,11 @@ func (m *Manager) nativeAssociations(bind bool) bool {
 		}
 		if bind {
 			u.targetGeneration = target.generation
+			u.fileRegistered = u.Xfer.Keyed
+		} else if u.fileRegistered != u.Xfer.Keyed {
+			// A public seed has no field for a failed rotation or a leftover
+			// registration. Never restore permission by exporting a stale bit.
+			return false
 		}
 	}
 	return true

@@ -66,6 +66,7 @@ func (m *Manager) retireAssociations(u *unit) {
 			continue
 		}
 		*c.Xfer = Xfer{}
+		c.fileRegistered = false
 		*c.Link = Link{}
 	}
 	u.stations = stationSet{}

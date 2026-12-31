@@ -105,6 +105,7 @@ type unit struct {
 	locale                       localeState
 	openPorts                    openPortSet
 	operatorGrants               []int
+	fileRegistered               bool // actual target registration, independent of Xfer.Keyed
 }
 type Manager struct {
 	vmFiles  bool

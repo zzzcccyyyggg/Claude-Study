@@ -94,6 +94,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_get_tree", "工作区分层取回目录，二号站保留同名文件，原私聊只收顶层成果", 57, 3, 1))
         cases.append(("assistant_put_tree", "两站按目录收取微信附件，工作区重启后由二号站换序打包，原私聊领取", 45, 2, 1))
         cases.append(("assistant_role", "复核两个通信区的角色和控制目录，恢复后由原私聊领取算力站成果", 80, 4, 1))
+        cases.append(("assistant_filelink", "撤销与补配文件通道，保留文字通信并从二号站一次取回附件", 83, 4, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:
