@@ -56,7 +56,7 @@ func (d *desktop) updateRegion(region proto.WorkspaceRegion) error {
 	now := time.Now()
 	states, e := next.SetRegion(now, region)
 	if e != nil {
-		return nil
+		return e
 	}
 	if len(states) > 0 && d.guest != nil {
 		q, ready := d.guest.CurrentSetup()
@@ -66,7 +66,7 @@ func (d *desktop) updateRegion(region proto.WorkspaceRegion) error {
 		q.UnixMs = now.UnixMilli()
 		q.TZ, q.Lang = region.Timezone, region.Locale
 		if e = q.Validate(); e != nil {
-			return nil
+			return e
 		}
 		m, e := vmproto.NewMsg("setup", 0, q)
 		if e != nil {

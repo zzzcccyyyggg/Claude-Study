@@ -71,3 +71,15 @@ func TestPolicyRegionLifecycle(t *testing.T) {
 		t.Fatal("detached session reported ready")
 	}
 }
+
+func TestUpdateRegionRejectsInvalidInput(t *testing.T) {
+	d, peer := localDesktop(t)
+	defer peer.Close()
+	original := d.region
+	if err := d.updateRegion(proto.WorkspaceRegion{Timezone: "../bad", Locale: "en_US"}); err == nil {
+		t.Fatal("invalid region accepted")
+	}
+	if d.region != original || d.power.profile.Region != original || d.power.State() != "off" {
+		t.Fatal("invalid region mutated guest state")
+	}
+}
