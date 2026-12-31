@@ -1,6 +1,7 @@
 package station
 
 import (
+	"context"
 	"slices"
 	"time"
 )
@@ -30,6 +31,10 @@ func validControlTiers(tiers, supported []string) bool {
 // The page posts seven fields on every settings save. Its two optional
 // switches are present only for the click that changed them.
 func (ui *VMUI) control(now time.Time, path string, body []byte) VMUIReply {
+	return ui.controlContext(context.Background(), now, path, body)
+}
+
+func (ui *VMUI) controlContext(ctx context.Context, now time.Time, path string, body []byte) VMUIReply {
 	s, cfg, supported := ui.status()
 	epoch := ui.connectionEpoch
 	if path == "/api/connection" {
@@ -54,13 +59,17 @@ func (ui *VMUI) control(now time.Time, path string, body []byte) VMUIReply {
 		cfg = next
 		s.Paused = cfg.Paused
 	}
-	return ui.commitControl(s, cfg, epoch)
+	return ui.commitControlContext(ctx, s, cfg, epoch)
 }
 
 // The epoch belongs to the fixture, not the JSON wire protocol. Never let a
 // late response from the previous connection restore a withdrawn permission.
 func (ui *VMUI) ConnectionEpoch() uint64 { return ui.connectionEpoch }
 func (ui *VMUI) ConfirmConnection(now time.Time, epoch uint64, allowed []string) VMUIReply {
+	return ui.ConfirmConnectionContext(context.Background(), now, epoch, allowed)
+}
+
+func (ui *VMUI) ConfirmConnectionContext(ctx context.Context, now time.Time, epoch uint64, allowed []string) VMUIReply {
 	if ui.Power == nil {
 		return uiError(503, "算力站没有响应")
 	}
@@ -77,9 +86,13 @@ func (ui *VMUI) ConfirmConnection(now time.Time, epoch uint64, allowed []string)
 	s.Online = true
 	s.Problem = ""
 	s.Allowed = append([]string{}, allowed...)
-	return ui.commitControl(s, cfg, epoch)
+	return ui.commitControlContext(ctx, s, cfg, epoch)
 }
 func (ui *VMUI) commitControl(s Status, cfg Settings, epoch uint64) VMUIReply {
+	return ui.commitControlContext(context.Background(), s, cfg, epoch)
+}
+
+func (ui *VMUI) commitControlContext(ctx context.Context, s Status, cfg Settings, epoch uint64) VMUIReply {
 	// Stage changes on copies, including cancellation of an in-flight boot.
 	// Preserve the caller's Power pointer and publish only a complete snapshot.
 	next, p := *ui, *ui.Power
@@ -102,7 +115,7 @@ func (ui *VMUI) commitControl(s Status, cfg Settings, epoch uint64) VMUIReply {
 	h := p.profile.Host
 	if !slices.Contains(active, "native") || p.ReservedMB() > cfg.Limits(h.MemoryMB, h.CPUCount).MemoryMB {
 		if p.State() != "off" && p.State() != "error" {
-			if _, e := p.Stop(GuestActivity{}); e != nil {
+			if _, e := p.StopContext(ctx, GuestActivity{}); e != nil {
 				return uiError(409, e.Error())
 			}
 		}

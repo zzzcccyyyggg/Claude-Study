@@ -2,6 +2,7 @@ package station
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +140,13 @@ func (ui *VMUI) config(body []byte) VMUIReply {
 // Handle maps the desktop settings page's VM requests to Power. The
 // caller may use Power.BeginManual to represent an already in-flight boot.
 func (ui *VMUI) Handle(now time.Time, method, path string, body []byte) VMUIReply {
+	return ui.HandleContext(context.Background(), now, method, path, body)
+}
+
+// HandleContext is the cancellable UI path. It keeps the ordinary Handle
+// wrapper as an offline convenience while allowing an explicitly attached
+// VMLifecycle to receive the same cancellation boundary as the caller.
+func (ui *VMUI) HandleContext(ctx context.Context, now time.Time, method, path string, body []byte) VMUIReply {
 	if ui == nil || ui.Power == nil {
 		return uiError(503, "算力站没有响应")
 	}
@@ -167,7 +175,7 @@ func (ui *VMUI) Handle(now time.Time, method, path string, body []byte) VMUIRepl
 		return reply
 	}
 	if path == "/api/settings" || path == "/api/connection" {
-		return ui.control(now, path, body)
+		return ui.controlContext(ctx, now, path, body)
 	}
 	if path == "/api/vm/config" {
 		return ui.config(body)
@@ -186,7 +194,7 @@ func (ui *VMUI) Handle(now time.Time, method, path string, body []byte) VMUIRepl
 	}
 	s, cfg, _ := ui.status()
 	access := ManualAccess{Online: s.Online, Disconnected: cfg.Disconnected, NativeEffective: slices.Contains(s.Effective, "native")}
-	if _, e := ui.Power.Manual(now, action, confirm, access, ui.Activity); e != nil {
+	if _, e := ui.Power.ManualContext(ctx, now, action, confirm, access, ui.Activity); e != nil {
 		if NeedsVMConfirmation(e) {
 			r := uiError(409, "正在使用虚拟机的任务、文件传输或网页连接会中断。")
 			r.Header["X-VM-Confirm"] = "required"

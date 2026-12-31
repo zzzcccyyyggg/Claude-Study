@@ -121,3 +121,23 @@ func TestSetVMLifecycleRejectsUntrustedTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestVMUIHandleContextRoutesLifecycle(t *testing.T) {
+	ui, now := testVMUI()
+	r := &recordingVMLifecycle{}
+	if err := ui.Power.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if reply := ui.HandleContext(context.Background(), now, "POST", "/api/vm/start", []byte("{}")); reply.Status != 200 {
+		t.Fatalf("start status=%d body=%s", reply.Status, reply.Body)
+	}
+	if r.ensures != 1 || ui.Power.State() != "running" {
+		t.Fatalf("ensure calls=%d state=%s", r.ensures, ui.Power.State())
+	}
+	if reply := ui.HandleContext(context.Background(), now, "POST", "/api/vm/stop", []byte(`{"confirm":true}`)); reply.Status != 200 {
+		t.Fatalf("stop status=%d body=%s", reply.Status, reply.Body)
+	}
+	if r.stops != 1 || ui.Power.State() != "off" {
+		t.Fatalf("stop calls=%d state=%s", r.stops, ui.Power.State())
+	}
+}
