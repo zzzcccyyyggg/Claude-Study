@@ -143,6 +143,9 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 		}
 		return j.execSignal(q)
 	case "sync.project":
+		if !g.configured {
+			return nil, &vmproto.Error{Code: "setup_required", Msg: "workspace settings required"}
+		}
 		var q vmproto.ProjectSyncRequest
 		if m.Decode(&q) != nil || q.Validate() != nil {
 			return bad(m.T)
@@ -152,7 +155,7 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 			return nil, syncWireError(err)
 		}
 		return r, nil
-	case "exec.start", "disk.limit", "sync.project", "toolchain.start", "toolchain.inventory", "toolchain.pending", "toolchain.failures":
+	case "exec.start", "disk.limit", "toolchain.start", "toolchain.inventory", "toolchain.pending", "toolchain.failures":
 		if !g.configured {
 			return nil, &vmproto.Error{Code: "setup_required", Msg: "workspace settings required"}
 		}

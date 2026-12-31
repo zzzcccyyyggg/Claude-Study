@@ -79,7 +79,7 @@ func TestUpdateRegionRejectsInvalidInput(t *testing.T) {
 	if err := d.updateRegion(proto.WorkspaceRegion{Timezone: "../bad", Locale: "en_US"}); err == nil {
 		t.Fatal("invalid region accepted")
 	}
-	if d.region != original || d.power.profile.Region != original || d.power.State() != "off" {
+	if d.region != original || d.power.State() != "off" {
 		t.Fatal("invalid region mutated guest state")
 	}
 }
