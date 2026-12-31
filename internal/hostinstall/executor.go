@@ -1,0 +1,185 @@
+package hostinstall
+
+// This file is the boundary between the fixed workspace-ctl plan and a
+// platform runner.  The planner remains side-effect free.  A caller that has
+// explicitly accepted host mutation can inject a StepRunner, while tests can
+// use a recording runner without needing root, systemd or a network namespace.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+)
+
+var (
+	ErrExecutorDisabled  = errors.New("hostinstall: host mutation is disabled")
+	ErrExecutorPlatform  = errors.New("hostinstall: Linux executor required")
+	ErrExecutorPrivilege = errors.New("hostinstall: root privilege required")
+	ErrExecutorRunner    = errors.New("hostinstall: no step runner configured")
+	ErrExecutorStep      = errors.New("hostinstall: unsupported execution step")
+	ErrExecutorPlan      = errors.New("hostinstall: invalid execution plan")
+)
+
+// StepRollback is returned by StepRunner.Apply after a mutating step.  It is
+// run in reverse order when a later step fails.  A nil rollback means that the
+// step was read-only or that the runner has already restored its state.
+type StepRollback func(context.Context) error
+
+// StepRunner is deliberately narrower than os/exec.  Implementations receive
+// only a previously validated plan and one of its fixed step names.  They must
+// keep all command arguments in code or in a trusted installation manifest.
+// User-supplied shell strings are never accepted by this interface.
+type StepRunner interface {
+	Apply(context.Context, HostExecutionPlan, string) (StepRollback, error)
+}
+
+// ExecutorOptions controls the explicit host boundary.  The zero value is
+// read-only and therefore refuses plans that mutate the host.  RequireLinux
+// and RequireRoot default to true in NewExecutor.
+type ExecutorOptions struct {
+	AllowMutation bool
+	RequireLinux  bool
+	RequireRoot   bool
+}
+
+// ExecutionReport contains only fixed step names and status.  It intentionally
+// excludes command output because system paths, tokens and service diagnostics
+// can contain secrets.
+type ExecutionReport struct {
+	Target        string   `json:"target"`
+	Command       string   `json:"command"`
+	Applied       []string `json:"applied,omitempty"`
+	RolledBack    []string `json:"rolledBack,omitempty"`
+	RollbackError bool     `json:"rollbackError,omitempty"`
+}
+
+// Executor consumes a HostExecutionPlan through an injected runner.  It never
+// constructs a plan from raw argv and never invokes a shell.
+type Executor struct {
+	Runner  StepRunner
+	Options ExecutorOptions
+}
+
+func NewExecutor(runner StepRunner, allowMutation bool) Executor {
+	return Executor{
+		Runner: runner,
+		Options: ExecutorOptions{
+			AllowMutation: allowMutation,
+			RequireLinux:  true,
+			RequireRoot:   true,
+		},
+	}
+}
+
+func validateExecutionPlan(plan HostExecutionPlan) (TargetRoot, error) {
+	root, err := NewTargetRoot(plan.Target)
+	if err != nil || len(plan.Steps) == 0 || plan.Command.Name == "" {
+		return TargetRoot{}, ErrExecutorPlan
+	}
+	known, ok := hostExecutionSteps[plan.Command.Name]
+	if !ok || len(known) != len(plan.Steps) {
+		return TargetRoot{}, ErrExecutorPlan
+	}
+	for i := range known {
+		if known[i] != plan.Steps[i] || strings.ContainsRune(plan.Steps[i], '\x00') {
+			return TargetRoot{}, ErrExecutorPlan
+		}
+	}
+	mutates := false
+	for _, step := range known {
+		if stepMutatesHost(step) {
+			mutates = true
+			break
+		}
+	}
+	if plan.MutatesHost != mutates || !plan.RequiresRoot {
+		return TargetRoot{}, ErrExecutorPlan
+	}
+	return root, nil
+}
+
+func stepMutatesHost(step string) bool {
+	return strings.HasPrefix(step, "write-") ||
+		strings.HasPrefix(step, "remove-") ||
+		strings.HasPrefix(step, "apply-") ||
+		strings.HasPrefix(step, "create-") ||
+		strings.HasPrefix(step, "start-") ||
+		strings.HasPrefix(step, "stop-") ||
+		step == "reload-systemd"
+}
+
+// Execute validates the explicit target immediately before invoking the
+// runner.  If a mutating plan fails, previously applied steps are rolled back
+// in reverse order.  The original error is returned unless rollback itself
+// failed, in which case both errors are joined without exposing command text.
+func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (ExecutionReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	report := ExecutionReport{Target: plan.Target, Command: plan.Command.Name}
+	root, err := validateExecutionPlan(plan)
+	if err != nil {
+		return report, err
+	}
+	if e.Options.RequireLinux && runtime.GOOS != "linux" {
+		return report, ErrExecutorPlatform
+	}
+	if e.Options.RequireRoot && !runningAsRoot() {
+		return report, ErrExecutorPrivilege
+	}
+	if plan.MutatesHost && !e.Options.AllowMutation {
+		return report, ErrExecutorDisabled
+	}
+	if e.Runner == nil {
+		return report, ErrExecutorRunner
+	}
+	if err := root.Validate(); err != nil {
+		return report, fmt.Errorf("%w: target root", ErrExecutorPlan)
+	}
+
+	type appliedStep struct {
+		name     string
+		rollback StepRollback
+	}
+	var applied []appliedStep
+	for _, step := range plan.Steps {
+		rollback, applyErr := e.Runner.Apply(ctx, plan, step)
+		if applyErr != nil {
+			for i := len(applied) - 1; i >= 0; i-- {
+				if applied[i].rollback == nil {
+					continue
+				}
+				if rollbackErr := applied[i].rollback(ctx); rollbackErr != nil {
+					report.RollbackError = true
+				}
+				report.RolledBack = append(report.RolledBack, applied[i].name)
+			}
+			if report.RollbackError {
+				return report, errors.Join(applyErr, errors.New("hostinstall: rollback failed"))
+			}
+			return report, applyErr
+		}
+		applied = append(applied, appliedStep{name: step, rollback: rollback})
+		report.Applied = append(report.Applied, step)
+	}
+	return report, nil
+}
+
+// ValidateStepName is provided to platform adapters that expose their own
+// fixed command table.  It prevents a user-supplied step from becoming an
+// arbitrary executable selector.
+func ValidateStepName(name string) bool {
+	if name == "" || strings.ContainsRune(name, '\x00') {
+		return false
+	}
+	for _, steps := range hostExecutionSteps {
+		for _, step := range steps {
+			if step == name {
+				return true
+			}
+		}
+	}
+	return false
+}

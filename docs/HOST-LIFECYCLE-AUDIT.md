@@ -21,6 +21,12 @@
 | systemd 片段 | `workspace.CommRoleFiles` 和 `Build` | 只生成并核对四类固定 drop-in 内容。没有调用 `systemctl daemon-reload`、`enable`、`start` 或 `stop` |
 | mount、配额和网络 | `docs/HOST-INSTALL.md`、`workspace/resize.go`、`workspace/portgroup.go` | 现有代码只保存规划或合成观察。没有执行 `mount`、`umount`、磁盘配额、cgroup、iptables/nftables 或 DNS 修改 |
 
+## 显式执行器边界
+
+`internal/hostinstall.Executor` 是固定 `HostExecutionPlan` 与平台执行器之间的接线层。它要求调用方显式注入 `StepRunner`，在执行前再次核对目标根、步骤顺序、`MutatesHost` 和 root 标记。默认构造的 `NewExecutor` 要求 Linux、root 和显式 `allowMutation=true`。零值或关闭选项不会改变主机。
+
+`StepRunner` 只接收计划中的固定步骤名，不接收 shell 字符串。平台实现应把步骤绑定到代码或受信安装清单中的参数数组，并通过返回的回滚函数恢复已经执行的变更。执行失败时，`Executor` 按逆序调用已有回滚，报告只保留固定步骤名，不把命令输出或密钥写入 JSON。当前仓库提供记录式 fake runner 和单测，尚未把它接到真实账号、挂载、systemd、配额或网络命令，因此不能把 executor 测试视为 H1/H2 实机完成。
+
 ## 明确未实现的运行时动作
 
 ### H1 主机安装与隔离

@@ -65,6 +65,8 @@ station -offline-host-upgrade /fixture/old /fixture/new /fixture/image
 
 `internal/hostinstall.BuildExecutionPlan` 接收一个显式绝对目标根和已经解析的 `workspace.Command`，输出固定步骤、是否会改变主机以及是否需要 root。`TargetRoot` 会拒绝当前系统根目录、相对路径、路径穿越和不安全分隔符；在真正执行前可调用 `TargetRoot.Validate`，它逐级 `Lstat` 并拒绝符号链接或非目录。该 API 只生成计划，不运行命令、不调用 systemd、不创建账号、不改网络或挂载。真实平台执行器仍须在一次性 Linux 主机上显式接入并单独核对权限。
 
+仓库还提供 `internal/hostinstall.Executor`。它要求显式注入 `StepRunner`，再次验证固定步骤和目标根，并在后续步骤失败时按逆序调用回滚。`NewExecutor(runner, false)` 不允许任何主机变更；启用变更还要求 Linux、root 和 `allowMutation=true`。runner 不接受 shell 字符串，只能由平台适配器把固定步骤绑定到受信参数数组。现有 fake runner 只验证接线和回滚顺序，未接入真实账号、挂载、配额、systemd 或网络命令。
+
 命令行也提供同样的无副作用边界
 
 ```sh

@@ -145,7 +145,7 @@ func BuildExecutionPlan(target string, cmd workspace.Command) (HostExecutionPlan
 	}
 	mutates := false
 	for _, step := range steps {
-		if strings.HasPrefix(step, "write-") || strings.HasPrefix(step, "remove-") || strings.HasPrefix(step, "apply-") || strings.HasPrefix(step, "create-") || strings.HasPrefix(step, "start-") || strings.HasPrefix(step, "stop-") || step == "reload-systemd" {
+		if stepMutatesHost(step) {
 			mutates = true
 			break
 		}
