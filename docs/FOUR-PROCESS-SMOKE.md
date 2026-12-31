@@ -14,7 +14,8 @@ python scripts/four_process_smoke.py
 python scripts/four_process_smoke.py \
   --compute-gate ./compute-gate \
   --station ./station \
-  --vm-agent ./vm-agent
+  --vm-agent ./vm-agent \
+  --pc ./pc
 ```
 
 启动顺序和接线如下。
@@ -22,7 +23,7 @@ python scripts/four_process_smoke.py \
 1. `vm-agent` 从 Unix socketpair 的继承描述符收到 `-local-fd`。
 2. `station -offline-stdio` 的两个 `-guest-handles` 是匿名管道，一条进、一条出。脚本中的 relay 只负责把它们接到 VM socketpair，不解释消息。
 3. `station` 的标准输入和输出接到第二个 Unix socketpair，`compute-gate -local-fd` 使用另一端。
-4. 网关创建临时 `gate.sock`。脚本用与 `pc` 相同的四字节大端长度前缀 JSON 帧发送 `status` 和 `jobs`，核对在线状态、站点状态和回执编号，然后按逆序关闭三个进程。
+4. 网关创建临时 `gate.sock`。如果提供 `cmd/pc`，脚本先把它作为第四个子进程运行 `pc --json status`，再用与 `pc` 相同的四字节大端长度前缀 JSON 帧发送 `status` 和 `jobs`，核对在线状态、站点状态和回执编号，然后按逆序关闭三个服务进程。未提供 `pc` 时使用进程内协议客户端完成同一请求。
 
 输出是 JSON，包含 `station_connected`、`vm_connected`、`status` 和 `jobs_reply`。所有工作目录在退出时删除。
 

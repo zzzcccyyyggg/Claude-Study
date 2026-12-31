@@ -174,13 +174,16 @@ def build_commands(args: argparse.Namespace, temp: Path) -> dict[str, Path]:
     if any(supplied[name] for name in ("compute_gate", "station", "vm_agent")):
         if not all(supplied[name] for name in ("compute_gate", "station", "vm_agent")):
             raise SystemExit("--compute-gate, --station and --vm-agent must be supplied together")
-        return {name: Path(value) for name, value in supplied.items() if value}
+        out = {name: Path(value) for name, value in supplied.items() if value}
+        if args.pc:
+            out["pc"] = Path(args.pc)
+        return out
     out: dict[str, Path] = {}
     env = dict(os.environ)
     for key in ("GOOS", "GOARCH", "GOWORK", "GOFLAGS", "GOTOOLCHAIN", "GOPROXY"):
         env.pop(key, None)
     env.update(GOENV="off", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off", CGO_ENABLED="0")
-    for name, package in (("compute_gate", "./cmd/compute-gate"), ("station", "./cmd/station"), ("vm_agent", "./cmd/vm-agent"), ("pc_agent", "./cmd/pc-agent")):
+    for name, package in (("compute_gate", "./cmd/compute-gate"), ("station", "./cmd/station"), ("vm_agent", "./cmd/vm-agent"), ("pc_agent", "./cmd/pc-agent"), ("pc", "./cmd/pc")):
         target = temp / name
         subprocess.run([args.go, "build", "-o", str(target), package], cwd=ROOT, env=env, check=True)
         out[name] = target
@@ -239,6 +242,24 @@ def run(args: argparse.Namespace) -> dict:
             gate_child.close()
             wait_for_socket(gate_socket, processes)
 
+            # When the Go client is available, run it as a fourth child
+            # process.  Explicit binary mode may omit --pc, so the raw client
+            # below remains the portable fallback.
+            pc_status = None
+            if "pc" in binaries:
+                pc_env = dict(os.environ)
+                pc_env["PC_SOCKET"] = str(gate_socket)
+                result = subprocess.run(
+                    [str(binaries["pc"]), "--json", "status"], cwd=ROOT,
+                    env=pc_env, capture_output=True, text=True, check=False,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError(f"pc status failed ({result.returncode}): {result.stderr.strip()}")
+                pc_status = json.loads(result.stdout)
+                if not isinstance(pc_status, dict) or pc_status.get("online") is not True:
+                    raise RuntimeError(f"pc did not report an online station: {pc_status!r}")
+                extra["pc_status"] = pc_status
+
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as pc:
                 pc.connect(str(gate_socket))
                 pc.sendall(frame({"t": "status", "id": 1, "body": {}}))
@@ -259,7 +280,10 @@ def run(args: argparse.Namespace) -> dict:
             extra["station_connected"] = station.poll() is None
             extra["vm_connected"] = vm.poll() is None
             extra["pc_agent"] = "not launched: cmd/pc-agent requires an installed deployment socket and ordinary UID"
-            return {"skipped": False, "processes": ["compute-gate", "station", "vm-agent"], **extra}
+            names = ["compute-gate", "station", "vm-agent"]
+            if pc_status is not None:
+                names.append("pc")
+            return {"skipped": False, "processes": names, **extra}
         finally:
             for handle in (gate_parent, vm_parent):
                 try:
@@ -290,6 +314,7 @@ def main() -> int:
     parser.add_argument("--compute-gate")
     parser.add_argument("--station")
     parser.add_argument("--vm-agent")
+    parser.add_argument("--pc", help="optional cmd/pc executable for a fourth child-process client")
     result = run(parser.parse_args())
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
