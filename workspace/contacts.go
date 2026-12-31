@@ -120,21 +120,32 @@ func (m *Manager) SetContacts(id string, contacts []Contact, groups []Group) err
 // ControlJSON is the private/public chat configuration supplied to the
 // bridge. It deliberately excludes the workspace identifier and any paths.
 func (m *Manager) ControlJSON(id string) ([]byte, error) {
+	return m.controlJSON(id, false)
+}
+
+// InstalledControlJSON also describes existing control files on a host
+// where both chat features were disabled after installation. It grants
+// no access to the communication workspace.
+func (m *Manager) InstalledControlJSON(id string) ([]byte, error) {
+	return m.controlJSON(id, true)
+}
+
+func (m *Manager) controlJSON(id string, includeDisabled bool) ([]byte, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	r := m.records[id]
 	if r == nil {
 		return nil, ErrNotFound
 	}
-	if !m.features.Comm || r.Role != Comm || r.retired() {
+	if !m.features.Comm && !includeDisabled || r.Role != Comm || r.retired() {
 		return nil, ErrDenied
 	}
 	out := map[string]any{"contacts": r.Contacts}
-	if !m.features.Private {
+	if !m.features.Comm || !m.features.Private {
 		out["private"] = false
 		out["contacts"] = []Contact{}
 	}
-	if !m.features.Group {
+	if !m.features.Comm || !m.features.Group {
 		out["group"] = false
 	} else if len(r.Groups) != 0 {
 		out["groups"] = r.Groups

@@ -16,5 +16,6 @@ func (m *Manager) SetStationMode(workID, mode string) error {
 		return ErrDenied
 	}
 	w.stations.mode = mode
+	w.stations.republish(m.profile.MaxStations)
 	return nil
 }

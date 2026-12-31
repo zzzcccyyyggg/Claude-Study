@@ -52,6 +52,8 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	z.legacyV30 = revision < 31
 	z.legacyV31 = revision < 32
 	z.legacyV32 = revision < 33
+	z.legacyV33 = revision < 34
+	z.observedProfile = revision >= 34
 	z.legacyClock = legacyClock
 	z.now = epoch.UTC()
 	z.processes = ctx.Value(stationProcesses{}) == true
@@ -84,6 +86,8 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 			loadStations = m.LoadNativeStationsLegacy
 		} else if z.legacyV31 {
 			loadStations = m.LoadNativeStationsV31
+		} else if z.legacyV33 {
+			loadStations = m.LoadNativeStationsV33
 		}
 		if len(inputs) > 0 && loadStations(w.ID, inputs) != nil {
 			return nil, errHostTree
@@ -130,7 +134,12 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 		if e != nil {
 			return nil, errHostTree
 		}
-		if !feats.Comm {
+		// A route that already existed before the last profile update still
+		// owns its allocation, queue and mode while both chat types are off.
+		// Only a checked native route can be recovered in this state.
+		_, allocated := index.Allocations[c.ID]
+		suspended := !feats.Comm && !z.legacyV33 && allocated && len(rest[hostRouteIndex(c.ID)]) > 0
+		if !feats.Comm && !suspended {
 			if mode != "" {
 				if z.legacyMode {
 					return nil, errHostTree
@@ -140,7 +149,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 			continue
 		}
 		target, ok := m.Get(c.Target)
-		if !ok || !m.ValidTarget(c.ID) {
+		if !ok || !suspended && !m.ValidTarget(c.ID) {
 			return nil, errHostTree
 		}
 		route, e := takeRouteFiles(c, target, control["contacts.json"], rest)
@@ -152,7 +161,13 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 		if assigned {
 			z.serial = n
 		}
-		if e = z.activate(c.ID); e != nil {
+		if suspended {
+			// CheckNativeControl above verified the target and generation.
+			z.zoneRoute, e = z.routeWithControl(c.ID, c)
+		} else {
+			e = z.activate(c.ID)
+		}
+		if e != nil {
 			return nil, errHostTree
 		}
 		if assigned {

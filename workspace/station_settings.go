@@ -149,6 +149,7 @@ func (m *Manager) configureStations(id string, raw []byte, legacy bool) (Station
 		s.setLabel(slot, label)
 		out.Labels[slot] = label
 	}
+	s.republish(m.profile.MaxStations)
 	return out, nil
 }
 

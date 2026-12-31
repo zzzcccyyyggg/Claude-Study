@@ -69,6 +69,14 @@ func (p stationOffer) status() *TelemetryPending {
 // IssueStationOffer replaces only this slot's pending record. A running
 // station, its selected jobs, its deadline and the server policy survive.
 func (m *Manager) IssueStationOffer(id string, raw []byte, now time.Time) (StationOfferReceipt, error) {
+	return m.issueStationOffer(id, raw, now, false)
+}
+
+func (m *Manager) IssueStationOfferV33(id string, raw []byte, now time.Time) (StationOfferReceipt, error) {
+	return m.issueStationOffer(id, raw, now, true)
+}
+
+func (m *Manager) issueStationOffer(id string, raw []byte, now time.Time, legacy bool) (StationOfferReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, err := m.computeUnit(id)
@@ -92,6 +100,16 @@ func (m *Manager) IssueStationOffer(id string, raw []byte, now time.Time) (Stati
 	}
 	if now.Year() < 1 || expires.Year() > 9999 || !expires.After(now) || m.offerSerial >= maxOfferSerial {
 		return StationOfferReceipt{}, ErrInvalid
+	}
+	if !legacy {
+		// A first pairing offer creates an empty policy. An explicit grant
+		// remains independent of the pending or registered computer.
+		s := &u.stations
+		if s.grant == nil {
+			s.grant = []string{}
+		}
+		s.unmanaged, s.policyOff = false, false
+		s.retry = nil
 	}
 	m.offerSerial++
 	u.stations.offerSerial = m.offerSerial

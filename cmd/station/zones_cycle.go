@@ -90,6 +90,11 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		l.current = ""
 		l.snapshot = nil
 		l.retryAt = time.Time{}
+		if !z.legacyV33 && len(contacts) == 0 && l.connection == nil {
+			// No chat is enabled by the installed profile. The idle
+			// service does not require an explicit connection fixture.
+			l.connection = &bridgeConnectionState{}
+		}
 		if x := l.connection; x != nil {
 			*x = bridgeConnectionState{sample: x.sample, groups: map[string]time.Time{}}
 			z.setConnection(z.probeConnection(ready))
@@ -98,7 +103,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	if z.connectionIdle() && !(boot && z.yield.Blocked() && !off) {
 		return r.finish(z.idleConnection(off))
 	}
-	if !off && !z.yield.Blocked() && !ready && !l.blocked {
+	if !off && !z.yield.Blocked() && !ready && !l.blocked && (z.legacyV33 || len(contacts) != 0 || l.roster == z.roster) {
 		if l.connection != nil {
 			z.setConnection(z.probeConnection(false))
 		} else {

@@ -158,6 +158,7 @@ func (m *Manager) registerStation(id string, q registrationRequest, now time.Tim
 		s.expiry[n] = deadline
 		s.local[n] = nil
 		s.rows[n] = Station{Slot: n, Label: s.labels[n]}
+		s.republish(m.profile.MaxStations)
 		return n, ""
 	}
 	return 0, "used"

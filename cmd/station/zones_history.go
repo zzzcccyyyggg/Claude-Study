@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 33
+const zoneRevision = 34
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -110,6 +110,16 @@ func rowHash(v row) [32]byte {
 // full listing, including the unattempted tail, and the normalized source
 // and destination arguments to the same receipt as the visible result.
 func (rec zoneRecord) resultHash(result row) [32]byte {
+	// Different rosters and station limits can yield identical change counts.
+	// Bind the normalized observation to the receipt, including failed writes.
+	if rec.Revision >= 34 && rec.Request.Op == "admin" && rec.Request.Admin != nil {
+		a := rec.Request.Admin
+		if len(a.Argv) == 1 && a.Argv[0] == "fw-compat" {
+			if poll, err := parseCompatPoll(a.Payload); err == nil && poll.HostLimits != nil {
+				return rowHash(row{"request": rec.Request, "result": result})
+			}
+		}
+	}
 	if rec.Revision >= 33 && rec.Outcome != nil && rec.Outcome.Tree != nil {
 		return rowHash(row{"request": rec.Request, "tree": rec.Outcome.Tree, "result": result})
 	}
@@ -202,6 +212,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV30 = h.SeedRevision < 31
 	z.legacyV31 = h.SeedRevision < 32
 	z.legacyV32 = h.SeedRevision < 33
+	z.legacyV33 = h.SeedRevision < 34
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -229,6 +240,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV31 := h.SeedRevision >= 31
 	currentV32 := h.SeedRevision >= 32
 	currentV33 := h.SeedRevision >= 33
+	currentV34 := h.SeedRevision >= 34
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -266,7 +278,8 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV25 && rec.Revision < 25 || currentV26 && rec.Revision < 26 ||
 			currentV27 && rec.Revision < 27 || currentV28 && rec.Revision < 28 || currentV29 && rec.Revision < 29 ||
 			currentV30 && rec.Revision < 30 || currentV31 && rec.Revision < 31 ||
-			currentV32 && rec.Revision < 32 || currentV33 && rec.Revision < 33 || !rec.validModeReading() ||
+			currentV32 && rec.Revision < 32 || currentV33 && rec.Revision < 33 ||
+			currentV34 && rec.Revision < 34 || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
@@ -324,6 +337,8 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.legacyV31 = !currentV32
 		currentV33 = rec.Revision >= 33
 		z.legacyV32 = !currentV33
+		currentV34 = rec.Revision >= 34
+		z.legacyV33 = !currentV34
 		if currentV29 {
 			upgradeOrca()
 		}
@@ -471,6 +486,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV30 = false
 	z.legacyV31 = false
 	z.legacyV32 = false
+	z.legacyV33 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

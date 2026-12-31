@@ -25,6 +25,9 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
+	policyOff     bool
+	unmanaged     bool // published inventory imported without a policy
+	retry         *stationLimits
 	local         [4]*station.Settings
 	grant         []string
 	expiry        [4]time.Time
@@ -71,6 +74,14 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 // needed to consume a newly occupied slot's pending offer. Refreshing an
 // existing station never confirms a replacement.
 func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Time) error {
+	return m.setStationsAt(id, mode, stations, now, false)
+}
+
+func (m *Manager) SetStationsAtV33(id, mode string, stations []Station, now time.Time) error {
+	return m.setStationsAt(id, mode, stations, now, true)
+}
+
+func (m *Manager) setStationsAt(id, mode string, stations []Station, now time.Time, legacy bool) error {
 	if mode == "" {
 		mode = "single"
 	}
@@ -101,8 +112,9 @@ func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Ti
 	if !m.profile.Compute && len(rows) > 0 {
 		return ErrDenied
 	}
-	for slot := range rows {
-		if _, paired := w.stations.rows[slot]; slot > m.profile.MaxStations && !paired {
+	for slot, row := range rows {
+		old, paired := w.stations.rows[slot]
+		if slot > m.profile.MaxStations && (!paired || !legacy && row.Online && !old.Online) {
 			return ErrDenied
 		}
 	}
@@ -126,11 +138,17 @@ func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Ti
 	// Only a new demo inventory gets the default. An explicit empty grant
 	// survives inventory refreshes and registering a previously removed slot.
 	if len(rows) > 0 && s.grant == nil {
-		s.grant = m.stationTiers()
-		// The literal verifier is an optional server capability. An explicit
-		// operator grant is required, including on a fresh VM fixture.
-		if m.vmFiles {
+		switch {
+		case !legacy && s.offerSerial != 0:
+			// Older offers did not create the empty policy. Do not
+			// mistake one of these registrations for a demo inventory.
+			s.grant = []string{}
+		case m.vmFiles:
+			// The literal verifier is an optional server capability. An explicit
+			// operator grant is required, including on a fresh VM fixture.
 			s.grant = []string{"task", "native"}
+		default:
+			s.grant = m.stationTiers()
 		}
 	}
 	for slot := range s.rows {
@@ -151,6 +169,7 @@ func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Ti
 		}
 	}
 	s.mode, s.rows = mode, rows
+	s.republish(m.profile.MaxStations)
 	return nil
 }
 

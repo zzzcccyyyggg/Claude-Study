@@ -171,6 +171,14 @@ func TestStationPendingAtomicRegistrationAndRemoval(t *testing.T) {
 	must(t, e)
 	must(t, m.SetStationsAt(w.ID, "multi", rows[:1], now))
 	v, _ = m.ComputeStatus(w.ID)
+	if len(v.Set) != 0 || len(v.Effective) != 0 {
+		t.Fatal("first pairing implicitly granted task execution", v)
+	}
+	// The first station has no grant until an explicit administrator
+	// choice. Verify that retiring it does not revoke the shared grant
+	// while a second station's pairing is pending.
+	_, e = m.SetComputeTiers(w.ID, []byte(`{"tiers":["task"]}`))
+	must(t, e)
 	if !v.Paired || v.Pending != nil || *v.Stations[0].Expires != "2024-03-02T10:00:00Z" || v.Stations[1].Label != "" || !v.Stations[1].Waiting {
 		t.Fatal(v)
 	}

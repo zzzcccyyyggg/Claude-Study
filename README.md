@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 77 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 78 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [69 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,847 次交互、270 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [70 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,919 次交互、273 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -76,6 +76,7 @@ python scripts/three_zones.py --all
 | 75 | [待配对与取消回执](docs/ASSISTANT-PAIR-CANCEL.md)，重发和撤销换机申请，检查已完成的任务摘要，重启后由原私聊领取 |
 | 76 | [从电脑登记到微信取件](docs/ASSISTANT-REGISTER.md)，三号站换机后拒绝旧电脑上线。隔离区重启后接回新电脑的任务，原私聊核验 ZIP |
 | 77 | [目录取件中断后继续](docs/ASSISTANT-TREE-RESUME.md)，二号站解包一次。工作区重启两次，只取缺件，原私聊反向领取三份文件 |
+| 78 | [运行中刷新安装选项](docs/ASSISTANT-HOST-REFRESH.md)，保留群聊和已配电脑，恢复私聊与站点名额，重新授权后由三号站交付 ZIP |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。

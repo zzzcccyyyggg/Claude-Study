@@ -29,6 +29,11 @@ type stationPollBody struct {
 type compatPoll struct {
 	workspace.FWFixture
 	LinkInventory json.RawMessage `json:"linkInventory,omitempty"`
+	// Only a bounded local installation observation can change policy.
+	// Missing and empty are distinct, as in the installation file.
+	HostLimits         *string  `json:"hostLimits,omitempty"`
+	CommWriteFailed    []string `json:"commWriteFailed,omitempty"`
+	ComputeWriteFailed []string `json:"computeWriteFailed,omitempty"`
 	// Absent means ask the existing local workers. An explicit, even empty,
 	// batch is a complete observation and never touches a worker.
 	ComputeSeen []stationPoll `json:"computeSeen,omitempty"`
@@ -41,6 +46,9 @@ func parseCompatPoll(raw json.RawMessage) (compatPoll, error) {
 	}
 	if station.DecodeStrict(raw, &q) != nil || !nativeUnique(json.NewDecoder(bytes.NewReader(raw)), 0, false) || len(q.ComputeSeen) > 8*3 {
 		return compatPoll{}, workspace.ErrInvalid
+	}
+	if err := q.checkRefreshFields(raw); err != nil {
+		return compatPoll{}, err
 	}
 	if q.LinkInventory != nil {
 		var fields map[string]json.RawMessage
@@ -149,7 +157,7 @@ func (z *zoneSession) pollGateways(work string) []stationPoll {
 	return out
 }
 
-func (z *zoneSession) pollChanges(observations []stationPoll) []stationPoll {
+func (z *zoneSession) pollChanges(observations []stationPoll, after *workspace.HostProfile) []stationPoll {
 	index := make(map[string][4]stationPoll)
 	for _, reading := range observations {
 		if reading.WriteFailed || reading.Body == nil || !reading.Body.Online {
@@ -162,7 +170,7 @@ func (z *zoneSession) pollChanges(observations []stationPoll) []stationPoll {
 	var changes []stationPoll
 	for _, id := range slices.Sorted(maps.Keys(index)) {
 		status, err := z.manager.ComputeStatus(id)
-		if err != nil || !status.Enabled {
+		if err != nil || after == nil && !status.Enabled || after != nil && !after.Compute {
 			continue
 		}
 		for _, item := range index[id] {
@@ -195,11 +203,15 @@ func (z *zoneSession) prepareStationPoll(q zoneInput) (zoneInput, bool) {
 	if err != nil {
 		return q, false
 	}
+	profile, err := z.prepareHostRefresh(&batch)
+	if err != nil {
+		return q, false
+	}
 	live := batch.ComputeSeen == nil
-	if live {
+	if live && (profile == nil || profile.Compute) {
 		batch.ComputeSeen = z.pollGateways("")
 	}
-	batch.ComputeSeen = z.pollChanges(batch.ComputeSeen)
+	batch.ComputeSeen = z.pollChanges(batch.ComputeSeen, profile)
 	a := *q.Admin
 	a.Payload = nativeJSON(batch)
 	if batch.LinkInventory != nil {
@@ -244,7 +256,7 @@ func (z *zoneSession) refreshPolledTransfers(q zoneInput) bool {
 
 func pollIsReadOnly(a *adminInput) bool {
 	p, err := parseCompatPoll(a.Payload)
-	return err != nil || len(p.ComputeSeen) == 0
+	return err != nil || len(p.ComputeSeen) == 0 && p.HostLimits == nil
 }
 
 func (z *zoneSession) pollAndCheck(raw json.RawMessage) (workspace.FWCompatReport, error) {
@@ -270,7 +282,12 @@ func (z *zoneSession) pollAndCheck(raw json.RawMessage) (workspace.FWCompatRepor
 			report.OrcaLink = &links
 		}
 	}
-	for _, item := range z.pollChanges(f.ComputeSeen) {
+	if f.HostLimits != nil {
+		if err := z.refreshInstallation(f, &report); err != nil {
+			return workspace.FWCompatReport{}, err
+		}
+	}
+	for _, item := range z.pollChanges(f.ComputeSeen, nil) {
 		q := z.telemetry[item.ID]
 		i := slices.IndexFunc(q.Slots, func(v workspace.TelemetryObservation) bool { return v.Slot == item.Slot })
 		if i < 0 {

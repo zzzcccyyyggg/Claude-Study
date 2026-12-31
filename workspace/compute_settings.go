@@ -80,7 +80,7 @@ func (m *Manager) SetComputeTiers(id string, raw []byte) (ComputeSettings, error
 	if !m.profile.Compute || len(tiers) > 0 && tiers[0] != "task" || slices.ContainsFunc(tiers, func(v string) bool { return !slices.Contains(server, v) }) {
 		return ComputeSettings{}, ErrDenied
 	}
-	u.stations.grant = tiers
+	u.stations.setPolicy(tiers, m.profile.MaxStations)
 	return ComputeSettings{id, slices.Clone(tiers), server}, nil
 }
 
@@ -117,6 +117,7 @@ func (m *Manager) RenewStation(id string, raw []byte, now time.Time) (Renewal, e
 	row.Expired = false
 	u.stations.expiry[slot] = expires
 	u.stations.rows[slot] = row
+	u.stations.republish(m.profile.MaxStations)
 	return out, nil
 }
 
@@ -157,6 +158,16 @@ type Disconnection struct {
 }
 
 func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error) {
+	return m.disconnectStation(id, raw, false)
+}
+
+// DisconnectStationV33 reproduces an empty policy even on an untouched
+// workspace when replaying older remove commands.
+func (m *Manager) DisconnectStationV33(id string, raw []byte) (Disconnection, error) {
+	return m.disconnectStation(id, raw, true)
+}
+
+func (m *Manager) disconnectStation(id string, raw []byte, legacy bool) (Disconnection, error) {
 	slot, e := ParseStationRemoval(raw)
 	if e != nil {
 		return Disconnection{}, e
@@ -180,11 +191,17 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 		}
 	}
 	if len(s.rows) == 0 && s.pending == [4]stationOffer{} {
-		s.grant = []string{}
+		if legacy || s.hasPolicy() {
+			s.grant = []string{}
+		}
+		if s.retry != nil {
+			s.retry.task = false
+		}
 	} else {
 		out.Slot = slot
 		out.Disconnected = out.KeysRemoved
 	}
+	s.republish(m.profile.MaxStations)
 	return out, nil
 }
 

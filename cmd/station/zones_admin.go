@@ -467,7 +467,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			if z.legacyV30 {
 				return nil, errUnsupported
 			}
-			receipt, e := m.IssueStationOffer(id, raw, z.now)
+			issue := m.IssueStationOffer
+			if z.legacyV33 {
+				issue = m.IssueStationOfferV33
+			}
+			receipt, e := issue(id, raw, z.now)
 			if e == nil {
 				z.clearObservedOffer(id, receipt.Slot)
 			}
@@ -519,7 +523,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		case "renew":
 			return m.RenewStation(id, raw, z.now)
 		case "remove":
-			result, e := m.DisconnectStation(id, raw)
+			remove := m.DisconnectStation
+			if z.legacyV33 {
+				remove = m.DisconnectStationV33
+			}
+			result, e := remove(id, raw)
 			if e == nil {
 				z.dropTelemetry(id, result.Slot)
 				z.releaseStation(id, result.Slot)

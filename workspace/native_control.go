@@ -68,6 +68,23 @@ func nativeRosterText(r Record, features Features) ([]byte, error) {
 	return out, nil
 }
 
+// PendingControlRoster renders the last successfully installed selection
+// for a history-backed backup. The selection's contents must still match
+// the saved administrator record for that allocation.
+func PendingControlRoster(c Record, previous []byte) ([]byte, error) {
+	var old nativeRoster
+	if json.Unmarshal(previous, &old) != nil || c.Role != Comm {
+		return nil, ErrInvalid
+	}
+	f := Features{Private: old.Private == nil, Group: old.Group == nil}
+	f.Comm = f.Private || f.Group
+	raw, err := nativeRosterText(c, f)
+	if err != nil || !nativeRosterMatches(previous, raw) {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+
 // NativeControl renders one communication zone's control files into owned
 // byte slices. This works while stopped and grants no access to either zone.
 // The independently issued mode.json request must be added by its owner.

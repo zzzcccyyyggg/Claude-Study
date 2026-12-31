@@ -336,7 +336,7 @@ func (b *Bridge) flush(now time.Time, force, hold bool) []Result {
 	}
 	var out []Result
 	for _, p := range b.routes {
-		if q := p.batch; q != nil && (force || q.due(now, hold)) {
+		if q := p.batch; q != nil && !b.channelHeld(p) && (force || q.due(now, hold)) {
 			out = append(out, b.finish(p))
 		}
 	}

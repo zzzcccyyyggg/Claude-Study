@@ -67,7 +67,7 @@ func (b *Bridge) privateMessage(now, captionAt time.Time, p *route, r Result, bo
 	var groups []string
 	if strings.HasPrefix(body, "/") || strings.HasPrefix(body, "／") {
 		for _, g := range b.routes {
-			if g.group() {
+			if g.group() && !b.holdGroups {
 				groups = append(groups, g.name)
 			}
 		}

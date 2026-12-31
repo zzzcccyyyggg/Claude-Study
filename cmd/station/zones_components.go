@@ -34,7 +34,7 @@ func (z *zoneSession) hostFeatures(q zoneInput) (row, error) {
 	if z.legacyComponents || !reflect.DeepEqual(q, zoneInput{Op: "host-features", Params: q.Params}) || len(q.Params) > 1 {
 		return nil, errNoTurn
 	}
-	text := string(z.manager.NativeLimits())
+	text := string(z.installedLimits())
 	if len(q.Params) == 1 {
 		text = q.Params[0]
 		if len(text) > 4096 || strings.IndexByte(text, 0) >= 0 {

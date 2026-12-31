@@ -11,13 +11,13 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
-| `python scripts/three_zones.py --all` | [完整 77 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表五十六组流程 | 5847 | 270 |
+| `python scripts/three_zones.py --all` | [完整 78 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表五十七组流程 | 5919 | 273 |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 69 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 77 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 70 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 78 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 77 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 78 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -77,6 +77,7 @@
 | 75 | [assistant_pair_cancel](ASSISTANT-PAIR-CANCEL.md) | 82 | 3 |
 | 76 | [assistant_register](ASSISTANT-REGISTER.md) | 77 | 4 |
 | 77 | [assistant_tree_resume](ASSISTANT-TREE-RESUME.md) | 73 | 3 |
+| 78 | [assistant_host_refresh](ASSISTANT-HOST-REFRESH.md) | 72 | 3 |
 
 ### 分别复测
 
@@ -126,6 +127,7 @@ python scripts/assistant_mode_tree.py
 python scripts/assistant_pair_cancel.py
 python scripts/assistant_register.py
 python scripts/assistant_tree_resume.py
+python scripts/assistant_host_refresh.py
 python scripts/inbound.py
 python scripts/chunks.py
 python scripts/resume.py
@@ -199,6 +201,7 @@ python scripts/package_source.py
 | [assistant_pair_cancel.py](../scripts/assistant_pair_cancel.py) | [待配对与取消回执](ASSISTANT-PAIR-CANCEL.md)。旧机在换机申请期间继续处理附件，核对任务摘要、领取时机及权限。 |
 | [assistant_register.py](../scripts/assistant_register.py) | [电脑登记和换机](ASSISTANT-REGISTER.md)。三号站换机时旧登记失效，登记成功和上线分开核对。工作区重启后取回成果，原私聊领取 ZIP。 |
 | [assistant_tree_resume.py](../scripts/assistant_tree_resume.py) | [目录中断后继续](ASSISTANT-TREE-RESUME.md)。核对四轮下载的逐件状态、传输摘要、两次工作区重启和迁移后原私聊反向领取。 |
+| [assistant_host_refresh.py](../scripts/assistant_host_refresh.py) | [运行中刷新安装选项](ASSISTANT-HOST-REFRESH.md)。失败重试、微信名单变化、算力站降额、原申请登记和重新授权后的私聊交付。 |
 | [assistant_replies.py](../scripts/assistant_replies.py) | 138 次交互、10 个外层会话。重复开启保留文件授权，撤权再开启仍拒绝附件。[群自检与私聊打包](ASSISTANT-REPLIES.md)使用同一站。群内不能确认主控的私聊提示。群答复首段确认后，分别从无事件历史的通信区和整机目录恢复全文，核对剩余两段的顺序、收件群、发送间隔、成员撤权和私聊附件归属 |
 | [assistant_scripts.py](../scripts/assistant_scripts.py) | 二号站解包两份合成 ZIP，校验一个前台样本和三个后台样本。逆序收取时一项失败，原私聊仍按提交顺序收到各项摘要。仅使用[固定字符串校验器](ASSISTANT-SCRIPTS.md) |
 | [assistant_tables.py](../scripts/assistant_tables.py) | [表格交付](ASSISTANT-TABLES.md)核对助手终端与私聊收到的结果，检查 CSV 行和 Excel 单元格类型 |

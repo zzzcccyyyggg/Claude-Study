@@ -11,7 +11,11 @@ func (z *zoneSession) stationLink(q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	online := q.Mode == "online"
-	changed, err := z.manager.SetStationLink(q.ID, q.Slot, q.PairID, online)
+	setLink := z.manager.SetStationLink
+	if z.legacyV33 {
+		setLink = z.manager.SetStationLinkV33
+	}
+	changed, err := setLink(q.ID, q.Slot, q.PairID, online)
 	if err != nil {
 		return nil, errNoTurn
 	}

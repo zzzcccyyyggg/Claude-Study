@@ -85,6 +85,23 @@ func (p *localPanel) pollStationAt(ctx context.Context, at time.Time) {
 	if ctx.Err() != nil || p.storeFailed || z == nil || z.fenced || z.replaying || !hostTime(at) {
 		return
 	}
+	// Unlike an online timestamp, a successful retry can withdraw a chat
+	// route or replace an installed policy. Commit it as an ordinary host
+	// action, even when no station worker is connected. Keep the live
+	// readings on the panel clock below, outside this event.
+	if z.hostContactsPending() || z.manager.HostRefreshPending() {
+		q := zoneInput{Op: "admin", Admin: &adminInput{
+			Argv: []string{"fw-compat"}, Payload: json.RawMessage(`{"computeSeen":[]}`),
+		}}
+		result, err := z.persistEvent(ctx, q)
+		if z.fenced {
+			p.storeFailed = true
+			return
+		}
+		if err != nil || result["ok"] != true || ctx.Err() != nil {
+			return
+		}
+	}
 	p.recordPanelPoll(ctx, at, z.pollGateways(""))
 }
 

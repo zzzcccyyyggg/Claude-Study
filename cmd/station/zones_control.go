@@ -98,6 +98,7 @@ func (z *zoneSession) reloadRoster(raw []byte) error {
 // A successful roster write also reconciles the stored bridge switch.
 // Earlier journals left a failed switch pending until an explicit retry.
 func (z *zoneSession) rosterSynced(id string) {
+	delete(z.hostContacts, id)
 	if z.legacyV25 || !z.manager.CompleteBridgeControl(id) {
 		return
 	}
@@ -134,8 +135,20 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 		z.wechat.SetConnection(x.active)
 	}
 	next, _ := z.manager.Get(z.comm)
-	z.revokeProgress(prev, next)
-	discarded, files := z.discardWithdrawn(prev, next)
+	grants := next
+	if _, pending := z.hostContacts[z.comm]; pending {
+		// An operator save can repair the same failed installation write
+		// as the timer. Hidden management entries grant no delivery rights.
+		profile := z.manager.HostProfile()
+		if !profile.Private {
+			grants.Contacts = nil
+		}
+		if !profile.Group {
+			grants.Groups = nil
+		}
+	}
+	z.revokeProgress(prev, grants)
+	discarded, files := z.discardWithdrawn(prev, grants)
 	z.rosterSynced(z.comm)
 	return row{"action": "roster", "contacts": len(next.Contacts), "groups": len(next.Groups), "discarded": discarded, "removed_files": files}, nil
 }

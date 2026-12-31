@@ -136,14 +136,14 @@ func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool)
 // Replay the older rule as a whole when validating a backup made before
 // native target support. Those backups kept custom routes only in history.
 func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
-	if !backup && z.manager.HasPendingComponents() {
+	if !backup && (z.manager.HasPendingComponents() || z.hostContactsPending()) {
 		return nil, errHostTree
 	}
 	state, e := z.manager.NativeState()
 	if e != nil {
 		return nil, errHostTree
 	}
-	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.manager.NativeLimits()}
+	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.installedLimits()}
 	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Turns: backup && includeTurns, Hashes: map[string]string{}}
 	if includeFiles {
 		index.Next = z.serial
@@ -182,6 +182,12 @@ func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, inc
 		files, e := z.manager.NativeControl(c.ID)
 		if e != nil {
 			return nil, errHostTree
+		}
+		if pending, ok := z.hostContacts[c.ID]; backup && ok {
+			files["contacts.json"], e = workspace.PendingControlRoster(c, []byte(pending))
+			if e != nil {
+				return nil, errHostTree
+			}
 		}
 		for key, data := range files {
 			tree[hostControl(c.ID)+key] = data

@@ -170,7 +170,7 @@ func (z *zoneSession) idleConnection(off bool) wxbridge.CycleStep {
 		b.WaitMS = (x.idleNext.Sub(z.now) + time.Millisecond - 1).Milliseconds()
 	case off:
 		b.Result, b.ExitCode = "off", 3
-	case !x.sample.NoPeers || z.loop.roster != z.roster:
+	case z.loop.roster != z.roster || !x.sample.NoPeers && (z.legacyV33 || len(z.wechat.ChatState()) > 0):
 		b.Result, b.ExitCode = "reload", 4
 	default:
 		if x.idleNext.IsZero() {

@@ -6,6 +6,22 @@ import (
 	"slices"
 )
 
+// HoldChannels prevents stale control files from authorizing new input
+// while an installation change is waiting for a successful roster write.
+// It preserves the current selection, preferences and roster signature.
+func (b *Bridge) HoldChannels(private, groups bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.holdPrivate, b.holdGroups = private, groups
+}
+
+func (b *Bridge) channelHeld(p *route) bool {
+	if p.group() {
+		return b.holdGroups
+	}
+	return b.holdPrivate
+}
+
 // Contacts and groups have independent stable numbering. Retiring an old
 // label never releases its thread number to a different name.
 type labelSlots struct {
@@ -139,6 +155,7 @@ func (b *Bridge) reloadControl(raw []byte, legacy bool) error {
 	b.privateSlots.trim(live, false)
 	b.groupSlots.trim(live, true)
 	b.routes, b.admin, b.busy = next.routes, next.admin, next.busy
+	b.holdPrivate, b.holdGroups = false, false
 	b.mediaRetry = nil
 	b.notices = next.notices
 	return nil

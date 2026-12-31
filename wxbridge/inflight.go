@@ -95,7 +95,7 @@ func (b *Bridge) MarkInflight(now time.Time, e Event) (InflightMark, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.selected(e.Title)
-	if p == nil || b.blocked || b.connectionBlocked || slices.Contains(p.seen, e.ID) {
+	if p == nil || b.channelHeld(p) || b.blocked || b.connectionBlocked || slices.Contains(p.seen, e.ID) {
 		return InflightMark{}, false
 	}
 	m := InflightMark{Peer: p.name, Sender: e.Sender, Group: p.group(), T: now.Unix()}
@@ -181,7 +181,7 @@ func (b *Bridge) inflightNotice(m InflightMark, problem, kind, text string) Infl
 	n := InflightNotice{Peer: p.name, Sender: m.Sender, Group: m.Group, Problem: problem, Reset: problem == "handle-error"}
 	to := p.name
 	if m.Group {
-		if b.admin == nil || inflightSensitive(b.admin.name) {
+		if b.admin == nil || b.holdPrivate || inflightSensitive(b.admin.name) {
 			return n
 		}
 		to = b.admin.name

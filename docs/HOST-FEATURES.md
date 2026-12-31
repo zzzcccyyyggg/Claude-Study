@@ -4,6 +4,8 @@
 
 `host-features` 可以查看离线主机当前配置，也能预览一段 `limits.conf` 文本的含义。预览不会写入配置、变更授权或启动算力站。
 
+要对运行中的模拟主机应用安装选项，请看[第 78 组联调](ASSISTANT-HOST-REFRESH.md)。管理端通过 [fw-compat](HOSTCHECKS.md#运行中刷新安装选项) 传入本次完整配置。
+
 ## 离线复测
 
 在仓库根目录运行 `go run ./cmd/station -offline-zones`，按顺序每行输入一个事件。
@@ -43,7 +45,7 @@
 
 - 每个键独占一行，区分大小写。只有 LF 开始新的一行，支持 CRLF。键前及等号前只允许 ASCII 空格和制表符。无关行会被忽略，值后的行内注释会算入值。
 - 值及逗号分隔项去除首尾空白，包含 Python `str.strip` 处理的 U+001C 至 U+001F。重复项、空项、未知项均无效。`off` 必须单独使用。
-- 合法组合允许任意顺序。输出固定按 `private,group` 和 `task,script,native` 排列。无效项写回时使用回退结果，若需诊断原始错误，请在写回前查看 `valid` 和中文说明。
+- 合法组合允许任意顺序。输出固定按 `private,group` 和 `task,script,native` 排列。预览生成的三行标准文本会写入回退值。运行中刷新另保留 `COMM` 和 `COMPUTE` 的无效标记，以便重启后用 `valid` 和中文说明继续排查。
 
 ## 代码接口与范围
 

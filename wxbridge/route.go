@@ -83,7 +83,7 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 	}
 	body = who + "：" + body
 	if !auto {
-		if b.admin == nil {
+		if b.admin == nil || b.holdPrivate {
 			return r.drop("group-ocr-no-admin")
 		}
 		return b.confirmLater(now, b.admin, p, r, body)
@@ -213,6 +213,9 @@ func (b *Bridge) command(now time.Time, p, group *route, name, arg string) Resul
 		return r.reply(p.name, "已选择 "+target)
 	case "confirm", "cancel":
 		q := p.pending
+		if q != nil && b.channelHeld(q.peer) {
+			return r.drop("unavailable")
+		}
 		p.pending = nil
 		if q == nil {
 			if !b.legacyMessages {

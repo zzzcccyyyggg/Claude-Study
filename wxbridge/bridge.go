@@ -132,6 +132,7 @@ type Bridge struct {
 	modeSeq                  uint64
 	haveSeq, inline, blocked bool
 	connectionBlocked        bool
+	holdPrivate, holdGroups  bool
 	busy                     map[string]bool
 	names                    map[string][32]byte
 	serial                   uint64
@@ -387,6 +388,9 @@ func (b *Bridge) selected(title string) *route {
 }
 
 func (b *Bridge) handle(now, captionAt time.Time, p *route, e Event, screenIndex int) Result {
+	if p != nil && b.channelHeld(p) {
+		return b.result(nil, "", "drop").drop("unavailable")
+	}
 	b.selectMediaPeer(p)
 	r := b.result(p, "", "drop")
 	if p == nil {

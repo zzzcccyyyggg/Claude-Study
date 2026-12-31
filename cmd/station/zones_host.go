@@ -21,19 +21,29 @@ func (z *zoneSession) routeFor(id string) (*zoneRoute, error) {
 	if c.Role != workspace.Comm || c.State == "destroyed" || !z.manager.ValidTarget(id) {
 		return nil, workspace.ErrDenied
 	}
+	return z.routeWithControl(id, c)
+}
+
+// The caller verifies the original target allocation. A cold import can
+// also restore an inactive communication area with no enabled chats.
+func (z *zoneSession) routeWithControl(id string, c workspace.Record) (*zoneRoute, error) {
 	if existing := z.routes[id]; existing != nil {
 		return existing, nil
 	}
 	if z.serial >= 1<<24 {
 		return nil, workspace.ErrCapacity
 	}
-	raw, err := z.manager.ControlJSON(id)
+	raw, err := z.hostControlJSON(id)
 	if err != nil {
 		return nil, err
 	}
 	w, err := wxbridge.NewFromControl(raw)
 	if err != nil {
 		return nil, err
+	}
+	if _, pending := z.hostContacts[id]; pending {
+		f := z.manager.HostProfile()
+		w.HoldChannels(!f.Private, !f.Group)
 	}
 	mode, _, _ := z.manager.StationInventory(c.Target)
 	r := &zoneRoute{
@@ -148,6 +158,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 	z.orcaRuntime.Forget(id)
 	z.cleanup.ForgetAllocation(id)
 	delete(z.unboundModes, id)
+	delete(z.hostContacts, id)
 	z.egress.Forget(id)
 	_ = z.catalog.SetReference(id, "", nil, z.now.Unix())
 	for key, r := range z.routes {
@@ -188,7 +199,11 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 	if q.Mode != "" {
 		mode = q.Mode
 	}
-	if e = z.manager.SetStationsAt(q.ID, mode, *q.Stations, z.now); e != nil {
+	set := z.manager.SetStationsAt
+	if z.legacyV33 {
+		set = z.manager.SetStationsAtV33
+	}
+	if e = set(q.ID, mode, *q.Stations, z.now); e != nil {
 		return nil, e
 	}
 	// A new pairing consumes the offer and starts with no history from

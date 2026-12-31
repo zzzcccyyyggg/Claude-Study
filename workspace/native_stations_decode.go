@@ -38,14 +38,40 @@ func (s *stationSet) loadStationMeta(raw []byte) bool {
 	return true
 }
 
-func (s *stationSet) loadStationRows(raw []byte, registry bool, maxSlots int) bool {
+type importedStationLimits struct {
+	maximum     int
+	retry, task bool
+}
+
+func (v importedStationLimits) apply(s *stationSet, f HostProfile, revision uint8) bool {
+	if !v.retry {
+		return v.maximum == f.MaxStations && (revision < 34 || !s.hasPolicy() || s.policyOff != f.Compute)
+	}
+	if revision < 34 || !s.hasPolicy() {
+		return false
+	}
+	old := s.installedLimits(v.maximum)
+	if v.task && (!old.task || !f.Compute) {
+		return false
+	}
+	s.grant = taskList(v.task)
+	s.policyOff = !f.Compute
+	if old == s.installedLimits(f.MaxStations) {
+		return false
+	}
+	s.retry = &old
+	return true
+}
+
+func (s *stationSet) loadStationRows(raw []byte, registry bool, limits *importedStationLimits) bool {
 	var version, limit int
 	var mode string
 	var rows []json.RawMessage
 	keys, e := requestFields(raw, map[string]any{"v": &version, "mode": &mode, "max": &limit, "stations": &rows})
-	if e != nil || len(keys) != 4 || version != 1 || limit != maxSlots || len(rows) > 3 || (mode != "single" && mode != "multi") || registry && mode != s.mode {
+	if e != nil || len(keys) != 4 || version != 1 || limit < 1 || limit > ComputeMaxStations || len(rows) > 3 || (mode != "single" && mode != "multi") || registry && mode != s.mode {
 		return false
 	}
+	limits.maximum = limit
 	s.mode = mode
 	for _, record := range rows {
 		// Published expires is the one nullable field in these rows.
@@ -86,16 +112,23 @@ func (s *stationSet) loadStationRows(raw []byte, registry bool, maxSlots int) bo
 	return true
 }
 
-func (s *stationSet) loadStationLive(raw []byte, revision uint8) bool {
+func (s *stationSet) loadStationLive(raw []byte, revision uint8, limits *importedStationLimits) bool {
 	var version int
 	var rows []json.RawMessage
-	var pending json.RawMessage
-	keys, e := requestFields(raw, map[string]any{"v": &version, "stations": &rows, "pending": &pending})
+	var pending, failed json.RawMessage
+	keys, e := requestFields(raw, map[string]any{"v": &version, "stations": &rows, "pending": &pending, "limitsPending": &failed})
 	if e != nil || !keys["stations"] || version != 1 || len(rows) != len(s.rows) {
 		return false
 	}
 	if keys["pending"] && (revision < 31 || !s.loadPending(pending)) {
 		return false
+	}
+	if keys["limitsPending"] {
+		flags, err := requestFields(failed, map[string]any{"task": &limits.task})
+		if revision < 34 || err != nil || !flags["task"] {
+			return false
+		}
+		limits.retry = true
 	}
 	seen := map[int]bool{}
 	for _, record := range rows {

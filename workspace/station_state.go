@@ -124,7 +124,7 @@ func (m *Manager) StationState(id string, now time.Time) (StationState, error) {
 	if now.IsZero() || now.UTC().Year() < 1 || now.UTC().Year() > 9999 {
 		return StationState{}, ErrInvalid
 	}
-	return w.stations.snapshot(m.profile.MaxStations, &now)
+	return w.stations.snapshot(w.stations.installedLimits(m.profile.MaxStations).maximum, &now)
 }
 
 // All values are bounded, validated labels, dates, integers and booleans.

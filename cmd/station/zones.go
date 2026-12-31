@@ -118,6 +118,8 @@ type zoneSession struct {
 	legacyV30                    bool
 	legacyV31                    bool
 	legacyV32                    bool
+	legacyV33                    bool
+	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -138,14 +140,15 @@ type zoneSession struct {
 	legacyInbound                bool
 	legacyModel                  bool
 	*zoneRoute
-	routes      map[string]*zoneRoute
-	names       map[string]string
-	serial      uint32
-	orcaRuntime workspace.OrcaRuntime
-	cleanup     workspace.HostClean
-	catalog     workspace.SourceCatalog
-	egress      workspace.EgressState
-	telemetry   map[string]workspace.TelemetryFixture
+	routes       map[string]*zoneRoute
+	names        map[string]string
+	serial       uint32
+	orcaRuntime  workspace.OrcaRuntime
+	cleanup      workspace.HostClean
+	catalog      workspace.SourceCatalog
+	egress       workspace.EgressState
+	telemetry    map[string]workspace.TelemetryFixture
+	hostContacts map[string]string
 
 	store      zoneStorage
 	homes      *heartbeatHomes
@@ -939,7 +942,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if !z.ingressReady() || z.connectionIdle() {
 			return row{"action": "drop", "reason": "unavailable"}, nil
 		}
-		raw, err := z.manager.ControlJSON(z.comm)
+		raw, err := z.hostControlJSON(z.comm)
 		if err != nil {
 			return nil, errNoTurn
 		}

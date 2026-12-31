@@ -73,7 +73,8 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 		return nil, ErrDenied
 	}
 	s := w.stations
-	state, err := s.snapshot(m.profile.MaxStations, nil)
+	installed := s.installedLimits(m.profile.MaxStations)
+	state, err := s.snapshot(installed.maximum, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -90,14 +91,19 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 	if s.offerSerial != 0 {
 		live["pending"] = s.nativePending()
 	}
+	if s.retry != nil {
+		// Preserve the failed write only in the synthetic sidecar. The
+		// original policy and advertised maximum still show the old data.
+		live["limitsPending"] = map[string]bool{"task": len(s.grant) > 0}
+	}
 	docs := map[string]any{
 		stationsRegistry:  map[string]any{"mode": state.mode, "slots": state.slots},
 		stationsPublished: map[string]any{"v": 1, "mode": state.mode, "max": state.maximum, "stations": state.rows},
 		stationsLocal:     live,
 	}
 	// Nil is an untouched inventory. Explicit [] must survive re-pairing.
-	if s.grant != nil {
-		docs[stationsPolicy] = map[string]any{"server": []string{"task"}, "set": s.grant}
+	if s.hasPolicy() {
+		docs[stationsPolicy] = map[string]any{"server": taskList(installed.enabled), "set": taskList(installed.task)}
 	}
 	files := map[string][]byte{}
 	for key, doc := range docs {
@@ -116,7 +122,13 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 // LoadNativeStations replaces the station set only after all supplied
 // documents agree. The caller advances expiry using its own replay clock.
 func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) error {
-	return m.loadNativeStations(workID, files, 32)
+	return m.loadNativeStations(workID, files, 34)
+}
+
+// LoadNativeStationsV33 preserves the installation checks used before
+// per-workspace refresh failures could be retried after a host migration.
+func (m *Manager) LoadNativeStationsV33(workID string, files map[string][]byte) error {
+	return m.loadNativeStations(workID, files, 33)
 }
 
 // LoadNativeStationsV31 permits offers but no registered device identifiers.
@@ -167,11 +179,12 @@ func (m *Manager) loadNativeStations(workID string, files map[string][]byte, rev
 	if hasRegistry && !s.loadStationMeta(registry) {
 		return ErrInvalid
 	}
-	if hasPublished && !s.loadStationRows(published, hasRegistry, m.profile.MaxStations) {
+	limits := importedStationLimits{maximum: m.profile.MaxStations}
+	if hasPublished && !s.loadStationRows(published, hasRegistry, &limits) {
 		return ErrInvalid
 	}
 	if raw, ok := files[stationsLocal]; ok {
-		if !hasPublished || !s.loadStationLive(raw, revision) {
+		if !hasPublished || !s.loadStationLive(raw, revision, &limits) {
 			return ErrInvalid
 		}
 	}
@@ -185,9 +198,14 @@ func (m *Manager) loadNativeStations(workID string, files map[string][]byte, rev
 			return ErrDenied
 		}
 		s.grant = set
+		s.policyOff = revision >= 34 && len(server) == 0
 	} else if len(s.rows) > 0 {
 		// A published inventory is not itself a task grant.
 		s.grant = []string{}
+		s.unmanaged = revision >= 34
+	}
+	if !limits.apply(&s, m.profile, revision) {
+		return ErrInvalid
 	}
 	if raw, ok := files[stationsChoice]; ok {
 		value := strings.TrimSpace(string(raw))
