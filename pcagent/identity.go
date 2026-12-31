@@ -166,7 +166,10 @@ func (d DeploymentIdentity) ValidateForSocket(socket string, now time.Time) erro
 	}
 	if d.ExpiresAt != "" {
 		expires, _ := time.Parse(time.RFC3339, d.ExpiresAt)
-		if !now.IsZero() && !now.Before(expires) {
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if !now.Before(expires) {
 			return ErrRefused
 		}
 	}
