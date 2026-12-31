@@ -1,6 +1,6 @@
 # 当前状态快照
 
-当前公开版本是 **v0.1.25-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
+当前公开版本是 **v0.1.26-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
 
 ## 项目边界
 
@@ -24,7 +24,7 @@
 ### 2. 已有代码接线，但仍是显式离线适配
 
 - `internal/hostinstall.Executor` 只能通过显式注入的 `StepRunner` 运行固定主机步骤，并提供逆序回滚。默认不执行系统命令。
-- `station.VirshVMRunner` 只能通过显式注入的命令执行器调用固定 `virsh` 参数。默认面板不会启动或修改虚拟机。
+- `station.VirshVMRunner` 只能通过显式注入的命令执行器调用固定 `virsh` 参数，`station.Power` 只有在显式设置 `VMLifecycle` 后才会调用它。默认面板不会启动或修改虚拟机。
 - `pcagent` 可以生成和校验原版一次性、长期 `authorized_keys` 材料以及 OpenSSH ed25519 指纹。它不会写 `authorized_keys`，也不会启动 sshd 或执行 SSH。
 - `pc-agent --identity-file` 只做本地部署身份预检。`pc vm connect` 只做受控启动和 `stream_connected` 轮询。
 - X11、桌面租约、OS 单实例锁、外部助手进程组取消和 Orca `/停` 都是可注入边界，不代表真实桌面或真实助手已经接入。

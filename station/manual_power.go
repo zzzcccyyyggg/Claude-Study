@@ -59,6 +59,10 @@ func (p *Power) BeginManual(now time.Time, action string, confirm bool, access M
 		// A failed boot may be retried by the owner. Plan on a copy so a failed
 		// restart check never takes down the running guest or changes its budget.
 		plan := *p
+		// Planning is local-only. The real lifecycle is invoked once by
+		// ManualContext after the transaction has an epoch.
+		plan.lifecycle = nil
+		plan.target = VMTarget{}
 		plan.state = "off"
 		if _, e := plan.Ensure(now); e != nil {
 			return 0, e

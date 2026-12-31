@@ -2,9 +2,25 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.25-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、微信桌面边界审计、可注入 X11 窗口、剪贴板、鼠标和键盘命令适配、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、可选的本地部署身份清单预检、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、显式 `workspace-ctl --plan-target` 与 `--target-root --plan` 计划入口、显式根目录的 `workspace-ctl --observe` 只读主机摘要、主机执行器固定步骤和逆序回滚、固定 `virsh` VM 生命周期边界，以及 guest-root 工具链安装的清单校验、`tar.gz`/`zip`/`tar.xz` 安全解包、staging 原子替换和失败回滚。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，身份清单和 SSH 配对材料库也不实现真实 SSH 配对、跨机流或撤权。所有 `workspace-ctl` 计划和观察入口都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
+当前基线为 **v0.1.26-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、微信桌面边界审计、可注入 X11 窗口、剪贴板、鼠标和键盘命令适配、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、可选的本地部署身份清单预检、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、显式 `workspace-ctl --plan-target` 与 `--target-root --plan` 计划入口、显式根目录的 `workspace-ctl --observe` 只读主机摘要、主机执行器固定步骤和逆序回滚、固定 `virsh` VM 生命周期边界，以及 guest-root 工具链安装的清单校验、`tar.gz`/`zip`/`tar.xz` 安全解包、staging 原子替换和失败回滚。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，身份清单和 SSH 配对材料库也不实现真实 SSH 配对、跨机流或撤权。所有 `workspace-ctl` 计划和观察入口都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
+
+## 本轮整理后的未完成总表
+
+下表是进入详细条目前的快速索引。`离线接线` 表示源码已有可注入边界和拒绝测试，仍然没有连接真实系统。只有 `实机缺口` 项能在专用测试环境完成后，才可以把对应事项勾选。
+
+| 编号 | 事项 | 当前状态 | 还缺的证据 |
+| --- | --- | --- | --- |
+| H1/H2/H3/H4 | 主机安装、维护、网络和文件权限 | 离线计划、目录安装和 fake 回滚已覆盖 | 真实账号、挂载、配额、systemd、网络和文件服务 |
+| W1/W2/W3 | 微信登录、桌面看守、收发和附件回执 | 合成事件、状态机、X11 参数边界和租约已覆盖 | 真实客户端、窗口识别、送达回执和长时间运行 |
+| A1 | 外部助手 | 本地受控 CLI、取消和队列边界已覆盖 | 真实助手会话、工具执行、重连和并发 |
+| S1/S6/S7 | 电脑安装、SSH 配对、算力站现场和命令入口 | 协议、身份预检、配对材料和显式接线已覆盖 | 真实 SSH、root 登记、非 root 常驻、撤权和跨机流 |
+| S2/S4/S5 | VM、工具链和固定任务 | 协议回执、固定 `virsh`/工具链边界和离线任务已覆盖 | 真实镜像、桌面、下载、任务依赖和失败回退 |
+| S3/E1/E2/E3/E4 | 跨区交付、续传、兼容性和平台 | 合成三区及边界拒绝已覆盖 | 真实 8 GiB 往返、断电恢复、arm64 真机和 Windows 安装生命周期 |
+| O1 | 运行观测与安全运营 | 审计字段脱敏和基础失败边界已覆盖 | 日志汇聚、告警、轮换、备份恢复和长期指标 |
+
+详细验收条件仍按下面的 P0、P1、P2 顺序维护。发现新的缺口时，先归入这张表，再补到对应编号，避免未完成事项散落在各文档中。
 
 ## 已完成的离线基线
 
@@ -59,7 +75,7 @@
 - [ ] **H1　干净主机安装与隔离**　从[独立目录安装](docs/HOST-INSTALL.md)推进到测试机上的账号、挂载、配额和服务。`internal/hostinstall.Executor` 已提供显式 Linux/root/变更开关、固定步骤和逆序回滚的可注入接线，fake runner 已覆盖失败回滚，尚未接入真实账号、挂载、配额和服务。创建两对分区，重启后两组均能工作，甲区无法读写乙区。安装中断可回滚，重试不覆盖已有用户和目录。
 - [ ] **W1　微信桌面实收实发**　接入[窗口定位和消息识别](docs/WECHAT-LAYOUT.md)，以及已经整理好的[X11 命令适配边界](docs/WECHAT-X11-ADAPTER.md)，用测试账号各完成一次私聊、群内提及和附件收发。`Move`、`Click`、`Key` 和 `MousePosition` 现已具备注入式、参数校验和无 shell 的低层边界，但调用方仍需在实机接上目标窗口归属检查，不能把它们当作自动发消息或送达确认。窗口遮挡、联系人切换、断线重登后不串聊。以接收端实际收到为准，发送结果未知时保留待核记录。当前离线窗口、选聊和未知送达边界见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)，不能代替实机收发。
 - [ ] **A1　真实助手会话**　把[会话队列](docs/ORCA.md)接到已配置的外部助手。Unix 受控 CLI 的进程组取消、输出边界和原版 `/停` 固定 ESC 中断已有离线测试，用两名联系人并发提交同名文件，检查各自工作目录、会话句柄、工具结果和答复。助手断线后接回原请求，未确认前不重复派单。真实 Orca 服务、持久会话和断线重连仍未验收。
-- [ ] **S1　电脑安装与跨机配站**　在另一台测试电脑安装站端，从[登记流程](docs/ASSISTANT-REGISTER.md)完成首次配对、续期、重连和换机。`pcagent` 已能离线生成并校验原版一次性 `compute-gate --pair <pairId>` 和长期 `compute-gate` 的 `authorized_keys` 行及 OpenSSH ed25519 材料，但这还没有执行真实 SSH 登录、root 登记单元或跨机流。网关与 PC 代理能查到正确站号，撤权后旧机不能继续接单，新机完成一次打包。
+- [ ] **S1　电脑安装与跨机配站**　在另一台测试电脑安装站端，从[登记流程](docs/ASSISTANT-REGISTER.md)完成首次配对、续期、重连和换机。`pcagent` 已能离线生成并校验原版一次性 `compute-gate --pair <pairId>` 和长期 `compute-gate` 的 `authorized_keys` 行及 OpenSSH ed25519 材料，`gate.PairFrameHandler` 还原了 hello/pair/reply 的帧顺序和一次性消费边界，但这还没有执行真实 SSH 登录、root 登记单元或跨机流。网关与 PC 代理能查到正确站号，撤权后旧机不能继续接单，新机完成一次打包。
 - [ ] **E1　三区端到端验收**　复用[双区同名附件场景](docs/HOST-TWO-PENDING.md)，改用两条真实测试会话、实际助手和独立电脑。中途重启一侧，各自只领到一次正确 ZIP。核对文件摘要、任务编号、收件人和送达时间，保留脱敏记录。
 
 ## P1 故障恢复与完整运行环境
@@ -69,9 +85,9 @@
 - [ ] **H4　持续文件权限**　离线安装目录现支持 `-offline-host-repair`，会在文件字节和目录结构未变时恢复属主、模式与 POSIX ACL，拒绝新文件、链接和内容漂移。仍需在一次性测试主机验证[文件服务](docs/FILES.md)的真实只读挂载、授权更新、撤权、重启、移入文件、默认权限为 0600 的新文件、挂载失效和其他用户不可读边界。
 - [ ] **W2　桌面长时间运行**　在不同缩放、字体和主题下验证[气泡识别](docs/BUBBLES.md)、滚动、通知、前后台切换、人工接管与进程锁。离线 `Watch` 已拒绝旧代际回调，`DesktopLease` 已覆盖 owner、PID、启动代际和旧退出通知，`AcquireDesktopProcessLock` 已覆盖 Unix/Windows 的 OS 句柄锁，`DesktopSupervisor` 已把三者组合为可调用的适配器边界，非空事件编号已拒绝控制字符、非法 UTF-8 和敏感标签。仍需在真实桌面验证锁句柄与 watcher 的接线、退出通知、崩溃恢复和长时间运行，重启后旧消息不再提交，漏识别或重名时允许人工复核。`Cycle`、`Watch` 和人工模式只有离线状态机证据，实机缺口见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)。
 - [ ] **W3　附件与待发回执**　核对[收发保护](docs/FILEGUARD.md)、不完整下载、重名、复杂文档及压缩包的内容检查范围。覆盖分段回复、桌面发送失败和送达未知，恢复后不会向错误会话发送或重复发送。离线已覆盖保护、`pending`、`unsure`、一次性领取和未知状态保留，真实下载、客户端回执和复杂文档仍缺，详见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)。
-- [ ] **S2　内置虚拟机与桌面**　将[设置页的 18 条路径](docs/COVERAGE.md#18-条设置页路径)逐一标记为实测、回放或缺失。`station.VirshVMRunner` 现在提供显式注入的 Linux `virsh` 状态、启动、关机、强制停止和可取消轮询边界，只接受固定虚拟机名称和参数，不会由默认面板调用。仍需实测镜像导入、校验、开关机、调内存、查看桌面、忙碌取消、重置和更新失败回退，详见[VM 生命周期接线](docs/VM-LIFECYCLE-RUNNER.md)。
+- [ ] **S2　内置虚拟机与桌面**　将[设置页的 18 条路径](docs/COVERAGE.md#18-条设置页路径)逐一标记为实测、回放或缺失。`station.VirshVMRunner` 现在提供显式注入的 Linux `virsh` 状态、启动、关机、强制停止和可取消轮询边界，`station.Power` 提供可选 `SetVMLifecycle`、`EnsureContext`、`StopContext`、`ManualContext` 和 `SyncVMContext` 接线，只接受固定虚拟机名称和参数，不会由默认面板调用。仍需实测镜像导入、校验、开关机、调内存、查看桌面、忙碌取消、重置和更新失败回退，详见[VM 生命周期接线](docs/VM-LIFECYCLE-RUNNER.md)。
 - [ ] **S3　大文件与跨会话续传**　执行一次实际 8 GiB 文件往返，分别在上传、计算、取件和确认时中断进程或断电。恢复[分块记录](docs/STATION-CHUNKS.md)后校验字节和摘要，确认不会重复计算或交付。
-- [ ] **S6　算力站现场接线**　[`scripts/four_process_smoke.py`](scripts/four_process_smoke.py) 已整理出 `compute-gate`、`station` 和 `vm-agent` 的临时 POSIX 接线，当前 Windows 环境只会跳过。当前离线代码已核对套接字类型、0660 模式、单链接、目录同属主属组和 `station.status` 回执边界。`pc-agent --identity-file` 现在可选地核对本地清单的精确 gate 路由、pairId、公钥指纹、token 摘要和过期时间，`pcagent` 配对材料库还会校验一次性/长期 `authorized_keys` 行的命令、槽位、指纹和过期时间，默认不联网且不绕过 Unix socket。它们只是本地预检和格式边界，不能代替原版 SSH 一次性 key、root 登记单元或跨机撤权。仍需在一次性 Linux 主机实跑，并用真实安装目录启动 `pc-agent`，核对非 root 约束、PID 锁、重连、进程退出清理和实际配对材料。
+- [ ] **S6　算力站现场接线**　[`scripts/four_process_smoke.py`](scripts/four_process_smoke.py) 已整理出 `compute-gate`、`station` 和 `vm-agent` 的临时 POSIX 接线，当前 Windows 环境只会跳过。当前离线代码已核对套接字类型、0660 模式、单链接、目录同属主属组和 `station.status` 回执边界。`gate.PairFrameHandler` 可在注入回调后核对 hello/pair/reply、指纹和一次性消费，`pc-agent --identity-file` 现在可选地核对本地清单的精确 gate 路由、pairId、公钥指纹、token 摘要和过期时间，`pcagent` 配对材料库还会校验一次性/长期 `authorized_keys` 行的命令、槽位、指纹和过期时间，默认不联网且不绕过 Unix socket。它们只是本地预检和格式边界，不能代替原版 SSH 一次性 key、root 登记单元或跨机撤权。仍需在一次性 Linux 主机实跑，并用真实安装目录启动 `pc-agent`，核对非 root 约束、PID 锁、重连、进程退出清理和实际配对材料。
 - [ ] **E2　旧档与升级恢复**　用[普通目录和含历史备份](docs/HOST-FILES.md)分别检查停机积压、已发一部分、未取件和结果未知。验证旧档可读、混档被拒、回退保留原内容。当前送达不确定时先保留含历史备份。
 - [ ] **O1　运行观测与安全运营**　补齐真实运行所需的日志汇聚、健康检查、告警、密钥轮换、备份恢复、升级窗口和长期运行指标。当前已有[审计边界说明](docs/OBSERVABILITY-AUDIT.md)，普通请求和文件传输事件统一经过固定值脱敏，并有单测证明路径和密钥不会进入 JSON 事件，但真实日志汇聚、告警、轮换、恢复和持续指标仍未验收。
 
@@ -79,7 +95,7 @@
 
 - [ ] **S4　命令和工具链**　Linux 用户端 [`pc`](docs/PC-CLI.md) 已补上 `status`、站点选择、作业、固定任务 `run/wait/cancel`、受控无项目 `exec`、项目同步、文件夹管理、`put/get` 文件传输、虚拟机 `open`、单文件 `put/get`、端口、工具链、固定任务清单和虚拟机电源入口，并有协议单测。共享目录与项目传输已覆盖 8 GiB 上限内的小文件内联和大文件 `xfer.pc` 分块传输，项目同步还覆盖 2 GiB 单文件上限、私有目录过滤、冲突备份和提交回执，仍需在真实客机核对断点续传、磁盘故障、VM 运行状态、桌面连接和长时间运行边界。按 [20 个一级命令](docs/COVERAGE.md#20-个一级命令)逐项补充实测边界，项目 `exec`、`script` 仍只在助手回合按文件来源、联系人和站点授权执行固定校验操作。`vmagent` 默认保持离线回执模式，新增了显式注入的 `ToolchainRunner` 和 Linux 固定 argv 安装器，下载会核对嵌入清单 SHA-256，归档先解包到 staging 再原子替换旧安装，只接受固定根目录下的普通文件，apt 不经过 shell，runner 还要求绝对且非世界可写的私有 guest root；`tar.gz`、`zip` 和 `tar.xz` 均有路径、类型和展开大小防护，`tar.xz` 使用固定 `/usr/bin/xz -dc -- <archive>` 流式解压。当前入口未默认启用安装器，真实客机下载、长时间运行和桌面接线仍待验证。对每项记录支持范围、拒绝条件和退出码。
 - [ ] **S5　固定任务结果**　按 [34 项任务](docs/COVERAGE.md#34-项固定任务)记录外部依赖与支持格式。`视频信息` 已在无 `MediaInfo.exe` 时补上受限 MP4/MOV 元数据探测，能处理含音频或其他非视频轨的正常文件，在仅有表格工具的配置中也保留该只读后备，`音频切分` 的 WAV 后备已扩展到经典或 `WAVE_FORMAT_EXTENSIBLE` PCM、8–192 kHz、16 位、单声道或双声道并保留源采样率，其他视频编码、转码、文档、媒体、OCR、语音识别与图片放大仍需扩大对照样本，列出准确差异和可接受误差。
-- [ ] **S7　原版命令边界与主机控制入口**　补齐 [原版 `pc` 入口表](docs/PC-CLI.md#与原版-pc-的入口边界) 的直接调用审计。`run`、受控无项目 `exec`、`wait`、`cancel`、`sync` 和 `vm connect` 已形成直接 CLI。`vm connect` 只接受安装命名空间内的 gate.sock，以固定 `/usr/local/bin/pc-agent --socket <path>`、净化环境和普通账号启动后台代理，并轮询 `status.stream_connected`，离线单测覆盖启动参数、状态条件、锁占用退出码和 70 秒超时。`pc-agent --identity-file` 只做可选的本地清单预检，不是 SSH 配对、远端身份挑战或跨机撤权。`pcagent` 的配对材料生成和 `authorized_keys` 校验也只证明格式、命令白名单和过期边界。主机侧 `Executor` 只允许固定步骤经过显式 `StepRunner`，默认不执行，fake runner 的回滚测试不等于真实 host runner。客户端会拒绝空编号、控制字符、未知状态、任务类型不一致和 VM 范围编号，但仍需在真实客机核对任务编号、终态、退出码、项目授权、断线恢复和大文件续传。项目 `exec`、`script` 仍保留助手授权入口。真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收仍待实机。`pc-agent` 取消会关闭握手或活动流，离线单测已覆盖。`workspace-ctl --offline` 已提供仅解析的计划回执，`workspace-ctl --observe` 已能对显式根目录做只读摘要，真实入口仍依赖 root、系统账号、挂载、配额和 systemd。实机完成后要补上命令帮助、错误码、授权失败、断线恢复和升级兼容记录。
+- [ ] **S7　原版命令边界与主机控制入口**　补齐 [原版 `pc` 入口表](docs/PC-CLI.md#与原版-pc-的入口边界) 的直接调用审计。`run`、受控无项目 `exec`、`wait`、`cancel`、`sync` 和 `vm connect` 已形成直接 CLI。`vm connect` 只接受安装命名空间内的 gate.sock，以固定 `/usr/local/bin/pc-agent --socket <path>`、净化环境和普通账号启动后台代理，并轮询 `status.stream_connected`，离线单测覆盖启动参数、状态条件、锁占用退出码和 70 秒超时。`pc-agent --identity-file` 只做可选的本地清单预检，不是 SSH 配对、远端身份挑战或跨机撤权。`gate.PairFrameHandler` 与 `pcagent` 的配对材料生成、`authorized_keys` 校验只证明帧格式、命令白名单、指纹、一次性消费和过期边界。主机侧 `Executor` 只允许固定步骤经过显式 `StepRunner`，默认不执行，fake runner 的回滚测试不等于真实 host runner。客户端会拒绝空编号、控制字符、未知状态、任务类型不一致和 VM 范围编号，但仍需在真实客机核对任务编号、终态、退出码、项目授权、断线恢复和大文件续传。项目 `exec`、`script` 仍保留助手授权入口。真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收仍待实机。`pc-agent` 取消会关闭握手或活动流，离线单测已覆盖。`workspace-ctl --offline` 已提供仅解析的计划回执，`workspace-ctl --observe` 已能对显式根目录做只读摘要，真实入口仍依赖 root、系统账号、挂载、配额和 systemd。实机完成后要补上命令帮助、错误码、授权失败、断线恢复和升级兼容记录。
 - [ ] **E3　兼容性差异**　复核[协议帧的 19 项类型边界](docs/COMPUTE-PROTO.md)和[配属巡检的 18 项额外拒绝](docs/PAIRING-LOOP.md)。每项保留复现输入及处理理由，避免为追求一致率移除保护。
 - [ ] **E4　平台与分发**　在 Linux arm64 真机跑基础和完整联调，记录与 amd64 的差异。另检验 Windows 干净环境下的安装、升级与卸载，明确区分当前未签名的演示包和可安装版本。
 

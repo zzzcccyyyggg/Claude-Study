@@ -1,0 +1,166 @@
+package station
+
+import (
+	"context"
+	"errors"
+	"time"
+	"wscompute/proto"
+)
+
+// VMLifecycle is the optional host-side boundary for an already-installed VM.
+// The default Power controller has no lifecycle attached and remains a pure
+// in-memory replay. Implementations must honor ctx cancellation and must not
+// accept guest-supplied command fragments.
+type VMLifecycle interface {
+	State(context.Context, VMTarget) (VMState, error)
+	Ensure(context.Context, VMTarget) (VMState, error)
+	Stop(context.Context, VMTarget, bool) error
+}
+
+// SetVMLifecycle explicitly attaches or clears the host lifecycle adapter.
+func (p *Power) SetVMLifecycle(r VMLifecycle, target VMTarget) error {
+	if p == nil {
+		return errors.New("nil power controller")
+	}
+	if r == nil {
+		p.lifecycle = nil
+		p.target = VMTarget{}
+		return nil
+	}
+	if err := validateVMTarget(target); err != nil {
+		return err
+	}
+	p.lifecycle = r
+	p.target = target
+	return nil
+}
+
+// LifecycleAttached reports whether this controller can touch a host VM.
+func (p *Power) LifecycleAttached() bool { return p != nil && p.lifecycle != nil }
+
+func (p *Power) lifecycleEnsure(ctx context.Context) error {
+	if p.lifecycle == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	state, err := p.lifecycle.Ensure(ctx, p.target)
+	if err != nil {
+		return err
+	}
+	if state != VMStateRunning {
+		return &PowerError{"vm_off", "宿主机虚拟机没有进入运行状态"}
+	}
+	return nil
+}
+
+func (p *Power) lifecycleStop(ctx context.Context) error {
+	if p.lifecycle == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return p.lifecycle.Stop(ctx, p.target, false)
+}
+
+func (p *Power) observedVMState(state VMState) {
+	switch state {
+	case VMStateRunning:
+		p.state = "running"
+		p.allocate()
+	case VMStateOff:
+		p.state = "off"
+		p.allocationMB, p.cpus = 0, 0
+		p.applied = proto.WorkspaceRegion{}
+	case VMStateStopping:
+		p.state = "stopping"
+	case VMStatePaused, VMStateCrashed:
+		p.state = "error"
+		p.allocationMB, p.cpus = 0, 0
+		p.applied = proto.WorkspaceRegion{}
+	}
+}
+
+// SyncVMContext reads the host state when a lifecycle adapter is attached.
+// A pending manual transaction owns local state, so a poll cannot overwrite it.
+func (p *Power) SyncVMContext(ctx context.Context) (VMState, error) {
+	if p == nil {
+		return "", errors.New("nil power controller")
+	}
+	if p.lifecycle == nil {
+		return VMState(p.State()), nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	state, err := p.lifecycle.State(ctx, p.target)
+	if err != nil {
+		return "", err
+	}
+	if p.manual == nil {
+		p.observedVMState(state)
+	}
+	return state, nil
+}
+
+// ManualContext performs a manual transition while invoking an attached host
+// lifecycle. A failed call consumes the local sequence, so late completions
+// cannot mutate the current state through AdvanceManual.
+func (p *Power) ManualContext(ctx context.Context, now time.Time, action string, confirm bool, access ManualAccess, a GuestActivity) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	seq, err := p.BeginManual(now, action, confirm, access, a)
+	if err != nil {
+		return nil, err
+	}
+	states := []string{p.State()}
+	fail := func(err error) ([]string, error) {
+		_, advanceErr := p.AdvanceManual(now, seq, err)
+		if advanceErr != nil {
+			return states, advanceErr
+		}
+		return states, err
+	}
+	advance := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := p.AdvanceManual(now, seq, nil)
+		if err == nil {
+			states = append(states, p.State())
+		}
+		return err
+	}
+	if action == "restart" {
+		if err := p.lifecycleStop(ctx); err != nil {
+			return fail(err)
+		}
+		if err := advance(); err != nil {
+			return fail(err)
+		}
+		if err := p.lifecycleEnsure(ctx); err != nil {
+			return fail(err)
+		}
+	} else if action == "start" {
+		if err := p.lifecycleEnsure(ctx); err != nil {
+			return fail(err)
+		}
+	} else if action == "stop" {
+		if err := p.lifecycleStop(ctx); err != nil {
+			return fail(err)
+		}
+	}
+	for {
+		done, err := p.AdvanceManual(now, seq, nil)
+		if err != nil {
+			return states, err
+		}
+		states = append(states, p.State())
+		if done {
+			return states, nil
+		}
+	}
+}

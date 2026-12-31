@@ -1,6 +1,7 @@
 package station
 
 import (
+	"context"
 	"slices"
 	"time"
 	"wscompute/proto"
@@ -21,7 +22,8 @@ type GuestActivity struct{ Jobs, Copies, Ports int }
 func (a GuestActivity) busy() bool { return a.Jobs > 0 || a.Copies > 0 || a.Ports > 0 }
 
 // Power models the desktop controller. Its owner serializes calls and publishes
-// state changes. It has no access to any OS service or hypervisor.
+// state changes. Host access remains disabled until a VMLifecycle is explicitly
+// attached with SetVMLifecycle.
 type Power struct {
 	profile            DesktopProfile
 	limits             Settings
@@ -31,6 +33,8 @@ type Power struct {
 	applied            proto.WorkspaceRegion
 	manualSeq          uint64
 	manual             *manualTransition
+	lifecycle          VMLifecycle
+	target             VMTarget
 }
 
 func NewPower(profile DesktopProfile, initial proto.StationStatus, now time.Time) *Power {
@@ -103,6 +107,11 @@ func (p *Power) SetRegion(now time.Time, r proto.WorkspaceRegion) ([]string, err
 // Ensure uses the automatic-start branch. A previous failed boot needs
 // owner intervention. A running guest only reconfigures if the region changed.
 func (p *Power) Ensure(now time.Time) ([]string, error) {
+	return p.EnsureContext(context.Background(), now)
+}
+
+// EnsureContext invokes the optional host lifecycle before committing local state.
+func (p *Power) EnsureContext(ctx context.Context, now time.Time) ([]string, error) {
 	if p.manual != nil {
 		return nil, &PowerError{"busy", "请等待机主的开关机操作完成"}
 	}
@@ -130,6 +139,9 @@ func (p *Power) Ensure(now time.Time) ([]string, error) {
 	if v.MemoryMB < MinGuestMB {
 		return nil, &PowerError{"memory", "算力站内存上限不足以容纳虚拟机和 QEMU"}
 	}
+	if err := p.lifecycleEnsure(ctx); err != nil {
+		return nil, err
+	}
 	p.allocate()
 	phase := "starting"
 	if p.state == "configuring" {
@@ -140,11 +152,19 @@ func (p *Power) Ensure(now time.Time) ([]string, error) {
 }
 
 func (p *Power) Stop(a GuestActivity) ([]string, error) {
+	return p.StopContext(context.Background(), a)
+}
+
+// StopContext invokes the optional host lifecycle before releasing reservations.
+func (p *Power) StopContext(ctx context.Context, a GuestActivity) ([]string, error) {
 	if a.busy() {
 		return nil, &PowerError{"busy", "虚拟机还有任务或连接正在使用"}
 	}
 	if p.state == "off" {
 		return nil, nil
+	}
+	if err := p.lifecycleStop(ctx); err != nil {
+		return nil, err
 	}
 	p.manual = nil
 	p.allocationMB, p.cpus = 0, 0
