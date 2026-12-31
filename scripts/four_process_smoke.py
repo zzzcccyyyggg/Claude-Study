@@ -160,7 +160,17 @@ def wait_for_socket(path: Path, processes: Iterable[subprocess.Popen[bytes]], ti
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         if path.exists():
-            return
+            # A listener can publish its pathname just before the accept loop
+            # starts.  Probe the endpoint so the caller does not race the
+            # first real client connection on a busy host.
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                    probe.settimeout(0.1)
+                    probe.connect(str(path))
+            except OSError:
+                pass
+            else:
+                return
         for process in processes:
             if process.poll() is not None:
                 stderr = process.stderr.read().decode(errors="replace") if process.stderr else ""
