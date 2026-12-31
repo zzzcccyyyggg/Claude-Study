@@ -72,3 +72,39 @@ func TestValidateGatePathRejectsNonDirectoryAncestor(t *testing.T) {
 		t.Fatalf("non-directory ancestor error = %v, want ErrRefused", err)
 	}
 }
+
+func TestValidateGatePathRejectsWritableAncestor(t *testing.T) {
+	root := t.TempDir()
+	unsafe := filepath.Join(root, "shared")
+	if err := os.Mkdir(unsafe, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafe, 0777); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(unsafe, "workspace", "gate.sock")
+	if err := os.Mkdir(filepath.Dir(name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGatePath(name); !errors.Is(err, ErrRefused) {
+		t.Fatalf("writable ancestor error = %v, want ErrRefused", err)
+	}
+}
+
+func TestValidateGatePathAllowsStickyAncestor(t *testing.T) {
+	root := t.TempDir()
+	shared := filepath.Join(root, "shared")
+	if err := os.Mkdir(shared, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 01777); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(shared, "workspace", "gate.sock")
+	if err := os.Mkdir(filepath.Dir(name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGatePath(name); err != nil {
+		t.Fatalf("sticky ancestor rejected: %v", err)
+	}
+}

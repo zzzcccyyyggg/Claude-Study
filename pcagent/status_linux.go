@@ -28,7 +28,13 @@ func validateGatePath(name string) error {
 		if err != nil {
 			return err
 		}
-		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		// A group- or other-writable non-sticky ancestor lets an unrelated
+		// account replace the runtime directory after this check and before
+		// connect(2).  The deployment directory itself is checked separately
+		// by GateUID.  Sticky directories such as /tmp retain their normal
+		// per-entry ownership rule and are allowed here.
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() ||
+			st.Mode().Perm()&0022 != 0 && st.Mode()&os.ModeSticky == 0 {
 			return ErrRefused
 		}
 		parent := filepath.Dir(dir)
