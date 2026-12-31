@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"wscompute/station"
+	"wscompute/vmproto"
 )
 
 const fixedJobWaitLimit = 30 * time.Minute
@@ -130,6 +131,9 @@ func waitFixedJobCommand(c *client, args []string, jsonOut bool) error {
 	if len(args) != 1 {
 		return errors.New("用法：pc wait 任务编号")
 	}
+	if validSafeVMJobID(args[0]) {
+		return waitSafeExec(c, args[0], jsonOut)
+	}
 	info, err := waitFixedJob(c, args[0], fixedJobWaitLimit)
 	if err != nil {
 		return err
@@ -144,6 +148,14 @@ func cancelFixedJob(c *client, args []string, jsonOut bool) error {
 	id := args[0]
 	if id == "" || len(id) > 64 || strings.ContainsAny(id, "\r\n\x00") {
 		return errors.New("任务编号无效")
+	}
+	if strings.HasPrefix(id, "vm-") {
+		if !validSafeVMJobID(id) {
+			return errors.New("exec 任务编号无效")
+		}
+		if err := (vmproto.ExecSignal{ID: id, Signal: "term"}).Validate(); err != nil {
+			return errors.New("exec 任务编号无效")
+		}
 	}
 	var info station.JobInfo
 	if err := c.call("cancel", station.TaskAction{ID: id}, &info); err != nil {
