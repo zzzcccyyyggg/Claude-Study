@@ -157,13 +157,21 @@ func TestZoneMultiGetOwnership(t *testing.T) {
 		multiGetInput(a, x, other+"/子目录/汇总.txt"), multiGetInput(b, x, y),
 		multiGetInput(a, x, x), multiGetInput(a, x, dir+"/子目录/另一份.txt"),
 		multiGetInput(a, x, dir+"/../丢失.txt"), pcObservation(a, "get", x, y, pcOutDir+"单件.txt"),
-		pcObservation(a, "get", x, y, "data/transfer/in/"), pcObservation(a, "get", "-r", x, y, pcOutDir),
+		pcObservation(a, "get", x, y, "data/transfer/in/"), pcObservation(b, "get", "-r", x, y, pcOutDir),
+		pcObservation(a, "get", "-r", x, other+"/子目录/汇总.txt", pcOutDir),
 		{Op: "pc-get", ID: good.ID, Mode: "many", Params: []string{x, y}},
 	} {
 		f.reject(p)
 	}
 	if len(f.z.history.Events) != n || f.z.turns[good.ID].output != nil {
 		t.Fatal("rejected download had side effects")
+	}
+	// The owning turn receives the original client's per-source diagnostics.
+	// These regular files must not be downloaded as directories.
+	wrong := f.send(pcObservation(a, "get", "-r", x, y, pcOutDir), "pc-get")
+	if wrong["exit_code"] != 1 || strings.Count(wrong["stderr"].(string), "是文件，不是文件夹") != 2 ||
+		len(wrong["files"].([]row)) != 0 || f.z.turns[good.ID].output != nil {
+		t.Fatal(wrong)
 	}
 	f.send(zoneInput{Op: "file-unlink"}, "file-unlink")
 	f.reject(good)

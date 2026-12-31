@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path"
 	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"wscompute/gate"
 	"wscompute/station"
 	"wscompute/wxbridge"
 )
@@ -134,7 +136,8 @@ func validPCTreeArgs(params []string) bool {
 
 func validPCTreeRequest(q zoneInput) bool {
 	return pcTreeMode(q.Mode) && q.Slot >= 0 && q.Slot <= 3 && collectionLabel(q.ID) &&
-		reflect.DeepEqual(q, zoneInput{Op: "pc-get", ID: q.ID, Slot: q.Slot, Mode: q.Mode, Params: q.Params}) &&
+		validTreeEvents(q.TreeEvents) &&
+		reflect.DeepEqual(q, zoneInput{Op: "pc-get", ID: q.ID, Slot: q.Slot, Mode: q.Mode, Params: q.Params, TreeEvents: q.TreeEvents}) &&
 		validPCTreeArgs(q.Params)
 }
 
@@ -144,8 +147,13 @@ func (s *localSlot) readPCTreeFolder(ctx context.Context, f stationFolder, q pcF
 		return nil, errNoTurn
 	}
 	var page station.LsReply
-	if err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: q.Path}, &page); err != nil ||
-		!validPCTreePage(q.Path, &page) {
+	if err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: q.Path}, &page); err != nil {
+		if gate.IsLocalDisconnect(err) {
+			return nil, err
+		}
+		return nil, errNoTurn
+	}
+	if !validPCTreePage(q.Path, &page) && !pcTreeRegularFile(q.Path, &page) {
 		return nil, errNoTurn
 	}
 	return &pcFolderReply{List: &page}, nil
@@ -180,6 +188,9 @@ func (s *localSlot) walkPCTree(ctx context.Context, t *zoneTurn, src string) ([]
 	}
 	return walkPCPages(ctx, src, func(dir string) (*station.LsReply, error) {
 		result, err := s.readPCFolder(ctx, pcFolderRequest{"pc-tree-ls", t.stationJobID, t.id, dir})
+		if gate.IsLocalDisconnect(err) {
+			return nil, err
+		}
 		if err != nil || result == nil {
 			return nil, errNoTurn
 		}
@@ -196,6 +207,12 @@ func walkPCPages(ctx context.Context, src string, list func(string) (*station.Ls
 		}
 		dir := dirs[i]
 		page, err := list(dir)
+		if gate.IsLocalDisconnect(err) {
+			return nil, err
+		}
+		if i == 0 && err == nil && pcTreeRegularFile(dir, page) {
+			return nil, errTreeFile
+		}
 		if err != nil || !validPCTreePage(dir, page) || ctx.Err() != nil {
 			return nil, errNoTurn
 		}
@@ -221,4 +238,14 @@ func walkPCPages(ctx context.Context, src string, list func(string) (*station.Ls
 		}
 	}
 	return files, nil
+}
+
+var errTreeFile = errors.New("file requested as directory")
+
+func pcTreeRegularFile(dir string, p *station.LsReply) bool {
+	if p == nil || p.Path != dir || p.Dir || p.Truncated || len(p.Entries) != 1 {
+		return false
+	}
+	e := p.Entries[0]
+	return e.Name == path.Base(dir) && !e.Dir && !e.Other && e.Size >= 0 && pcTreeSegment(e.Name)
 }

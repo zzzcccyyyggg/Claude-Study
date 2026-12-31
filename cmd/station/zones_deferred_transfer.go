@@ -81,6 +81,20 @@ func (rec zoneRecord) validPCDownloadStatus() bool {
 		reflect.DeepEqual(*st, proto.PcStatus{Online: true, LastXfer: st.LastXfer})
 }
 
+// A later failure can change the relay's status. Snapshot the observation
+// while the last successful GET is still current.
+func (s *localSlot) downloadStatus() *proto.PcStatus {
+	if s == nil {
+		return nil
+	}
+	st := s.lastStatus()
+	if !st.Online || st.LastXfer == nil {
+		return nil
+	}
+	x := *st.LastXfer
+	return &proto.PcStatus{Online: true, LastXfer: &x}
+}
+
 func (z *zoneSession) checkPCDownload(q zoneInput, slot int, o *recordedJob) bool {
 	rec := zoneRecord{Request: q, Revision: zoneRevision, Outcome: o}
 	if z.legacyFiles {
@@ -88,18 +102,12 @@ func (z *zoneSession) checkPCDownload(q zoneInput, slot int, o *recordedJob) boo
 	} else if z.legacyV20 {
 		rec.Revision = 20
 	} else if !z.replaying && o != nil && o.pcDownloadSize() > 0 {
-		s := z.slots[slot]
-		if s == nil || o.Job.Status != nil {
-			return false
+		if o.Tree == nil {
+			if o.Job.Status != nil {
+				return false
+			}
+			o.Job.Status = z.slots[slot].downloadStatus()
 		}
-		// The relay already returned this status with the download. Never
-		// fetch another status or reuse an earlier record while replaying.
-		st := s.lastStatus()
-		if !st.Online || st.LastXfer == nil {
-			return false
-		}
-		x := *st.LastXfer
-		o.Job.Status = &proto.PcStatus{Online: true, LastXfer: &x}
 	}
 	return rec.validOutcome() && !sensitiveRecord(rec)
 }

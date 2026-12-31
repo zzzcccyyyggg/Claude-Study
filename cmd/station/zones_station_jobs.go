@@ -442,6 +442,8 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 	return t, nil
 }
 
+var errDownloadChecksum = errors.New("成果内容不完整")
+
 // Only an explicit output size authorizes a block transfer. A frame-only
 // receipt still uses a bounded inline request.
 func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.OutputFile, known bool) ([]byte, error) {
@@ -477,8 +479,11 @@ func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.Ou
 	} else if err := s.call(t, "get", req, &get); err != nil {
 		return nil, err
 	}
-	if get.Xfer != "" || known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) || get.Sha256 != digestFile(get.Data) {
+	if get.Xfer != "" || known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) {
 		return nil, errors.New("成果内容不完整")
+	}
+	if get.Sha256 != digestFile(get.Data) {
+		return nil, errDownloadChecksum
 	}
 	return get.Data, nil
 }

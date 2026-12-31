@@ -11,7 +11,8 @@ import (
 	"wscompute/wxbridge"
 )
 
-// Work against a verified copy until the entire selection is ready.
+// Work against a verified copy. Ordinary read failures keep completed
+// members, while an invalid request leaves the original selection intact.
 type treeSelection struct {
 	files   map[string]pcTreeFile
 	prior   []nativeResultFile
@@ -147,103 +148,129 @@ func (z *zoneSession) pcGetTree(ctx context.Context, q zoneInput) (row, error) {
 	}
 	sources := q.Params[:len(q.Params)-1]
 	force := strings.Contains(q.Mode, "-f")
-	var stdout []string
+	var stdout, stderr []string
+	code, listed := 0, 0
 	results := []row{}
-	var transferred, charged int64
+	var reserved, charged int64
 	limit, limited := ctx.Value(stationResultBudget{}).(int64)
 	for i, root := range sources {
 		parent := treeTarget(q, i)
-		if (parent != strings.TrimSuffix(pcOutDir, "/") && !s.directory(path.Dir(parent))) || !pcTreeTarget(parent, true) {
+		entries, failure, err := s.listTreeSource(ctx, z, t, n, q, o.Tree, i)
+		if err != nil || len(entries) > maxPCMembers-listed {
 			return nil, errNoTurn
 		}
-		if _, occupied := s.files[parent]; occupied {
-			return nil, errNoTurn
-		}
-		if !z.replaying {
-			entries, e := z.slots[n].walkPCTree(ctx, t, root)
-			if e != nil || len(entries) > maxPCMembers-len(results) {
-				return nil, errNoTurn
+		if failure != "" {
+			stderr = append(stderr, treeRootMessage(failure, root, parent, q))
+			code = 1
+			if failure == "offline" {
+				code = 3
+				break
 			}
-			o.Tree.Lists = append(o.Tree.Lists, entries)
+			if failure == "destination" {
+				if !strings.HasSuffix(q.Params[len(q.Params)-1], "/") {
+					code = 2
+				}
+				break
+			}
+			continue
 		}
-		entries := o.Tree.Lists[i]
+		first := listed
+		listed += len(entries)
 		for _, e := range entries {
 			if !validTreeEntry(root, parent, e) {
 				return nil, errNoTurn
 			}
-			if e.Size < 0 {
-				stdout = append(stdout, "跳过 "+pcVisible(e.Path)+"（链接、特殊文件或名字这里放不了）")
-			}
-		}
-		if !pcTreeFits(entries, transferred, q.Mode) {
-			return nil, errNoTurn
 		}
 		if limited && !z.replaying && z.history != nil {
-			budget, ok := z.eventMemberBudget(q, len(results)+len(entries))
+			budget, ok := z.eventMemberBudget(q, listed)
 			if !ok || budget < charged {
 				return nil, errHistoryCapacity
 			}
 			limit = min(limit, budget)
 		}
+		if !pcTreeFits(entries, reserved, q.Mode) {
+			if z.legacyV32 {
+				return nil, errNoTurn
+			}
+			code = 1
+			stderr = append(stderr, treeBudgetError(root, entries, reserved))
+			continue
+		}
 		var tally treeTally
+		// walk_remote reports every skip before attempting the first GET.
 		for _, e := range entries {
+			if e.Size < 0 {
+				stdout = append(stdout, "跳过 "+pcVisible(e.Path)+"（链接、特殊文件或名字这里放不了）")
+				tally.skipped++
+			}
+		}
+		for j, e := range entries {
 			if ctx.Err() != nil {
 				return nil, errNoTurn
 			}
 			src, local := root+"/"+e.Path, parent+"/"+e.Path
-			f, exists := s.files[local]
-			item := row{"path": src, "local": local, "name": path.Base(local), "requests": []string{}}
-			var member labTask
-			switch {
-			case e.Size < 0:
-				member = treeMarker(t.stationJobID, "skipped")
-				tally.skipped++
-			case exists && !force:
-				member = treeMarker(t.stationJobID, "kept")
-				tally.kept++
-			default:
-				if z.replaying {
-					member = o.Members[len(results)]
-				} else {
-					sub := ctx
-					if limited {
-						sub = context.WithValue(ctx, stationResultBudget{}, limit-charged)
-					}
-					member, err = treeDownload(sub, z.slots[n], t, src, e.Size)
-					if err != nil {
-						return nil, err
-					}
-					if limited {
-						charged += (e.Size + 2) / 3 * 3
-					}
-				}
-				if member.State != "done" || member.File == nil {
-					return nil, errNoTurn
-				}
-				f = pcTreeFile{src, member.File.Data}
-				if !s.replace(local, f) {
-					return nil, errNoTurn
-				}
+			sub := ctx
+			var saved *labTask
+			if z.replaying {
+				saved = &o.Members[len(results)]
+			} else if limited {
+				sub = context.WithValue(ctx, stationResultBudget{}, limit-charged)
+			}
+			event := treeEventAt(q.TreeEvents, first+j+1)
+			member, err := s.treeMember(sub, z, t, n, src, local, e.Size, force, event, saved)
+			if err != nil {
+				return nil, err
+			}
+			item := row{"path": src, "local": local, "name": path.Base(local), "state": member.State, "requests": []string{}}
+			if len(member.Trace) > 0 {
 				item["requests"] = member.Trace
+			}
+			switch member.State {
+			case "kept":
+				tally.kept++
+			case "skipped":
+			case "failed":
+				item["reason"] = member.Text
+				stdout = append(stdout, treeFailureLine(src, local, member.Text))
+				tally.failed++
+				code = 1
+				if member.Text == "failed" || member.Text == "checksum" {
+					reserved += e.Size
+				}
+			case "offline":
+				item["reason"] = member.Text
+				stderr = append(stderr, treeOfflineMessage)
+				code = 3
+			case "done":
+				if member.File == nil || !s.replace(local, pcTreeFile{src, member.File.Data}) {
+					return nil, errNoTurn
+				}
+				if !z.replaying {
+					o.Job.Status = z.slots[n].downloadStatus()
+				}
+				charged += (e.Size + 2) / 3 * 3
+				reserved += e.Size
 				tally.done++
 				tally.bytes += e.Size
 				stdout = append(stdout, fmt.Sprintf("已取到 %s（%s）", pcVisible(local), pcSize(float64(e.Size))))
+			default:
+				return nil, errNoTurn
 			}
-			if z.replaying {
-				if o.Members[len(results)].State != member.State {
-					return nil, errNoTurn
-				}
-			} else {
+			if !z.replaying {
 				o.Members = append(o.Members, member)
 			}
-			item["state"] = member.State
-			if member.State != "skipped" {
+			if f, ok := s.files[local]; ok && (member.State == "kept" || member.State == "done") {
 				item["size"], item["sha256"] = len(f.Data), digestFile(f.Data)
 			}
 			results = append(results, item)
+			if code == 3 {
+				break
+			}
 		}
-		transferred += tally.bytes
 		stdout = append(stdout, tally.summary())
+		if code == 3 {
+			break
+		}
 	}
 	if !z.replaying && !z.checkPCDownload(q, n, o) {
 		return nil, errNoTurn
@@ -252,7 +279,10 @@ func (z *zoneSession) pcGetTree(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	z.commitPCDownload(t.work, n, o)
-	out := pcReply(q.Op, t.work, n, 0, strings.Join(stdout, "\n"))
+	out := pcReply(q.Op, t.work, n, code, strings.Join(stdout, "\n"))
+	if len(stderr) != 0 {
+		out["stderr"] = strings.Join(stderr, "\n")
+	}
 	out["id"], out["job"], out["files"] = t.id, t.stationJobID, results
 	return out, nil
 }

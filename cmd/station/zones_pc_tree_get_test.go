@@ -101,9 +101,19 @@ func TestPCTreeAtomic(t *testing.T) {
 	turn := f.z.turns[q.ID]
 	before := len(f.z.history.Events)
 	f.reject(pcObservation(sent, "get", paths[1], pcOutDir+"b.txt"))
-	f.reject(pcObservation(sent, "get", "-rf", path.Dir(paths[1]), pcOutDir+"a.txt"))
-	f.reject(pcObservation(sent, "get", "-r", path.Dir(paths[0]), path.Dir(paths[1]), "missing/"))
-	if len(f.z.history.Events) != before || turn.output == nil || turn.output.Name != "a.txt" || len(turn.treeFiles) != 1 {
+	if len(f.z.history.Events) != before {
+		t.Fatal("invalid selection persisted")
+	}
+	for _, q := range []zoneInput{
+		pcObservation(sent, "get", "-rf", path.Dir(paths[1]), pcOutDir+"a.txt"),
+		pcObservation(sent, "get", "-r", path.Dir(paths[0]), path.Dir(paths[1]), "missing/"),
+	} {
+		r := f.send(q, "pc-get")
+		if r["exit_code"] != 1 || r["stderr"] == nil || len(r["files"].([]row)) != 0 {
+			t.Fatal(r)
+		}
+	}
+	if len(f.z.history.Events) != before+2 || turn.output == nil || turn.output.Name != "a.txt" || len(turn.treeFiles) != 1 {
 		t.Fatal("rejected write changed selection")
 	}
 	large := f.send(pcObservation(sent, "get", "-r", path.Dir(paths[1]), "work"), "pc-get")

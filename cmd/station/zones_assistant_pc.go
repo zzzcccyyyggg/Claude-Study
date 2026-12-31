@@ -2,17 +2,19 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"unicode/utf8"
 )
 
 // A local observation from an already submitted assistant turn. No command
 // string is parsed from the chat, and argv can only select predefined operations.
 type assistantPCInput struct {
-	DeferGet bool     `json:"defer_get,omitempty"`
-	Handle   string   `json:"handle"`
-	Thread   string   `json:"thread"`
-	Origin   string   `json:"origin,omitempty"`
-	Argv     []string `json:"argv"`
+	TreeEvents []pcTreeEvent `json:"tree_events,omitempty"`
+	DeferGet   bool          `json:"defer_get,omitempty"`
+	Handle     string        `json:"handle"`
+	Thread     string        `json:"thread"`
+	Origin     string        `json:"origin,omitempty"`
+	Argv       []string      `json:"argv"`
 }
 
 // The first lookup station affects live wait/cancel availability only.
@@ -30,6 +32,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 	bad := func() (zoneInput, error) { return zoneInput{}, errNoTurn }
 	v := q.PC
 	if v == nil || !reflect.DeepEqual(q, zoneInput{Op: "assistant-pc", ID: q.ID, PC: v}) ||
+		!validTreeEvents(v.TreeEvents) || v.TreeEvents != nil && z.legacyV32 ||
 		!collectionLabel(q.ID) || !collectionLabel(v.Handle) || !collectionLabel(v.Thread) ||
 		(v.Origin != "" && !collectionLabel(v.Origin)) || len(v.Argv) < 2 ||
 		z.zoneRoute == nil || z.wechat == nil || !z.ingressReady() || z.legacyWorkflow {
@@ -70,7 +73,8 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 			return bad()
 		}
 		cmd, err := parsePCInputs(v.Argv, t.inputs, true)
-		if err != nil || v.DeferGet && cmd.Op != "wait" {
+		if err != nil || v.DeferGet && cmd.Op != "wait" ||
+			v.TreeEvents != nil && (cmd.Op != "pc-get" || !cmd.Recursive) {
 			return bad()
 		}
 		switch cmd.Op {
@@ -89,6 +93,7 @@ func (z *zoneSession) assistantPC(q zoneInput) (zoneInput, error) {
 					return bad()
 				}
 				out.Mode = "tree"
+				out.TreeEvents = slices.Clone(v.TreeEvents)
 				if cmd.Force {
 					out.Mode += "-f"
 				}

@@ -22,8 +22,9 @@ type pcTreeFile struct {
 // A listing for each requested source, including empty directories.
 // Members follow traversal order. Retained and skipped files have no body.
 type pcTreeReceipt struct {
-	Job   string          `json:"job"`
-	Lists [][]pcTreeEntry `json:"lists"`
+	Sources []string        `json:"sources,omitempty"`
+	Job     string          `json:"job"`
+	Lists   [][]pcTreeEntry `json:"lists"`
 }
 
 func pcTreeMode(mode string) bool {
@@ -137,25 +138,45 @@ func validPCTreeFiles(t *zoneTurn) bool {
 }
 
 // Validate the persisted transcript separately from live station state.
-func validTreeOutcome(q zoneInput, o *recordedJob) bool {
+func validTreeOutcome(q zoneInput, o *recordedJob, revision uint8) bool {
 	if !validPCTreeRequest(q) || o == nil || o.Tree == nil || o.Failed || o.CancelLine ||
 		o.ImageStates != nil || !reflect.DeepEqual(o.Job, labTask{}) || !slotJobID.MatchString(o.Tree.Job) ||
-		len(o.Tree.Lists) != len(q.Params)-1 || len(o.Members) > maxPCMembers {
+		len(o.Tree.Lists) == 0 || len(o.Tree.Lists) >= len(q.Params) || len(o.Members) > maxPCMembers ||
+		revision < 33 && q.TreeEvents != nil {
 		return false
 	}
+	if o.Tree.Sources != nil && (revision < 33 || len(o.Tree.Sources) != len(o.Tree.Lists)) {
+		return false
+	}
+	hasFailure := false
 	job := o.Tree.Job
-	var transferred int64
-	index := 0
+	var reserved int64
+	index, listed := 0, 0
+	stopped := false
 	for i, entries := range o.Tree.Lists {
-		if pcTreeSourceJob(q.Params[i]) != job || len(entries) > maxPCMembers-index {
+		if stopped || pcTreeSourceJob(q.Params[i]) != job || len(entries) > maxPCMembers-listed {
 			return false
 		}
 		parent := treeTarget(q, i)
-		if !pcTreeTarget(parent, true) || !pcTreeFits(entries, transferred, q.Mode) {
+		if !pcTreeTarget(parent, true) {
+			return false
+		}
+		if failure := o.Tree.source(i); failure != "" {
+			if entries != nil || treeRootMessage(failure, q.Params[i], parent, q) == "" ||
+				failure == "destination" && (i != 0 || len(q.Params) <= 2) {
+				return false
+			}
+			hasFailure = true
+			stopped = failure == "destination" || failure == "offline"
+			continue
+		}
+		fits := pcTreeFits(entries, reserved, q.Mode)
+		if !fits && revision < 33 {
 			return false
 		}
 		for j, e := range entries {
-			if index >= len(o.Members) || !validTreeEntry(q.Params[i], parent, e) {
+			listed++
+			if !validTreeEntry(q.Params[i], parent, e) {
 				return false
 			}
 			for _, prev := range entries[:j] {
@@ -163,35 +184,55 @@ func validTreeOutcome(q zoneInput, o *recordedJob) bool {
 					return false
 				}
 			}
+			event := treeEventAt(q.TreeEvents, listed)
+			// An offline receipt contains the full final listing, but no
+			// bodies or attempts after the interruption.
+			if stopped || !fits {
+				if event != "" {
+					return false
+				}
+				continue
+			}
+			if index >= len(o.Members) {
+				return false
+			}
 			m := o.Members[index]
 			index++
-			if e.Size < 0 {
-				if !reflect.DeepEqual(m, treeMarker(job, "skipped")) {
+			switch {
+			case e.Size < 0:
+				if event != "" || !reflect.DeepEqual(m, treeMarker(job, "skipped")) {
 					return false
 				}
-				continue
-			}
-			if reflect.DeepEqual(m, treeMarker(job, "kept")) {
-				if strings.Contains(q.Mode, "-f") {
+			case reflect.DeepEqual(m, treeMarker(job, "kept")):
+				if event != "" || strings.Contains(q.Mode, "-f") {
 					return false
 				}
-				continue
-			}
-			transferred += e.Size
-			if m.File == nil || m.File.Name != path.Base(e.Path) || int64(len(m.File.Data)) != e.Size || !validDownloadTrace(m) ||
-				!reflect.DeepEqual(m, labTask{ID: job, State: "done", Task: "ZIP解包", Trace: m.Trace, File: m.File, ReceiverProcess: m.ReceiverProcess}) {
-				return false
-			}
-			if directTreeOutput(parent+"/"+e.Path) && !wxbridge.EligibleRecordedOutput(wxbridge.Attachment{Name: m.File.Name, Data: m.File.Data}, false) {
-				return false
+			case m.State == "failed" || m.State == "offline":
+				if revision < 33 || !validTreeFailure(m, job, event) {
+					return false
+				}
+				stopped = m.State == "offline"
+				if m.Text == "failed" || m.Text == "checksum" {
+					reserved += e.Size
+				}
+			default:
+				reserved += e.Size
+				if event != "" || m.File == nil || m.File.Name != path.Base(e.Path) || int64(len(m.File.Data)) != e.Size || !validDownloadTrace(m) ||
+					!reflect.DeepEqual(m, labTask{ID: job, State: "done", Task: "ZIP解包", Trace: m.Trace, File: m.File, ReceiverProcess: m.ReceiverProcess}) {
+					return false
+				}
+				if directTreeOutput(parent+"/"+e.Path) && !wxbridge.EligibleRecordedOutput(wxbridge.Attachment{Name: m.File.Name, Data: m.File.Data}, false) {
+					return false
+				}
 			}
 		}
 	}
-	return len(o.Members) == index
+	return (hasFailure || o.Tree.Sources == nil) && index == len(o.Members) && (stopped || len(o.Tree.Lists) == len(q.Params)-1) &&
+		(len(q.TreeEvents) == 0 || q.TreeEvents[len(q.TreeEvents)-1].Index <= listed)
 }
 
-// Each preflight includes existing files. The next source pays only
-// for files that were actually transferred by earlier directories.
+// Existing files count in the preflight. Only reserved transfers, including
+// those that fail checksum verification, reduce the next source's allowance.
 func pcTreeFits(entries []pcTreeEntry, transferred int64, mode string) bool {
 	if strings.HasSuffix(mode, "-yes") {
 		return true
@@ -217,15 +258,18 @@ func treeDownload(ctx context.Context, s *localSlot, t *zoneTurn, src string, si
 		return labTask{}, errHistoryCapacity
 	}
 	reply, err := s.readPCFolder(ctx, pcFolderRequest{"pc-get", t.stationJobID, t.id, src})
-	if err != nil || reply == nil || reply.Member == nil || reply.Member.File == nil || int64(len(reply.Member.File.Data)) != size {
+	if err != nil {
+		return labTask{}, err
+	}
+	if reply == nil || reply.Member == nil || reply.Member.File == nil || int64(len(reply.Member.File.Data)) != size {
 		return labTask{}, errNoTurn
 	}
 	return *reply.Member, nil
 }
 
 type treeTally struct {
-	done, kept, skipped int
-	bytes               int64
+	done, kept, skipped, failed int
+	bytes                       int64
 }
 
 func (r treeTally) summary() string {
@@ -235,6 +279,9 @@ func (r treeTally) summary() string {
 	}
 	if r.kept > 0 {
 		s += fmt.Sprintf("，本地已经有的没覆盖 %d 个（要覆盖加 -f）", r.kept)
+	}
+	if r.failed > 0 {
+		s += fmt.Sprintf("，失败 %d 个", r.failed)
 	}
 	return s + "。"
 }

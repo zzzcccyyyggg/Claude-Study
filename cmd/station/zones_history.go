@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 32
+const zoneRevision = 33
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -105,6 +105,17 @@ func rowHash(v row) [32]byte {
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
 }
+
+// An interrupted recursive GET returns only attempted members. Bind its
+// full listing, including the unattempted tail, and the normalized source
+// and destination arguments to the same receipt as the visible result.
+func (rec zoneRecord) resultHash(result row) [32]byte {
+	if rec.Revision >= 33 && rec.Outcome != nil && rec.Outcome.Tree != nil {
+		return rowHash(row{"request": rec.Request, "tree": rec.Outcome.Tree, "result": result})
+	}
+	return rowHash(result)
+}
+
 func (h *zoneHistory) append(rec zoneRecord) {
 	if h.full {
 		return
@@ -190,6 +201,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV27 = h.SeedRevision < 28
 	z.legacyV30 = h.SeedRevision < 31
 	z.legacyV31 = h.SeedRevision < 32
+	z.legacyV32 = h.SeedRevision < 33
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -216,6 +228,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV30 := h.SeedRevision >= 30
 	currentV31 := h.SeedRevision >= 31
 	currentV32 := h.SeedRevision >= 32
+	currentV33 := h.SeedRevision >= 33
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -253,7 +266,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV25 && rec.Revision < 25 || currentV26 && rec.Revision < 26 ||
 			currentV27 && rec.Revision < 27 || currentV28 && rec.Revision < 28 || currentV29 && rec.Revision < 29 ||
 			currentV30 && rec.Revision < 30 || currentV31 && rec.Revision < 31 ||
-			currentV32 && rec.Revision < 32 || !rec.validModeReading() ||
+			currentV32 && rec.Revision < 32 || currentV33 && rec.Revision < 33 || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
@@ -309,6 +322,8 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.legacyV30 = !currentV31
 		currentV32 = rec.Revision >= 32
 		z.legacyV31 = !currentV32
+		currentV33 = rec.Revision >= 33
+		z.legacyV32 = !currentV33
 		if currentV29 {
 			upgradeOrca()
 		}
@@ -455,6 +470,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV27 = false
 	z.legacyV30 = false
 	z.legacyV31 = false
+	z.legacyV32 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h
@@ -481,7 +497,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 // Only the two known readback shapes from a1731e2 are eligible for
 // compatibility. All state transitions and result hashes are still checked.
 func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
-	if rowHash(result) == rec.Result {
+	if rec.resultHash(result) == rec.Result {
 		return true
 	}
 	q := rec.Request
@@ -510,7 +526,7 @@ func (z *zoneSession) matchesResult(rec zoneRecord, result row) bool {
 }
 
 func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
-	if invalidRegistrationEvent(q) || q.PairID != "" && q.Op != "station-link" {
+	if q.TreeEvents != nil || invalidRegistrationEvent(q) || q.PairID != "" && q.Op != "station-link" {
 		return nil, errNoTurn
 	}
 	// A desktop prompt only needs the decision. Do not put typed or pasted
@@ -686,8 +702,10 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		if q.Op == "bridge-tick" && result["observed"] == false {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
-		z.history.append(zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
-			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome, Mode: z.modeRead})
+		rec := zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
+			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
+		rec.Result = rec.resultHash(result)
+		z.history.append(rec)
 		z.pairs.recordRestart = false
 	}
 	z.outcome = nil

@@ -100,6 +100,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_mode_tree", "核对管理请求、人工暂停和确认序号，两次重启后由原私聊领取二号站成果", 65, 3, 1))
         cases.append(("assistant_pair_cancel", "换机申请、撤销与取消回执，重启后原私聊领取二号站 ZIP", 82, 3, 1))
         cases.append(("assistant_register", "电脑登记与换机，工作区重启后原私聊领取三号站 ZIP", 77, 4, 1))
+        cases.append(("assistant_tree_resume", "目录取件遇到写入失败、掉线和校验失败，重启后只补缺件并交付原私聊", 73, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

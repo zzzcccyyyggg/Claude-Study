@@ -507,6 +507,9 @@ func stationFailure(job labTask, out row) string {
 
 func (rec zoneRecord) validOutcome() bool {
 	q := rec.Request
+	if q.TreeEvents != nil && (rec.Revision < 33 || !validPCTreeRequest(q)) {
+		return false
+	}
 	if q.Op == "pc-get" {
 		if !rec.validPCDownloadStatus() {
 			return false
@@ -529,7 +532,7 @@ func (rec zoneRecord) validOutcome() bool {
 			return false
 		}
 		if o.Tree != nil {
-			return rec.Revision >= 28 && validTreeOutcome(q, o)
+			return rec.Revision >= 28 && validTreeOutcome(q, o, rec.Revision)
 		}
 		if o.CancelLine && (rec.Revision < 18 || q.Op != "cancel") {
 			return false

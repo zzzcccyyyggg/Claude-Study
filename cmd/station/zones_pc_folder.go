@@ -177,7 +177,11 @@ func (s *localSlot) readPCFolder(ctx context.Context, q pcFolderRequest) (*pcFol
 		}
 		list := station.LsReply{Path: rel, Dir: true, Entries: []station.Entry{}}
 		if len(f.batches) > 0 || f.hasResult() {
-			if err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: rel}, &list); err != nil || list.Path != rel || list.Entries == nil {
+			err := s.nativeRequest(ctx, &labTask{}, "ls", station.PathReq{Path: rel}, &list)
+			if gate.IsLocalDisconnect(err) {
+				return nil, err
+			}
+			if err != nil || list.Path != rel || list.Entries == nil {
 				return nil, errNoTurn
 			}
 			if list.Dir {

@@ -77,10 +77,12 @@ def select(step, snapshot):
     check(draft["local"] == OUT + "汇总.txt", draft)
     before = snapshot.read_bytes()
     for args in [["pc", "get", "-r", root + "交付", OUT_ROOT],
-                 [*SECOND, "get", "-r", root + "交付", OUT + "../in"],
-                 [*SECOND, "get", "-r", root + "交付/汇总.txt", OUT_ROOT]]:
+                   [*SECOND, "get", "-r", root + "交付", OUT + "../in"]]:
         pc(step, key, args)
     check(snapshot.read_bytes() == before, "被拒的请求改变了已有文件或历史")
+    wrong = pc(step, key, [*SECOND, "get", "-r", root + "交付/汇总.txt", OUT_ROOT], "pc-get")
+    check(wrong["exit_code"] == 1 and "是文件，不是文件夹" in wrong["stderr"]
+          and not wrong["files"] and not wrong["stdout"], wrong)
     restarted = step("restart-workspace", "restarted")
     check(restarted["stations"] == 1 and not restarted["jobs"], restarted)
     mixed = get("交付", OUT_ROOT, "--recursive")

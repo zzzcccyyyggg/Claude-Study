@@ -1,5 +1,7 @@
 # 隔离区助手把本轮附件交给指定算力站
 
+[第 77 组](ASSISTANT-TREE-RESUME.md)核对目录取件中断和重试。工作区重启后，同一条命令会保留已完成的文件，继续取回缺件。
+
 [第 75 组联调](ASSISTANT-PAIR-CANCEL.md)验证更换电脑的申请如何影响旧站任务，并核对取消、等待和交付。
 
 [运行脚本](../scripts/assistant_pc.py) · [回合绑定](../cmd/station/zones_assistant_pc.go) · [参数解析](../cmd/station/zones_pc_command.go) · [任务与领取](STATION-JOBS.md) · [独立测试终端](ORCA-TOOL.md)

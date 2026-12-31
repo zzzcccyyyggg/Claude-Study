@@ -51,6 +51,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	z.legacyV27 = revision < 28
 	z.legacyV30 = revision < 31
 	z.legacyV31 = revision < 32
+	z.legacyV32 = revision < 33
 	z.legacyClock = legacyClock
 	z.now = epoch.UTC()
 	z.processes = ctx.Value(stationProcesses{}) == true

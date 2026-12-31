@@ -21,6 +21,7 @@ import (
 // The simulated UI ingress, workspace decisions, and delivery acknowledgements
 // are distinct events. Chat text is never parsed as a station command.
 type zoneInput struct {
+	TreeEvents  []pcTreeEvent           `json:"tree_events,omitempty"`
 	PC          *assistantPCInput       `json:"pc,omitempty"`
 	Pair        *pairFixture            `json:"pair,omitempty"`
 	PairID      string                  `json:"pairId,omitempty"`
@@ -116,6 +117,7 @@ type zoneSession struct {
 	legacyV27                    bool
 	legacyV30                    bool
 	legacyV31                    bool
+	legacyV32                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -730,6 +732,9 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.TreeEvents != nil && (z.legacyV32 || !validPCTreeRequest(q)) {
+		return nil, errNoTurn
+	}
 	if q.Op == "station-link" || q.PairID != "" {
 		return z.stationLink(q)
 	}

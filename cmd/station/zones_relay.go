@@ -62,6 +62,7 @@ type stationReply struct {
 	Seq                        uint64
 	Region                     proto.WorkspaceRegion
 	Failed, Disconnected, Busy bool
+	ChecksumFailed             bool
 	Jobs                       []proto.ActiveJob
 	Job                        labTask
 	Folder                     *pcFolderReply
@@ -165,6 +166,7 @@ func (p *zoneSupervisor) station(ctx context.Context, c stationCall, begin func(
 	out.Seq, out.Region, out.Status = s.seq, s.region, s.gateway.LocalStatus()
 	out.Failed, out.Disconnected = err != nil, gate.IsLocalDisconnect(err)
 	out.Busy = errors.Is(err, gate.ErrLocalBusy)
+	out.ChecksumFailed = errors.Is(err, errDownloadChecksum)
 	return out, nil
 }
 
@@ -202,6 +204,9 @@ func (s *localSlot) remote(c stationCall, begin func() bool) (stationReply, erro
 	}
 	if v.Disconnected {
 		return v, gate.ErrLocalStreamsBroken
+	}
+	if v.ChecksumFailed {
+		return v, errDownloadChecksum
 	}
 	if v.Failed {
 		return v, errSlotJob
