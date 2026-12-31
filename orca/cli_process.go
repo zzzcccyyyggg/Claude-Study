@@ -183,6 +183,7 @@ func (c *CLIProcess) run(ctx context.Context, plan CLIPlan) json.RawMessage {
 	defer cancel()
 	output := cliOutput{cancel: cancel}
 	cmd := exec.CommandContext(run, path, plan.Args[1:]...)
+	configureCLIProcess(cmd)
 	cmd.Args[0] = c.path
 	cmd.Dir = filepath.Dir(c.path)
 	// A nil environment would inherit the bridge's configuration, tokens
