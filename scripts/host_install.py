@@ -92,6 +92,10 @@ def preview(lab, folder, phase, install):
         state.write_bytes(before[STATE] + b" ")
         run("-offline-host-verify", folder, dest, reject=True)
         check(state.read_bytes() == before[STATE] + b" ", "核验修改了镜像")
+        clean_dest = folder.parent / f"remove-image-{phase}"
+        json.loads(run("-offline-host-install", folder, clean_dest))
+        removed = json.loads(run("-offline-host-remove", folder, clean_dest))
+        check(removed["action"] == "host-remove" and not clean_dest.exists(), "卸载未清理干净")
     if not phase:
         item = entries["home/workbeta/data/transfer/in/example.txt"]
         check((item["uid"], item["file_uid"], item["mode"]) == (1103, 2103, "0660"), item)
