@@ -1,0 +1,124 @@
+package hostinstall
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"runtime"
+	"testing"
+
+	"wscompute/workspace"
+)
+
+type recordingCommandExecutor struct {
+	argv []string
+	data []byte
+	err  error
+}
+
+func (r *recordingCommandExecutor) Run(_ context.Context, argv ...string) ([]byte, error) {
+	r.argv = append([]string(nil), argv...)
+	return r.data, r.err
+}
+
+func TestLinuxStepArgvUsesOnlyFixedArguments(t *testing.T) {
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{
+		Name: "files-list",
+		ID:   "ws02",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := LinuxStepArgv(plan, "list-managed-files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/usr/bin/find", plan.Target, "-mindepth", "1", "-maxdepth", "1", "-print"}
+	if !reflect.DeepEqual(argv, want) {
+		t.Fatalf("argv = %#v, want %#v", argv, want)
+	}
+	argv[1] = "changed"
+	again, err := LinuxStepArgv(plan, "list-managed-files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reflect.DeepEqual(argv, again) || again[1] != plan.Target {
+		t.Fatalf("argv table was mutable: %#v", again)
+	}
+}
+
+func TestLinuxStepArgvRejectsKnownButUnboundMutation(t *testing.T) {
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "set-port", ID: "ws02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LinuxStepArgv(plan, "write-port-config"); !errors.Is(err, ErrLinuxStepUnsupported) {
+		t.Fatalf("error = %v, want ErrLinuxStepUnsupported", err)
+	}
+}
+
+func TestLinuxStepArgvRejectsStepOutsidePlan(t *testing.T) {
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "host-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LinuxStepArgv(plan, "read-workspace-status"); !errors.Is(err, ErrExecutorStep) {
+		t.Fatalf("error = %v, want ErrExecutorStep", err)
+	}
+}
+
+func TestLinuxStepRunnerUsesInjectedExecutor(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LinuxStepRunner is Linux-only")
+	}
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "host-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := &recordingCommandExecutor{data: []byte("ignored")}
+	runner := NewLinuxStepRunner(commands)
+	rollback, err := runner.Apply(context.Background(), plan, "read-host-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rollback != nil {
+		t.Fatal("read-only step returned rollback")
+	}
+	want := []string{"/usr/bin/test", "-d", plan.Target}
+	if !reflect.DeepEqual(commands.argv, want) {
+		t.Fatalf("argv = %#v, want %#v", commands.argv, want)
+	}
+}
+
+func TestLinuxStepRunnerDoesNotFallbackToShell(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LinuxStepRunner is Linux-only")
+	}
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "set-port", ID: "ws02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := &recordingCommandExecutor{}
+	_, err = NewLinuxStepRunner(commands).Apply(context.Background(), plan, "write-port-config")
+	if !errors.Is(err, ErrLinuxStepUnsupported) {
+		t.Fatalf("error = %v, want ErrLinuxStepUnsupported", err)
+	}
+	if commands.argv != nil {
+		t.Fatalf("unsupported step invoked command: %#v", commands.argv)
+	}
+}
+
+func TestLinuxStepRunnerPropagatesCommandFailureWithoutOutput(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LinuxStepRunner is Linux-only")
+	}
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "host-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := &recordingCommandExecutor{data: []byte("secret output"), err: errors.New("command failed")}
+	_, err = NewLinuxStepRunner(commands).Apply(context.Background(), plan, "read-host-status")
+	if err == nil || !errors.Is(err, commands.err) {
+		t.Fatalf("error = %v, want command failure", err)
+	}
+}

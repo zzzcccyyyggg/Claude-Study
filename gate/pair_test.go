@@ -87,6 +87,18 @@ func TestPairFrameHandlerHelloPairAndOneShot(t *testing.T) {
 	store.mu.Unlock()
 }
 
+func TestNewPairFrameHandlerRejectsInvalidPairID(t *testing.T) {
+	store, err := NewMemoryPairStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", "0123456789ABCDEf", "0123456789abcde", "0123456789abcdef0", "../pair"} {
+		if _, err := NewPairFrameHandler(id, store); !errors.Is(err, ErrPairInvalid) {
+			t.Fatalf("pair id %q accepted: %v", id, err)
+		}
+	}
+}
+
 func TestPairFrameHandlerRejectsMalformedAndWrongSequence(t *testing.T) {
 	h, _, material := pairTestHandler(t, time.Now().Add(time.Hour))
 	bad, _ := proto.NewMsg("pair", 1, proto.PairRequest{Pub: material.PublicKey})

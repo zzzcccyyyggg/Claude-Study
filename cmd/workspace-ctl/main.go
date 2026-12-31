@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -55,6 +56,20 @@ type TargetPlan struct {
 	Plan         hostinstall.HostExecutionPlan `json:"plan"`
 }
 
+// ApplyReport is emitted only by the explicit --apply-target boundary. The
+// default --offline and --plan modes never construct this report.
+type ApplyReport struct {
+	Action       string                      `json:"action"`
+	OK           bool                        `json:"ok"`
+	Mode         string                      `json:"mode"`
+	Target       string                      `json:"target"`
+	Command      workspace.Command           `json:"command"`
+	Execution    string                      `json:"execution"`
+	HostEffects  string                      `json:"hostEffects"`
+	RequiresRoot bool                        `json:"requiresRoot"`
+	Report       hostinstall.ExecutionReport `json:"report"`
+}
+
 func writeJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -103,8 +118,73 @@ func runTargetPlan(target string, commandArgs []string, out io.Writer) int {
 	return 0
 }
 
-// run accepts only the explicit --offline mode. The real workspace-ctl is a
-// privileged root/systemd program and is deliberately not emulated here.
+func runTargetApply(target string, commandArgs []string, out io.Writer) int {
+	if len(commandArgs) > 0 && commandArgs[0] == "--" {
+		commandArgs = commandArgs[1:]
+	}
+	if len(commandArgs) == 0 {
+		return fail(out, 2, "主机执行", "目标根执行需要工作区子命令")
+	}
+	cmd, err := workspace.ParseCommand(commandArgs)
+	if err != nil {
+		var usage *workspace.UsageError
+		if errors.As(err, &usage) {
+			return fail(out, usage.Code, usage.Step, usage.Message)
+		}
+		return fail(out, 2, "参数校验", "工作区命令无法解析")
+	}
+	plan, err := hostinstall.BuildExecutionPlan(target, cmd)
+	if err != nil {
+		return fail(out, 2, "主机执行", "目标根目录或主机命令无效")
+	}
+	executor := hostinstall.NewExecutor(hostinstall.NewLinuxStepRunner(nil), true)
+	report, err := executor.Execute(context.Background(), plan)
+	if err != nil {
+		step, message := applyFailure(err)
+		return fail(out, 3, step, message)
+	}
+	hostEffects := "none"
+	if plan.MutatesHost {
+		hostEffects = "changed"
+	}
+	if err := writeJSON(out, ApplyReport{
+		Action:       "workspace-ctl",
+		OK:           true,
+		Mode:         "linux-apply",
+		Target:       plan.Target,
+		Command:      cmd,
+		Execution:    "applied",
+		HostEffects:  hostEffects,
+		RequiresRoot: plan.RequiresRoot,
+		Report:       report,
+	}); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func applyFailure(err error) (string, string) {
+	switch {
+	case errors.Is(err, hostinstall.ErrExecutorPlatform):
+		return "Linux 执行器", "主机执行仅允许 Linux"
+	case errors.Is(err, hostinstall.ErrExecutorPrivilege):
+		return "Linux 执行器", "主机执行需要 root"
+	case errors.Is(err, hostinstall.ErrExecutorDisabled):
+		return "Linux 执行器", "主机变更未显式启用"
+	case errors.Is(err, hostinstall.ErrLinuxStepUnsupported):
+		return "固定步骤", "该主机步骤尚未绑定安全的 Linux 实现"
+	case errors.Is(err, hostinstall.ErrExecutorRunner):
+		return "固定步骤", "未配置 Linux 步骤执行器"
+	case errors.Is(err, hostinstall.ErrExecutorPlan):
+		return "主机执行", "执行计划在执行前校验失败"
+	default:
+		return "固定步骤", "固定 Linux 步骤执行失败"
+	}
+}
+
+// run keeps planning as the default. Host mutation requires the explicit
+// --apply-target or --target-root ABS --apply form and still uses only the
+// fixed Linux StepRunner.
 func run(argv []string, out io.Writer) int {
 	if len(argv) > 0 && argv[0] == "--plan-target" {
 		if len(argv) < 2 {
@@ -112,9 +192,18 @@ func run(argv []string, out io.Writer) int {
 		}
 		return runTargetPlan(argv[1], argv[2:], out)
 	}
+	if len(argv) > 0 && argv[0] == "--apply-target" {
+		if len(argv) < 2 {
+			return fail(out, 2, "主机执行", "--apply-target 需要绝对目录和工作区子命令")
+		}
+		return runTargetApply(argv[1], argv[2:], out)
+	}
 	if len(argv) > 0 && argv[0] == "--target-root" {
-		if len(argv) < 3 || argv[2] != "--plan" {
-			return fail(out, 2, "目标根计划", "--target-root 需要绝对目录、--plan 和工作区子命令")
+		if len(argv) < 3 || (argv[2] != "--plan" && argv[2] != "--apply") {
+			return fail(out, 2, "目标根入口", "--target-root 需要绝对目录、--plan 或 --apply 和工作区子命令")
+		}
+		if argv[2] == "--apply" {
+			return runTargetApply(argv[1], argv[3:], out)
 		}
 		return runTargetPlan(argv[1], argv[3:], out)
 	}
@@ -136,7 +225,7 @@ func run(argv []string, out io.Writer) int {
 		return 0
 	}
 	if len(argv) == 0 || argv[0] != "--offline" {
-		return fail(out, 2, "入口边界", "此构建只提供 --offline 计划模式，真实主机操作需要原始特权入口")
+		return fail(out, 2, "入口边界", "默认入口无副作用，主机执行需要显式 --apply-target 并满足 Linux/root")
 	}
 	cmd, err := workspace.ParseCommand(argv[1:])
 	if err != nil {

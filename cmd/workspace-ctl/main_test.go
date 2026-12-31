@@ -103,6 +103,34 @@ func TestTargetRootPlanAlias(t *testing.T) {
 	}
 }
 
+func TestApplyRequiresExplicitCommand(t *testing.T) {
+	var out bytes.Buffer
+	if code := run([]string{"--apply-target", filepath.Join(t.TempDir(), "root")}, &out); code != 2 {
+		t.Fatalf("exit = %d, output %s", code, out.String())
+	}
+	var got Failure
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || got.Step != "主机执行" || got.Message == "" {
+		t.Fatalf("failure = %+v", got)
+	}
+}
+
+func TestApplyRejectsUnsupportedMutationWithoutShellFallback(t *testing.T) {
+	var out bytes.Buffer
+	if code := run([]string{"--apply-target", t.TempDir(), "set-port", "ws02", "7768"}, &out); code != 3 {
+		t.Fatalf("exit = %d, output %s", code, out.String())
+	}
+	var got Failure
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || got.Step == "" || got.Message == "" {
+		t.Fatalf("failure = %+v", got)
+	}
+}
+
 func TestObserveReadsExplicitRootWithoutHostEffects(t *testing.T) {
 	root := t.TempDir()
 	name := filepath.Join(root, "etc", "os-release")
