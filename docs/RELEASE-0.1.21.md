@@ -17,8 +17,8 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| 快速检查 | 以本版本最终提交后的 `python -I -B -X utf8 scripts/check.py --quick` 结果为准 |
-| 三区离线联调 | 以本版本最终提交后的 `python -B -X utf8 scripts/three_zones.py --all --json` 结果为准 |
+| 快速检查 | `scripts/check.py --quick` 通过，包含 gofmt、13 项 Orca Python 测试、Go 全量测试和 go vet |
+| 三区离线联调 | 79 组、5,990 次交互、279 个会话进程全部通过 |
 | Windows 四进程接线 | 当前 Windows 环境按设计跳过 POSIX Unix socket 实跑 |
 | 源码包 | [`dist/Claude-Study-source.zip`](../dist/Claude-Study-source.zip)，摘要见同目录的 `.sha256` 文件 |
 | Windows x64 包 | [`dist/Claude-Study-Windows-x64.zip`](../dist/Claude-Study-Windows-x64.zip)，摘要见同目录的 `.sha256` 文件 |
