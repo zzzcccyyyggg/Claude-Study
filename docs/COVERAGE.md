@@ -74,7 +74,7 @@
 | 按剪辑单渲染 | `submitEdit` | 1 | 0 | 按表格分段并拼接 |
 | 加字幕 | `submitSubtitle` | 1 | 1 | SRT 可选轨语言 |
 | 响度统一 | `submitLoudness` | 2 | 1 | 编码后复测响度和峰值 |
-| 音频切分 | `submitAudioSplit` | 3 | 2 | PCM WAV 或 Windows 解码后按毫秒切分成 WAV 包。无 Windows 解码器时，离线后备接受 8–192 kHz、16 位、单声道或双声道 PCM WAV，输出双声道并保留源采样率 |
+| 音频切分 | `submitAudioSplit` | 3 | 2 | PCM WAV 或 Windows 解码后按毫秒切分成 WAV 包。无 Windows 解码器时，离线后备接受经典或 `WAVE_FORMAT_EXTENSIBLE` PCM 子格式，限定 8–192 kHz、16 位、单声道或双声道，输出双声道并保留源采样率 |
 | 图片改尺寸 | `submitImage` | 1 | 0 | JPEG、PNG、静态 WebP、BMP，等比缩小不放大 |
 | 图片转格式 | `submitImage` | 1 | 0 | 四种输入均可输出 PNG 或 JPEG。JPEG 合成白底。[WebP 转 PNG](ASSISTANT-WEBP.md)另验透明度和颜色 |
 | 图片裁剪 | `submitImage` | 1 | 1 | 按拍摄方向纠正后裁剪，JPEG 默认输出 JPG，其他三种输出 PNG |
@@ -97,7 +97,7 @@
 - [图片放大](../vmagent/model_espcn.go) 用 224 × 224 的灰度输入生成 672 × 672 输出。对照 ONNX Runtime CPU 推理，451,584 个像素里有 7 个相差一级灰度。只验证了这一组输入。
 - [OCR](../vmagent/model_tasks.go) 回读合成图中文字和编号。[语音识别](../vmagent/model_speech.go) 使用匹配摘要的模型和另一个构建的同版官方 CLI，测试英文合成语音。未拿到原版单文件程序。
 - 表格查询仍限受支持的 SELECT 子集。测过原清单固定摘要的 DuckDB 统计和查询，未验证任意语法、超大数据和全部类型。图像编码仍有差异。
-- 音频切分的离线 WAV 后备按整数毫秒换算源采样率帧数，输出统一为双声道 PCM16。其他音频编码仍需 Windows 解码器或外部工具，未在后备路径中实现。
+- 音频切分的离线 WAV 后备按整数毫秒换算源采样率帧数，支持经典和 `WAVE_FORMAT_EXTENSIBLE` PCM 子格式，输出统一为双声道 PCM16。其他音频编码仍需 Windows 解码器或外部工具，未在后备路径中实现。
 
 ## 18 条设置页路径
 
