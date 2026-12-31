@@ -40,7 +40,7 @@ sequenceDiagram
 
 1. **工作区与网关**　[compute-gate](../cmd/compute-gate/main.go) 以回放参数启动。[控制连接](../gate/control.go) 处理请求，[策略投递](../gate/policy_delivery.go) 跟踪权限变更。状态、当前策略和对端能力共同决定一项请求能否通过。
 2. **PC 本地会话**　[pc-agent](../cmd/pc-agent/main_linux.go) 是 Linux 入口。常驻模式按站点维护进程锁与重试计划。[身份检查](../pcagent/status_linux.go) 核对套接字所在目录、属组与实际对端 UID。连接被明确拒绝时会等待重试。默认演示无需创建这个套接字。
-3. **站端分派**　[station](../cmd/station/main.go) 维护共享目录和任务队列，向网关发送站点状态。[VM 适配器](../cmd/station/native.go) 记录挂起请求，转发控制消息并合并任务列表。状态变更先于相关成功回复。撤权会取消在途任务，[文件权限状态](../cmd/station/folder_epoch.go) 防止旧队列在恢复授权后继续执行。
+3. **站端分派**　[station](../cmd/station/main.go) 维护共享目录和任务队列，向网关发送站点状态。[VM 适配器](../cmd/station/native.go) 记录挂起请求，转发控制消息并合并任务列表。适配器接收状态回执时限制队列、容量和工作负载范围，并拒绝重复或异常的活动任务，避免坏回执替换上一份有效状态。状态变更先于相关成功回复。撤权会取消在途任务，[文件权限状态](../cmd/station/folder_epoch.go) 防止旧队列在恢复授权后继续执行。
 4. **虚拟机侧**　[vm-agent](../cmd/vm-agent/main.go) 在临时目录内提供 [VM 会话](../vmagent/guest_session.go)、[工具记录](../vmagent/guest_inventory.go)、[项目同步](../vmagent/project_sync.go) 和 [任务输出](../vmagent/outlog.go)。[桌面状态](../cmd/vm-agent/desktop.go) 把传输和运行任务计入忙碌判断。
 
 站端与客机之间使用测试适配器。外侧保持控制消息格式，内侧可将控制流与 VM 文件流复用到同一对继承管道。离线联调通过断网客机的虚拟串口连接两侧。此处的进程接线、启动参数和模拟设备描述属于测试设计。

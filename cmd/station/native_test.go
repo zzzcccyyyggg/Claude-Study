@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -80,6 +81,56 @@ func TestStationNativeAdmission(t *testing.T) {
 		t.Fatal(view)
 	}
 }
+
+func TestStationStatusReceiptValidation(t *testing.T) {
+	l := &nativeLink{pending: map[uint64]string{}}
+	base := proto.StationStatus{
+		VMState: "running", Tiers: []string{"native"}, UsedMB: 2, LimitMB: 8,
+		Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048,
+			Running: []proto.ActiveJob{{ID: "guest", Task: "自检", State: "running"}}},
+	}
+	if !l.apply(packet(t, "station.status", 0, base)) {
+		t.Fatal("valid status rejected")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*proto.StationStatus)
+	}{
+		{"negative queue", func(s *proto.StationStatus) { s.Queue = -1 }},
+		{"used over limit", func(s *proto.StationStatus) { s.UsedMB = 9 }},
+		{"negative used", func(s *proto.StationStatus) { s.UsedMB = -1 }},
+		{"jobs out of range", func(s *proto.StationStatus) { s.Workload.MaxJobs = 17 }},
+		{"cpu out of range", func(s *proto.StationStatus) { s.Workload.CPUPercent = 9 }},
+		{"memory out of range", func(s *proto.StationStatus) { s.Workload.MemoryMB = 511 }},
+		{"too many active", func(s *proto.StationStatus) {
+			s.Workload.Running = make([]proto.ActiveJob, 25)
+			for i := range s.Workload.Running {
+				s.Workload.Running[i].ID = fmt.Sprintf("job-%d", i)
+			}
+		}},
+		{"duplicate active id", func(s *proto.StationStatus) {
+			s.Workload.Running = append(s.Workload.Running, s.Workload.Running[0])
+		}},
+		{"unknown active state", func(s *proto.StationStatus) { s.Workload.Running[0].State = "done" }},
+		{"empty active id", func(s *proto.StationStatus) { s.Workload.Running[0].ID = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := base
+			copyWork := *base.Workload
+			copyWork.Running = append([]proto.ActiveJob{}, base.Workload.Running...)
+			bad.Workload = &copyWork
+			tc.edit(&bad)
+			if l.apply(packet(t, "station.status", 0, bad)) {
+				t.Fatal("malformed status accepted", tc.name)
+			}
+			if l.state.VMState != base.VMState || l.state.UsedMB != base.UsedMB || l.state.Workload == nil ||
+				len(l.state.Workload.Running) != 1 || l.state.Workload.Running[0].ID != "guest" {
+				t.Fatal("malformed status replaced last good state", l.state)
+			}
+		})
+	}
+}
+
 func TestStationDisconnectCompletesPending(t *testing.T) {
 	x, y := net.Pipe()
 	defer y.Close()
