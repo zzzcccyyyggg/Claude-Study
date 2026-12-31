@@ -295,8 +295,13 @@ func run() error {
 		return stationWorker(tools)
 	}
 	ctx := context.WithValue(context.Background(), stationProcesses{}, true)
+	if len(os.Args) == 3 && os.Args[1] == "-offline-host-plan" {
+		return installHost(ctx, "host-plan", os.Args[2], "", os.Stdout)
+	}
 	if len(os.Args) == 4 {
 		switch os.Args[1] {
+		case "-offline-host-install", "-offline-host-verify":
+			return installHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
 		case "-offline-host-export", "-offline-host-import", "-offline-host-backup",
 			"-offline-host-role-export", "-offline-host-role-import", "-offline-host-role-backup", "-offline-host-role-sync":
 			return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)

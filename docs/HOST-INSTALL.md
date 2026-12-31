@@ -1,0 +1,56 @@
+# Linux 客机的文件系统安装与核验
+
+[返回首页](../README.md) · [整机导出](HOST-FILES.md) · [隔离区待办](../TODO.md#p0-实机联调)
+
+本版把一份已校验的整机导出展开为独立目录。目录包含锁定的账号文件、工作区和通信区的家目录、通信控制文件、文件访问权限、算力站配置及运行目录。适合查验两组工作区能否各自读取本区材料，以及文件账号能访问哪些路径。
+
+整个过程不改客机当前的 `/etc/passwd`，不执行导入的服务配置，不启动系统服务。生成的目录不含内核、基础系统和程序，无法单独开机。
+
+## 直接复测
+
+在仓库根目录用 Go 1.26+ 和 Python 3.10+ 执行。普通预览可在 Windows 或 Linux 运行，不需要管理员权限。
+
+```sh
+python scripts/host_install.py
+```
+
+脚本先创建两对工作区和通信区，给乙区发送一份合成附件，再依次关闭、恢复服务并重新授权。它对四次导出分别预览两遍，比较清单与原文件，检查错误摘要会被拒绝。输出的 `shared=7` 指首份清单中 7 个带共享权限的文件或目录。
+
+要实际检查属主与 ACL，在**一次性 Linux 客机**内使用 root、支持 POSIX ACL 的文件系统和私有临时目录。以下命令只生成临时测试目录，结束后清理。
+
+```sh
+python scripts/host_install.py --install-in-guest
+go test -count=1 ./internal/hostinstall
+go test -count=1 ./cmd/station -run '^TestHostInstall'
+```
+
+脚本可用 `--station /绝对路径/station` 复用已有程序。客机流程另核对四份安装结果与预览一致、重复安装被拒、文件被改动后核验失败且保留现场。
+
+## 检查指定导出
+
+先用 [面板保存模式](PANEL-STORE.md) 创建带工作区的测试存档，关闭占用它的进程。以下路径是示例，假定客机已准备好 root 所有的私有目录 `/fixture` 和同一用户创建的存档 `/fixture/store`。
+
+```sh
+station -offline-host-export /fixture/store /fixture/source
+station -offline-host-plan /fixture/source
+station -offline-host-install /fixture/source /fixture/image
+station -offline-host-verify /fixture/source /fixture/image
+```
+
+- 输入可用普通导出或 [通信区角色导出](COMM-ROLE.md)。含历史备份须先按[迁移指南](HOST-FILES.md)恢复，保留备份直至所有未决回执已核对。安装清单不会复制 `study/` 的迁移数据。
+- Linux 上源目录及子目录须由当前用户持有，权限为 `0700`，文件为 `0600`。目标须使用独立、规范的绝对路径。安装要求目标不存在，父目录由 root 持有且组和其他人不可写。拒绝链接跳转和源、目标嵌套。
+- 安装先在同一父目录暂存，完成写入、授权和核验后改名发布。普通错误会清理本次暂存目录。核验只读，适用于刚生成的静态目录，运行中产生的额外文件也会被判为变化。
+- `source_sha256` 是来源清单的 SHA-256。报告列出路径和身份，不包含文件正文。请使用自建测试导出，摘要只用于一致性核对。
+
+## 权限如何分配
+
+编号均为演练分配的合成值。下表以区号 `NN` 表示 01 至 08，用户自定义的登录名与区号分别保留。
+
+| 对象 | 清单规则 | 核验重点 |
+| --- | --- | --- |
+| 工作区和通信区 | UID 与主组为 1100 加区号，家目录 `0750` | 两区各自持有家目录，通信数据另设私有目录 |
+| 文件账号 `wsNNf` | 文件组件启用时使用 2100 加区号 | 数据目录及子目录有访问与默认 ACL，文件有访问 ACL。不会因此获得家目录遍历权，实际文件服务仍需受控挂载 |
+| 网关账号 `wsNNc` | 有已配或待配站时使用 4100 加区号，附加对应工作区组 | 运行目录 `0750`，站点清单 `0640`。套接字另见[网关测试](GATE-SOCKET.md) |
+| 管理与通信 | 管理组为 6100，状态文件 `0640`，通信控制父目录 `0700` | 重新生成每个通信区的四份固定角色配置，拒绝内容冲突 |
+
+实现入口见 [命令分派](../cmd/station/zones_install.go)、[目录规划](../internal/hostinstall/plan.go)、[账号](../internal/hostinstall/identity.go)、[安装与核验](../internal/hostinstall/install_linux.go) 和 [ACL](../internal/hostinstall/acl_linux.go)。

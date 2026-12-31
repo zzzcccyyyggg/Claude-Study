@@ -1,6 +1,6 @@
 # 命令、固定任务与设置页对照
 
-[返回首页](../README.md) · [架构与实现](ARCHITECTURE.md) · [分区覆盖](ZONE-COVERAGE.md) · [验证记录](VALIDATION.md)
+[返回首页](../README.md) · [站端待办](../TODO.md) · [架构与实现](ARCHITECTURE.md) · [分区覆盖](ZONE-COVERAGE.md) · [验证记录](VALIDATION.md)
 
 此表按样本 **5.3.30-compute55 的 pc 客户端** 和 **1.6.7 的 Windows 站端** 整理。每项保留原名，可直接搜索源码。计数来自 133 条 Linux 回归命令、44 条四进程命令和 49 条可选工具命令。
 

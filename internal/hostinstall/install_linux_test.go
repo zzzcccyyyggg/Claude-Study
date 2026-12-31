@@ -1,0 +1,132 @@
+package hostinstall
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+func imageFixture(t *testing.T) (*Plan, string) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root inside an isolated Linux guest")
+	}
+	p := &Plan{Entries: []Entry{
+		{Path: "data", Kind: "dir", Mode: "0770", UID: 1101, GID: 1101, SharedWith: 2101},
+		{Path: "data/item", Kind: "file", Mode: "0660", UID: 1101, GID: 1101, SharedWith: 2101, data: []byte("example")},
+		{Path: "state", Kind: "file", Mode: "0640", UID: 0, GID: 6100, data: []byte("private")},
+	}}
+	return p, filepath.Join(t.TempDir(), "image")
+}
+
+func TestHostInstallFresh(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Install(t.Context(), dest); !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
+	if err := p.Verify(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostInstallRollback(t *testing.T) {
+	p, dest := imageFixture(t)
+	// Files are populated before any ACL is applied. A duplicate user
+	// makes the ACL fail after a partial write to the staging tree.
+	p.Entries[0].SharedWith = 1101
+	if err := p.Install(t.Context(), dest); err == nil {
+		t.Fatal("invalid ACL accepted")
+	}
+	list, err := os.ReadDir(filepath.Dir(dest))
+	if err != nil || len(list) != 0 {
+		t.Fatal("staging files left behind", list, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err = p.Install(ctx, dest); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	p.Entries[0].SharedWith = 2101
+	if err = p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostInstallBoundary(t *testing.T) {
+	p, dest := imageFixture(t)
+	parent := filepath.Dir(dest)
+	if err := os.Symlink(parent, filepath.Join(parent, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(parent, "public"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(parent, "public"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"/", "image", parent + "/link/image", parent + "/public/image", parent + "/link", parent + "/./image", parent + "/../image"} {
+		if err := p.Install(t.Context(), k); err == nil {
+			t.Fatalf("accepted %s", k)
+		}
+	}
+	p.Entries[0].Path = "../outside"
+	if err := p.Install(t.Context(), dest); err == nil {
+		t.Fatal("escaped")
+	}
+}
+
+func TestHostInstallDrift(t *testing.T) {
+	for _, test := range []string{"owner", "permission", "extra", "missing", "bytes", "hardlink", "symlink", "fifo", "acl", "private-acl"} {
+		t.Run(test, func(t *testing.T) {
+			p, dest := imageFixture(t)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(p.Install(t.Context(), dest))
+			s := filepath.Join(dest, "state")
+			shared := filepath.Join(dest, "data")
+			switch test {
+			case "owner":
+				must(os.Chown(s, 1101, 6100))
+			case "permission":
+				must(os.Chmod(s, 0644))
+			case "extra":
+				must(os.WriteFile(filepath.Join(shared, "extra"), nil, 0600))
+			case "missing":
+				must(os.Remove(s))
+			case "bytes":
+				must(os.WriteFile(s, []byte("changed"), 0640))
+			case "hardlink":
+				must(os.Link(s, filepath.Join(filepath.Dir(dest), "copy")))
+			case "symlink":
+				must(os.Remove(s))
+				must(os.Symlink("data/item", s))
+			case "fifo":
+				must(os.Remove(s))
+				must(syscall.Mkfifo(s, 0640))
+			case "acl":
+				must(syscall.Removexattr(shared, aclDefault))
+			case "private-acl":
+				raw, err := sharedACL(1101, 2101, true)
+				must(err)
+				must(syscall.Setxattr(dest, aclDefault, raw, 0))
+			}
+			if err := p.Verify(t.Context(), dest); err == nil {
+				t.Fatal("drift accepted")
+			}
+		})
+	}
+}

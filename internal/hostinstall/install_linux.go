@@ -1,0 +1,240 @@
+package hostinstall
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+var errLayout = errors.New("hostinstall: invalid filesystem layout")
+
+// Reject untrusted staging parents. A root-owned sticky ancestor such as /tmp
+// is fine, but the immediate parent itself must be private to root for writes.
+func (p *Plan) validate(dest string) error {
+	if os.Geteuid() != 0 || !filepath.IsAbs(dest) || filepath.Clean(dest) != dest || dest == "/" || len(p.Entries) == 0 {
+		return errLayout
+	}
+	parent := filepath.Dir(dest)
+	for cur := parent; ; cur = filepath.Dir(cur) {
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != 0 ||
+			(st.Mode().Perm()&0022 != 0 && (cur == parent || st.Mode()&os.ModeSticky == 0)) {
+			return errLayout
+		}
+		if cur == "/" {
+			break
+		}
+	}
+	dirs := map[string]bool{".": true}
+	last := ""
+	for _, e := range p.Entries {
+		mode, err := strconv.ParseUint(e.Mode, 8, 9)
+		if err != nil || len(e.Mode) != 4 || mode < 0400 || e.Path <= last || e.Path == "." ||
+			!fs.ValidPath(e.Path) || strings.ContainsAny(e.Path, "\\\x00") || !dirs[path.Dir(e.Path)] ||
+			e.UID < 0 || e.GID < 0 || uint64(e.UID) >= 1<<32-1 || uint64(e.GID) >= 1<<32-1 {
+			return errLayout
+		}
+		if e.Kind == "dir" {
+			dirs[e.Path] = true
+		} else if e.Kind != "file" {
+			return errLayout
+		}
+		last = e.Path
+	}
+	return nil
+}
+
+// Install writes only to a fresh, initially inaccessible sibling tree. Finish
+// the data before applying permissions, then check the entire tree before rename.
+func (p *Plan) Install(ctx context.Context, dest string) error {
+	if err := p.validate(dest); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	vacant := func() error {
+		_, err := os.Lstat(dest)
+		if err == nil {
+			return fs.ErrExist
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := vacant(); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dest), ".station-install-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	stage := filepath.Join(tmp, "root")
+	if err = os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	for _, e := range p.Entries {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		file := filepath.Join(stage, e.Path)
+		if e.Kind == "dir" {
+			err = os.Mkdir(file, 0700)
+		} else {
+			var f *os.File
+			f, err = os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err == nil {
+				_, err = f.Write(e.data)
+				err = errors.Join(err, f.Close())
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for i := len(p.Entries) - 1; i >= 0; i-- {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		e := p.Entries[i]
+		file := filepath.Join(stage, e.Path)
+		if err = os.Chown(file, e.UID, e.GID); err != nil {
+			return err
+		}
+		mode, _ := strconv.ParseUint(e.Mode, 8, 9)
+		if e.SharedWith != 0 {
+			mode &= 0700
+		}
+		if err = os.Chmod(file, os.FileMode(mode)); err != nil {
+			return err
+		}
+		if e.SharedWith != 0 {
+			if err = setSharedACL(file, e.UID, e.SharedWith, e.Kind == "dir"); err != nil {
+				return fmt.Errorf("%s: %w", e.Path, err)
+			}
+		}
+	}
+	if err = os.Chown(stage, 0, 0); err != nil {
+		return err
+	}
+	if err = os.Chmod(stage, 0755); err != nil {
+		return err
+	}
+	if err = p.verifyTree(ctx, stage); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = vacant(); err != nil {
+		return err
+	}
+	return os.Rename(stage, dest)
+}
+
+// Verify compares the newly installed tree to its validated export. It does
+// not try to repair an existing filesystem or import changes made at runtime.
+func (p *Plan) Verify(ctx context.Context, dest string) error {
+	if err := p.validate(dest); err != nil {
+		return err
+	}
+	return p.verifyTree(ctx, dest)
+}
+
+func (p *Plan) verifyTree(ctx context.Context, dest string) error {
+	children := map[string][]Entry{}
+	for _, e := range p.Entries {
+		dir := path.Dir(e.Path)
+		children[dir] = append(children[dir], e)
+	}
+	root := Entry{Path: ".", Kind: "dir", Mode: "0755"}
+	return checkEntry(ctx, dest, -1, root, children)
+}
+
+// Open children relative to their verified parent descriptors. Directory
+// counts plus individually checked names detect both omissions and additions.
+func checkEntry(ctx context.Context, dest string, parent int, e Entry, children map[string][]Entry) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_NOCTTY
+	directory := e.Kind == "dir"
+	if directory {
+		flags |= syscall.O_DIRECTORY
+	}
+	var fd int
+	var err error
+	if parent < 0 {
+		fd, err = syscall.Open(dest, flags, 0)
+	} else {
+		fd, err = syscall.Openat(parent, path.Base(e.Path), flags, 0)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", e.Path, err)
+	}
+	f := os.NewFile(uintptr(fd), e.Path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	raw := st.Sys().(*syscall.Stat_t)
+	mode, _ := strconv.ParseUint(e.Mode, 8, 9)
+	want := os.FileMode(mode)
+	if directory {
+		want |= os.ModeDir
+	}
+	mismatch := fmt.Errorf("hostinstall: unexpected metadata or content at %s", e.Path)
+	if st.Mode() != want || raw.Uid != uint32(e.UID) || raw.Gid != uint32(e.GID) || (!directory && raw.Nlink != 1) {
+		return mismatch
+	}
+	if e.SharedWith != 0 {
+		err = checkSharedFDACL(fd, e.UID, e.SharedWith, directory)
+	} else {
+		err = checkPrivateACL(fd, directory)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", e.Path, err)
+	}
+	if !directory {
+		if st.Size() != int64(len(e.data)) {
+			return mismatch
+		}
+		data, err := io.ReadAll(io.LimitReader(f, st.Size()+1))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(data, e.data) {
+			return mismatch
+		}
+		return nil
+	}
+	list := children[e.Path]
+	names, err := f.Readdirnames(len(list) + 1)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	if len(names) != len(list) {
+		return mismatch
+	}
+	for _, child := range list {
+		if err = checkEntry(ctx, dest, fd, child, children); err != nil {
+			return err
+		}
+	}
+	return nil
+}
