@@ -20,8 +20,7 @@
 | Windows 四进程接线 | 当前 Windows 环境按设计跳过 POSIX Unix socket 实跑 |
 | 目标根目录计划 | `go test ./internal/hostinstall` 覆盖绝对路径、符号链接、路径穿越和固定步骤映射 |
 | 交叉构建 | Linux amd64/arm64 的 compute-gate、pc-agent、station、vm-agent、pc，以及 Windows amd64 的 compute-gate、station、vm-agent 通过 |
-| 源码包 | `dist/Claude-Study-source.zip`，SHA-256 `affdbde6eaaf6d794f1765bfd488aa9007bf432337fc88095947bdd4ac02fa4c` |
-| Windows 体验包 | `dist/Claude-Study-Windows-x64.zip`，SHA-256 `350736ca5f7a279ac6c639c09d2d33a7c844ad94343b58e19863fac333ee2bc7` |
+| 发布包 | `dist/Claude-Study-source.zip`、`dist/Claude-Study-source.zip.sha256`、`dist/Claude-Study-Windows-x64.zip` 和对应 `.sha256` 已重新生成，校验文件以实际包为准 |
 
 ## 仍不能宣称完成
 
