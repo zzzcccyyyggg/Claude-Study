@@ -1,10 +1,10 @@
-# Claude-Study · 三区离线联调版
+# Claude-Study · 三区离线复原版
 
-**v0.1.0-offline**　[待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
+**v0.1.2-offline**　[项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
-**当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
+**当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
 ## 打开本机面板
 
@@ -33,7 +33,7 @@ flowchart LR
 | 隔离区 | 分区配属、资源分配、会话排队、重启恢复、文件权限 | [workspace](workspace/) · [orca](orca/) · [文件传输](xfer/) · [Linux 客机安装](docs/HOST-INSTALL.md) |
 | 算力站 | 本机配对与选站、固定任务、分块续传、回执与撤权。Linux 用户端还提供 [`pc`](docs/PC-CLI.md) 命令 | [compute-gate](cmd/compute-gate/) · [pc-agent](cmd/pc-agent/) · [station](cmd/station/) · [vm-agent](cmd/vm-agent/) |
 
-[完整调用关系](docs/SCENARIOS.md#三个区域如何协作) · [站端四个程序](docs/ARCHITECTURE.md) · [跟踪一条消息](docs/ZONES.md)
+[完整调用关系](docs/SCENARIOS.md#三个区域如何协作) · [站端四个程序](docs/ARCHITECTURE.md) · [跟踪一条消息](docs/ZONES.md) · [项目总览](docs/PROJECT-STATUS.md)
 
 ## 运行联调
 

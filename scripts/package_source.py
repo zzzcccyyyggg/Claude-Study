@@ -325,7 +325,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "scripts/lifecycle.py", "docs/LIFECYCLE.md", "cmd/station/zones_lifecycle.go", "cmd/station/zones_lifecycle_test.go",
     "scripts/terminal.py", "docs/TERMINAL.md", "cmd/station/zones_terminal.go", "cmd/station/zones_terminal_test.go",
     "orca/fixture_terminal.go", "orca/fixture_terminal_test.go",
-    "TODO.md", "docs/SCENARIOS.md",
+    "TODO.md", "docs/SCENARIOS.md", "docs/PROJECT-STATUS.md",
     "go.mod", "README.md", "scripts/check.py", "scripts/package_source.py", "scripts/package_windows.py", "scripts/zones.py",
     "proto/pipe_test.go", "proto/connection.go",
     "scripts/inbound.py", "scripts/chunks.py", "scripts/generate_file_nfc.py",
