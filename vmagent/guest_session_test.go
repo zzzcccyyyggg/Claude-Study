@@ -168,6 +168,22 @@ func TestGuestReplacementReleasesProject(t *testing.T) {
 	q.Op = "abort"
 	guestCall(t, next, "sync.project", q, "")
 }
+
+func TestGuestProjectSyncRequiresSetup(t *testing.T) {
+	j := testJobs(t)
+	g := j.AttachGuest()
+	defer g.Close()
+	q := request{Op: "begin", Project: "演示", ID: strings.Repeat("2", 32)}
+	guestCall(t, g, "sync.project", q, "setup_required")
+	if j.store.SyncActive() {
+		t.Fatal("project sync started before guest setup")
+	}
+	configure(t, g)
+	guestCall(t, g, "sync.project", q, "")
+	q.Op = "abort"
+	guestCall(t, g, "sync.project", q, "")
+}
+
 func TestGuestNativePolicyRevocation(t *testing.T) {
 	j := testJobs(t)
 	g := j.AttachGuest()
