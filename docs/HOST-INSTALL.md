@@ -67,7 +67,7 @@ station -offline-host-upgrade /fixture/old /fixture/new /fixture/image
 
 仓库还提供 `internal/hostinstall.Executor`。它要求显式注入 `StepRunner`，再次验证固定步骤和目标根，并在后续步骤失败时按逆序调用回滚。`NewExecutor(runner, false)` 不允许任何主机变更；启用变更还要求 Linux、root 和 `allowMutation=true`。runner 不接受 shell 字符串，只能由平台适配器把固定步骤绑定到受信参数数组。现有 fake runner 只验证接线和回滚顺序，未接入真实账号、挂载、配额、systemd 或网络命令。
 
-仓库现在另提供一个显式的 `LinuxStepRunner`。它只绑定可审计的绝对 argv，并且目前仅执行目标根目录存在性和一级文件清单等只读检查。未完成的账号、systemd、挂载、配额和网络步骤会返回固定的“不支持”错误，不会退回 shell。默认入口仍然不执行主机动作。需要在一次性 Linux 测试机上明确使用 root 调用：
+仓库现在另提供一个显式的 `LinuxStepRunner`。它只绑定可审计的绝对 argv，并且目前仅执行目标根目录存在性、一级文件清单和 `host-clean scan` 等只读检查。未完成的账号、systemd、挂载、配额和网络步骤会返回固定的“不支持”错误，不会退回 shell。默认入口仍然不执行主机动作。需要在一次性 Linux 测试机上明确使用 root 调用：
 
 ```sh
 go run ./cmd/workspace-ctl --apply-target /fixture/host-root -- host-status

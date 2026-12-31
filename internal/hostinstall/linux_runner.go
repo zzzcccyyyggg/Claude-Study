@@ -120,6 +120,9 @@ var linuxStepArgv = map[string]func(string) []string{
 	"list-managed-files": func(root string) []string {
 		return []string{"/usr/bin/find", root, "-mindepth", "1", "-maxdepth", "1", "-print"}
 	},
+	"scan-managed-residue": func(root string) []string {
+		return []string{"/usr/bin/find", root, "-mindepth", "1", "-maxdepth", "1", "-print"}
+	},
 	"read-workspace-status": func(root string) []string {
 		return []string{"/usr/bin/test", "-d", root}
 	},

@@ -90,6 +90,28 @@ func TestLinuxStepRunnerUsesInjectedExecutor(t *testing.T) {
 	}
 }
 
+func TestLinuxStepRunnerBindsHostCleanScanReadOnly(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LinuxStepRunner is Linux-only")
+	}
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "host-clean"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := &recordingCommandExecutor{}
+	rollback, err := NewLinuxStepRunner(commands).Apply(context.Background(), plan, "scan-managed-residue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rollback != nil {
+		t.Fatal("read-only host-clean scan returned rollback")
+	}
+	want := []string{"/usr/bin/find", plan.Target, "-mindepth", "1", "-maxdepth", "1", "-print"}
+	if !reflect.DeepEqual(commands.argv, want) {
+		t.Fatalf("argv = %#v, want %#v", commands.argv, want)
+	}
+}
+
 func TestLinuxStepRunnerDoesNotFallbackToShell(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("LinuxStepRunner is Linux-only")
