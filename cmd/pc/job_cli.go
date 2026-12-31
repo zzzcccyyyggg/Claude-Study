@@ -54,6 +54,25 @@ func fixedJobDone(state string) bool {
 	}
 }
 
+// validateFixedJobReceipt applies the client-side boundary checks before a
+// task receipt is printed or used for another wait/cancel request. The gate
+// is the authority for the task, but a malformed or VM-scoped receipt must not
+// be allowed to masquerade as a fixed job on the direct pc CLI.
+func validateFixedJobReceipt(info station.JobInfo, wantTask string) error {
+	if info.ID == "" || len(info.ID) > 64 || strings.ContainsAny(info.ID, "\r\n\x00") || strings.HasPrefix(info.ID, "vm-") {
+		return errors.New("任务回执编号无效")
+	}
+	if info.Task == "" || wantTask != "" && info.Task != wantTask {
+		return errors.New("任务回执类型不一致")
+	}
+	switch info.State {
+	case "queued", "running", "cancelling", "done", "failed", "cancelled":
+		return nil
+	default:
+		return errors.New("任务回执状态无效")
+	}
+}
+
 // waitFixedJob polls the station's non-blocking wait endpoint until it has a
 // terminal receipt. The station keeps the authoritative result and task ID.
 func waitFixedJob(c *client, id string, limit time.Duration) (station.JobInfo, error) {
@@ -70,8 +89,8 @@ func waitFixedJob(c *client, id string, limit time.Duration) (station.JobInfo, e
 		if info.ID != "" && info.ID != id {
 			return station.JobInfo{}, errors.New("任务回执编号不一致")
 		}
-		if info.ID == "" {
-			return station.JobInfo{}, errors.New("任务回执缺少编号")
+		if err := validateFixedJobReceipt(info, ""); err != nil {
+			return station.JobInfo{}, err
 		}
 		last = info
 		if fixedJobDone(info.State) {
@@ -115,8 +134,8 @@ func runFixedJob(c *client, args []string, jsonOut bool) error {
 	if err := c.call("run", q, &info); err != nil {
 		return err
 	}
-	if info.ID == "" {
-		return errors.New("任务回执缺少编号")
+	if err := validateFixedJobReceipt(info, q.Task); err != nil {
+		return err
 	}
 	if !background && !fixedJobDone(info.State) {
 		info, err = waitFixedJob(c, info.ID, fixedJobWaitLimit)
@@ -166,6 +185,11 @@ func cancelFixedJob(c *client, args []string, jsonOut bool) error {
 	}
 	if info.ID != "" && info.ID != id {
 		return errors.New("任务回执编号不一致")
+	}
+	if !strings.HasPrefix(id, "vm-") {
+		if err := validateFixedJobReceipt(info, ""); err != nil {
+			return err
+		}
 	}
 	return printFixedJob(info, jsonOut)
 }

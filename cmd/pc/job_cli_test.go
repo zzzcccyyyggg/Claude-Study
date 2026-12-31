@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"testing"
+	"time"
 	"wscompute/proto"
 	"wscompute/station"
 )
@@ -65,6 +66,39 @@ func TestWaitFixedJobRejectsWrongReceiptID(t *testing.T) {
 	defer c.close()
 	if _, err := waitFixedJob(c, "job-1", 1000000000); err == nil {
 		t.Fatal("accepted a receipt for another job")
+	}
+}
+
+func TestWaitFixedJobRejectsMalformedReceiptState(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		r, _ := proto.NewMsg("reply", m.ID, station.JobInfo{ID: "job-1", Task: "自检", State: "mystery"})
+		return r
+	})
+	defer c.close()
+	if _, err := waitFixedJob(c, "job-1", time.Second); err == nil {
+		t.Fatal("accepted an unknown fixed-job state")
+	}
+}
+
+func TestRunFixedJobRejectsWrongTaskReceipt(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		r, _ := proto.NewMsg("reply", m.ID, station.JobInfo{ID: "job-1", Task: "文件校验", State: "done"})
+		return r
+	})
+	defer c.close()
+	if err := runFixedJob(c, []string{"自检"}, true); err == nil {
+		t.Fatal("accepted a receipt for a different task")
+	}
+}
+
+func TestRunFixedJobRejectsVMScopedReceipt(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		r, _ := proto.NewMsg("reply", m.ID, station.JobInfo{ID: testSafeVMJobID, Task: "自检", State: "done"})
+		return r
+	})
+	defer c.close()
+	if err := runFixedJob(c, []string{"自检"}, true); err == nil {
+		t.Fatal("accepted a VM-scoped receipt as a fixed job")
 	}
 }
 
