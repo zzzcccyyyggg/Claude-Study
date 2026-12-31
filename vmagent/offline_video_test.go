@@ -41,6 +41,37 @@ func offlineMP4Fixture() []byte {
 	return append(offlineMP4Box("ftyp", ftyp), offlineMP4Box("moov", moovPayload)...)
 }
 
+func offlineMP4FixtureWithAudio() []byte {
+	// Keep the video track fixture above and add a normal audio trak.  Audio
+	// tkhd boxes carry zero width and height, which is valid ISO BMFF and must
+	// not make the video-only probe reject the movie.
+	mvhd := make([]byte, 20)
+	binary.BigEndian.PutUint32(mvhd[12:], 1000)
+	binary.BigEndian.PutUint32(mvhd[16:], 2500)
+	tkhd := make([]byte, 84)
+	hdlr := make([]byte, 12)
+	copy(hdlr[8:], "soun")
+	entry := make([]byte, 40)
+	binary.BigEndian.PutUint32(entry, uint32(len(entry)))
+	copy(entry[4:], "mp4a")
+	stsd := make([]byte, 8+len(entry))
+	binary.BigEndian.PutUint32(stsd[4:], 1)
+	copy(stsd[8:], entry)
+	stbl := offlineMP4Box("stbl", offlineMP4Box("stsd", stsd))
+	minf := offlineMP4Box("minf", stbl)
+	mdia := offlineMP4Box("mdia", append(offlineMP4Box("hdlr", hdlr), minf...))
+	audioTrak := offlineMP4Box("trak", append(offlineMP4Box("tkhd", tkhd), mdia...))
+	// Replace the original moov with one containing both tracks.  This keeps
+	// the fixture independent from any external media files.
+	ftyp := make([]byte, 8)
+	copy(ftyp, []byte("isom\x00\x00\x02\x00"))
+	video := offlineMP4Fixture()
+	moovStart := len(offlineMP4Box("ftyp", ftyp))
+	videoMoov := video[moovStart:]
+	moovPayload := videoMoov[8:]
+	return append(offlineMP4Box("ftyp", ftyp), offlineMP4Box("moov", append(append([]byte{}, moovPayload...), audioTrak...))...)
+}
+
 func TestOfflineMP4VideoInfo(t *testing.T) {
 	info, err := parseOfflineMP4(offlineMP4Fixture(), ".mp4")
 	if err != nil {
@@ -51,6 +82,16 @@ func TestOfflineMP4VideoInfo(t *testing.T) {
 	}
 	if _, err = parseOfflineMP4(offlineMP4Fixture(), ".mkv"); err == nil {
 		t.Fatal("accepted unsupported container")
+	}
+}
+
+func TestOfflineMP4VideoInfoAllowsAudioTrack(t *testing.T) {
+	info, err := parseOfflineMP4(offlineMP4FixtureWithAudio(), ".mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.DurationMS != 2500 || info.Width != 1920 || info.Height != 1080 || info.Codec != "AVC" {
+		t.Fatalf("unexpected info %+v", info)
 	}
 }
 

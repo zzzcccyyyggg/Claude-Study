@@ -149,6 +149,13 @@ func parseMP4Track(raw []byte) (mp4Track, error) {
 	if err != nil || track.handler == "" {
 		return track, errMedia
 	}
+	// Audio and metadata tracks have no visual dimensions in tkhd.  They are
+	// still valid members of a movie and must not make the read-only video
+	// probe reject an otherwise usable video track.  A visual track continues
+	// to require positive dimensions below.
+	if track.handler == "vide" && (track.width < 1 || track.height < 1) {
+		return track, errMedia
+	}
 	return track, nil
 }
 
@@ -167,8 +174,13 @@ func parseMP4TrackHeader(raw []byte, track *mp4Track) error {
 	}
 	width, ok := u32(raw, off)
 	height, hok := u32(raw, off+4)
-	if !ok || !hok || width == 0 || height == 0 {
+	if !ok || !hok {
 		return errMedia
+	}
+	if width == 0 || height == 0 {
+		// Non-visual tracks legally carry zero width and height.
+		track.width, track.height = 0, 0
+		return nil
 	}
 	track.width, track.height = int(width>>16), int(height>>16)
 	if track.width < 1 || track.height < 1 || track.width > 65535 || track.height > 65535 {
