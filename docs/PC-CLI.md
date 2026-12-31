@@ -26,6 +26,7 @@ pc put [--force] 本地文件 算力站路径
 pc get [--force] 算力站路径 [本地文件]
 pc vm ensure
 pc vm stop
+pc vm connect
 pc vm open http(s)://127.0.0.1[:端口]/路径
 pc vm put [--yes] 算力站路径 虚拟机路径
 pc vm get [--yes] 虚拟机路径
@@ -53,7 +54,7 @@ pc toolchain apt --组 基础
 
 `vm put` 和 `vm get` 使用 `vm.files.put/get` 协议，把算力站共享目录中的单个文件复制到虚拟机，或把虚拟机文件复制回算力站的 `成果` 目录。虚拟机路径默认位于 `/home/dev`，禁止目录穿越和私有控制目录。大于 100 MB 的复制需要 `--yes`，单文件上限为 8 GiB。回执中的路径、大小和安全文件名会在客户端再次核对。
 
-`vm connect` 不会建立第二条直连流，会明确提示启动隔离区普通账号下的 `pc-agent`。这样保留部署身份、PID 锁和撤权清理的所有权。
+`vm connect` 不会建立第二条直连流。它只核对安装命名空间内的 gate.sock，以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，再轮询 `status.stream_connected`。这样保留部署身份、PID 锁和撤权清理的所有权。
 
 `vm open` 只接受虚拟机回环地址，并通过 `vm.desktop.open` 交给已连接的虚拟机桌面。外部域名、用户信息、控制字符和非法端口会在客户端拒绝。
 
@@ -74,7 +75,7 @@ pc toolchain apt --组 基础
 | `sync` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只读取本地项目目录并依赖当前工作区套接字。真实客机、跨机断点和工作区授权仍待实机验收 |
 | `exec` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受无项目、无环境的固定本地检查。助手入口可在本轮授权下核验项目文件。两者都禁止通用 Shell |
 | `script` | `cmd/station` 助手入口 | 需要本轮文件、联系人和站点授权，禁止脱离会话直接调用 |
-| `vm connect` | 明确拒绝直接调用 | `pc` 会在连接前返回边界错误。连接由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
+| `vm connect` | 受控启动 `pc-agent` | `pc` 先核对已安装的 gate.sock 路由，再以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，轮询 `status.stream_connected` 最多约 70 秒。连接仍由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
 仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
 

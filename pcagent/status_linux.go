@@ -6,13 +6,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"syscall"
 	"time"
 )
 
-var localGate = regexp.MustCompile("^/run/(compute|workspace-compute/ws0[1-9])/gate(-[23])?[.]sock$")
+var localGate = gateSocketRoute
 
 // The deployment path is checked before connect(2).  Lstat on the socket and
 // its immediate directory is not enough when an ancestor such as

@@ -6,7 +6,7 @@
 
 当前项目没有独立的 `pc vm connect` 控制帧。虚拟机工作流由 Linux `pc-agent` 常驻进程自动维护。它发现本机工作区的 `gate.sock`，通过 `stream.pc` 建立网关到算力站的复用流，再由 `station` 和 `vm-agent` 转发 VM 文件、端口和桌面控制请求。
 
-把这个过程伪装成一个直接 CLI 会丢失部署身份、Unix 对端凭据、配对策略和撤权生命周期。现阶段保留 `vm ensure`、`vm stop`、`vm open`、`vm put/get` 等已有控制入口。`pc vm connect` 会在连接前明确拒绝，要求使用 `pc-agent` 常驻流，避免绕过部署身份。真实配对和跨机链路仍列为待办。
+`pc vm connect` 现在只作为受控启动器使用。它先检查固定的 gate.sock 路由，再以 `/usr/local/bin/pc-agent --socket <path>` 启动后台代理，使用普通账号、`HOME`、固定 `PATH=/usr/bin:/bin` 和可选的绝对 `XDG_CACHE_HOME`，不继承其他环境或标准输入输出。随后它轮询 `status.stream_connected`，最多等待约 70 秒。Unix 对端凭据、目录权限、PID 锁、配对策略和撤权生命周期仍由 `pc-agent` 的 `stream.pc` 常驻流负责，CLI 不建立第二条直连流。真实配对和跨机链路仍列为待办。
 
 ## 现有连接路径
 
@@ -17,11 +17,11 @@
 5. `pcagent/stream.go` 发送 `stream.pc`，收到网关确认后进入复用帧循环。空闲模式会在 30 分钟后结束，`--keep` 模式持续保留连接。断线、拒绝和取消都会关闭当前流并清理挂起请求。
 6. `cmd/station/native.go` 接收站端连接，维护 VM 状态和能力。`vm-agent` 负责 `vm.files.*`、`exec.*`、项目同步和 `vm.desktop.open`。`vm.desktop.open` 是桌面内回环网址控制请求，不是另一种连接命令。
 
-## 为什么没有直接 `vm connect`
+## `vm connect` 的边界
 
 - 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。
-- `cmd/pc` 是工作区控制客户端。它不能代替 `pc-agent` 持有普通账号、部署目录、PID 锁和 peer UID 校验。`pc vm connect` 现在保留这一边界并返回稳定的明确错误。
-- 现有离线回放没有真实配对令牌、另一台电脑的站端身份或跨机传输端点。新增一个本地 `vm connect` 只能返回模拟成功，无法证明原始功能。
+- `cmd/pc` 只启动固定路径的 `pc-agent`，不能代替它持有普通账号、部署目录、PID 锁和 peer UID 校验。非 Linux 环境没有 Unix 部署路径，真实启动会失败。
+- 离线单测只注入启动和状态观察函数，不启动真实进程。现有回放没有真实配对令牌、另一台电脑的站端身份或跨机传输端点，不能证明实机连接成功。
 - `cmd/station/zones_vm_guest.go` 对 VM 请求已经按权限、VM 状态、能力和回执编号做边界检查。绕过 `pc-agent` 增加直连入口会破坏撤权、断线清理和复用流的所有权。
 
 ## Linux 实机复测步骤

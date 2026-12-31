@@ -1,16 +1,27 @@
 package main
 
 import (
-	"strings"
+	"errors"
 	"testing"
+	"time"
 	"wscompute/proto"
 	"wscompute/station"
 )
 
 func TestVMConnectKeepsPcAgentBoundary(t *testing.T) {
-	err := run([]string{"vm", "connect"})
-	if err == nil || !strings.Contains(err.Error(), "pc-agent") {
-		t.Fatalf("vm connect boundary error = %v", err)
+	old := currentVMConnectDeps
+	t.Cleanup(func() { currentVMConnectDeps = old })
+	t.Setenv("PC_SOCKET", "/tmp/unsafe.sock")
+	called := false
+	currentVMConnectDeps = vmConnectDeps{launch: func(string) (vmAgentProcess, error) {
+		called = true
+		return fakeVMProcess{}, nil
+	}, status: func(string) (bool, error) { return false, nil }, now: time.Now, sleep: time.Sleep}
+	if err := run([]string{"vm", "connect"}); err == nil || !errors.Is(err, errVMConnectSocket) {
+		t.Fatalf("invalid vm connect error = %v", err)
+	}
+	if called {
+		t.Fatal("invalid socket launched pc-agent")
 	}
 }
 
