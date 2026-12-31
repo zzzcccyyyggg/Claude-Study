@@ -76,7 +76,7 @@ pc toolchain apt --组 基础
 | `script` | `cmd/station` 助手入口 | 需要本轮文件、联系人和站点授权，禁止脱离会话直接调用 |
 | `vm connect` | 明确拒绝直接调用 | `pc` 会在连接前返回边界错误。连接由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
-`workspace-ctl` 也没有单独做成伪 CLI。它依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
+仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
 
 ## 边界
 
