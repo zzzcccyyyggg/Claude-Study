@@ -14,9 +14,36 @@ import (
 
 var localGate = regexp.MustCompile("^/run/(compute|workspace-compute/ws0[1-9])/gate(-[23])?[.]sock$")
 
+// The deployment path is checked before connect(2).  Lstat on the socket and
+// its immediate directory is not enough when an ancestor such as
+// /run/workspace-compute has been replaced by a symlink.  Rejecting symlinked
+// ancestors keeps the path identity stable for the subsequent peer-credential
+// check.  The peer check still protects the small race after this walk.
+func validateGatePath(name string) error {
+	if filepath.Clean(name) != name {
+		return ErrRefused
+	}
+	for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
+		st, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return ErrRefused
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+	}
+}
+
 func GateUID(name string) (uint32, error) {
 	if !localGate.MatchString(name) {
 		return 0, ErrRefused
+	}
+	if err := validateGatePath(name); err != nil {
+		return 0, err
 	}
 	// Discovery normally filters with isSocket, but the one-shot client gets
 	// here directly.  Refuse symlinks and ordinary files before dialing.  The
