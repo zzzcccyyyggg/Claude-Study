@@ -37,7 +37,7 @@ flowchart LR
 | --- | --- | --- |
 | 微信通信区 | 合成消息和截图、私聊与群聊、名单、去重、附件和投递重试 | [wxbridge](wxbridge/) · [接收与投递](docs/WXBRIDGE.md) |
 | 隔离区 | 分区配属、资源分配、会话排队、重启恢复、文件权限 | [workspace](workspace/) · [orca](orca/) · [文件传输](xfer/) · [Linux 客机安装](docs/HOST-INSTALL.md) |
-| 算力站 | 本机配对与选站、固定任务、分块续传、回执与撤权。Linux 用户端还提供 [`pc`](docs/PC-CLI.md) 命令 | [compute-gate](cmd/compute-gate/) · [pc-agent](cmd/pc-agent/) · [station](cmd/station/) · [vm-agent](cmd/vm-agent/) |
+| 算力站 | 本机配对与选站、固定任务、分块续传、回执与撤权。Linux 用户端还提供 [`pc`](docs/PC-CLI.md) 命令，并校验工具链终态回执的任务编号 | [compute-gate](cmd/compute-gate/) · [pc-agent](cmd/pc-agent/) · [station](cmd/station/) · [vm-agent](cmd/vm-agent/) |
 
 [完整调用关系](docs/SCENARIOS.md#三个区域如何协作) · [站端四个程序](docs/ARCHITECTURE.md) · [跟踪一条消息](docs/ZONES.md) · [项目总览](docs/PROJECT-STATUS.md)
 
