@@ -79,6 +79,59 @@ func TestHostInstallRemoveRefusesDrift(t *testing.T) {
 	}
 }
 
+func TestHostInstallRepairPermissions(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an operator changing ownership, mode and both kinds of ACL.
+	if err := os.Chown(filepath.Join(dest, "state"), 1101, 6100); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dest, "state"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Setxattr(filepath.Join(dest, "state"), aclAccess, []byte("unexpected"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dest, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Removexattr(filepath.Join(dest, "data"), aclDefault); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(t.Context(), dest); err == nil {
+		t.Fatal("permission drift accepted before repair")
+	}
+	if err := p.RepairPermissions(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostInstallRepairRefusesContentDrift(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dest, "state")
+	if err := os.WriteFile(state, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RepairPermissions(t.Context(), dest); err == nil {
+		t.Fatal("changed content repaired")
+	}
+	info, err := os.Stat(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("content rejection changed mode to %o", info.Mode().Perm())
+	}
+}
+
 func TestHostInstallRollback(t *testing.T) {
 	p, dest := imageFixture(t)
 	// Files are populated before any ACL is applied. A duplicate user

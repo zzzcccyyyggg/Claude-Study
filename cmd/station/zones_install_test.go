@@ -72,7 +72,7 @@ func TestHostInstallPlan(t *testing.T) {
 		if err != nil || !maps.EqualFunc(source, after, bytes.Equal) {
 			t.Fatal("source changed", err)
 		}
-		for _, action := range []string{"host-install", "host-verify", "host-remove"} {
+		for _, action := range []string{"host-install", "host-verify", "host-repair", "host-remove"} {
 			if err = installHost(t.Context(), action, src, filepath.Join(src, "x"), &buf); err == nil {
 				t.Fatalf("overlapping trees accepted by %s", action)
 			}

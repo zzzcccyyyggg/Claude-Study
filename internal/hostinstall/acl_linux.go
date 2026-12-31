@@ -117,6 +117,18 @@ func setFDACL(fd int, name string, raw []byte) error {
 	return nil
 }
 
+func removeFDACL(fd int, name string) error {
+	attr, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
+	_, _, errno := syscall.Syscall6(syscall.SYS_FREMOVEXATTR, uintptr(fd), uintptr(unsafe.Pointer(attr)), 0, 0, 0, 0)
+	if errno != 0 && errno != syscall.ENODATA {
+		return os.NewSyscallError("fremovexattr "+name, errno)
+	}
+	return nil
+}
+
 // Passing a nil buffer queries the size without reading the attribute.
 func getFDACL(fd int, name string, raw []byte) (int, error) {
 	attr, err := syscall.BytePtrFromString(name)
@@ -208,6 +220,42 @@ func checkSharedFDACL(fd, ownerUID, fileUID int, directory bool) error {
 	}
 	if directory {
 		return check(aclDefault)
+	}
+	return nil
+}
+
+// repairPermissions changes only the already-validated inode. Opening every
+// component with O_NOFOLLOW prevents a later path replacement from redirecting
+// ownership, mode or ACL changes outside the image.
+func repairPermissions(name string, uid, gid int, mode os.FileMode, fileUID int, directory bool) error {
+	fd, err := openACLTarget(name, directory)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	if err = syscall.Fchown(fd, uid, gid); err != nil {
+		return err
+	}
+	if err = syscall.Fchmod(fd, uint32(mode.Perm())); err != nil {
+		return err
+	}
+	if fileUID != 0 {
+		raw, err := sharedACL(uid, fileUID, directory)
+		if err != nil {
+			return err
+		}
+		if directory {
+			if err = setFDACL(fd, aclDefault, raw); err != nil {
+				return err
+			}
+		}
+		return setFDACL(fd, aclAccess, raw)
+	}
+	if err = removeFDACL(fd, aclAccess); err != nil {
+		return err
+	}
+	if directory {
+		return removeFDACL(fd, aclDefault)
 	}
 	return nil
 }

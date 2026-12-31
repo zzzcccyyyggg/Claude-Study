@@ -155,6 +155,42 @@ func (p *Plan) Verify(ctx context.Context, dest string) error {
 	return p.verifyTree(ctx, dest)
 }
 
+// RepairPermissions restores only ownership, mode bits and the expected
+// POSIX ACLs. It first checks the complete tree shape and every regular-file
+// byte against the export. New files, links, missing entries and changed file
+// contents are refused and are never overwritten.
+func (p *Plan) RepairPermissions(ctx context.Context, dest string) error {
+	if err := p.validate(dest); err != nil {
+		return err
+	}
+	if err := p.verifyContentTree(ctx, dest); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i := len(p.Entries) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e := p.Entries[i]
+		mode, err := strconv.ParseUint(e.Mode, 8, 9)
+		if err != nil {
+			return errLayout
+		}
+		if e.SharedWith != 0 {
+			mode &= 0700
+		}
+		if err := repairPermissions(filepath.Join(dest, e.Path), e.UID, e.GID, os.FileMode(mode), e.SharedWith, e.Kind == "dir"); err != nil {
+			return fmt.Errorf("%s: %w", e.Path, err)
+		}
+	}
+	if err := repairPermissions(dest, 0, 0, 0755, 0, true); err != nil {
+		return fmt.Errorf(".: %w", err)
+	}
+	return p.verifyTree(ctx, dest)
+}
+
 // Remove deletes a static image only after it still matches the export. This
 // is intended for a freshly installed disposable image. A changed or
 // partially populated tree is left untouched so an operator can inspect it.
@@ -191,18 +227,26 @@ func (p *Plan) Remove(ctx context.Context, dest string) error {
 }
 
 func (p *Plan) verifyTree(ctx context.Context, dest string) error {
+	return p.verifyTreeMode(ctx, dest, true)
+}
+
+func (p *Plan) verifyContentTree(ctx context.Context, dest string) error {
+	return p.verifyTreeMode(ctx, dest, false)
+}
+
+func (p *Plan) verifyTreeMode(ctx context.Context, dest string, metadata bool) error {
 	children := map[string][]Entry{}
 	for _, e := range p.Entries {
 		dir := path.Dir(e.Path)
 		children[dir] = append(children[dir], e)
 	}
 	root := Entry{Path: ".", Kind: "dir", Mode: "0755"}
-	return checkEntry(ctx, dest, -1, root, children)
+	return checkEntry(ctx, dest, -1, root, children, metadata)
 }
 
 // Open children relative to their verified parent descriptors. Directory
 // counts plus individually checked names detect both omissions and additions.
-func checkEntry(ctx context.Context, dest string, parent int, e Entry, children map[string][]Entry) error {
+func checkEntry(ctx context.Context, dest string, parent int, e Entry, children map[string][]Entry, metadata bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -228,22 +272,31 @@ func checkEntry(ctx context.Context, dest string, parent int, e Entry, children 
 		return err
 	}
 	raw := st.Sys().(*syscall.Stat_t)
-	mode, _ := strconv.ParseUint(e.Mode, 8, 9)
-	want := os.FileMode(mode)
-	if directory {
-		want |= os.ModeDir
-	}
 	mismatch := fmt.Errorf("hostinstall: unexpected metadata or content at %s", e.Path)
-	if st.Mode() != want || raw.Uid != uint32(e.UID) || raw.Gid != uint32(e.GID) || (!directory && raw.Nlink != 1) {
+	if directory {
+		if !st.IsDir() {
+			return mismatch
+		}
+	} else if !st.Mode().IsRegular() || raw.Nlink != 1 {
 		return mismatch
 	}
-	if e.SharedWith != 0 {
-		err = checkSharedFDACL(fd, e.UID, e.SharedWith, directory)
-	} else {
-		err = checkPrivateACL(fd, directory)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", e.Path, err)
+	if metadata {
+		mode, _ := strconv.ParseUint(e.Mode, 8, 9)
+		want := os.FileMode(mode)
+		if directory {
+			want |= os.ModeDir
+		}
+		if st.Mode() != want || raw.Uid != uint32(e.UID) || raw.Gid != uint32(e.GID) {
+			return mismatch
+		}
+		if e.SharedWith != 0 {
+			err = checkSharedFDACL(fd, e.UID, e.SharedWith, directory)
+		} else {
+			err = checkPrivateACL(fd, directory)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", e.Path, err)
+		}
 	}
 	if !directory {
 		if st.Size() != int64(len(e.data)) {
@@ -267,7 +320,7 @@ func checkEntry(ctx context.Context, dest string, parent int, e Entry, children 
 		return mismatch
 	}
 	for _, child := range list {
-		if err = checkEntry(ctx, dest, fd, child, children); err != nil {
+		if err = checkEntry(ctx, dest, fd, child, children, metadata); err != nil {
 			return err
 		}
 	}
