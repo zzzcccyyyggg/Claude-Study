@@ -2,7 +2,7 @@
 
 [首页](README.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.20-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、临时部署身份拒绝探测、微信桌面边界审计、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、独立 `workspace-ctl --offline` 计划入口和显式根目录的 `workspace-ctl --observe` 只读主机摘要。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，真实部署身份和跨机链路仍待实机。`workspace-ctl --offline` 只提供解析计划，`--observe` 只读取明确指定的根目录，都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
+当前基线为 **v0.1.21-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、临时部署身份拒绝探测、微信桌面边界审计、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、独立 `workspace-ctl --offline` 计划入口和显式根目录的 `workspace-ctl --observe` 只读主机摘要。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，真实部署身份和跨机链路仍待实机。`workspace-ctl --offline` 只提供解析计划，`--observe` 只读取明确指定的根目录，都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 
@@ -23,6 +23,7 @@
 - [x] 源码封包忽略根目录 `go test -c` 产生的 `*.test` 构建产物，避免交叉编译测试文件污染源码包。
 - [x] 卸载隔离目录的再次核验与续删，拒绝非法隔离名，并在失败时返回可复核路径。
 - [x] `pc vm connect` 的受控 `pc-agent` 启动入口，固定 `/usr/local/bin/pc-agent --socket`、普通账号、净化环境、Linux 独立会话和最多 70 秒的 `stream_connected` 轮询，避免 CLI 绕过部署身份或直接建立第二条流。
+- [x] `pc --站 N` 和 `PC_STATION=N pc ...` 的一次性选站，不修改 `pc 用 N` 的持久状态；`pc` 退出码按原版区分成功、用法错误、离线和其他失败。
 - [x] 外部助手 CLI 在 Unix 上使用独立进程组，超时或取消时终止整组，避免分页器或语言运行时泄漏；Windows 保留原生取消路径。
 - [x] 微信桌面适配器可使用 `DesktopLease` 记录 owner、PID 和启动代际，拒绝第二个活动进程并忽略旧进程迟到的退出通知。另有 `AcquireDesktopProcessLock`，Unix 使用 `flock`，Windows 使用 `LockFileEx`，锁由打开句柄持有并在进程退出后自动释放，路径祖先会拒绝 symlink 和非 sticky 的组或其他用户可写目录。`DesktopSupervisor` 已把 OS 锁、租约和 `Watch` 代际接成一个适配器边界，要求真实启动后显式提交 PID，并拒绝活动 worker 仍在运行时释放锁。该适配器不伪造微信登录或窗口识别。
 - [x] 受控 Orca CLI 已补上原版 `/停` 的固定 ESC 中断入口，校验 `send.accepted` 后保留原任务继续等待，不把“接受按键”误报为空闲。

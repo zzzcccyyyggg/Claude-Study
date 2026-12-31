@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.20-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.21-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -23,7 +23,7 @@
 
 ### 可以直接从终端调用
 
-`status`、`站`、`用`、`jobs`、`run`、受控 `exec`、`wait`、`cancel`、`sync`、`ls`、`du`、`mv`、`rm`、`put`、`get`、`vm ensure`、`vm stop`、`vm open`、`vm put/get`、`port`、`toolchain` 和 `tasks`。
+`status`、`站`、`用`、`jobs`、`run`、受控 `exec`、`wait`、`cancel`、`sync`、`ls`、`du`、`mv`、`rm`、`put`、`get`、`vm ensure`、`vm stop`、`vm connect`、`vm open`、`vm put/get`、`port`、`toolchain` 和 `tasks`。
 
 这些命令使用当前工作区的 Unix 套接字，先做路径、大小、回执编号和回环地址校验。它们仍需要真实账号、套接字、站端进程和客机环境才能进行实机验收。
 
@@ -33,9 +33,9 @@
 
 直接 `exec` 只允许 `pwd`、`true`、`false`、0 到 30 秒的 `sleep` 和受限字面量 `echo`。项目文件核验和 `script` 仍需要助手回合的文件来源、联系人、工作区和站点授权。通用 Shell、项目参数和环境变量不会从直接 CLI 暴露。
 
-### 尚未接入的直接入口
+### 仍需真实环境的直接入口
 
-- `vm connect` 仍缺真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收，连接边界见 [VM 连接审计](VM-CONNECT-AUDIT.md)。
+- `vm connect` 已接入受控 `pc-agent` 启动和 `stream_connected` 轮询，仍缺真实部署身份、配对令牌、跨机流和撤权回收，连接边界见 [VM 连接审计](VM-CONNECT-AUDIT.md)。
 - `workspace-ctl --offline` 只解析命令并输出不执行的管理计划，方便检查入口边界。原版真实执行仍依赖 root、系统账号、挂载、配额和 systemd，由主机安装与站端管理入口承载。
 
 详见 [`docs/PC-CLI.md`](PC-CLI.md) 的入口边界和 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
