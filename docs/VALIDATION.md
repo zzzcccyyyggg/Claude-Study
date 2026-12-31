@@ -12,6 +12,7 @@
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
 | `python scripts/three_zones.py --all` | [完整 79 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表五十八组流程 | 5990 | 279 |
+| `python scripts/four_process_smoke.py` | POSIX 临时目录中的 compute-gate、station、vm-agent 接线，若提供 `cmd/pc` 则再启动一个 PC 客户端子进程 | — | — |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
