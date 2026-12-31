@@ -68,47 +68,55 @@ func fail(w io.Writer, code int, step, message string) int {
 	return code
 }
 
+func runTargetPlan(target string, commandArgs []string, out io.Writer) int {
+	if len(commandArgs) > 0 && commandArgs[0] == "--" {
+		commandArgs = commandArgs[1:]
+	}
+	if len(commandArgs) == 0 {
+		return fail(out, 2, "目标根计划", "目标根计划需要工作区子命令")
+	}
+	cmd, err := workspace.ParseCommand(commandArgs)
+	if err != nil {
+		var usage *workspace.UsageError
+		if errors.As(err, &usage) {
+			return fail(out, usage.Code, usage.Step, usage.Message)
+		}
+		return fail(out, 2, "参数校验", "工作区命令无法解析")
+	}
+	plan, err := hostinstall.BuildExecutionPlan(target, cmd)
+	if err != nil {
+		return fail(out, 2, "目标根计划", "目标根目录或主机命令无效")
+	}
+	if err := writeJSON(out, TargetPlan{
+		Action:       "workspace-ctl",
+		OK:           true,
+		Mode:         "offline-target-plan",
+		Target:       plan.Target,
+		Command:      cmd,
+		Execution:    "not-executed",
+		HostEffects:  "none",
+		RequiresRoot: plan.RequiresRoot,
+		Plan:         plan,
+	}); err != nil {
+		return 1
+	}
+	return 0
+}
+
 // run accepts only the explicit --offline mode. The real workspace-ctl is a
 // privileged root/systemd program and is deliberately not emulated here.
 func run(argv []string, out io.Writer) int {
 	if len(argv) > 0 && argv[0] == "--plan-target" {
-		if len(argv) < 3 {
+		if len(argv) < 2 {
 			return fail(out, 2, "目标根计划", "--plan-target 需要绝对目录和工作区子命令")
 		}
-		target := argv[1]
-		commandArgs := argv[2:]
-		if commandArgs[0] == "--" {
-			commandArgs = commandArgs[1:]
+		return runTargetPlan(argv[1], argv[2:], out)
+	}
+	if len(argv) > 0 && argv[0] == "--target-root" {
+		if len(argv) < 3 || argv[2] != "--plan" {
+			return fail(out, 2, "目标根计划", "--target-root 需要绝对目录、--plan 和工作区子命令")
 		}
-		if len(commandArgs) == 0 {
-			return fail(out, 2, "目标根计划", "--plan-target 需要工作区子命令")
-		}
-		cmd, err := workspace.ParseCommand(commandArgs)
-		if err != nil {
-			var usage *workspace.UsageError
-			if errors.As(err, &usage) {
-				return fail(out, usage.Code, usage.Step, usage.Message)
-			}
-			return fail(out, 2, "参数校验", "工作区命令无法解析")
-		}
-		plan, err := hostinstall.BuildExecutionPlan(target, cmd)
-		if err != nil {
-			return fail(out, 2, "目标根计划", "目标根目录或主机命令无效")
-		}
-		if err := writeJSON(out, TargetPlan{
-			Action:       "workspace-ctl",
-			OK:           true,
-			Mode:         "offline-target-plan",
-			Target:       plan.Target,
-			Command:      cmd,
-			Execution:    "not-executed",
-			HostEffects:  "none",
-			RequiresRoot: plan.RequiresRoot,
-			Plan:         plan,
-		}); err != nil {
-			return 1
-		}
-		return 0
+		return runTargetPlan(argv[1], argv[3:], out)
 	}
 	if len(argv) > 0 && argv[0] == "--observe" {
 		if len(argv) != 2 {

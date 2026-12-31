@@ -44,7 +44,7 @@ go run ./cmd/workspace-ctl --offline compute status ws02
 
 ## 显式目标根的固定执行计划
 
-`workspace-ctl --plan-target ABSOLUTE_ROOT [--] COMMAND ...` 会把同一套工作区命令映射成主机生命周期步骤。它只生成 JSON 计划，不要求目标目录已经存在，不创建目录，也不调用 root、systemd、账号、网络或挂载操作。`--` 可用于清楚分隔计划选项与工作区子命令。
+`workspace-ctl --plan-target ABSOLUTE_ROOT [--] COMMAND ...` 会把同一套工作区命令映射成主机生命周期步骤。也可写成 `workspace-ctl --target-root ABSOLUTE_ROOT --plan COMMAND ...`。它只生成 JSON 计划，不要求目标目录已经存在，不创建目录，也不调用 root、systemd、账号、网络或挂载操作。`--` 可用于清楚分隔计划选项与工作区子命令。
 
 ```powershell
 go run ./cmd/workspace-ctl --plan-target C:\\lab\\host-root -- set-port ws02 7768

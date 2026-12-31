@@ -89,6 +89,20 @@ func TestTargetPlanRejectsInvalidTargetAndMissingCommand(t *testing.T) {
 	}
 }
 
+func TestTargetRootPlanAlias(t *testing.T) {
+	var out bytes.Buffer
+	if code := run([]string{"--target-root", filepath.Join(t.TempDir(), "root"), "--plan", "host-status"}, &out); code != 0 {
+		t.Fatalf("exit = %d, output %s", code, out.String())
+	}
+	var got TargetPlan
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || got.Command.Name != "host-status" || got.Plan.MutatesHost || len(got.Plan.Steps) != 1 {
+		t.Fatalf("alias plan = %+v", got)
+	}
+}
+
 func TestObserveReadsExplicitRootWithoutHostEffects(t *testing.T) {
 	root := t.TempDir()
 	name := filepath.Join(root, "etc", "os-release")
