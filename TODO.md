@@ -2,7 +2,7 @@
 
 [首页](README.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.21-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、临时部署身份拒绝探测、微信桌面边界审计、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、独立 `workspace-ctl --offline` 计划入口和显式根目录的 `workspace-ctl --observe` 只读主机摘要。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，真实部署身份和跨机链路仍待实机。`workspace-ctl --offline` 只提供解析计划，`--observe` 只读取明确指定的根目录，都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
+当前基线为 **v0.1.22-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、临时部署身份拒绝探测、微信桌面边界审计、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、独立 `workspace-ctl --offline` 计划入口和显式根目录的 `workspace-ctl --observe` 只读主机摘要。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，真实部署身份和跨机链路仍待实机。`workspace-ctl --offline` 只提供解析计划，`--observe` 只读取明确指定的根目录，都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 
@@ -29,7 +29,7 @@
 - [x] 受控 Orca CLI 已补上原版 `/停` 的固定 ESC 中断入口，校验 `send.accepted` 后保留原任务继续等待，不把“接受按键”误报为空闲。
 - [x] 独立 `cmd/workspace-ctl --offline` 入口只解析原版管理命令并输出无副作用计划，明确标记 root 和主机状态依赖。
 - [x] `cmd/workspace-ctl --observe ABSOLUTE_ROOT` 只读采集显式根目录的主机准备字段，逐级拒绝 symlink，不读取当前电脑默认根目录，不执行命令或服务管理。
-- [x] `internal/hostinstall` 提供显式 `TargetRoot` 和 `BuildExecutionPlan` 边界，固定映射主机命令步骤并拒绝隐式当前根目录；它只生成计划，真实账号、服务、网络和挂载执行仍未接入。
+- [x] `internal/hostinstall` 提供显式 `TargetRoot` 和 `BuildExecutionPlan` 边界，固定映射主机命令步骤并拒绝隐式当前根目录；它只生成计划，真实账号、服务、网络和挂载执行仍未接入。`TargetRoot.Validate` 逐级拒绝符号链接、非目录和路径穿越。`BuildExecutionPlan` 不执行任何主机动作。`scripts/four_process_smoke.py` 已补充子进程退出码、套接字清理和 relay 线程停止的成功条件。
 
 ## 当前未完成事项按区域汇总
 

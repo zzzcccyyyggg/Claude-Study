@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.21-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.22-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -40,6 +40,11 @@
 
 详见 [`docs/PC-CLI.md`](PC-CLI.md) 的入口边界和 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
 
+## 本版新增的可复测边界
+
+- 四进程接线脚本在 POSIX 环境会把四个子进程的退出码、网关套接字删除和 relay 线程停止都作为成功条件。Windows 环境明确跳过 Unix socket 实跑。
+- `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
+- 这些内容已经写入 [TODO.md](../TODO.md) 的已完成离线基线，真实主机执行仍属于 H1/H2/H3/H4/S6。
 ## 已有证据
 
 - `python -I -B -X utf8 scripts/check.py --quick`
