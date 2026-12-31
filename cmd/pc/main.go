@@ -24,6 +24,21 @@ type client struct {
 	next uint64
 }
 
+type remoteError struct {
+	Code string
+	Msg  string
+}
+
+func (e *remoteError) Error() string {
+	if e.Msg != "" {
+		return e.Msg
+	}
+	if e.Code != "" {
+		return e.Code
+	}
+	return "算力站请求失败"
+}
+
 func (c *client) close() { _ = c.conn.Close() }
 
 func (c *client) call(kind string, body any, out any) error {
@@ -41,11 +56,8 @@ func (c *client) call(kind string, body any, out any) error {
 	}
 	if r.T == "error" {
 		var e proto.ErrorBody
-		if r.Decode(&e) == nil && e.Msg != "" {
-			return errors.New(e.Msg)
-		}
-		if e.Code != "" {
-			return errors.New(e.Code)
+		if r.Decode(&e) == nil {
+			return &remoteError{Code: e.Code, Msg: e.Msg}
 		}
 		return errors.New("算力站请求失败")
 	}
@@ -264,7 +276,7 @@ func run(args []string) error {
 		args = filtered
 	}
 	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|port|toolchain|vm|tasks")
+		return errors.New("用法：pc [--json] status|站|用|jobs|ls|du|mv|rm|port|toolchain|vm|tasks")
 	}
 	if args[0] == "用" {
 		if len(args) != 2 {
@@ -330,6 +342,64 @@ func run(args []string) error {
 					fmt.Printf("%s\t%s\t%s\n", j.ID, j.State, j.Task)
 				}
 			}
+		}
+	case "ls":
+		path, e := folderArgs(args[1:])
+		if e != nil {
+			return e
+		}
+		out, e := listFolder(c, path)
+		if e != nil {
+			err = e
+		} else {
+			err = printFolderList(out, jsonOut)
+		}
+	case "du":
+		path, e := folderArgs(args[1:])
+		if e != nil {
+			return e
+		}
+		out, e := folderUsage(c, path)
+		if e != nil {
+			err = e
+		} else {
+			err = printFolderUsage(out, jsonOut)
+		}
+	case "mv":
+		if len(args) != 3 {
+			return errors.New("用法：pc mv 源路径 目标路径")
+		}
+		err = moveFolder(c, args[1], args[2])
+		if err == nil && jsonOut {
+			err = printJSON(map[string]any{"moved": true})
+		} else if err == nil {
+			_, err = fmt.Fprintln(os.Stdout, "已移动")
+		}
+	case "rm":
+		recursive := false
+		force := false
+		params := append([]string(nil), args[1:]...)
+		for len(params) > 0 {
+			switch params[0] {
+			case "-r", "--recursive":
+				recursive, params = true, params[1:]
+			case "-f", "--force":
+				force, params = true, params[1:]
+			default:
+				goto flagsDone
+			}
+		}
+	flagsDone:
+		if len(params) != 1 {
+			return errors.New("用法：pc rm [-r] [-f] 路径")
+		}
+		out, e := removeFolder(c, params[0], recursive, force)
+		if e != nil {
+			err = e
+		} else if jsonOut {
+			err = printJSON(out)
+		} else {
+			_, err = fmt.Fprintf(os.Stdout, "已删除 %d 项\n", out.Removed)
 		}
 	case "port":
 		if len(args) < 2 {
