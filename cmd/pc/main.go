@@ -234,6 +234,17 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "--json" {
 		jsonOut, args = true, args[1:]
 	}
+	if len(args) > 1 {
+		filtered := args[:1]
+		for _, arg := range args[1:] {
+			if arg == "--json" {
+				jsonOut = true
+				continue
+			}
+			filtered = append(filtered, arg)
+		}
+		args = filtered
+	}
 	if len(args) == 0 {
 		return errors.New("用法：pc [--json] status|站|用|jobs|port|toolchain")
 	}
