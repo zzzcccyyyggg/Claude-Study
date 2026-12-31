@@ -249,6 +249,7 @@ def run(args: argparse.Namespace) -> dict:
                 if not isinstance(body, dict) or body.get("online") is not True:
                     raise RuntimeError(f"gate did not report an online station: {body!r}")
                 extra["status"] = body
+                extra["handshakes"] = ["vm-agent<->station", "station<->compute-gate", "protocol-client<->compute-gate"]
                 pc.sendall(frame({"t": "jobs", "id": 2, "body": {}}))
                 jobs = read_frame(pc)
                 if jobs.get("t") != "reply" or jobs.get("id") != 2:
