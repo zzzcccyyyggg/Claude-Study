@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"wscompute/pcagent"
 )
 
@@ -96,6 +97,7 @@ func run() int {
 	socket := flag.String("socket", "/run/compute/gate.sock", "本工作区的网关套接字")
 	pid := flag.String("pid-file", "", "本用户的后台锁文件，默认 ~/.cache/pc/pc-agent.pid（2、3 号算力站是 pc-agent-2.pid……）")
 	keep := flag.Bool("keep", false, "常驻：这一套每台配对的算力站在线时都保持虚拟机流连接，不因空闲退出（wsNN-pcagent.service 用）")
+	identity := flag.String("identity-file", "", "可选的本地部署身份清单，只校验本地文件和 gate 路由，不建立额外网络连接")
 	flag.Parse()
 	fail := func(code int, msg string) int { fmt.Fprintln(os.Stderr, msg); return code }
 	if os.Geteuid() == 0 || flag.NArg() != 0 {
@@ -103,6 +105,12 @@ func run() int {
 	}
 	if *keep && (*pid != "" || !filepath.IsAbs(*socket) || filepath.Base(*socket) != "gate.sock") {
 		return fail(2, "常驻模式需要这一套的 gate.sock 绝对路径，按站号分别加锁")
+	}
+	if *identity != "" {
+		manifest, err := pcagent.LoadDeploymentIdentity(*identity)
+		if err != nil || manifest.ValidateForSocket(*socket, time.Now()) != nil {
+			return fail(2, "部署身份清单与 gate 套接字不匹配")
+		}
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil && *pid == "" {

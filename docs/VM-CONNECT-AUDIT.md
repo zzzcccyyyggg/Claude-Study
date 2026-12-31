@@ -17,6 +17,12 @@
 5. `pcagent/stream.go` 发送 `stream.pc`，收到网关确认后进入复用帧循环。空闲模式会在 30 分钟后结束，`--keep` 模式持续保留连接。断线、拒绝和取消都会关闭当前流并清理挂起请求。
 6. `cmd/station/native.go` 接收站端连接，维护 VM 状态和能力。`vm-agent` 负责 `vm.files.*`、`exec.*`、项目同步和 `vm.desktop.open`。`vm.desktop.open` 是桌面内回环网址控制请求，不是另一种连接命令。
 
+## 可选的本地部署身份预检
+
+`pc-agent --identity-file /绝对路径/pc-agent.identity.json` 可在拨号前读取一份本地清单。清单只包含版本、精确的 gate 路由、原版 `pairId`、公钥指纹、配对 token 的 SHA-256 摘要和可选过期时间。加载器拒绝符号链接、非普通文件、超长文件、Linux 上非 `0600` 文件、未知或重复 JSON 键、路由不匹配和已过期清单。token 只在调用方内存中用常量时间比较，清单和错误信息都不含明文 token。
+
+这个开关是本地安装边界，默认关闭，不会建立额外网络连接，也不会绕过 Unix socket 的属主、权限、`SO_PEERCRED` 或 `stream.pc` 握手。原版证据显示真正的配对仍依赖一次性 SSH ed25519 key、`authorized_keys` 的 `compute-gate --pair` 强制命令和 root 侧登记单元。当前清单没有实现 SSH 私钥挑战、远端公钥登记、跨机撤权或换机，因此通过预检不代表真实电脑已经配对，也不代表跨机流已建立。Windows 只做文件类型和大小检查，ACL 仍需安装器和实机验收。
+
 ## `vm connect` 的边界
 
 - 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。
