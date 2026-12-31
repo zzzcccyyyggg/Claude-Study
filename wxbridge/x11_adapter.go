@@ -128,6 +128,37 @@ type X11Geometry struct {
 	H int `json:"h"`
 }
 
+// X11Point is a screen coordinate returned by xdotool. Negative coordinates
+// are valid on a multi-monitor X11 desktop, so the input boundary keeps a
+// bounded signed range instead of requiring non-negative values.
+type X11Point struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// xdotool accepts an int for mouse coordinates. A bounded range prevents an
+// injected value from turning into an accidental architecture-sized integer
+// while still covering normal multi-monitor layouts.
+const x11CoordinateLimit = 1_000_000
+
+func validX11Coordinate(value int) bool {
+	return value >= -x11CoordinateLimit && value <= x11CoordinateLimit
+}
+
+func validX11Key(value string) bool {
+	if value == "" || len([]rune(value)) > 64 || strings.HasPrefix(value, "-") {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '+' || r == ':' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 type X11Window struct {
 	ID       string      `json:"id"`
 	Name     string      `json:"name"`
@@ -293,6 +324,93 @@ func (a *X11Adapter) Activate(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: exit code %d", ErrX11Command, result.Code)
 	}
 	return nil
+}
+
+// Move moves the pointer to a bounded screen coordinate. It is an explicit
+// low-level operation. Callers that need to operate on WeChat must establish
+// their own target-window/focus guard before invoking it.
+func (a *X11Adapter) Move(ctx context.Context, x, y int) error {
+	if !validX11Coordinate(x) || !validX11Coordinate(y) {
+		return ErrX11Input
+	}
+	result, err := a.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y))
+	_, err = commandText(result, err)
+	return err
+}
+
+// Click moves the pointer and clicks one of xdotool's five pointer buttons.
+// It never accepts a free-form xdotool argument or shell fragment. This is a
+// low-level explicit operation and does not perform a target-window guard.
+func (a *X11Adapter) Click(ctx context.Context, x, y, button int) error {
+	if !validX11Coordinate(x) || !validX11Coordinate(y) || button < 1 || button > 5 {
+		return ErrX11Input
+	}
+	if err := a.Move(ctx, x, y); err != nil {
+		return err
+	}
+	result, err := a.run(ctx, "xdotool", "click", strconv.Itoa(button))
+	_, err = commandText(result, err)
+	return err
+}
+
+// Key sends a bounded list of xdotool keysyms. The fixed --clearmodifiers
+// argument is part of this adapter, while each caller-supplied keysym is
+// restricted to the xdotool grammar used by the original bridge. In
+// particular, option-looking values and shell metacharacters are rejected.
+func (a *X11Adapter) Key(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 || len(keys) > 16 {
+		return ErrX11Input
+	}
+	for _, key := range keys {
+		if !validX11Key(key) {
+			return ErrX11Input
+		}
+	}
+	args := []string{"key", "--clearmodifiers"}
+	args = append(args, keys...)
+	result, err := a.run(ctx, "xdotool", args...)
+	_, err = commandText(result, err)
+	return err
+}
+
+func parseMouseLocation(text string) (X11Point, bool) {
+	values := map[string]int{}
+	present := map[string]bool{}
+	for _, field := range strings.Fields(text) {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok || (key != "X" && key != "Y") {
+			continue
+		}
+		if present[key] {
+			return X11Point{}, false
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || !validX11Coordinate(n) {
+			return X11Point{}, false
+		}
+		values[key] = n
+		present[key] = true
+	}
+	if !present["X"] || !present["Y"] {
+		return X11Point{}, false
+	}
+	return X11Point{X: values["X"], Y: values["Y"]}, true
+}
+
+// MousePosition returns the pointer location reported by xdotool. Other
+// getmouselocation fields, such as SCREEN and WINDOW, are intentionally not
+// exposed as trusted target identifiers.
+func (a *X11Adapter) MousePosition(ctx context.Context) (X11Point, error) {
+	result, err := a.run(ctx, "xdotool", "getmouselocation", "--shell")
+	text, err := commandText(result, err)
+	if err != nil {
+		return X11Point{}, err
+	}
+	point, ok := parseMouseLocation(text)
+	if !ok {
+		return X11Point{}, ErrX11Command
+	}
+	return point, nil
 }
 
 func (a *X11Adapter) SetClipboard(ctx context.Context, text string) error {

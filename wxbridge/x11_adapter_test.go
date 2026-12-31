@@ -94,6 +94,80 @@ func TestX11AdapterClipboardAndFocus(t *testing.T) {
 	}
 }
 
+func TestX11AdapterInputBoundary(t *testing.T) {
+	f := &x11FakeRunner{outputs: map[string][]X11CommandResult{
+		"xdotool mousemove 10 -20":                   {{}},
+		"xdotool mousemove 100 200":                  {{}},
+		"xdotool click 3":                            {{}},
+		"xdotool key --clearmodifiers ctrl+a Return": {{}},
+		"xdotool getmouselocation --shell":           {fakeResult("X=-30\nY=40\nSCREEN=0\nWINDOW=44\n")},
+	}}
+	a := NewX11Adapter(f)
+	ctx := context.Background()
+	if err := a.Move(ctx, 10, -20); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Click(ctx, 100, 200, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Key(ctx, "ctrl+a", "Return"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.MousePosition(ctx); err != nil || got != (X11Point{X: -30, Y: 40}) {
+		t.Fatalf("mouse=%+v err=%v", got, err)
+	}
+	want := []X11Command{
+		{Name: "xdotool", Args: []string{"mousemove", "10", "-20"}},
+		{Name: "xdotool", Args: []string{"mousemove", "100", "200"}},
+		{Name: "xdotool", Args: []string{"click", "3"}},
+		{Name: "xdotool", Args: []string{"key", "--clearmodifiers", "ctrl+a", "Return"}},
+		{Name: "xdotool", Args: []string{"getmouselocation", "--shell"}},
+	}
+	if len(f.calls) != len(want) {
+		t.Fatalf("calls=%+v", f.calls)
+	}
+	for i := range want {
+		if f.calls[i].Name != want[i].Name || strings.Join(f.calls[i].Args, "\x00") != strings.Join(want[i].Args, "\x00") {
+			t.Fatalf("call[%d]=%+v want=%+v", i, f.calls[i], want[i])
+		}
+	}
+}
+
+func TestX11AdapterInputBoundaryRejectsUnsafeValues(t *testing.T) {
+	a := NewX11Adapter(&x11FakeRunner{outputs: map[string][]X11CommandResult{}})
+	ctx := context.Background()
+	for _, test := range []struct {
+		name string
+		call func() error
+	}{
+		{"coordinate too large", func() error { return a.Move(ctx, x11CoordinateLimit+1, 0) }},
+		{"button zero", func() error { return a.Click(ctx, 0, 0, 0) }},
+		{"button six", func() error { return a.Click(ctx, 0, 0, 6) }},
+		{"key empty", func() error { return a.Key(ctx, "") }},
+		{"key option", func() error { return a.Key(ctx, "--help") }},
+		{"key shell punctuation", func() error { return a.Key(ctx, "ctrl+a;xdotool") }},
+		{"key whitespace", func() error { return a.Key(ctx, "ctrl a") }},
+		{"key nul", func() error { return a.Key(ctx, "Return\x00") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.call(); !errors.Is(err, ErrX11Input) {
+				t.Fatalf("err=%v", err)
+			}
+		})
+	}
+}
+
+func TestParseMouseLocationRejectsMalformedOutput(t *testing.T) {
+	if got, ok := parseMouseLocation("X=10 Y=20 SCREEN=0"); !ok || got != (X11Point{X: 10, Y: 20}) {
+		t.Fatalf("point=%+v ok=%v", got, ok)
+	}
+	for _, text := range []string{"X=10", "X=1 Y=2 X=3", "X=1000001 Y=2", "X=nope Y=2"} {
+		if _, ok := parseMouseLocation(text); ok {
+			t.Fatalf("malformed mouse output accepted: %q", text)
+		}
+	}
+}
+
 func TestX11AdapterRejectsUnsafeInputs(t *testing.T) {
 	a := NewX11Adapter(&x11FakeRunner{outputs: map[string][]X11CommandResult{}})
 	for _, test := range []struct {
