@@ -12,8 +12,8 @@
 
 1. `cmd/pc-agent/main_linux.go` 要求普通 Linux 账号运行，拒绝 root。常驻模式使用 `--keep`，按站号为每个网关维护独立 PID 锁和重试循环。
 2. `pcagent/keeper.go` 逐站发现 `gate.sock`、`gate-2.sock`、`gate-3.sock`。连接前先获得该站 PID 锁，连接结束释放锁。缺少套接字会结束当前发现周期，暂时拒绝会进入较长退避，普通断线按 10 秒、20 秒、40 秒逐步退避，最长 120 秒。
-3. `pcagent/status_linux.go` 只接受 `/run/compute/gate.sock` 或 `/run/workspace-compute/wsNN/gate(-2|-3).sock`。它拒绝路径穿越、符号链接祖先、非套接字、错误目录权限、root 属主、当前账号属主和不属于当前账号的目录组。
-4. `GateUID` 返回网关目录的预期对端 UID。拨号后通过 Linux `SO_PEERCRED` 核对实际 Unix 对端 UID。目录身份检查通过后，仍会拒绝对端进程替换或冒用。
+3. `pcagent/status_linux.go` 只接受 `/run/compute/gate.sock` 或 `/run/workspace-compute/wsNN/gate(-2|-3).sock`。它拒绝路径穿越、符号链接祖先、非套接字、错误目录权限、root 属主、当前账号属主和不属于当前账号的目录组。套接字还必须是单链接、`0660`，并且 UID/GID 与运行目录一致。
+4. `GateUID` 返回网关目录的预期对端 UID。拨号后通过 Linux `SO_PEERCRED` 核对实际 Unix 对端 UID。目录和套接字身份检查通过后，仍会拒绝对端进程替换或冒用。
 5. `pcagent/stream.go` 发送 `stream.pc`，收到网关确认后进入复用帧循环。空闲模式会在 30 分钟后结束，`--keep` 模式持续保留连接。断线、拒绝和取消都会关闭当前流并清理挂起请求。
 6. `cmd/station/native.go` 接收站端连接，维护 VM 状态和能力。`vm-agent` 负责 `vm.files.*`、`exec.*`、项目同步和 `vm.desktop.open`。`vm.desktop.open` 是桌面内回环网址控制请求，不是另一种连接命令。
 

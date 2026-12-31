@@ -4,6 +4,7 @@ package pcagent
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +25,40 @@ func TestValidateGatePathRejectsSymlinkedAncestor(t *testing.T) {
 	}
 	if err := validateGatePath(filepath.Join(link, "workspace", "gate.sock")); !errors.Is(err, ErrRefused) {
 		t.Fatalf("symlinked ancestor error = %v, want ErrRefused", err)
+	}
+}
+
+func TestValidateGateSocketRejectsWrongMode(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, "gate.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: name, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if err := os.Chmod(name, 0660); err != nil {
+		t.Fatal(err)
+	}
+	socket, err := os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Lstat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGateSocket(socket, dir); err != nil {
+		t.Fatalf("valid socket rejected: %v", err)
+	}
+	if err := os.Chmod(name, 0600); err != nil {
+		t.Fatal(err)
+	}
+	socket, err = os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(validateGateSocket(socket, dir), ErrRefused) {
+		t.Fatal("socket with private mode was accepted")
 	}
 }
 
