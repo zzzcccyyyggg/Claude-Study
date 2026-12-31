@@ -115,7 +115,26 @@ func summarize(m, reply proto.Msg) Traffic {
 		_ = m.Decode(&q)
 		_ = reply.Decode(&out)
 	}
-	return Traffic{Request: m.T, Response: reply.T, Op: q.Op, Entries: len(q.Entries), Items: len(out.Items), Offset: q.Offset, ID: m.ID}
+	return Traffic{Request: m.T, Response: reply.T, Op: auditOperation(m.T, q.Op), Entries: len(q.Entries), Items: len(out.Items), Offset: q.Offset, ID: m.ID}
+}
+
+// auditOperation keeps the small operation vocabulary useful for diagnostics
+// while preventing an unvalidated request field from becoming an audit log
+// sink. Unknown values are represented by a fixed marker. File names,
+// credentials and command arguments never belong in Traffic.
+func auditOperation(kind, op string) string {
+	if op == "" {
+		return ""
+	}
+	allowed := map[string][]string{
+		"sync.project": {"begin", "plan", "manifest", "want", "blob", "commit", "abort"},
+		"port":         {"list", "open", "close"},
+		"toolchain":    {"list", "add", "apt", "rm", "owner-apt-remove"},
+	}
+	if slices.Contains(allowed[kind], op) {
+		return op
+	}
+	return "unknown"
 }
 
 // This local fixture owns the PC side of the stream until EOF. It records
