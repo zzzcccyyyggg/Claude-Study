@@ -1,6 +1,8 @@
 package vmagent
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -168,13 +170,7 @@ func TestToolchainRunnerOptInUpdatesReceipts(t *testing.T) {
 	}
 }
 
-func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	runner := NewLinuxToolchainRunner()
+func TestLinuxToolchainRunnerAcceptsXZCatalogPin(t *testing.T) {
 	pins, err := vmproto.Catalog(runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
@@ -189,8 +185,19 @@ func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
 	if pin.ID == "" {
 		t.Fatal("catalog has no xz pin")
 	}
-	err = runner.InstallArchive(context.Background(), root, pin)
-	if err == nil || !strings.Contains(err.Error(), "xz extraction is intentionally disabled") {
+	if !supportedToolArchiveFormat(pin.Format) {
+		t.Fatalf("catalog format %q is not supported", pin.Format)
+	}
+	if runtime.GOOS == "linux" {
+		t.Skip("catalog URL download is intentionally not part of the offline test suite")
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = NewLinuxToolchainRunner().InstallArchive(context.Background(), root, pin)
+	if err == nil || !strings.Contains(err.Error(), "requires a Linux guest") {
 		t.Fatalf("error=%v", err)
 	}
 }
@@ -283,6 +290,50 @@ func TestArchiveMemberRejectsTraversal(t *testing.T) {
 	}
 	if rel, ok := archiveMember("go/bin/tool", "go"); !ok || rel != "bin/tool" {
 		t.Fatalf("valid member: %q %v", rel, ok)
+	}
+}
+
+func TestExtractTarReaderRejectsLinksAndOversizedMembers(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = root.Mkdir("stage", 0700); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	if err = tw.WriteHeader(&tar.Header{Name: "go/bin/node", Mode: 0755, Size: 4, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tw.Write([]byte("node")); err != nil {
+		t.Fatal(err)
+	}
+	if err = tw.WriteHeader(&tar.Header{Name: "go/link", Mode: 0777, Typeflag: tar.TypeSymlink, Linkname: "bin/node"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pin := vmproto.ToolchainPin{Root: "go"}
+	if err = extractTarReader(root, tar.NewReader(bytes.NewReader(archive.Bytes())), pin, "stage"); err == nil || !strings.Contains(err.Error(), "unsupported tar member type") {
+		t.Fatalf("link error=%v", err)
+	}
+	if got, readErr := root.ReadFile("stage/bin/node"); readErr != nil || string(got) != "node" {
+		t.Fatalf("regular member=%q err=%v", got, readErr)
+	}
+
+	var oversized bytes.Buffer
+	tw = tar.NewWriter(&oversized)
+	if err = tw.WriteHeader(&tar.Header{Name: "go/too-large", Mode: 0600, Size: toolExtractLimit + 1, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = extractTarReader(root, tar.NewReader(bytes.NewReader(oversized.Bytes())), pin, "stage"); err == nil || !strings.Contains(err.Error(), "expanded tool archive is too large") {
+		t.Fatalf("size error=%v", err)
 	}
 }
 

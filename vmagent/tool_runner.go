@@ -37,12 +37,14 @@ type ToolchainRunner interface {
 type LinuxToolchainRunner struct {
 	HTTP    *http.Client
 	AptPath string
+	XZPath  string
 }
 
 func NewLinuxToolchainRunner() *LinuxToolchainRunner {
 	return &LinuxToolchainRunner{
 		HTTP:    &http.Client{Timeout: 20 * time.Minute},
 		AptPath: "/usr/bin/apt-get",
+		XZPath:  "/usr/bin/xz",
 	}
 }
 
@@ -94,8 +96,8 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 	if !fixed {
 		return errors.New("toolchain pin is not in the embedded catalog")
 	}
-	if pin.Root == "" || strings.ContainsRune(pin.Root, 0) || pin.Format != "tar.gz" && pin.Format != "zip" {
-		return fmt.Errorf("unsupported archive format %q (xz extraction is intentionally disabled)", pin.Format)
+	if pin.Root == "" || strings.ContainsRune(pin.Root, 0) || !supportedToolArchiveFormat(pin.Format) {
+		return fmt.Errorf("unsupported archive format %q", pin.Format)
 	}
 	if runtime.GOOS != "linux" {
 		return errors.New("real tool installation requires a Linux guest")
@@ -147,6 +149,8 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 	var extractErr error
 	if pin.Format == "tar.gz" {
 		extractErr = extractTarGz(root, tmp, pin, stage)
+	} else if pin.Format == "tar.xz" {
+		extractErr = r.extractTarXZ(ctx, root, tmp, pin, stage)
 	} else {
 		extractErr = extractZip(root, tmp, pin, stage)
 	}
@@ -154,6 +158,10 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 		return extractErr
 	}
 	return replaceToolDirectory(root, stage, target, backup)
+}
+
+func supportedToolArchiveFormat(format string) bool {
+	return format == "tar.gz" || format == "tar.xz" || format == "zip"
 }
 
 // replaceToolDirectory swaps a fully extracted staging directory into place.
@@ -311,7 +319,52 @@ func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin, base 
 		return err
 	}
 	defer gz.Close()
-	tarReader := tar.NewReader(gz)
+	return extractTarReader(root, tar.NewReader(gz), pin, base)
+}
+
+// extractTarXZ streams a guest-local xz process into the same tar reader used
+// by gzip archives. The executable and argument vector are fixed, and no
+// shell is involved. Keeping the compressed stream on stdout avoids writing a
+// second untrusted temporary archive to the guest filesystem.
+func (r *LinuxToolchainRunner) extractTarXZ(ctx context.Context, root *os.Root, archive string, pin vmproto.ToolchainPin, base string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	xzPath := r.XZPath
+	if xzPath == "" {
+		xzPath = "/usr/bin/xz"
+	}
+	if !filepath.IsAbs(xzPath) {
+		return errors.New("xz executable path must be absolute")
+	}
+	archivePath := filepath.Join(root.Name(), filepath.FromSlash(archive))
+	cmd := exec.CommandContext(ctx, xzPath, "-dc", "--", archivePath)
+	cmd.Stderr = io.Discard
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	extractErr := extractTarReader(root, tar.NewReader(stdout), pin, base)
+	if extractErr != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if extractErr != nil {
+		return extractErr
+	}
+	if waitErr != nil {
+		return fmt.Errorf("xz: %w", waitErr)
+	}
+	return nil
+}
+
+func extractTarReader(root *os.Root, tarReader *tar.Reader, pin vmproto.ToolchainPin, base string) error {
 	var total int64
 	for {
 		h, e := tarReader.Next()
@@ -334,6 +387,9 @@ func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin, base 
 				return e
 			}
 		case tar.TypeReg:
+			if h.Size < 0 || h.Size > toolExtractLimit || total > toolExtractLimit-h.Size {
+				return errors.New("expanded tool archive is too large")
+			}
 			if e = writeToolMember(root, base, rel, h.FileInfo().Mode(), tarReader, &total); e != nil {
 				return e
 			}

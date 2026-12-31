@@ -4,7 +4,7 @@
 
 **本例只操作合成安装记录。** 每个临时站点首次建盘时有 `go@1.26` 和 `jq` 两项记录，与离线面板示例一致。回执带 `fixture: true`。没有实际下载、解包、执行包管理器或修改宿主机。`可安装` 表示客机清单列有该版本，不能据此确认安装包已存在或下载源可达。
 
-客机代码现在提供显式注入的 `vmagent.ToolchainRunner` 边界。默认入口仍不注入 runner，因此上面的离线行为和安全承诺不变。只有在客机命名空间内主动安装 `vmagent.NewLinuxToolchainRunner()` 后，`add`/`apt` 才会产生副作用。该 runner 使用固定 `apt-get` 参数、HTTPS 清单 URL 和 SHA-256 校验，要求绝对且非世界可写的 guest root，归档先在 staging 目录完成校验再原子替换旧安装，只解包到私有工具目录并拒绝链接、绝对路径和 `..` 成员。它当前支持 `tar.gz` 与 `zip`，`tar.xz`、真实下载源、VM 长时间运行和桌面接线仍需实机核对。
+客机代码现在提供显式注入的 `vmagent.ToolchainRunner` 边界。默认入口仍不注入 runner，因此上面的离线行为和安全承诺不变。只有在客机命名空间内主动安装 `vmagent.NewLinuxToolchainRunner()` 后，`add`/`apt` 才会产生副作用。该 runner 使用固定 `apt-get` 参数、HTTPS 清单 URL 和 SHA-256 校验，要求绝对且非世界可写的 guest root，归档先在 staging 目录完成校验再原子替换旧安装，只解包到私有工具目录并拒绝链接、绝对路径和 `..` 成员。它现在支持 `tar.gz`、`zip` 和 `tar.xz`。`tar.xz` 在 Linux 客机内通过固定的 `/usr/bin/xz -dc -- <archive>` 参数流式交给 Go tar reader，不经过 shell，保留成员路径、类型和展开大小限制。真实下载源、VM 长时间运行和桌面接线仍需实机核对。
 
 ## 按原始命令逐步复测
 
