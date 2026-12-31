@@ -116,3 +116,9 @@ func TestStatusJSONIsStable(t *testing.T) {
 		t.Fatal(string(got), err)
 	}
 }
+
+func TestFixedTaskCatalogue(t *testing.T) {
+	if len(fixedTasks) != 34 || fixedTasks[0] != "自检" || fixedTasks[len(fixedTasks)-1] != "语音转文字" {
+		t.Fatalf("unexpected task catalogue %d", len(fixedTasks))
+	}
+}

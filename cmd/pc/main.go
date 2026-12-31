@@ -165,6 +165,8 @@ func selectStation(slot int) error {
 	return os.WriteFile(p, []byte(strconv.Itoa(slot)+"\n"), 0600)
 }
 
+var fixedTasks = []string{"自检", "工具自检", "文件校验", "ZIP打包", "ZIP解包", "表格概览", "表格统计", "表格转Excel", "表格查询", "图片改尺寸", "图片转格式", "图片裁剪", "图片放大", "图片批量", "OCR文字识别", "文档转Word", "文档转PDF", "PDF合并", "PDF拆分", "PDF转图片", "视频信息", "视频抽帧", "视频截取", "视频转码", "视频预览", "视频缩略图", "视频拼接", "提取音频", "按剪辑单渲染", "字幕直显", "加字幕", "响度统一", "音频切分", "语音转文字"}
+
 func toolRequest(args []string) (vmproto.ToolchainRequest, error) {
 	if len(args) == 0 {
 		return vmproto.ToolchainRequest{}, errors.New("toolchain 需要子命令")
@@ -269,6 +271,16 @@ func run(args []string) error {
 			fmt.Printf("%v\t%v\n", row["slot"], row["label"])
 		}
 		return nil
+	}
+	if args[0] == "tasks" {
+		if len(args) != 1 {
+			return errors.New("用法：pc tasks")
+		}
+		if jsonOut {
+			return json.NewEncoder(os.Stdout).Encode(fixedTasks)
+		}
+		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
+		return err
 	}
 	c, err := connect(socketPath())
 	if err != nil {

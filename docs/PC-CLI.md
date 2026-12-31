@@ -8,6 +8,7 @@
 
 ```sh
 pc status
+pc tasks
 pc --json status
 pc 站
 pc 用 2
@@ -25,6 +26,8 @@ pc toolchain apt --组 基础
 套接字默认是 `/run/compute/gate.sock`，也可以用 `PC_SOCKET` 或 `COMPUTE_GATE_SOCKET` 指定绝对路径。`pc 用 N` 把当前站号保存到用户状态目录。Linux 默认是 `~/.local/state/pc/station`，目录和文件使用私有权限。
 
 `toolchain` 会提交固定版本和 SHA-256，随后读取 `exec.read` 直到任务结束。工具包是否可用仍由 VM 代理和策略决定，离线环境会按原错误返回。`port` 只管理虚拟机回环端口，不能监听主机端口。
+
+`tasks` 输出 34 项固定任务清单，不会启动算力站。
 
 ## 边界
 
