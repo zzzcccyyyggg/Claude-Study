@@ -217,6 +217,10 @@ func readTool(c *client, job proto.ActiveJob) (string, int, error) {
 		if err != nil {
 			return "", 1, err
 		}
+		if out.Offset != off || out.Offset < 0 || out.Next < out.Offset ||
+			out.Next-out.Offset != int64(len(out.Data)) || out.Next-off > int64(maxRead) {
+			return "", 1, errors.New("工具链分段偏移无效")
+		}
 		text.Write(out.Data)
 		off = out.Next
 		if out.Done {

@@ -95,6 +95,26 @@ func TestReadToolOutput(t *testing.T) {
 	}
 }
 
+func TestReadToolRejectsOffsetDrift(t *testing.T) {
+	a, b := net.Pipe()
+	go func() {
+		defer b.Close()
+		m, err := proto.ReadMsg(b)
+		if err != nil {
+			return
+		}
+		body := vmproto.ExecOutput{Offset: 1, Next: 2, Data: []byte("x"), Done: true,
+			Exit: &vmproto.ExecExit{ID: "vm-job", Code: 0}}
+		r, _ := proto.NewMsg("reply", m.ID, body)
+		_ = proto.WriteMsg(b, r)
+	}()
+	c := &client{conn: a}
+	defer c.close()
+	if _, _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
+		t.Fatal("accepted a shifted tool output")
+	}
+}
+
 func TestSelectStationUsesPrivateState(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", d)
