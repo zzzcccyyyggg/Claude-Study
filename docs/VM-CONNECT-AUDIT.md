@@ -35,6 +35,8 @@
 
 `GeneratePairingMaterial` 产生 OpenSSH `OPENSSH PRIVATE KEY` ed25519 私钥、标准公钥行和 `SHA256:` 指纹。该实现不会写文件、调用 `ssh-keygen`、改动 `authorized_keys` 或启动 sshd。真实流程仍需把 `pair-file` 的私钥只交给目标电脑，由网关提交 `pair` 首帧，root 侧登记单元核对请求、替换长期钥匙并删除一次性记录。仓库中的材料库提供格式和拒绝条件证据，不能替代这条跨机器事务链。
 
+`pcagent.BuildDeploymentIdentity` 和 `BuildPairingBundle` 现在把生成的公钥指纹、一次性 `authorized_keys` 行、精确 `gate.sock` 路由和调用方提供的 token 摘要绑定在一个本地 bundle 中。bundle 只返回内存材料，`MarshalIdentity` 只写摘要和公开元数据，不会把 token 或私钥放进身份清单。它适合接入显式安装事务或测试 fake，仍不写系统文件、不启动 sshd、不执行 SSH，也不证明远端已经拥有该身份。
+
 ## `vm connect` 的边界
 
 - 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。

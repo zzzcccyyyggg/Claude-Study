@@ -42,6 +42,74 @@ type PairingMaterial struct {
 	Fingerprint string
 }
 
+// PairingBundle is the local handoff between the recovered pair-file output,
+// the one-time authorized_keys line and the pc-agent deployment manifest.
+// It contains no open connection and does not write any of its fields. The
+// caller still owns protecting PrivateKey and delivering the bundle.
+type PairingBundle struct {
+	Material      PairingMaterial
+	AuthorizedKey string
+	Identity      DeploymentIdentity
+}
+
+// BuildDeploymentIdentity binds generated public-key material to one exact
+// installed gate route and a caller-held token. Only the token digest is kept
+// in the returned identity. This is a local construction helper and never
+// writes the identity file or performs SSH.
+func BuildDeploymentIdentity(material PairingMaterial, socket string, token []byte, expiry *time.Time) (DeploymentIdentity, error) {
+	var out DeploymentIdentity
+	if !ValidGateSocketRoute(socket) || !pairingIDPattern.MatchString(material.PairID) || len(token) == 0 {
+		return out, errPairing
+	}
+	kind, blob, err := parsePublicKey(material.PublicKey)
+	if err != nil || kind != SSHEd25519 {
+		return out, errPairing
+	}
+	fingerprint := "SHA256:" + base64.RawStdEncoding.EncodeToString(sha256Bytes(blob))
+	if material.Fingerprint != fingerprint {
+		return out, errPairing
+	}
+	var expiresAt string
+	if expiry != nil {
+		if expiry.IsZero() {
+			return out, errPairing
+		}
+		expiresAt = expiry.UTC().Format(time.RFC3339)
+	}
+	sum := sha256.Sum256(token)
+	out = DeploymentIdentity{
+		Version:        DeploymentIdentityVersion,
+		Socket:         socket,
+		PairID:         material.PairID,
+		KeyFingerprint: fingerprint,
+		TokenSHA256:    fmt.Sprintf("%x", sum[:]),
+		ExpiresAt:      expiresAt,
+	}
+	if err := out.validateShape(); err != nil {
+		return DeploymentIdentity{}, err
+	}
+	return out, nil
+}
+
+// BuildPairingBundle creates all local pairing artifacts as one validated
+// unit. It remains an offline material library. The authorized_keys line and
+// identity are returned for an explicit installer transaction to consume.
+func BuildPairingBundle(pairID, socket string, token []byte, expiry *time.Time, random io.Reader) (PairingBundle, error) {
+	material, err := GeneratePairingMaterial(pairID, random)
+	if err != nil {
+		return PairingBundle{}, err
+	}
+	authorizedKey, err := PairAuthorizedKeyLine(pairID, material.PublicKey, expiry)
+	if err != nil {
+		return PairingBundle{}, err
+	}
+	identity, err := BuildDeploymentIdentity(material, socket, token, expiry)
+	if err != nil {
+		return PairingBundle{}, err
+	}
+	return PairingBundle{Material: material, AuthorizedKey: authorizedKey, Identity: identity}, nil
+}
+
 // GeneratePairingMaterial creates an ed25519 key in the same wire format used
 // by ssh-keygen. The caller supplies pairID and may inject a deterministic
 // reader for tests. A nil reader uses crypto/rand.Reader.

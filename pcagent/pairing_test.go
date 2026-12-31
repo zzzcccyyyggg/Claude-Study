@@ -116,3 +116,62 @@ func TestAuthorizedKeyParserRejectsTampering(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPairingBundleBindsMaterialAndIdentity(t *testing.T) {
+	token := []byte("one-time-installer-token")
+	expires := time.Date(2032, 4, 5, 6, 7, 8, 0, time.FixedZone("test", 8*60*60))
+	bundle, err := BuildPairingBundle(
+		"0123456789abcdef",
+		"/run/workspace-compute/ws01/gate.sock",
+		token,
+		&expires,
+		bytes.NewReader(bytes.Repeat([]byte{0x2a}, 64)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Material.PairID != bundle.Identity.PairID || bundle.Material.Fingerprint != bundle.Identity.KeyFingerprint {
+		t.Fatalf("material and identity diverged: material=%+v identity=%+v", bundle.Material, bundle.Identity)
+	}
+	if err := ValidatePairAuthorizedKeyLine(bundle.AuthorizedKey, bundle.Material.PairID, expires.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := bundle.Identity.ValidateForSocket(bundle.Identity.Socket, expires.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !bundle.Identity.VerifyToken(token) || bundle.Identity.VerifyToken([]byte("wrong-token")) {
+		t.Fatal("identity token binding failed")
+	}
+	raw, err := MarshalIdentity(bundle.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, token) || bytes.Contains(raw, bundle.Material.PrivateKey) {
+		t.Fatal("identity serialized secret material")
+	}
+}
+
+func TestBuildPairingBundleRejectsInvalidBindingInputs(t *testing.T) {
+	material, err := GeneratePairingMaterial("0123456789abcdef", bytes.NewReader(bytes.Repeat([]byte{0x31}, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		mat    PairingMaterial
+		socket string
+		token  []byte
+		expiry *time.Time
+	}{
+		{name: "route", mat: material, socket: "/tmp/gate.sock", token: []byte("token")},
+		{name: "empty token", mat: material, socket: "/run/workspace-compute/ws01/gate.sock"},
+		{name: "fingerprint", mat: PairingMaterial{PairID: material.PairID, PublicKey: material.PublicKey, Fingerprint: "SHA256:wrong"}, socket: "/run/workspace-compute/ws01/gate.sock", token: []byte("token")},
+		{name: "zero expiry", mat: material, socket: "/run/workspace-compute/ws01/gate.sock", token: []byte("token"), expiry: new(time.Time)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := BuildDeploymentIdentity(test.mat, test.socket, test.token, test.expiry); err == nil {
+				t.Fatal("invalid binding accepted")
+			}
+		})
+	}
+}
