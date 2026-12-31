@@ -54,11 +54,14 @@ func OpenPortState(o OpenPortObservation) string {
 // OpenPortFixture is available to tests only through a direct Go call.
 // Occupied is the pre-change inventory. Frames describe the resulting state,
 // starting immediately and sampled at one-second intervals on the model clock.
+// RevokeFailed simulates failure while removing a port that is no longer in
+// the requested set. The old set remains published for audit and retry.
 type OpenPortFixture struct {
 	SSHPort         int                           `json:"sshPort"`
 	Occupied        []int                         `json:"occupied"`
 	ScanFailed      bool                          `json:"scanFailed"`
 	UnitConflict    bool                          `json:"unitConflict"`
+	RevokeFailed    bool                          `json:"revokeFailed"`
 	ReconcileFailed bool                          `json:"reconcileFailed"`
 	Frames          []map[int]OpenPortObservation `json:"frames"`
 }
@@ -199,6 +202,13 @@ func (m *Manager) SetOpenPortsWithFixture(id string, raw []byte, q OpenPortFixtu
 	}
 	if err = m.checkOpenPorts(u, req, q); err != nil {
 		return empty, err
+	}
+	if q.RevokeFailed {
+		for _, p := range u.openPorts.request.Ports {
+			if !slices.Contains(req.Ports, p) {
+				return empty, openPortFailed()
+			}
+		}
 	}
 	next := openPortSet{request: req}
 	if err = next.reconcile(u, q); err != nil {

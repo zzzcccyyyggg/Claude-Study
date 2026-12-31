@@ -28,11 +28,11 @@
 
 ## 状态与回滚
 
-`Manager.SetOpenPortsJSON` 将整份请求校验、冲突核对及提交放在同一把管理器锁内。任何一步失败都会保留原端口、原别名和原状态。`Manager.OpenPortStatus` 返回一份独立副本。`Manager.OpenPortsList` 按分区编号排序，省略已拆除和无配置的分区，不包含别名。
+`Manager.SetOpenPortsJSON` 将整份请求校验、冲突核对及提交放在同一把管理器锁内。任何一步失败都会保留原端口、原别名和原状态。替换或清空时如果旧端口的撤销步骤失败，合成观察 `OpenPortFixture.RevokeFailed` 会返回步骤失败并保留旧白名单，便于重试和审计。只保留原端口的别名更新不触发撤销。`Manager.OpenPortStatus` 返回一份独立副本。`Manager.OpenPortsList` 按分区编号排序，省略已拆除和无配置的分区，不包含别名。
 
 默认情形下，活动分区返回 `listening`，停机后为 `stopped`，重新启动后恢复。保留目录拆除时，状态投影会隐藏端口与别名，原编号继续保留。完全释放后，即使重新分配同一编号，也从空白名单开始。
 
-Go 测试可调用 `Manager.SetOpenPortsWithFixture` 提供合成占用、步骤失败或多次观察。测试观察只在当前生命周期阶段生效，下一次启动会重新采用默认状态。只读判定函数 `OpenPortState` 按下表顺序匹配。
+Go 测试可调用 `Manager.SetOpenPortsWithFixture` 提供合成占用、撤销失败、步骤失败或多次观察。测试观察只在当前生命周期阶段生效，下一次启动会重新采用默认状态。只读判定函数 `OpenPortState` 按下表顺序匹配。
 
 | 合成观察 | 状态 |
 | --- | --- |

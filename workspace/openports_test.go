@@ -183,9 +183,14 @@ func TestOpenPortConflictRollback(t *testing.T) {
 		{OpenPortFixture{SSHPort: 8100}, 3},
 		{OpenPortFixture{ScanFailed: true}, 6},
 		{OpenPortFixture{UnitConflict: true}, 6},
+		{OpenPortFixture{RevokeFailed: true}, 6},
 		{OpenPortFixture{ReconcileFailed: true}, 6},
 	} {
-		_, err = m.SetOpenPortsWithFixture(id, []byte(`{"ports":[8100,8101],"names":{"8100":"变化"}}`), tc.q)
+		body := []byte(`{"ports":[8100,8101],"names":{"8100":"变化"}}`)
+		if tc.q.RevokeFailed {
+			body = []byte(`{"ports":[8101],"names":{"8101":"变化"}}`)
+		}
+		_, err = m.SetOpenPortsWithFixture(id, body, tc.q)
 		requireOpenError(t, err, tc.code)
 		s, err := m.OpenPortStatus(id)
 		if err != nil || !reflect.DeepEqual(s, original) {
@@ -194,6 +199,14 @@ func TestOpenPortConflictRollback(t *testing.T) {
 	}
 	if _, err = m.SetOpenPortsWithFixture(id, raw, OpenPortFixture{Occupied: []int{8100}, ScanFailed: true}); err != nil {
 		t.Fatal("rechecked retained number", err)
+	}
+	// A replacement that retains every old port has no revocation step and
+	// can still update its aliases while the synthetic cleanup is unavailable.
+	if _, err = m.SetOpenPortsWithFixture(id, []byte(`{"ports":[8100],"names":{"8100":"新名称"}}`), OpenPortFixture{RevokeFailed: true}); err != nil {
+		t.Fatal("alias-only update should not revoke", err)
+	}
+	if got, err := m.OpenPortStatus(id); err != nil || got.OpenPortNames["8100"] != "新名称" {
+		t.Fatal(got, err)
 	}
 	for _, p := range []int{0, 22, 1023, 1719, 2222, 5901, 6768, 7768, 8768, 9768, 10899, 15001, 26775, 33890, 35999, 65536} {
 		_, err = m.SetOpenPortsJSON(id, []byte(fmt.Sprintf(`{"ports":[%d]}`, p)))
