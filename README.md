@@ -1,10 +1,16 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.4-offline**　[项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
+**v0.1.5-offline**　[项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
+
+## 这版的结论
+
+当前仓库已经形成一套可复测的三区离线复原版。微信通信区、隔离区与助手队列、算力站协议和文件传输可以用合成输入连续跑通，源码、Windows 体验包、Linux 主机目录安装演练和验收脚本都在仓库中。
+
+这仍然不是可以直接交付给真实用户的安装包。真实微信桌面、外部助手、跨机配对、系统账号与服务、真实内置虚拟机、外部工具链和 Windows 安装生命周期都列在 [TODO.md](TODO.md) 中，未用离线回放代替实机证据。
 
 ## 打开本机面板
 
@@ -45,6 +51,7 @@ flowchart LR
 | 跑完整的离线联调 | `python scripts/three_zones.py --all` | 79 组，5,990 次交互，279 个外层会话 |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 检查源码和跨平台构建 | `python scripts/check.py` | 单元测试、静态检查、Windows x64 与 Linux amd64 / arm64 构建 |
+| 检查算力站跨进程接线 | `python scripts/four_process_smoke.py` | POSIX 上临时启动 `compute-gate`、`station`、`vm-agent` 并核对状态与查单。Windows 会明确跳过 |
 
 [79 组场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
 
