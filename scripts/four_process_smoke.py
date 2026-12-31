@@ -131,7 +131,10 @@ def write_fixture(path: Path) -> None:
         "Workload": workload,
     }
     vm_fixture = {
-        "FileMux": False,
+        # station always wraps guest-handles in mux.Session.  The VM side must
+        # select the matching control stream, even though this smoke does not
+        # open a file stream.
+        "FileMux": True,
         "desktop": {
             "Host": {"MemoryMB": 8192, "CPUCount": 8, "DiskBytes": 0, "FreeBytes": 64 * 1024**3, "HasDisk": True},
             "Region": {"timezone": "Asia/Shanghai", "locale": "zh-CN"},
@@ -215,7 +218,7 @@ def run(args: argparse.Namespace) -> dict:
             station = subprocess.Popen(
                 [str(binaries["station"]), "-offline-stdio", str(root), "-", "-guest-handles", str(guest_read), str(station_write)],
                 cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                close_fds=True, pass_fds=(station_guest_in, guest_out), bufsize=0,
+                close_fds=True, pass_fds=(guest_read, station_write), bufsize=0,
             )
             processes.append(station)
             os.close(guest_read)
