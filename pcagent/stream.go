@@ -11,6 +11,28 @@ import (
 
 var ErrNotReady = errors.New("算力站流连接暂未就绪")
 
+// openStream performs one identity-checked stream attempt. The caller owns a
+// successful connection and must call the returned stop function after the
+// stream ends. Keeping the cancellation hook alive for the whole stream lets
+// an idle expiry interrupt a blocked mux read.
+func openStream(ctx context.Context, name string, uid uint32, dial dialLocal) (net.Conn, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	conn, err := dial(ctx, name, uid)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	err = streamHandshake(conn)
+	if err != nil {
+		stop()
+		_ = conn.Close()
+		return nil, func() {}, err
+	}
+	return conn, func() { stop() }, nil
+}
+
 func streamHandshake(c net.Conn) error {
 	if err := c.SetDeadline(time.Now().Add(70 * time.Second)); err != nil {
 		return err
@@ -59,15 +81,11 @@ func run(parent context.Context, name string, uid uint32, idle time.Duration, di
 	connected := false
 	delay := time.Second
 	for ctx.Err() == nil {
-		conn, err := dial(ctx, name, uid)
+		conn, stop, err := openStream(ctx, name, uid, dial)
 		if err == nil {
-			stop := context.AfterFunc(ctx, func() { conn.Close() })
-			err = streamHandshake(conn)
-			if err == nil {
-				connected = true
-				delay = time.Second
-				_ = serveWorkspace(activeConn{Conn: conn, activity: a}, a, PortIdleTimeout)
-			}
+			connected = true
+			delay = time.Second
+			_ = serveWorkspace(activeConn{Conn: conn, activity: a}, a, PortIdleTimeout)
 			stop()
 			conn.Close()
 		}
