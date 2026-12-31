@@ -895,16 +895,14 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		delete(z.pairs.byID, z.comm)
 		return row{"action": "unlinked"}, nil
 	case "link":
-		before, _ := z.manager.Get(z.comm)
-		if e := z.manager.EnableLink(z.comm); e != nil {
-			return nil, e
-		}
-		if e := z.manager.Pair(z.comm); e != nil {
-			// A rejected one-step request has no history record, so it
-			// cannot leave behind a new grant for the next background scan.
-			if !z.legacyPair && before.Link != nil && !before.Link.Enabled {
-				_ = z.manager.DisableLink(z.comm)
+		if z.legacyPair {
+			if e := z.manager.EnableLink(z.comm); e != nil {
+				return nil, e
 			}
+			if e := z.manager.Pair(z.comm); e != nil {
+				return nil, e
+			}
+		} else if e := z.manager.ConnectLink(z.comm); e != nil {
 			return nil, e
 		}
 		z.prunePairs()

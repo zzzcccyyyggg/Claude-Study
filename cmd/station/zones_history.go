@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 28
+const zoneRevision = 29
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -41,6 +41,7 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 29 tracks observed communication services separately from pairing.
 	// Revision 28 binds recursive downloads to the selected extraction and its private turn.
 	// Revision 27 preserves first-seen media timestamps, reports unavailable
 	// nested file mentions, and allows successive ZIP result selections.
@@ -129,6 +130,12 @@ func (h *zoneHistory) checkpoint() (row, error) {
 // Rebuild from recorded outcomes. Never resubmit work or reopen
 // station directories while restoring a transcript.
 func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
+	return restoreZonesChecked(ctx, blob, nil)
+}
+
+// A full backup carries both the transcript and the old native projection.
+// Validate them together before converting the final old channel bindings.
+func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSession) bool) (*zoneSession, error) {
 	if len(blob) <= 32 || len(blob) > historyWireLimit+32 || [32]byte(blob[:32]) != sha256.Sum256(blob[32:]) {
 		return nil, errRestore
 	}
@@ -201,6 +208,21 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 	currentV26 := h.SeedRevision >= 26
 	currentV27 := h.SeedRevision >= 27
 	currentV28 := h.SeedRevision >= 28
+	currentV29 := h.SeedRevision >= 29
+	// A failed old port move could leave paired=true. Validate old results
+	// with their original semantics, but do not use that route after replay.
+	var finishLegacy func() bool
+	if !currentV29 && len(h.Events) > 0 && h.Events[0].Revision < 29 {
+		finishLegacy = z.manager.BeginLegacyOrcaReplay()
+	}
+	upgradeOrca := func() {
+		if finishLegacy != nil {
+			if finishLegacy() {
+				z.refreshBindings()
+			}
+			finishLegacy = nil
+		}
+	}
 	currentStationPolicy := h.SeedRevision >= 17
 	currentFiles := h.SeedRevision >= 14
 	readings := h.StationPolls
@@ -222,7 +244,8 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 			currentV22 && rec.Revision < 22 ||
 			currentV23 && rec.Revision < 23 || currentV24 && rec.Revision < 24 ||
 			currentV25 && rec.Revision < 25 || currentV26 && rec.Revision < 26 ||
-			currentV27 && rec.Revision < 27 || currentV28 && rec.Revision < 28 ||
+			currentV27 && rec.Revision < 27 || currentV28 && rec.Revision < 28 || currentV29 && rec.Revision < 29 ||
+			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
 			return nil, errRestore
@@ -271,6 +294,10 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.legacyV25 = !currentV26
 		currentV27 = rec.Revision >= 27
 		z.legacyV26 = !currentV27
+		currentV29 = rec.Revision >= 29
+		if currentV29 {
+			upgradeOrca()
+		}
 		currentV28 = rec.Revision >= 28
 		z.legacyV27 = !currentV28
 		z.legacyCommands = !rec.Dispatch
@@ -421,6 +448,11 @@ func restoreZones(ctx context.Context, blob []byte) (*zoneSession, error) {
 		z.close()
 		return nil, e
 	}
+	if verify != nil && !verify(z) {
+		z.close()
+		return nil, errHostTree
+	}
+	upgradeOrca()
 	return z, nil
 }
 
@@ -627,4 +659,23 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		return pcReply("selected", z.work, q.Slot, 0, choice.useText(q.Slot)), nil
 	}
 	return result, err
+}
+
+// Old replies never included forwarder observations. Reject attempts to
+// label one of the new inputs as an event with the former semantics.
+func observedOrcaRequest(q zoneInput) bool {
+	if q.Op != "admin" || q.Admin == nil || len(q.Admin.Argv) == 0 || len(q.Admin.Payload) == 0 {
+		return false
+	}
+	switch q.Admin.Argv[0] {
+	case "orcalink":
+		return true
+	case "start", "stop", "set-port":
+		var v map[string]json.RawMessage
+		if json.Unmarshal(q.Admin.Payload, &v) != nil {
+			return true
+		}
+		return v["forwarderFault"] != nil || v["observeLinks"] != nil || v["linkInventory"] != nil
+	}
+	return false
 }

@@ -19,11 +19,17 @@ type PortMigration struct {
 	Changed bool       `json:"-"`
 }
 
+type PortLinkUpdate struct {
+	Touched    []string     `json:"touched"`
+	Reconciled FWLinkReport `json:"reconciled"`
+}
+
 type PortChange struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
-	Port    int    `json:"port"`
-	Changed bool   `json:"-"`
+	LinkUpdate *PortLinkUpdate `json:"linkUpdate,omitempty"`
+	ID         string          `json:"id"`
+	State      string          `json:"state"`
+	Port       int             `json:"port"`
+	Changed    bool            `json:"-"`
 }
 
 func (m *Manager) PortGroup() int {
@@ -70,6 +76,8 @@ type portFixture struct {
 	reserved, occupied []int
 	listenersAfter     []int
 	failID, failStep   string
+	forwarderFault     string
+	observeLinks       bool
 }
 
 func (m *Manager) portFixture(raw []byte, migrate bool) (portFixture, error) {
@@ -87,8 +95,13 @@ func (m *Manager) portFixture(raw []byte, migrate bool) (portFixture, error) {
 			fields["reservedPorts"] = &q.reserved
 			fields["failID"] = &q.failID
 		}
-		if _, e := requestFields(raw, fields); e != nil {
-			return q, e
+		if !migrate {
+			fields["forwarderFault"] = &q.forwarderFault
+			fields["observeLinks"] = &q.observeLinks
+		}
+		seen, e := requestFields(raw, fields)
+		if e != nil || seen["forwarderFault"] && !oneOfCommandWords(q.forwarderFault, "write", "conflict", "reload", "restart") || (q.forwarderFault != "" && q.failStep != "") {
+			return q, ErrInvalid
 		}
 	}
 	if q.group < 0 || q.group > 3 {
@@ -220,6 +233,10 @@ func (m *Manager) changePort(id string, port int, q portFixture) (PortChange, er
 	if e := m.rejectPort(id, port, q); e != nil {
 		return PortChange{}, e
 	}
+	if q.forwarderFault != "" && u.Role != Work {
+		return PortChange{}, ErrInvalid
+	}
+	prior := m.wantedLinkRules()
 	running := u.State == "running"
 	old := u.Port
 	if running {
@@ -246,7 +263,7 @@ func (m *Manager) changePort(id string, port int, q portFixture) (PortChange, er
 			if step == "单元文件冲突" {
 				message = "已有同名文件不是本系统生成的，不覆盖"
 			}
-			return PortChange{id, u.State, port, true}, &SetupError{6, step, message}
+			return PortChange{ID: id, State: u.State, Port: port, Changed: true}, &SetupError{6, step, message}
 		}
 		switch step {
 		case "停止服务":
@@ -260,10 +277,13 @@ func (m *Manager) changePort(id string, port int, q portFixture) (PortChange, er
 	} else {
 		u.move("stopped")
 	}
-	for _, c := range m.records {
-		if c.Target == id && c.targetGeneration == u.generation && c.Link != nil && c.Link.Enabled && c.State != "destroyed" {
-			c.Link.Paired = false
+	touched := m.targetPortChanged(id, q.forwarderFault, nil)
+	change := PortChange{ID: id, State: u.State, Port: port, Changed: true}
+	if q.observeLinks || len(touched) != 0 {
+		report, _ := m.reconcileLinks(LinkReconcileInput{Current: prior})
+		if q.observeLinks {
+			change.LinkUpdate = &PortLinkUpdate{Touched: touched, Reconciled: report}
 		}
 	}
-	return PortChange{id, u.State, port, true}, nil
+	return change, nil
 }

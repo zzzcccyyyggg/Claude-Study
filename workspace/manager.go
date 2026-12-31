@@ -106,15 +106,17 @@ type unit struct {
 	openPorts                    openPortSet
 	operatorGrants               []int
 	fileRegistered               bool // actual target registration, independent of Xfer.Keyed
+	forwarder                    ForwarderState
 }
 type Manager struct {
-	vmFiles  bool
-	mu       sync.RWMutex
-	limits   Limits
-	features Features
-	profile  HostProfile
-	records  map[string]*unit
-	sequence uint64
+	legacyOrcaReplay bool
+	vmFiles          bool
+	mu               sync.RWMutex
+	limits           Limits
+	features         Features
+	profile          HostProfile
+	records          map[string]*unit
+	sequence         uint64
 }
 
 // NewWithVMFiles enables the native file adapter for an ephemeral host.

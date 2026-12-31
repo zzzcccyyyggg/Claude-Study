@@ -213,29 +213,23 @@ func readRoleSnapshot(ctx context.Context, tree wxbridge.BridgeTree, requireRole
 	if m.History {
 		// A full backup must reproduce the same native files when materialized.
 		// Verify this independently of the digest table before accepting it.
-		z, e := restoreZones(ctx, tree[wxbridge.HostHistoryFile])
-		if e != nil {
-			return nil, e
-		}
-		// Rebuild every allocation under one format. Omitting a single
-		// peer history must not be mistaken for a legacy backup.
-		matches := func(projected wxbridge.BridgeTree, err error) bool {
-			if err == nil && m.Roles {
-				projected, _, err = syncHostRoles(projected)
+		return restoreZonesChecked(ctx, tree[wxbridge.HostHistoryFile], func(z *zoneSession) bool {
+			// Rebuild every allocation under one format. Omitting a single
+			// peer history must not be mistaken for a legacy backup.
+			matches := func(projected wxbridge.BridgeTree, err error) bool {
+				if err == nil && m.Roles {
+					projected, _, err = syncHostRoles(projected)
+				}
+				return err == nil && maps.EqualFunc(projected, tree, bytes.Equal)
 			}
-			return err == nil && maps.EqualFunc(projected, tree, bytes.Equal)
-		}
-		valid := matches(z.projectHostTargets(true, true, m.Turns, m.Targets))
-		if !valid && !m.Turns && z.preFileBackup() {
-			// Earlier projections omitted file ledgers. Compare the old
-			// projection as a whole, never mix fields across formats.
-			valid = matches(z.projectHost(true, false))
-		}
-		if !valid {
-			z.close()
-			return nil, errHostTree
-		}
-		return z, nil
+			valid := matches(z.projectHostTargets(true, true, m.Turns, m.Targets))
+			if !valid && !m.Turns && z.preFileBackup() {
+				// Earlier projections omitted file ledgers. Compare the old
+				// projection as a whole, never mix fields across formats.
+				valid = matches(z.projectHost(true, false))
+			}
+			return valid
+		})
 	}
 	if withRoles {
 		tree, e = stripHostRoles(tree, m)

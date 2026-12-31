@@ -70,6 +70,33 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 	if err == nil && !z.legacyMode && cmd.Name == "wxbridge-mode" && len(a.Payload) == 0 {
 		return z.requestMode(cmd.ID, cmd.Option)
 	}
+	if err == nil && cmd.Name == "orcalink" && len(a.Payload) != 0 && !z.legacyOutput {
+		status, _ := z.egress.Status(cmd.ID, z.now.Unix(), z.manager, &z.catalog)
+		result, failure := z.manager.RunOrcaLink(cmd.ID, cmd.Option, a.Payload, status.Configured)
+		r := row{"action": "admin", "ok": true, "data": result.Data}
+		if failure != nil {
+			r = adminFailure(failure.Code, failure.Step, failure.Message)
+			if result.Changed {
+				r["changed"] = true
+			}
+		}
+		if failure == nil || failure.Code != 2 && failure.Code != 7 {
+			r["forwarder"] = result.Forwarder
+		}
+		if len(result.Trace) > 0 {
+			r["trace"] = result.Trace
+		}
+		if len(result.Reconciled) > 0 {
+			r["reconciled"] = result.Reconciled
+		}
+		if result.Reassert {
+			r["reassert"] = true
+		}
+		if result.Changed {
+			z.refreshBindings()
+		}
+		return r
+	}
 	// The explicit fault payload is an offline fixture, never part of
 	// ordinary filelink commands or pre-v18 journal rows.
 	if err == nil && cmd.Name == "filelink" && len(a.Payload) != 0 && !z.legacyOutput {
@@ -186,6 +213,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 	}
 	var err error
+	var update any
 	switch cmd.Name {
 	case "fw-compat":
 		if !z.legacyV20 {
@@ -325,6 +353,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	case "start", "stop":
 		if !z.legacyWorkflow {
 			view, e := z.observeLifecycle(id, cmd.Name, raw)
+			if view.LinkUpdate != nil {
+				update = view.LinkUpdate
+			}
 			if e != nil {
 				return view, e
 			}
@@ -347,6 +378,9 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			err = m.SetPort(id, cmd.Port)
 		} else {
 			change, e := m.SetPortObserved(id, cmd.Port, raw)
+			if change.LinkUpdate != nil {
+				update = change.LinkUpdate
+			}
 			if change.Changed {
 				z.refreshBindings()
 			}
@@ -484,6 +518,12 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 	}
 	if cmd.Name != "status" && z.wechat != nil && (id == z.comm || id == z.work) {
 		z.wechat.SetReady(z.ingressReady())
+	}
+	if update != nil {
+		return struct {
+			workspace.Record
+			LinkUpdate any `json:"linkUpdate"`
+		}{r, update}, nil
 	}
 	return r, nil
 }

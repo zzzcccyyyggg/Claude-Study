@@ -1,6 +1,9 @@
 package workspace
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // LifecycleDetail describes synthetic stage receipts only. No addresses,
 // commands, service names, or caller-provided failure text are retained.
@@ -22,9 +25,18 @@ type LifecycleDetail struct {
 	Browser          bool     `json:"browser"`
 }
 
+// OrcaLifecycleObservation is returned only when explicitly requested.
+type OrcaLifecycleObservation struct {
+	Active     *bool          `json:"active"`
+	Forwarder  ForwarderState `json:"forwarder"`
+	Trace      []string       `json:"trace"`
+	Reconciled *FWLinkReport  `json:"reconciled,omitempty"`
+}
+
 // LifecycleView projects the stored state independently from the state
 // derived from the services. A residual main service consumes capacity.
 type LifecycleView struct {
+	LinkUpdate *OrcaLifecycleObservation `json:"linkUpdate,omitempty"`
 	Record
 	DerivedState string          `json:"derivedState"`
 	ServiceLive  bool            `json:"serviceLive"`
@@ -34,6 +46,9 @@ type LifecycleView struct {
 }
 
 type lifecycleReceipt struct {
+	observeLinks                                 bool
+	forwarderFault                               string
+	inventory                                    *LinkReconcileInput
 	failAt                                       string
 	exitCode                                     int
 	firewallFailed, controlChanged, browserReady bool
@@ -44,17 +59,32 @@ func parseLifecycle(raw []byte, start bool, deployed bool) (lifecycleReceipt, er
 	if len(raw) == 0 {
 		return q, nil
 	}
-	if len(raw) > 1024 {
+	if len(raw) > 65<<10 {
 		return q, badLifecycleInput()
 	}
-	fields := map[string]any{"failAt": &q.failAt, "exitCode": &q.exitCode}
+	var inventory json.RawMessage
+	fields := map[string]any{"failAt": &q.failAt, "exitCode": &q.exitCode, "observeLinks": &q.observeLinks, "forwarderFault": &q.forwarderFault}
 	if start {
+		fields["linkInventory"] = &inventory
 		fields["firewallFailed"] = &q.firewallFailed
 		fields["controlChanged"] = &q.controlChanged
 		fields["browserReady"] = &q.browserReady
 	}
 	seen, err := requestFields(raw, fields)
-	if err != nil || q.exitCode < 1 || q.exitCode > 255 || seen["exitCode"] && q.failAt == "" || seen["failAt"] && q.failAt == "" {
+	if err != nil || len(raw)-len(inventory) > 1024 {
+		return q, badLifecycleInput()
+	}
+	if seen["forwarderFault"] && (q.failAt != "" || start && !oneOfCommandWords(q.forwarderFault, "write", "conflict", "reload", "enable", "start", "inactive") || !start && q.forwarderFault != "stop") {
+		return q, badLifecycleInput()
+	}
+	if seen["linkInventory"] {
+		v, e := ParseLinkReconcileInput(inventory)
+		if e != nil || !q.observeLinks {
+			return q, badLifecycleInput()
+		}
+		q.inventory = &v
+	}
+	if q.exitCode < 1 || q.exitCode > 255 || seen["exitCode"] && q.failAt == "" || seen["failAt"] && q.failAt == "" {
 		return q, badLifecycleInput()
 	}
 	return q, nil
@@ -211,6 +241,9 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 	if err != nil {
 		return before, err
 	}
+	if u.Role != Comm && (q.forwarderFault != "" || q.inventory != nil) {
+		return before, badLifecycleInput()
+	}
 	stages := u.stages(start, q)
 	if q.controlChanged && u.Role != Comm || q.failAt != "" && !slices.ContainsFunc(stages, func(stage lifecycleStage) bool { return stage.key == q.failAt }) {
 		return before, badLifecycleInput()
@@ -237,8 +270,17 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 	// Admission and the first state write are serialized with all other
 	// allocations. Completed stages remain in force on the first error.
 	u.move(begin)
+	link := OrcaLifecycleObservation{Trace: []string{}}
 	d.Trace, d.Operation, d.FailedAt = nil, op, ""
 	for _, stage := range stages {
+		if !start && stage.key == "forward" {
+			if failure := m.stopForwarder(u, q.forwarderFault, &link.Trace); failure != nil {
+				d.FailedAt = "orcalink"
+				u.failLifecycle(failure)
+				err = failure
+				break
+			}
+		}
 		d.Trace = append(d.Trace, stage.key)
 		if start && stage.key == "desktop" && q.browserReady {
 			d.BrowserDeployed = true
@@ -252,11 +294,26 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 		}
 		d.complete(u, stage.key, start)
 	}
+	if err == nil && start {
+		link.Active = m.ensureForwarderWithReconcile(u, q.forwarderFault, &link.Trace, func() {
+			obs := q.inventory
+			if obs == nil {
+				obs = &LinkReconcileInput{Current: m.wantedLinkRules()}
+			}
+			r, _ := m.reconcileLinks(*obs)
+			link.Reconciled = &r
+			link.Trace = append(link.Trace, "reconcile")
+		})
+	}
 	if err == nil {
 		u.move(end)
 	}
 	u.lifecycle = &d
 	after := u.lifecycleView()
+	if q.observeLinks {
+		link.Forwarder = u.forwarder
+		after.LinkUpdate = &link
+	}
 	after.Changed = true
 	return after, err
 }

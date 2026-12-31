@@ -89,14 +89,18 @@ func (m *Manager) PairingSample(id, kind string) (AccessView, error) {
 	if !ValidPairingSample(kind) {
 		return AccessView{}, ErrInvalid
 	}
-	switch kind {
-	case "ok", "missing", "browser-only", "wrong-port", "rotated":
-		return m.Access(id, false, AccessFixture{Missing: kind == "missing", BrowserOnly: kind == "browser-only",
-			WrongPort: kind == "wrong-port", Rotated: kind == "rotated"})
-	}
 	rec, ok := m.Get(id)
 	if !ok || rec.State == "destroyed" {
 		return AccessView{}, setupUnknown()
+	}
+	return pairingSample(rec, kind)
+}
+
+func pairingSample(rec Record, kind string) (AccessView, error) {
+	switch kind {
+	case "ok", "missing", "browser-only", "wrong-port", "rotated":
+		return accessForRecord(rec, false, AccessFixture{Missing: kind == "missing", BrowserOnly: kind == "browser-only",
+			WrongPort: kind == "wrong-port", Rotated: kind == "rotated"})
 	}
 	offer := sampleInvitation(rec.Port, false)
 	q := PairingJournal{InvocationID: sampleInvocation, Current: sampleEntries(rec.Port, offer)}

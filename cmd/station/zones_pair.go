@@ -117,9 +117,13 @@ func (z *zoneSession) pairEvent(q zoneInput) (row, error) {
 	if scan.IsZero() {
 		scan = z.now.Add(pairScanInterval)
 	}
-	return row{"action": q.Op, "id": c.ID, "target": c.Target, "enabled": c.Link.Enabled, "paired": c.Link.Paired,
+	out := row{"action": q.Op, "id": c.ID, "target": c.Target, "enabled": c.Link.Enabled, "paired": c.Link.Paired,
 		"create_attempts": p.creation, "heal_attempts": p.heals, "last": p.last, "busy": p.busy(z.now),
-		"retry_ms": ms(p.retryAt), "scan_ms": ms(scan), "cooldown_ms": ms(p.lastHeal.Add(pairHealWait))}, nil
+		"retry_ms": ms(p.retryAt), "scan_ms": ms(scan), "cooldown_ms": ms(p.lastHeal.Add(pairHealWait))}
+	if q.Op == "pair-status" {
+		out["forwarder"], _ = z.manager.Forwarder(c.ID)
+	}
+	return out, nil
 }
 
 // A creation's add is a separate grant. All retries and scans can only

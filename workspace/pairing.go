@@ -196,6 +196,12 @@ func (m *Manager) Access(id string, fresh bool, q AccessFixture) (AccessView, er
 	if !ok || rec.State == "destroyed" {
 		return AccessView{}, setupUnknown()
 	}
+	return accessForRecord(rec, fresh, q)
+}
+
+// accessForRecord accepts an allocation snapshot so the link operation can
+// examine the current target without releasing the manager lock.
+func accessForRecord(rec Record, fresh bool, q AccessFixture) (AccessView, error) {
 	if fresh && (q.Rotated || q.BrowserOnly) || !fresh && q.Exit != 0 || q.Exit < 0 || q.Exit > 255 {
 		return AccessView{}, ErrInvalid
 	}

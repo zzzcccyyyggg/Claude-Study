@@ -161,6 +161,7 @@ func (m *Manager) Start(id string) error {
 		return e
 	}
 	u.move("starting")
+	m.ensureForwarder(u, "", nil)
 	u.move("running")
 	return nil
 }
@@ -175,6 +176,7 @@ func (m *Manager) Stop(id string) error {
 		return ErrState
 	}
 	u.move("stopping")
+	_ = m.stopForwarder(u, "", nil)
 	u.move("stopped")
 	return nil
 }
@@ -205,14 +207,7 @@ func (m *Manager) Destroy(id string, keepHome bool) error {
 		return nil
 	}
 	u.move("destroying")
-	for _, c := range m.records {
-		if c.Role == Comm && (c.ID == id || c.Target == id) {
-			*c.Link = Link{}
-			*c.Xfer = Xfer{}
-			c.fileRegistered = false
-		}
-	}
-	u.stations = stationSet{}
+	m.retireAssociations(u)
 	u.operatorGrants = nil
 	u.move("destroyed")
 	u.HomeKept = keepHome
@@ -244,11 +239,7 @@ func (m *Manager) SetPort(id string, port int) error {
 		u.move("stopped")
 	}
 	u.Port = port
-	for _, c := range m.records {
-		if c.Target == id && c.Link != nil && c.Link.Enabled {
-			c.Link.Paired = false
-		}
-	}
+	m.targetPortChanged(id, "", nil)
 	return nil
 }
 

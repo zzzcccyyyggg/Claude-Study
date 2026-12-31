@@ -101,9 +101,10 @@ func (m *Manager) nativeAssociations(bind bool) bool {
 		if bind {
 			u.targetGeneration = target.generation
 			u.fileRegistered = u.Xfer.Keyed
-		} else if u.fileRegistered != u.Xfer.Keyed {
-			// A public seed has no field for a failed rotation or a leftover
-			// registration. Never restore permission by exporting a stale bit.
+			u.forwarder = expectedForwarder(u, target)
+		} else if u.fileRegistered != u.Xfer.Keyed || (!m.legacyOrcaReplay && u.forwarder != expectedForwarder(u, target)) {
+			// Native seeds cannot encode an interrupted file registration
+			// or a failed forwarder. Avoid changing permissions on import.
 			return false
 		}
 	}

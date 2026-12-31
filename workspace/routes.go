@@ -35,14 +35,37 @@ func (m *Manager) ValidTarget(id string) bool {
 	_, _, e := m.endpoints(id)
 	return e == nil
 }
-func (m *Manager) EnableLink(id string) error {
+func (m *Manager) EnableLink(id string) error { return m.enableLink(id, false) }
+
+// ConnectLink is the atomic shortcut used by a session. Refusing it must
+// leave the service observation intact since a refusal is not journalled.
+func (m *Manager) ConnectLink(id string) error { return m.enableLink(id, true) }
+
+func (m *Manager) enableLink(id string, pair bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c, _, e := m.endpoints(id)
+	c, w, e := m.endpoints(id)
 	if e != nil {
 		return e
 	}
+	if pair && !livePair(c, w) {
+		return ErrDenied
+	}
+	s := c.forwarder
+	if failure := s.install(w.Port, "", nil); failure != nil {
+		return failure
+	}
+	if c.State == "running" {
+		s.start("", nil)
+	}
+	if pair && !m.routeForwarderReady(s, w.Port) {
+		return ErrDenied
+	}
+	c.forwarder = s
 	c.Link.Enabled = true
+	if pair {
+		c.Link.Paired = true
+	}
 	return nil
 }
 func (m *Manager) DisableLink(id string) error {
@@ -56,6 +79,7 @@ func (m *Manager) DisableLink(id string) error {
 		return ErrDenied
 	}
 	*c.Link = Link{}
+	_ = c.forwarder.drop("", nil)
 	return nil
 }
 func (m *Manager) Pair(id string) error {
@@ -65,7 +89,7 @@ func (m *Manager) Pair(id string) error {
 	if e != nil {
 		return e
 	}
-	if !c.Link.Enabled || !livePair(c, w) {
+	if !c.Link.Enabled || !livePair(c, w) || !m.routeForwarderReady(c.forwarder, w.Port) {
 		return ErrDenied
 	}
 	c.Link.Paired = true
@@ -76,7 +100,7 @@ func (m *Manager) authorized(id string) (*unit, error) {
 	if e != nil {
 		return nil, e
 	}
-	if !livePair(c, w) || !c.Link.Enabled || !c.Link.Paired {
+	if !livePair(c, w) || !c.Link.Enabled || !c.Link.Paired || !m.routeForwarderReady(c.forwarder, w.Port) {
 		return nil, ErrDenied
 	}
 	return c, nil
