@@ -10,14 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"wscompute/proto"
 	"wscompute/station"
 )
 
 // The PC protocol keeps small files in the registration frame. Larger files
-// use an independent xfer.pc lane and the same chunk/want/sum frames used by
-// the station and gate. A single lane is sufficient for a CLI client. The
-// station still validates the negotiated lane count and every block digest.
+// use independent xfer.pc lanes and the same chunk/want/sum frames used by
+// the station and gate. The station still validates the negotiated lane count
+// and every block digest.
 const pcMaxFile = station.MaxVMFileBytes
 
 type transferOptions struct {
@@ -119,19 +120,114 @@ func readTransferReply(conn net.Conn, want string, out any) error {
 	return nil
 }
 
-func openTransfer(token string) (net.Conn, error) {
+func openTransfer(token string, lane int) (net.Conn, error) {
 	if token == "" {
 		return nil, errors.New("传输编号为空")
+	}
+	if lane < 0 || lane >= station.MaxConnections {
+		return nil, errors.New("传输连接序号无效")
 	}
 	conn, err := connect(socketPath())
 	if err != nil {
 		return nil, err
 	}
-	if err = transferFrame(conn.conn, "xfer.pc", proto.XferAttach{Xfer: token, N: 0}); err != nil {
+	if err = transferFrame(conn.conn, "xfer.pc", proto.XferAttach{Xfer: token, N: lane}); err != nil {
 		conn.close()
 		return nil, err
 	}
 	return conn.conn, nil
+}
+
+func openTransferLanes(token string, count int) ([]net.Conn, error) {
+	if count < 1 || count > station.MaxConnections {
+		return nil, errors.New("传输连接数无效")
+	}
+	lanes := make([]net.Conn, 0, count)
+	for lane := 0; lane < count; lane++ {
+		conn, err := openTransfer(token, lane)
+		if err != nil {
+			closeTransferLanes(lanes)
+			return nil, err
+		}
+		lanes = append(lanes, conn)
+	}
+	return lanes, nil
+}
+
+func closeTransferLanes(lanes []net.Conn) {
+	for _, conn := range lanes {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}
+}
+
+// parallelBlocks distributes each block once. A failed worker closes the
+// shared stop signal, allowing the other workers to leave without scheduling
+// additional blocks. stopFn is called once on failure so blocking network
+// workers can be released before the scheduler waits for them.
+func parallelBlocks(conns int, blocks []int, stopFn func(), fn func(int, int) error) error {
+	if conns < 1 || conns > station.MaxConnections || fn == nil {
+		return errors.New("分块并行参数无效")
+	}
+	if len(blocks) == 0 {
+		return nil
+	}
+	workers := min(conns, len(blocks))
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	var mu sync.Mutex
+	next := 0
+	var firstErr error
+	nextBlock := func() (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if next >= len(blocks) {
+			return 0, false
+		}
+		block := blocks[next]
+		next++
+		return block, true
+	}
+	report := func(err error) {
+		if err == nil {
+			return
+		}
+		stopOnce.Do(func() {
+			mu.Lock()
+			firstErr = err
+			mu.Unlock()
+			if stopFn != nil {
+				stopFn()
+			}
+			close(stop)
+		})
+	}
+	var wg sync.WaitGroup
+	for lane := 0; lane < workers; lane++ {
+		lane := lane
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				block, ok := nextBlock()
+				if !ok {
+					return
+				}
+				if err := fn(lane, block); err != nil {
+					report(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	return firstErr
 }
 
 func missingBlocks(size int64, have [][2]int) ([]int, error) {
@@ -205,20 +301,23 @@ func uploadLarge(c *client, remote, local string, size int64, sum string, force 
 		return err
 	}
 	defer f.Close()
-	conn, err := openTransfer(reply.Xfer)
+	lanes, err := openTransferLanes(reply.Xfer, reply.Conns)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	for _, index := range missing {
-		if err := sendUploadChunk(conn, f, size, index); err != nil {
-			return err
-		}
-	}
-	if err := transferFrame(conn, "commit", struct{}{}); err != nil {
+	defer closeTransferLanes(lanes)
+	if err := parallelBlocks(len(lanes), missing, func() { closeTransferLanes(lanes) }, func(lane, index int) error {
+		// The scheduler assigns each block to exactly one lane. ReadAt is safe
+		// for concurrent readers and keeps the local file offset independent.
+		return sendUploadChunk(lanes[lane], f, size, index)
+	}); err != nil {
+		closeTransferLanes(lanes)
 		return err
 	}
-	return readTransferReply(conn, "ok", &struct{}{})
+	if err := transferFrame(lanes[0], "commit", struct{}{}); err != nil {
+		return err
+	}
+	return readTransferReply(lanes[0], "ok", &struct{}{})
 }
 
 func newAtomicOutput(path string, force bool) (*os.File, string, error) {
@@ -319,14 +418,18 @@ func downloadLarge(c *client, remote, local string, meta proto.GetReply, force b
 			os.Remove(out.Name())
 		}
 	}()
-	conn, err := openTransfer(meta.Xfer)
+	lanes, err := openTransferLanes(meta.Xfer, meta.Conns)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer closeTransferLanes(lanes)
 	blocks := station.FolderBlocks(meta.Size)
-	hash := sha256.New()
-	for i := 0; i < blocks; i++ {
+	indices := make([]int, blocks)
+	for i := range indices {
+		indices[i] = i
+	}
+	if err := parallelBlocks(len(lanes), indices, func() { closeTransferLanes(lanes) }, func(lane, i int) error {
+		conn := lanes[lane]
 		if err := transferFrame(conn, "want", proto.ChunkHdr{I: i}); err != nil {
 			return err
 		}
@@ -352,16 +455,24 @@ func downloadLarge(c *client, remote, local string, meta proto.GetReply, force b
 		if err != nil {
 			return err
 		}
-		if _, err := out.Write(block); err != nil {
-			return err
-		}
-		_, _ = hash.Write(block)
+		_, err = out.WriteAt(block, int64(i)*station.ChunkSize)
+		return err
+	}); err != nil {
+		closeTransferLanes(lanes)
+		return err
 	}
-	if err := transferFrame(conn, "sum", struct{}{}); err != nil {
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, io.NewSectionReader(out, 0, meta.Size)); err != nil {
+		return err
+	}
+	if err := transferFrame(lanes[0], "sum", struct{}{}); err != nil {
 		return err
 	}
 	var sum proto.SumReply
-	if err := readTransferReply(conn, "ok", &sum); err != nil {
+	if err := readTransferReply(lanes[0], "ok", &sum); err != nil {
 		return err
 	}
 	want := hex.EncodeToString(hash.Sum(nil))

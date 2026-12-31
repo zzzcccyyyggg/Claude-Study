@@ -5,12 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/vmproto"
@@ -582,6 +586,70 @@ func TestSendUploadChunkRejectsShortFile(t *testing.T) {
 	defer right.Close()
 	if err := sendUploadChunk(left, f, int64(station.InlineBytes+1), 0); err == nil {
 		t.Fatal("accepted a short local file")
+	}
+}
+
+func TestParallelBlocksUsesDistinctLanes(t *testing.T) {
+	blocks := []int{0, 1, 2, 3, 4, 5}
+	ready := make(chan struct{}, 3)
+	release := make(chan struct{})
+	var active, peak atomic.Int32
+	var mu sync.Mutex
+	seen := make(map[int]int)
+	done := make(chan error, 1)
+	go func() {
+		done <- parallelBlocks(3, blocks, nil, func(lane, block int) error {
+			current := active.Add(1)
+			for {
+				old := peak.Load()
+				if current <= old || peak.CompareAndSwap(old, current) {
+					break
+				}
+			}
+			mu.Lock()
+			seen[block]++
+			mu.Unlock()
+			ready <- struct{}{}
+			<-release
+			active.Add(-1)
+			if lane < 0 || lane >= 3 {
+				return errors.New("invalid lane")
+			}
+			return nil
+		})
+	}()
+	for range 3 {
+		<-ready
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if peak.Load() != 3 {
+		t.Fatalf("peak workers = %d, want 3", peak.Load())
+	}
+	for _, block := range blocks {
+		if seen[block] != 1 {
+			t.Fatalf("block %d seen %d times", block, seen[block])
+		}
+	}
+}
+
+func TestParallelBlocksClosesOnFailure(t *testing.T) {
+	want := errors.New("lane failed")
+	var stopped atomic.Int32
+	err := parallelBlocks(3, []int{0, 1, 2, 3}, func() { stopped.Add(1) }, func(_ int, block int) error {
+		if block == 0 {
+			return want
+		}
+		time.Sleep(10 * time.Millisecond)
+		return nil
+	})
+	if !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if stopped.Load() != 1 {
+		t.Fatalf("stop callback called %d times", stopped.Load())
 	}
 }
 
