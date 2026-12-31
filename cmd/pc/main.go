@@ -351,8 +351,8 @@ func run(args []string) error {
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
-	if args[0] == "vm" && (len(args) != 2 || args[1] != "ensure" && args[1] != "stop") {
-		return errors.New("用法：pc vm ensure|stop")
+	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "放" && args[1] != "取") {
+		return errors.New("用法：pc vm ensure|stop|put|get")
 	}
 	c, err := connect(socketPath())
 	if err != nil {
@@ -490,15 +490,19 @@ func run(args []string) error {
 			}
 		}
 	case "vm":
-		out, e := requestVMPower(c, args[1])
-		if e != nil {
-			err = e
-		} else if jsonOut {
-			err = json.NewEncoder(os.Stdout).Encode(out)
-		} else if args[1] == "stop" {
-			_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机已关机")
+		if args[1] == "put" || args[1] == "get" || args[1] == "放" || args[1] == "取" {
+			err = runVMFile(c, args[1], args[2:], jsonOut)
 		} else {
-			_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机启动请求已发送")
+			out, e := requestVMPower(c, args[1])
+			if e != nil {
+				err = e
+			} else if jsonOut {
+				err = json.NewEncoder(os.Stdout).Encode(out)
+			} else if args[1] == "stop" {
+				_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机已关机")
+			} else {
+				_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机启动请求已发送")
+			}
 		}
 	default:
 		return errors.New("暂不支持该 pc 子命令")

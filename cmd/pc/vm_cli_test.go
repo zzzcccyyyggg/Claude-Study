@@ -1,0 +1,61 @@
+package main
+
+import (
+	"testing"
+	"wscompute/proto"
+	"wscompute/station"
+)
+
+func TestRunVMFilePutWire(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "vm.files.put" || m.ID != 1 {
+			t.Errorf("request %#v", m)
+		}
+		var q station.VMFileRequest
+		if m.Decode(&q) != nil || len(q.ID) != 32 || q.Path != "素材/input.txt" || q.Guest != "/home/dev/input.txt" || q.Yes {
+			t.Errorf("copy request %#v", q)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, station.VMFileResult{Path: q.Guest, Bytes: 17})
+		return r
+	})
+	defer c.close()
+	if err := runVMFile(c, "put", []string{"素材/input.txt", "/home/dev/input.txt"}, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunVMFileGetWire(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "vm.files.get" || m.ID != 1 {
+			t.Errorf("request %#v", m)
+		}
+		var q station.VMFileRequest
+		if m.Decode(&q) != nil || len(q.ID) != 32 || q.Guest != "/home/dev/result.txt" || !q.Yes {
+			t.Errorf("copy request %#v", q)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, station.VMFileResult{Path: "成果/result.txt", Bytes: 19, Renamed: true})
+		return r
+	})
+	defer c.close()
+	if err := runVMFile(c, "get", []string{"--yes", "result.txt"}, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVMFileValidation(t *testing.T) {
+	if _, err := guestFilePath("../secret", true); err == nil {
+		t.Fatal("accepted guest traversal")
+	}
+	if _, err := guestFilePath(".pc/sync/盖掉之前/file.txt", true); err == nil {
+		t.Fatal("accepted private guest path for upload")
+	}
+	if err := validateVMFileResult(true, "/home/dev/a.txt", station.VMFileResult{Path: "/home/dev/a.txt", Bytes: -1}); err == nil {
+		t.Fatal("accepted negative copy size")
+	}
+	if err := validateVMFileResult(false, "/home/dev/a.txt", station.VMFileResult{Path: "成果/a/b.txt", Bytes: 1}); err == nil {
+		t.Fatal("accepted nested result path")
+	}
+	if err := validateVMFileResult(false, "/home/dev/a.txt", station.VMFileResult{Path: "成果/.result-x.tmp", Bytes: 1}); err == nil {
+		t.Fatal("accepted internal result path")
+	}
+}
