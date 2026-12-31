@@ -12,8 +12,8 @@ PACKAGES = "cmd gate internal mux pcagent proto station vmagent vmproto workspac
 PORTABLE = ("compute-gate", "station", "vm-agent")
 TARGETS = {
     ("windows", "amd64"): PORTABLE,
-    ("linux", "amd64"): (*PORTABLE, "pc-agent"),
-    ("linux", "arm64"): (*PORTABLE, "pc-agent"),
+    ("linux", "amd64"): (*PORTABLE, "pc-agent", "pc"),
+    ("linux", "arm64"): (*PORTABLE, "pc-agent", "pc"),
 }
 
 

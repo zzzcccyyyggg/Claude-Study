@@ -1,0 +1,351 @@
+// Command pc is the user-facing client for a workspace's local compute gate.
+// It speaks the same length-prefixed JSON protocol as the original /usr/local/bin/pc
+// and deliberately contains no shell execution or host path interpolation.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"wscompute/proto"
+	"wscompute/vmproto"
+)
+
+const maxRead = 256 << 10
+
+type client struct {
+	conn net.Conn
+	next uint64
+}
+
+func (c *client) close() { _ = c.conn.Close() }
+
+func (c *client) call(kind string, body any, out any) error {
+	c.next++
+	m, err := proto.NewMsg(kind, c.next, body)
+	if err != nil {
+		return err
+	}
+	if err = proto.WriteMsg(c.conn, m); err != nil {
+		return err
+	}
+	r, err := proto.ReadMsg(c.conn)
+	if err != nil {
+		return err
+	}
+	if r.T == "error" {
+		var e proto.ErrorBody
+		if r.Decode(&e) == nil && e.Msg != "" {
+			return errors.New(e.Msg)
+		}
+		if e.Code != "" {
+			return errors.New(e.Code)
+		}
+		return errors.New("算力站请求失败")
+	}
+	if r.T != "reply" {
+		return errors.New("算力站回复无效")
+	}
+	if out != nil && r.Decode(out) != nil {
+		return errors.New("算力站回复格式无效")
+	}
+	return nil
+}
+
+func connect(path string) (*client, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, errors.New("套接字路径必须是绝对路径")
+	}
+	c, err := net.DialTimeout("unix", path, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("本地算力站不在线（%w）", err)
+	}
+	return &client{conn: c}, nil
+}
+
+func socketPath() string {
+	if p := os.Getenv("PC_SOCKET"); p != "" {
+		return p
+	}
+	if p := os.Getenv("COMPUTE_GATE_SOCKET"); p != "" {
+		return p
+	}
+	return "/run/compute/gate.sock"
+}
+
+func statusText(s proto.PcStatus) string {
+	if !s.Online {
+		return "本地算力站不在线"
+	}
+	lines := []string{"本地算力站：在线"}
+	if s.Paused {
+		lines[0] += "（已暂停）"
+	}
+	if s.Version != "" {
+		lines = append(lines, "  版本："+s.Version)
+	}
+	for _, item := range []struct {
+		name string
+		on   bool
+	}{{"固定任务", contains(s.Effective, "task")}, {"受控程序", contains(s.Effective, "script")}, {"原生运行", contains(s.Effective, "native")}} {
+		state := "没开"
+		if item.on {
+			state = "开着"
+		}
+		lines = append(lines, "  "+item.name+"："+state)
+	}
+	if s.Queue > 0 {
+		lines = append(lines, fmt.Sprintf("  排队的活：%d", s.Queue))
+	}
+	if s.LimitMB > 0 {
+		lines = append(lines, fmt.Sprintf("  文件夹：已用 %d MB，上限 %d MB", s.UsedMB, s.LimitMB))
+	}
+	if s.VMState != "" {
+		lines = append(lines, "  Linux 虚拟机："+s.VMState)
+	}
+	if s.Reason != "" {
+		lines = append(lines, "  说明："+s.Reason)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func contains(a []string, s string) bool {
+	for _, v := range a {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func stations(path string) ([]map[string]any, error) {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(path), "stations.json"))
+	if err != nil {
+		return []map[string]any{{"slot": 1}}, nil
+	}
+	var doc struct {
+		Stations []map[string]any `json:"stations"`
+	}
+	if json.Unmarshal(b, &doc) != nil || len(doc.Stations) == 0 {
+		return []map[string]any{{"slot": 1}}, nil
+	}
+	return doc.Stations, nil
+}
+
+func statePath() string {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		base = filepath.Join(h, ".local", "state")
+	}
+	return filepath.Join(base, "pc", "station")
+}
+
+func selectStation(slot int) error {
+	if slot < 1 || slot > 3 {
+		return errors.New("站号必须是 1、2 或 3")
+	}
+	p := statePath()
+	if p == "" {
+		return errors.New("无法确定状态目录")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(strconv.Itoa(slot)+"\n"), 0600)
+}
+
+func toolRequest(args []string) (vmproto.ToolchainRequest, error) {
+	if len(args) == 0 {
+		return vmproto.ToolchainRequest{}, errors.New("toolchain 需要子命令")
+	}
+	q := vmproto.ToolchainRequest{Op: args[0]}
+	switch {
+	case q.Op == "list" && len(args) == 1:
+	case q.Op == "rm" && len(args) == 2:
+		q.Tool = args[1]
+	case q.Op == "add" && len(args) == 2:
+		pins, err := vmproto.ClientCatalog()
+		if err != nil {
+			return q, err
+		}
+		for _, p := range pins {
+			if p.ID == args[1] {
+				q.Tool, q.SHA256 = p.ID, p.SHA256
+				break
+			}
+		}
+	case q.Op == "apt" && len(args) >= 2:
+		if len(args) == 3 && args[1] == "--组" {
+			switch args[2] {
+			case "基础":
+				q.Packages = strings.Fields("jq rsync bc wget zstd sqlite3 openssh-client cmake netcat-openbsd strace lsof htop")
+			case "浏览器":
+				q.Packages = []string{"chromium"}
+			default:
+				return q, errors.New("未知系统包组")
+			}
+		} else {
+			q.Packages = append([]string(nil), args[1:]...)
+		}
+	default:
+		return q, errors.New("工具链参数无效")
+	}
+	if err := q.ValidateClient(); err != nil {
+		return q, errors.New("工具链参数无效")
+	}
+	return q, nil
+}
+
+func readTool(c *client, job proto.ActiveJob) (string, int, error) {
+	var text strings.Builder
+	var off int64
+	for i := 0; i < 40; i++ {
+		var out vmproto.ExecOutput
+		err := c.call("exec.read", vmproto.ExecRead{ID: job.ID, Offset: off, Max: maxRead, WaitMs: 10000}, &out)
+		if err != nil {
+			return "", 1, err
+		}
+		text.Write(out.Data)
+		off = out.Next
+		if out.Done {
+			if out.Exit == nil {
+				return "", 1, errors.New("工具链结束回复缺少退出信息")
+			}
+			return text.String(), out.Exit.Code, nil
+		}
+	}
+	return "", 1, errors.New("工具链输出超时")
+}
+
+func run(args []string) error {
+	jsonOut := false
+	if len(args) > 0 && args[0] == "--json" {
+		jsonOut, args = true, args[1:]
+	}
+	if len(args) == 0 {
+		return errors.New("用法：pc [--json] status|站|用|jobs|port|toolchain")
+	}
+	if args[0] == "用" {
+		if len(args) != 2 {
+			return errors.New("用法：pc 用 1")
+		}
+		n, err := strconv.Atoi(args[1])
+		if err != nil {
+			return err
+		}
+		return selectStation(n)
+	}
+	if args[0] == "站" {
+		rows, err := stations(socketPath())
+		if err != nil {
+			return err
+		}
+		if jsonOut {
+			return json.NewEncoder(os.Stdout).Encode(rows)
+		}
+		for _, row := range rows {
+			fmt.Printf("%v\t%v\n", row["slot"], row["label"])
+		}
+		return nil
+	}
+	c, err := connect(socketPath())
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	switch args[0] {
+	case "status":
+		var out proto.PcStatus
+		if err = c.call("status", struct{}{}, &out); err == nil {
+			if jsonOut {
+				err = json.NewEncoder(os.Stdout).Encode(out)
+			} else {
+				_, err = fmt.Fprintln(os.Stdout, statusText(out))
+			}
+		}
+	case "jobs":
+		var out struct {
+			Jobs []proto.ActiveJob `json:"jobs"`
+		}
+		err = c.call("jobs", struct{}{}, &out)
+		if err == nil {
+			if jsonOut {
+				err = json.NewEncoder(os.Stdout).Encode(out.Jobs)
+			} else {
+				for _, j := range out.Jobs {
+					fmt.Printf("%s\t%s\t%s\n", j.ID, j.State, j.Task)
+				}
+			}
+		}
+	case "port":
+		if len(args) < 2 {
+			return errors.New("用法：pc port list|open|close [端口]")
+		}
+		q := proto.VMPortRequest{Op: args[1]}
+		if q.Op != "list" {
+			if len(args) != 3 {
+				return errors.New("需要端口")
+			}
+			q.Port, err = strconv.Atoi(args[2])
+			if err != nil {
+				return err
+			}
+		}
+		var out proto.VMPortReply
+		if err == nil {
+			err = c.call("port", q, &out)
+		}
+		if err == nil {
+			if jsonOut {
+				err = json.NewEncoder(os.Stdout).Encode(out)
+			} else {
+				fmt.Println(strings.Trim(fmt.Sprint(out.Ports), "[]"))
+			}
+		}
+	case "toolchain":
+		q, e := toolRequest(args[1:])
+		if e != nil {
+			return e
+		}
+		var job proto.ActiveJob
+		if err = c.call("toolchain", q, &job); err == nil {
+			var output string
+			output, code, readErr := readTool(c, job)
+			if readErr != nil {
+				return readErr
+			}
+			if output != "" {
+				fmt.Fprint(os.Stdout, output)
+			}
+			if code != 0 {
+				return fmt.Errorf("工具链退出码 %d", code)
+			}
+		}
+	default:
+		return errors.New("暂不支持该 pc 子命令")
+	}
+	return err
+}
+
+func main() {
+	flag.CommandLine.SetOutput(os.Stderr)
+	flag.Parse()
+	if err := run(flag.Args()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+var _ = io.EOF
