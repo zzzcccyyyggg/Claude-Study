@@ -224,7 +224,14 @@ func TestStationJobHistoryBudget(t *testing.T) {
 		h.Events = old
 		job := f.send(req, "submitted")["job"].(string)
 		cancelled := f.send(zoneInput{Op: "cancel", ID: job}, "cancel")
-		if cancelled["exit_code"] != 0 || cancelled["stdout"] != job+"  自检  "+pcExecState(cancelled["state"].(string)) {
+		want := job + "  自检  " + pcExecState(cancelled["state"].(string))
+		if cancelled["state"] == "done" {
+			want += "  离线任务目录读写校验通过"
+		} else if cancelled["state"] == "cancelling" && cancelled["stdout"] != want {
+			// A worker may still be waiting for the file lane.
+			want += "  处理中"
+		}
+		if cancelled["exit_code"] != 0 || cancelled["stdout"] != want {
 			t.Fatal(cancelled)
 		}
 		f.reject(step)

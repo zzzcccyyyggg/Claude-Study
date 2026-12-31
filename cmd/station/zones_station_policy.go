@@ -13,6 +13,10 @@ func (z *zoneSession) computePreflight(cmd workspace.Command) row {
 	const step = "本地算力站"
 	switch cmd.Option {
 	case "stations", "set", "renew", "remove", "status":
+	case "pair-file", "revoke-pair":
+		if z.legacyV30 {
+			return nil
+		}
 	default:
 		return nil
 	}
@@ -27,7 +31,7 @@ func (z *zoneSession) computePreflight(cmd workspace.Command) row {
 		return adminFailure(3, step, "这一套已经拆除或正在拆除")
 	}
 	// Reading and retiring an inventory must still be possible after a downgrade.
-	if cmd.Option != "remove" && cmd.Option != "status" {
+	if cmd.Option != "remove" && cmd.Option != "status" && cmd.Option != "revoke-pair" {
 		cfg, err := z.manager.ComputeStatus(cmd.ID)
 		if err == nil && !cfg.Enabled {
 			msg, _ := (workspace.ComputeFeatures{Valid: cfg.Valid}).Describe()
@@ -40,6 +44,10 @@ func (z *zoneSession) computePreflight(cmd workspace.Command) row {
 func (z *zoneSession) computeFailure(cmd workspace.Command, raw []byte, err error) row {
 	const step = "本地算力站"
 	if errors.Is(err, workspace.ErrInvalid) {
+		var usage *workspace.UsageError
+		if cmd.Option == "pair-file" && errors.As(err, &usage) {
+			return adminFailure(usage.Code, usage.Step, usage.Message)
+		}
 		if cmd.Option == "stations" {
 			var u *workspace.UsageError
 			if errors.As(workspace.StationPatchError(raw), &u) {
@@ -52,6 +60,10 @@ func (z *zoneSession) computeFailure(cmd workspace.Command, raw []byte, err erro
 		return nil
 	}
 	switch cmd.Option {
+	case "pair-file":
+		if cfg, e := z.manager.ComputeStatus(cmd.ID); e == nil && cfg.Enabled {
+			return adminFailure(3, step, "这台服务器每套最多配 "+strconv.Itoa(cfg.MaxStations)+" 台算力站")
+		}
 	case "renew":
 		if n, _, e := workspace.ParseRenewal(raw); e == nil {
 			return adminFailure(3, step, strconv.Itoa(n)+" 号还没有配对的电脑")

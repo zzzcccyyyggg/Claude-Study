@@ -86,11 +86,15 @@ func (s *stationSet) loadStationRows(raw []byte, registry bool, maxSlots int) bo
 	return true
 }
 
-func (s *stationSet) loadStationLive(raw []byte) bool {
+func (s *stationSet) loadStationLive(raw []byte, allowPending bool) bool {
 	var version int
 	var rows []json.RawMessage
-	keys, e := requestFields(raw, map[string]any{"v": &version, "stations": &rows})
-	if e != nil || len(keys) != 2 || version != 1 || len(rows) != len(s.rows) {
+	var pending json.RawMessage
+	keys, e := requestFields(raw, map[string]any{"v": &version, "stations": &rows, "pending": &pending})
+	if e != nil || !keys["stations"] || version != 1 || len(rows) != len(s.rows) {
+		return false
+	}
+	if keys["pending"] && (!allowPending || !s.loadPending(pending)) {
 		return false
 	}
 	seen := map[int]bool{}

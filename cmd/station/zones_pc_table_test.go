@@ -27,14 +27,19 @@ func TestPCTableReceipt(t *testing.T) {
 				if task == "表格查询" {
 					argv = append(argv, "SELECT * FROM 表")
 				}
+				var receipt row
 				if bg {
 					start := f.send(pcObservation(sent, append(argv, "--bg")...), "submitted")
 					if start["exit_code"] != 0 || !strings.Contains(start["stdout"].(string), task) {
 						t.Fatal(start)
 					}
 					argv = []string{"wait", start["job"].(string)}
+					receipt = cancelFinished(f, sent, argv[1], "done")
 				}
 				out := f.send(pcObservation(sent, argv...), "completed")
+				if bg && receipt["stdout"] != out["stdout"] {
+					t.Fatal(receipt, out)
+				}
 				marker := map[string]string{"表格概览": `列名：["item", "qty"]`, "表格统计": `"qty"（BIGINT）：不同值约 3`, "表格转Excel": "Excel：成果/sheet-", "表格查询": `  "hat"  "2"`}
 				text, _ := out["stdout"].(string)
 				if out["exit_code"] != 0 || !strings.Contains(text, task+"  已完成") || !strings.Contains(text, marker[task]) {
@@ -136,14 +141,23 @@ func TestPCArchiveReceipts(t *testing.T) {
 				}
 				sent := assistantFolderTurn(f, "codex", name, data)
 				args := []string{"run", kind, nativeInput + name}
+				var receipt row
 				if bg {
 					s := f.send(pcObservation(sent, append(args, "--bg")...), "submitted")
 					if s["exit_code"] != 0 || !strings.HasPrefix(s["stdout"].(string), s["job"].(string)+"  "+kind+"  ") {
 						t.Fatal(s)
 					}
 					args = []string{"wait", s["job"].(string)}
+					receipt = cancelFinished(f, sent, args[1], "done")
 				}
 				v := f.send(pcObservation(sent, args...), "completed")
+				if bg {
+					for _, key := range []string{"stdout", "path", "size", "files", "sha256"} {
+						if receipt[key] != v[key] {
+							t.Fatal(key, receipt, v)
+						}
+					}
+				}
 				job := v["job"].(string)
 				text, _ := v["stdout"].(string)
 				if v["exit_code"] != 0 || !strings.Contains(text, job+"  "+kind+"  已完成") || strings.HasSuffix(text, "\n") {
@@ -203,6 +217,9 @@ func TestPCArchiveFailedChecksum(t *testing.T) {
 				t.Fatal(sub)
 			}
 			args = []string{"wait", sub["job"].(string)}
+			if reply := cancelFinished(f, sent, args[1], "failed"); !strings.Contains(reply["stdout"].(string), "SHA-256") || reply["sha256"] != nil {
+				t.Fatal(reply)
+			}
 		}
 		got := f.send(pcObservation(sent, args...), "failed")
 		text, _ := got["stdout"].(string)

@@ -377,7 +377,7 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 					size += len(args) + 3*(observation+1024)
 					events += 3
 					if tableTask(u.task) {
-						size += 2 * station.InlineBytes
+						size += 3 * station.InlineBytes // submit, cancel and wait previews
 					}
 					reserveResult(u.op == "compute")
 				}
@@ -407,7 +407,7 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 		if tableTask(q.Task) {
 			size += station.InlineBytes
 			if q.Mode != "" {
-				size += station.InlineBytes
+				size += 2 * station.InlineBytes
 			}
 		}
 		if q.Mode == "interrupt-upload" {
@@ -454,6 +454,12 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 		}
 	case q.Op == "cancel":
 		size += observation + 1024
+		// A completed table can supply a preview here and again on wait.
+		if z.zoneRoute != nil {
+			if t := z.findStationJob(q.ID); t != nil && tableTask(t.job.task) {
+				size += station.InlineBytes
+			}
+		}
 	}
 	free := historyLimit - 256 - h.used - size
 	if len(h.Events)+events > historyCount || free < 0 {

@@ -25,13 +25,15 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
-	local     [4]*station.Settings
-	grant     []string
-	expiry    [4]time.Time
-	labels    map[int]string
-	mode      string
-	preferred int
-	rows      map[int]Station
+	local       [4]*station.Settings
+	grant       []string
+	expiry      [4]time.Time
+	pending     [4]stationOffer
+	offerSerial uint64
+	labels      map[int]string
+	mode        string
+	preferred   int
+	rows        map[int]Station
 }
 
 func (s stationSet) current() int {
@@ -61,6 +63,13 @@ func parseStationLabel(value string) (string, error) {
 }
 
 func (m *Manager) SetStations(id, mode string, stations []Station) error {
+	return m.SetStationsAt(id, mode, stations, time.Time{})
+}
+
+// SetStationsAt receives a synthetic inventory, with the registration time
+// needed to consume a newly occupied slot's pending offer. Refreshing an
+// existing station never confirms a replacement.
+func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Time) error {
 	if mode == "" {
 		mode = "single"
 	}
@@ -95,6 +104,9 @@ func (m *Manager) SetStations(id, mode string, stations []Station) error {
 		if _, paired := w.stations.rows[slot]; slot > m.profile.MaxStations && !paired {
 			return ErrDenied
 		}
+	}
+	if err := w.stations.registerPending(rows, now); err != nil {
+		return err
 	}
 	// A slot can keep its label across removal and re-registration. Seed
 	// it from the first inventory row if no saved label was supplied.

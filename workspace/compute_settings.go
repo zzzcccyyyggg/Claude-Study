@@ -128,6 +128,12 @@ func (m *Manager) ExpireStationSlots(now time.Time) map[string][]int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, u := range m.records {
+		// Offer expiry never disconnects the paired computer or its jobs.
+		for n, p := range u.stations.pending {
+			if p.id != "" && !p.expired && !now.Before(p.expires) {
+				u.stations.pending[n].expired = true
+			}
+		}
 		for n, v := range u.stations.rows {
 			expiry := u.stations.expiry[n]
 			if !v.Expired && !expiry.IsZero() && !now.Before(expiry) {
@@ -162,7 +168,7 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 		return Disconnection{}, e
 	}
 	s := &u.stations
-	out := Disconnection{ID: id}
+	out := Disconnection{ID: id, KeysRemoved: s.clearPending(slot)}
 	for n, v := range s.rows {
 		if slot == 0 || slot == n {
 			out.KeysRemoved = true
@@ -172,7 +178,7 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 			s.expiry[n] = time.Time{}
 		}
 	}
-	if len(s.rows) == 0 {
+	if len(s.rows) == 0 && s.pending == [4]stationOffer{} {
 		s.grant = []string{}
 	} else {
 		out.Slot = slot
@@ -236,6 +242,10 @@ func (m *Manager) computeStatus(id string, allSlots bool) (ComputeStatus, error)
 	for i := 1; i <= 3; i++ {
 		r, ok := s.rows[i]
 		v := ComputeSlot{Slot: i, Label: s.labels[i], Paired: ok, Online: ok && r.Online, Paused: ok && r.Online && r.Paused, Expired: r.Expired, Effective: []string{}}
+		if p := s.pending[i]; p.id != "" {
+			v.Pending = p.status()
+			v.Waiting = !p.expired
+		}
 		if ok && !s.expiry[i].IsZero() {
 			text := s.expiry[i].Format(time.RFC3339)
 			v.Expires = &text
@@ -243,11 +253,12 @@ func (m *Manager) computeStatus(id string, allSlots bool) (ComputeStatus, error)
 		if ok && r.Ready() && out.Enabled {
 			v.Effective = s.activeTiers(i)
 		}
-		if allSlots || i <= out.MaxStations || ok {
+		if allSlots || i <= out.MaxStations || ok || v.Waiting {
 			out.Stations = append(out.Stations, v)
 		}
 	}
 	first := out.Stations[0]
+	out.Pending, out.Waiting = first.Pending, first.Waiting
 	out.Paired, out.Online, out.Paused, out.Effective = first.Paired, first.Online, first.Paused, slices.Clone(first.Effective)
 	if first.Online {
 		out.Station = m.stationTiers()

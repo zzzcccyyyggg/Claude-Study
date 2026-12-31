@@ -71,6 +71,10 @@ article .line{border-top:1px solid #eef1f5;padding-top:14px}
 .node.online{border-color:#d6e4fe;background:#f1f6ff}
 #events{border-left:2px solid #c3d7ff;padding-left:28px;margin-top:14px}
 #events:empty{display:none}
+#downloads{margin:16px 0;padding:14px 16px;border-radius:10px;background:#f2f6ff}
+#downloads .line{border-top:1px solid #dae4fa;padding-top:10px;margin-top:10px;flex-wrap:wrap}
+#downloads .line strong{overflow-wrap:anywhere;min-width:0}
+#downloads .hint{margin:5px 0}
 .join-result{border-collapse:collapse;margin:10px 0;width:min(100%,340px);font-variant-numeric:tabular-nums}
 .join-result th,.join-result td{border-bottom:1px solid var(--line);padding:7px 12px;text-align:left}
 .join-result th{background:#f1f6ff;color:#1744a1}

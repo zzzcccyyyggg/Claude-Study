@@ -28,6 +28,7 @@ type TelemetryFields struct {
 
 type TelemetryPending struct {
 	Expires     string `json:"expires"`
+	PairID      string `json:"pairId,omitempty"`
 	Expired     bool   `json:"expired,omitempty"`
 	StationDays *int   `json:"stationDays,omitempty"`
 }
@@ -118,7 +119,12 @@ func (q TelemetryFixture) index() ([4]TelemetryObservation, error) {
 }
 
 func (q TelemetryFixture) merge(row *ComputeSlot, observation TelemetryObservation, now time.Time) {
-	if p := observation.Pending; p != nil {
+	// A manager-issued offer takes precedence over a detached observation.
+	if row.Pending != nil {
+		if exp, ok := telemetryTime(row.Pending.Expires); ok && !exp.After(now) {
+			row.Pending.Expired, row.Waiting = true, false
+		}
+	} else if p := observation.Pending; p != nil {
 		if exp, ok := telemetryTime(p.Expires); ok {
 			pending := &TelemetryPending{Expires: p.Expires, Expired: !exp.After(now)}
 			if p.StationDays != nil && *p.StationDays >= 0 && *p.StationDays <= 3650 {

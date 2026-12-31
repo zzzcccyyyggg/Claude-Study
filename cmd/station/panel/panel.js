@@ -66,6 +66,8 @@ async function request(path,body,commID,allocation){
       ...(allocation!==undefined?{"X-Local-Allocation":allocation}:{})},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json();
+  if(path==="/lab/download"&&!res.ok&&data.error?.code==="PRECONDITION")
+    throw Error("这份回执已确认、已过期或当前联系人无权领取。请刷新后核对。");
   if(!res.ok)throw Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。");
   if(path==="/lab/event"&&body.op==="status")data.allocation=res.headers.get("X-Local-Allocation");
   return data;
@@ -1002,11 +1004,13 @@ $("bridgePoll").onclick=()=>run(async()=>{
   else notify(tick.result==="waiting"?"微信桥仍在等待下一轮。":"已推进 10 秒，管理卡片按缓存周期更新。");
 });
 async function refresh(){
+  clearDownloads();
   const [{capacity:c},list,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
   ]);
-  if(selected.comm&&(selected.comm!==status.comm||selected.allocation!==status.allocation)){
-    if(download)URL.revokeObjectURL(download);
+  if(selected.comm&&(selected.comm!==status.comm||selected.allocation!==status.allocation||
+    selected.work!==status.work||selected.files&&!status.files||selected.mode==="auto"&&status.mode!=="auto"||
+    get(selected.comm)?.contacts?.[0]?.name!==list.find(x=>x.id===status.comm)?.contacts?.[0]?.name)){
     $("events").replaceChildren();
   }
   items=list;
@@ -1055,6 +1059,7 @@ async function refresh(){
   $("workspaceOutput").disabled=!!restriction;
   $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
   if(!reason&&pending)$("guide").textContent="有未确认的任务或答复，请先查看待处理记录。";
+  return showDownloads(status,comm);
 }
 // Reproduce the local chat confirmation check. The evidence is generated
 // from this single demo recipient; nothing touches a real chat window.
@@ -1112,7 +1117,66 @@ function inspectDispatch(){
 }
 $("dispatch").onclick=inspectDispatch;
 
-let download;
+function clearDownloads(){
+  $("downloads").replaceChildren();
+  $("downloads").hidden=true;
+}
+
+// Keep only receipt metadata in the page. Each click rechecks the original
+// route and recipient against the pending delivery, including after restart.
+async function showDownloads(route,comm){
+  const peer=comm?.contacts?.[0]?.name;
+  if(!peer||!route.files||!route.linked||route.mode!=="auto"||!route.allocation)return;
+  const box=$("downloads");
+  const read=id=>request("/lab/download",{peer,id},route.comm,route.allocation);
+  const current=()=>selected===route&&get(route.comm)?.contacts?.[0]?.name===peer;
+  let list;
+  try{list=(await read()).items}
+  catch{
+    if(current()){
+      box.replaceChildren(hint("暂时无法核对待保存文件，请检查通信区和文件授权后刷新。"));
+      box.hidden=false;
+    }
+    return;
+  }
+  if(!current()||!list.length)return;
+  box.replaceChildren(node("strong","","「"+peer+"」待保存的算力成果 · "+list.length+" 份"),
+    hint("先下载并检查本机文件，再点「模拟确认」。确认后将结束本次领取，无法再次下载。"));
+  const act=(item,confirm)=>run(async()=>{
+    if(!current())throw Error(failures.STALE_ROUTE);
+    try{
+      const out=await read(item.id);
+      if(!current()||out.to!==peer||out.id!==item.id||out.kind!==item.kind||
+        out.name!==item.name||out.size!==item.size||out.attachment?.name!==item.name)
+        throw Error("待保存文件已变更，请刷新。");
+      if(confirm){
+        await confirmSynthetic(out,peer);
+        notify("已模拟确认「"+item.name+"」送达。");
+      }else{
+        const bytes=Uint8Array.from(atob(out.attachment.data),c=>c.charCodeAt(0));
+        if(bytes.length!==item.size)throw Error("附件大小与回执不一致。");
+        const link=document.createElement("a");
+        link.download=item.name;
+        link.href=URL.createObjectURL(new Blob([bytes],{type:item.kind==="zip"?"application/zip":"text/csv;charset=utf-8"}));
+        try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(link.href),30000)}
+        notify("已请求下载。请检查本机文件，保存成功后再模拟确认。");
+        return;
+      }
+    }catch(e){
+      clearDownloads();
+      throw e;
+    }
+    await refresh();
+  });
+  for(const item of list){
+    box.append(line(node("strong","",item.name),small(item.size+" 字节"),spacer(),
+      button(item.kind==="zip"?"下载示例 ZIP":"下载汇总 CSV",()=>act(item,false),"primary"),
+      button("模拟确认",()=>act(item,true))));
+  }
+  box.hidden=false;
+  return list;
+}
+
 async function exerciseOutput(){
   // Refreshing may reveal a newly created pair with the same two IDs.
   // The click belongs only to the allocation shown before this refresh.
@@ -1126,7 +1190,6 @@ async function exerciseOutput(){
   const log=text=>events.append(node("li","",text));
   $("notice").hidden=true;
   events.replaceChildren();
-  if(download)URL.revokeObjectURL(download);
   $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     const result=await eventCall("workspace-output",{output:{action:"put",name,data}});
@@ -1175,7 +1238,6 @@ async function exercise(task){
   const join=task==="表格查询", files=join||task==="ZIP打包";
   $("notice").hidden=true;
   events.replaceChildren();
-  if(download)URL.revokeObjectURL(download);
   $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     await eventCall("advance",{seconds:5});
@@ -1241,27 +1303,20 @@ async function exercise(task){
       requireStep(report.length===out.file.size,"附件大小与回执不一致。");
       preview=joinedSales(report);
     }
-    await confirmSynthetic(out,title);
+    if(!join||result.action==="failed"){
+      requireStep(!out.attachment,"附件尚待保存，请查看待处理记录。");
+      await confirmSynthetic(out,title);
+    }
     if(result.action==="failed"){
       log("任务未完成，已确认失败回执。"+out.parts.join(" "));
       return;
     }
     if(join){
-      const file=node("a","","下载汇总 CSV");
-      download=URL.createObjectURL(new Blob([report],{type:"text/csv;charset=utf-8"}));
-      file.href=download;
-      file.download="区域销量.csv";
-      log(node("div","","已核对「"+title+"」收到的 CSV。丁店没有匹配的区域，未计入合计。",preview,file));
+      log(node("div","","已核对汇总结果。丁店没有匹配的区域，未计入合计。请下载 CSV 后模拟确认。",preview));
     }else if(files){
       const claim=await send({text:"/取 "+out.file.name});
-      requireStep(claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
-      await confirmSynthetic({id:claim.receipt,parts:[],attachment:claim.attachment},title);
-      const bytes=Uint8Array.from(atob(claim.attachment.data),c=>c.charCodeAt(0));
-      const file=node("a","","下载示例 ZIP");
-      download=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
-      file.href=download;
-      file.download="Claude-Study-demo.zip";
-      log(node("span","","已模拟确认回执并取回 "+bytes.length+" 字节。",file));
+      requireStep(claim.receipt&&claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
+      log("已取回「"+out.file.name+"」。请下载 ZIP 后模拟确认。");
     }else log("已模拟确认给「"+title+"」的回执。"+out.parts.join(" "));
   }catch(e){
     log("联调中止。"+e.message);
@@ -1280,6 +1335,14 @@ $("review").onclick=()=>run(async()=>{
   if(out.action!=="outbox"&&out.action!=="notice"){
     notify("文件尚未就绪，请稍后再试。");
     return;
+  }
+  if(out.action==="outbox"&&out.attachment?.name?.endsWith(".csv")&&out.file?.status==="queued"){
+    const pending=await refresh();
+    if(pending?.some(item=>item.kind==="csv"&&item.id===out.id)&&out.to===get(selected.comm)?.contacts?.[0]?.name){
+      $("downloads").scrollIntoView({block:"nearest"});
+      notify("请在待保存的算力成果中下载 CSV 后模拟确认。");
+      return;
+    }
   }
   show("待确认回执",hint((out.request||"通知")+" · "+out.to),...out.parts.map(t=>node("p","",t)),
     ...(out.attachment?[hint("附件 · "+out.attachment.name)]:[]),

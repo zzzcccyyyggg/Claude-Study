@@ -242,6 +242,15 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 		return t, errSlotJob
 	}
 	t.State = job.State
+	if action == "cancel" {
+		// The station returns a snapshot, including a result when the job
+		// won the race. Never collect, grant directory access or forget it.
+		t.Cancel = cancelObservation(job, ref)
+		if !t.cancelOutput(nil) {
+			return labTask{}, errSlotJob
+		}
+		return t, nil
+	}
 	if action == "wait" && (!deferred || job.State != "done") {
 		t.Table = tableObservation(job)
 	}
@@ -306,11 +315,10 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 
 // A suffix alone is insufficient: two valid job ids can end in the same
 // "-id". Check the entire fixed filename, including the worker's prefix.
-func validDeferredOutput(id, task string, file station.OutputFile) bool {
-	name := path.Base(file.Path)
-	if !validSlotJob(id, task, "done") || task == "ZIP解包" || file.Path != "成果/"+name ||
-		!station.ValidSharedName(name) || !validNativeOutputName(task, name) ||
-		file.Bytes > gate.LocalAttachmentLimit || file.Bytes <= 0 && !(task == "视频抽帧" && file.Bytes == -1) {
+func validFixedOutputPath(id, task, filename string) bool {
+	name := path.Base(filename)
+	if !validSlotJob(id, task, "done") || task == "ZIP解包" || filename != "成果/"+name ||
+		!station.ValidSharedName(name) || !validNativeOutputName(task, name) {
 		return false
 	}
 	prefix, _, _ := strings.Cut(nativeFixedOutput[task], ".")
@@ -321,6 +329,11 @@ func validDeferredOutput(id, task string, file station.OutputFile) bool {
 		prefix = "loudness"
 	}
 	return name == prefix+"-"+id+path.Ext(name)
+}
+
+func validDeferredOutput(id, task string, file station.OutputFile) bool {
+	return validFixedOutputPath(id, task, file.Path) && file.Bytes <= gate.LocalAttachmentLimit &&
+		(file.Bytes > 0 || task == "视频抽帧" && file.Bytes == -1)
 }
 
 func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.JobInfo, ref slotJobCheck) (labTask, error) {

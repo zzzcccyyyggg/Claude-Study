@@ -85,10 +85,14 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs, s.localSettings(n)})
 		}
 	}
+	live := map[string]any{"v": 1, "stations": local}
+	if s.offerSerial != 0 {
+		live["pending"] = s.nativePending()
+	}
 	docs := map[string]any{
 		stationsRegistry:  map[string]any{"mode": state.mode, "slots": state.slots},
 		stationsPublished: map[string]any{"v": 1, "mode": state.mode, "max": state.maximum, "stations": state.rows},
-		stationsLocal:     map[string]any{"v": 1, "stations": local},
+		stationsLocal:     live,
 	}
 	// Nil is an untouched inventory. Explicit [] must survive re-pairing.
 	if s.grant != nil {
@@ -111,6 +115,15 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 // LoadNativeStations replaces the station set only after all supplied
 // documents agree. The caller advances expiry using its own replay clock.
 func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) error {
+	return m.loadNativeStations(workID, files, true)
+}
+
+// LoadNativeStationsLegacy keeps pre-v31 host seeds closed to new fields.
+func (m *Manager) LoadNativeStationsLegacy(workID string, files map[string][]byte) error {
+	return m.loadNativeStations(workID, files, false)
+}
+
+func (m *Manager) loadNativeStations(workID string, files map[string][]byte, allowPending bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w, e := m.computeUnit(workID)
@@ -152,7 +165,7 @@ func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) err
 		return ErrInvalid
 	}
 	if raw, ok := files[stationsLocal]; ok {
-		if !hasPublished || !s.loadStationLive(raw) {
+		if !hasPublished || !s.loadStationLive(raw, allowPending) {
 			return ErrInvalid
 		}
 	}
@@ -176,6 +189,14 @@ func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) err
 			return ErrInvalid
 		}
 		s.preferred = int(value[0] - '0')
+	}
+	if s.offerSerial != 0 {
+		for id, other := range m.records {
+			if id != workID && s.conflictingOffers(&other.stations) {
+				return ErrInvalid
+			}
+		}
+		m.offerSerial = max(m.offerSerial, s.offerSerial)
 	}
 	w.stations = s
 	return nil

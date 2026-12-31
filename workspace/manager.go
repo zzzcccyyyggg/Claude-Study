@@ -117,6 +117,7 @@ type Manager struct {
 	profile          HostProfile
 	records          map[string]*unit
 	sequence         uint64
+	offerSerial      uint64
 }
 
 // NewWithVMFiles enables the native file adapter for an ephemeral host.

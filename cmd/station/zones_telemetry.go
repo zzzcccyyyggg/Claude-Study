@@ -24,6 +24,20 @@ func (z *zoneSession) dropTelemetry(id string, slot int) {
 	delete(z.telemetry, id)
 }
 
+// Supersede a detached pending observation without erasing its station's
+// last-seen data or a neighboring slot's measurements.
+func (z *zoneSession) clearObservedOffer(id string, slot int) bool {
+	q := z.telemetry[id]
+	removed := false
+	for i, v := range q.Slots {
+		if v.Pending != nil && (slot == 0 || slot == v.Slot) {
+			q.Slots[i].Pending = nil
+			removed = true
+		}
+	}
+	return removed
+}
+
 func (z *zoneSession) saveObservation(id string, q workspace.TelemetryFixture, changedSlot int) {
 	if z.telemetry == nil {
 		z.telemetry = map[string]workspace.TelemetryFixture{}

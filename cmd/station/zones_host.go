@@ -188,7 +188,7 @@ func (z *zoneSession) hostAction(q zoneInput) (row, error) {
 	if q.Mode != "" {
 		mode = q.Mode
 	}
-	if e = z.manager.SetStations(q.ID, mode, *q.Stations); e != nil {
+	if e = z.manager.SetStationsAt(q.ID, mode, *q.Stations, z.now); e != nil {
 		return nil, e
 	}
 	// A new pairing consumes the offer and starts with no history from

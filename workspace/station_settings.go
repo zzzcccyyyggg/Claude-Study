@@ -146,16 +146,23 @@ func (m *Manager) configureStations(id string, raw []byte, legacy bool) (Station
 	for slot, label := range updates {
 		// Echo the clear operation. Do not retain an empty override that
 		// could hide a subsequent pairing's label.
-		if label == "" {
-			delete(s.labels, slot)
-		} else {
-			s.labels[slot] = label
-		}
+		s.setLabel(slot, label)
 		out.Labels[slot] = label
-		if row, ok := s.rows[slot]; ok {
-			row.Label = label
-			s.rows[slot] = row
-		}
 	}
 	return out, nil
+}
+
+func (s *stationSet) setLabel(slot int, label string) {
+	if label == "" {
+		delete(s.labels, slot)
+	} else {
+		if s.labels == nil {
+			s.labels = map[int]string{}
+		}
+		s.labels[slot] = label
+	}
+	if row, ok := s.rows[slot]; ok {
+		row.Label = label
+		s.rows[slot] = row
+	}
 }

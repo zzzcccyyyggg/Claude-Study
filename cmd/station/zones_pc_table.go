@@ -252,19 +252,11 @@ func (r *tableReceipt) stdout(j labTask) (string, bool) {
 	if raw := nativeJSON(r); len(raw) > limit || restrictedJSON(raw) {
 		return "", false
 	}
-	labels := map[string]string{"queued": "排队中", "running": "运行中", "cancelling": "正在取消", "done": "已完成", "cancelled": "已取消", "failed": "失败"}
 	var lines []string
 	for i, p := range r.Progress {
-		if i < len(r.Progress)-1 && !slotJobPending(p.State) || utf8.RuneCountInString(p.Step) > 120 || utf8.RuneCountInString(p.Message) > 300 ||
-			pcVisible(p.Step) != p.Step || pcVisible(p.Message) != p.Message {
+		line, ok := p.line(j)
+		if !ok || i < len(r.Progress)-1 && !slotJobPending(p.State) {
 			return "", false
-		}
-		line := j.ID + "  " + j.Task + "  " + labels[p.State]
-		if p.Step != "" {
-			line += "  " + p.Step
-		}
-		if p.Message != "" {
-			line += "  " + p.Message
 		}
 		if len(lines) == 0 || lines[len(lines)-1] != line {
 			lines = append(lines, line)
@@ -280,16 +272,37 @@ func (r *tableReceipt) stdout(j labTask) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
-func tableObservation(info station.JobInfo) *tableReceipt {
-	if !tableTask(info.Task) && !archiveTask(info.Task) {
-		return nil
+func (p tableProgress) line(j labTask) (string, bool) {
+	label := pcExecState(p.State)
+	if label == "" || utf8.RuneCountInString(p.Step) > 120 || utf8.RuneCountInString(p.Message) > 300 ||
+		pcVisible(p.Step) != p.Step || pcVisible(p.Message) != p.Message {
+		return "", false
 	}
+	line := j.ID + "  " + j.Task + "  " + label
+	if p.Step != "" {
+		line += "  " + p.Step
+	}
+	if p.Message != "" {
+		line += "  " + p.Message
+	}
+	return line, true
+}
+
+func terminalObservation(info station.JobInfo) tableReceipt {
 	visible := func(s string, n int) string {
 		r := []rune(pcVisible(s))
 		return string(r[:min(len(r), n)])
 	}
-	return &tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Checksum: info.Checksum, Unpacked: info.Unpacked,
+	return tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Checksum: info.Checksum, Unpacked: info.Unpacked,
 		Progress: []tableProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
+}
+
+func tableObservation(info station.JobInfo) *tableReceipt {
+	if !tableTask(info.Task) && !archiveTask(info.Task) {
+		return nil
+	}
+	r := terminalObservation(info)
+	return &r
 }
 
 func (j labTask) tableFailure() bool {

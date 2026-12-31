@@ -1,5 +1,7 @@
 # 算力站授权、期限与选站
 
+[第 75 组联调](ASSISTANT-PAIR-CANCEL.md)验证更换电脑的申请如何影响旧站任务，并核对取消、等待和交付。
+
 启动 `go run ./cmd/station -offline-zones` 后可按行输入下列测试。预置环境包含两台合成电脑，第三个槽位为空。
 
 ```jsonl

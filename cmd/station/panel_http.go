@@ -220,6 +220,26 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer p.pruneMemory()
 	}
 	allocation := p.allocationHeader()
+	if apiPath == "/lab/download" && r.Method == http.MethodPost {
+		// A filename or a recycled workspace ID cannot identify a recipient.
+		tokens := r.Header.Values("X-Local-Allocation")
+		if len(comm) != 1 || comm[0] == "" || allocation == "" || comm[0] != p.z.comm || len(tokens) != 1 || tokens[0] != allocation {
+			reject(409, "STALE_ROUTE")
+			return
+		}
+		var q panelDownloadRequest
+		if station.DecodeStrict(body, &q) != nil || q.Peer == "" {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		data, ok := p.download(q)
+		if !ok {
+			reject(409, "PRECONDITION")
+			return
+		}
+		reply(200, data)
+		return
+	}
 	checkSelection := func(query bool) bool {
 		if len(comm) != 1 || comm[0] == "" || comm[0] != p.z.comm {
 			reject(409, "PRECONDITION")

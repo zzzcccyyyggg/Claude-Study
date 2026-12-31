@@ -355,6 +355,19 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		out["resumed_blocks"] = job.Reused
 	}
 	if q.Op == "cancel" {
+		// Acknowledging a cancellation never consumes the wait receipt.
+		// Validate before touching the live turn, including batch progress.
+		if !z.legacyV30 {
+			if !cancelLine || !job.cancelOutput(out) {
+				return nil, errRestore
+			}
+		} else if cancelLine {
+			text, ok := pcActiveLines([]proto.ActiveJob{{ID: job.ID, Task: job.Task, State: job.State}})
+			if !ok {
+				return nil, errRestore
+			}
+			out["stdout"], out["exit_code"] = text, 0
+		}
 		if t.images != nil {
 			t.images.cancelled(t, job)
 			out["remaining"] = len(t.images.pending)
@@ -362,14 +375,6 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 			p.state = job.State
 		}
 		out["action"] = "cancel"
-		if cancelLine {
-			text, ok := pcActiveLines([]proto.ActiveJob{{ID: job.ID, Task: job.Task, State: job.State}})
-			if !ok {
-				return nil, errRestore
-			}
-			// Acknowledging a cancellation never consumes the wait receipt.
-			out["stdout"], out["exit_code"] = text, 0
-		}
 		return out, nil
 	}
 	if s := z.slots[t.stationSlot]; s != nil {
@@ -513,6 +518,16 @@ func (rec zoneRecord) validOutcome() bool {
 		rec.Outcome = &body
 	}
 	if o := rec.Outcome; o != nil {
+		if rec.Revision >= 31 && q.Op == "cancel" {
+			if !o.CancelLine || o.Failed || !o.Job.cancelOutput(nil) {
+				return false
+			}
+		} else if o.Job.Cancel != nil {
+			return false
+		}
+		if slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Cancel != nil }) {
+			return false
+		}
 		if o.Tree != nil {
 			return rec.Revision >= 28 && validTreeOutcome(q, o)
 		}

@@ -205,7 +205,8 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			"setup", "agent", "repair-agents", "host-status", "host-packages", "comm-packages", "allocate", "set-contacts", "set-resources", "set-identity", "set-open-ports", "host-clean", "orca-runtime", "link", "pair-offer", "port-group", "set-port":
 			// Only operations with typed payloads reach their decoders below.
 		case "compute":
-			if cmd.Option != "status" && cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
+			offer := !z.legacyV30 && (cmd.Option == "pair-file" || cmd.Option == "revoke-pair")
+			if !offer && cmd.Option != "status" && cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
 				return nil, workspace.ErrInvalid
 			}
 		default:
@@ -452,6 +453,24 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 	case "compute":
 		switch cmd.Option {
+		case "pair-file":
+			if z.legacyV30 {
+				return nil, errUnsupported
+			}
+			receipt, e := m.IssueStationOffer(id, raw, z.now)
+			if e == nil {
+				z.clearObservedOffer(id, receipt.Slot)
+			}
+			return receipt, e
+		case "revoke-pair":
+			if z.legacyV30 {
+				return nil, errUnsupported
+			}
+			result, e := m.RevokeStationOffer(id, raw)
+			if e == nil {
+				result.Revoked = z.clearObservedOffer(id, result.Slot) || result.Revoked
+			}
+			return result, e
 		case "stations":
 			configure := m.ConfigureStations
 			if z.legacyStationPolicy {
