@@ -234,6 +234,72 @@ func TestStationSocketPathLeavesUnknownBase(t *testing.T) {
 	}
 }
 
+func TestOneShotStationSelectorDoesNotPersist(t *testing.T) {
+	t.Setenv("PC_SOCKET", "")
+	t.Setenv("COMPUTE_GATE_SOCKET", "")
+	t.Setenv("PC_STATION", "")
+	d := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", d)
+	if err := run([]string{"--站", "2", "tasks"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := selectedStation(); got != 1 {
+		t.Fatalf("one-shot selector changed persistent station to %d", got)
+	}
+	if got := socketPath(); got != "/run/compute/gate.sock" {
+		t.Fatalf("one-shot selector leaked into next command: %q", got)
+	}
+}
+
+func TestPCStationEnvironmentSelector(t *testing.T) {
+	t.Setenv("PC_SOCKET", "")
+	t.Setenv("COMPUTE_GATE_SOCKET", "")
+	t.Setenv("PC_STATION", "3")
+	args, slot, err := parseStationSelector([]string{"status"})
+	if err != nil || slot != 3 || !reflect.DeepEqual(args, []string{"status"}) {
+		t.Fatalf("selector = %#v, %d, %v", args, slot, err)
+	}
+	old := oneShotStation.Swap(int32(slot))
+	t.Cleanup(func() { oneShotStation.Store(old) })
+	if got := socketPath(); got != "/run/compute/gate-3.sock" {
+		t.Fatalf("PC_STATION socket = %q", got)
+	}
+}
+
+func TestStationSelectorValidation(t *testing.T) {
+	t.Setenv("PC_STATION", "9")
+	if _, _, err := parseStationSelector([]string{"status"}); err == nil {
+		t.Fatal("accepted invalid PC_STATION")
+	}
+	if _, _, err := parseStationSelector([]string{"--站", "2"}); err == nil {
+		t.Fatal("accepted missing one-shot command")
+	}
+	if _, _, err := parseStationSelector([]string{"--站", "9", "status"}); err == nil {
+		t.Fatal("accepted invalid one-shot station")
+	}
+}
+
+func TestPCExitCode(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "success", want: 0},
+		{name: "usage", err: errors.New("用法：pc status"), want: 2},
+		{name: "station environment", err: errors.New("环境变量 PC_STATION 只能是 1、2、3"), want: 2},
+		{name: "number", err: errors.New("strconv.Atoi: parsing \"x\": invalid syntax"), want: 2},
+		{name: "offline", err: errors.New("本地算力站不在线（连接拒绝）"), want: 3},
+		{name: "failure", err: errors.New("算力站回复格式无效"), want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := pcExitCode(test.err); got != test.want {
+				t.Fatalf("pcExitCode(%v) = %d, want %d", test.err, got, test.want)
+			}
+		})
+	}
+}
+
 func TestStatusJSONIsStable(t *testing.T) {
 	got, err := json.Marshal(proto.PcStatus{Online: true, Effective: []string{"task"}})
 	if err != nil || string(got) != `{"online":true,"effective":["task"]}` {

@@ -12,12 +12,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"wscompute/proto"
 	"wscompute/vmproto"
 )
 
 const maxRead = vmproto.MaxRead
+
+// oneShotStation is set only while run is dispatching a single command. It
+// models the original `pc --站 N` and PC_STATION selectors without writing the
+// persistent station chosen by `pc 用 N`.
+var oneShotStation atomic.Int32
 
 type client struct {
 	conn net.Conn
@@ -89,7 +95,31 @@ func socketPath() string {
 		return p
 	}
 	base := "/run/compute/gate.sock"
+	if slot := int(oneShotStation.Load()); slot >= 1 && slot <= 3 {
+		return stationSocketPath(base, slot)
+	}
 	return stationSocketPath(base, selectedStation())
+}
+
+func parseStationSelector(args []string) ([]string, int, error) {
+	if len(args) > 0 && args[0] == "--站" {
+		if len(args) < 3 {
+			return nil, 0, errors.New("用法：pc --站 编号 命令…（编号 1、2、3）")
+		}
+		slot, err := strconv.Atoi(args[1])
+		if err != nil || slot < 1 || slot > 3 {
+			return nil, 0, errors.New("用法：pc --站 编号 命令…（编号 1、2、3）")
+		}
+		return args[2:], slot, nil
+	}
+	if raw := os.Getenv("PC_STATION"); raw != "" {
+		slot, err := strconv.Atoi(raw)
+		if err != nil || slot < 1 || slot > 3 {
+			return nil, 0, errors.New("环境变量 PC_STATION 只能是 1、2、3")
+		}
+		return args, slot, nil
+	}
+	return args, 0, nil
 }
 
 // selectedStation reads the last explicit `pc 用 N` choice.  An absent or
@@ -300,6 +330,16 @@ func requestVMPower(c *client, op string) (map[string]any, error) {
 }
 
 func run(args []string) error {
+	previousStation := oneShotStation.Swap(0)
+	defer oneShotStation.Store(previousStation)
+	var station int
+	var err error
+	if args, station, err = parseStationSelector(args); err != nil {
+		return err
+	}
+	if station != 0 {
+		oneShotStation.Store(int32(station))
+	}
 	jsonOut := false
 	if len(args) > 0 && args[0] == "--json" {
 		jsonOut, args = true, args[1:]
@@ -531,6 +571,37 @@ func run(args []string) error {
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(pcExitCode(err))
 	}
+}
+
+// pcExitCode keeps the original user-facing distinction between malformed
+// invocations, an offline local gate and other failures. The command helpers
+// predate this classifier and return fixed Chinese diagnostics, so the stable
+// prefixes are intentionally kept here rather than exposing arbitrary remote
+// text as a new protocol.
+func pcExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var remote *remoteError
+	if errors.As(err, &remote) && remote.Code == "offline" {
+		return 3
+	}
+	message := err.Error()
+	if strings.HasPrefix(message, "本地算力站不在线") || strings.HasPrefix(message, "算力站不在线") {
+		return 3
+	}
+	var numberError *strconv.NumError
+	if errors.As(err, &numberError) ||
+		strings.HasPrefix(message, "strconv.") ||
+		strings.HasPrefix(message, "用法") ||
+		strings.HasPrefix(message, "环境变量 PC_STATION") ||
+		strings.HasPrefix(message, "站号必须") ||
+		strings.HasPrefix(message, "需要端口") ||
+		strings.HasPrefix(message, "toolchain 需要") ||
+		message == "暂不支持该 pc 子命令" {
+		return 2
+	}
+	return 1
 }

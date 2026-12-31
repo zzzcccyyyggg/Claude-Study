@@ -8,6 +8,8 @@
 
 ```sh
 pc status
+pc --站 2 status
+PC_STATION=2 pc status
 pc tasks
 pc run [--bg] 任务 [参数 ...]
 pc exec [--bg] [--timeout 秒] -- 命令 参数 ...
@@ -40,7 +42,9 @@ pc toolchain apt jq sqlite3
 pc toolchain apt --组 基础
 ```
 
-套接字默认是 `/run/compute/gate.sock`，也可以用 `PC_SOCKET` 或 `COMPUTE_GATE_SOCKET` 指定绝对路径。没有显式环境变量时，`pc 用 N` 会把当前站号保存到用户状态目录，并把连接映射到 `gate.sock`、`gate-2.sock` 或 `gate-3.sock`。Linux 默认状态文件是 `~/.local/state/pc/station`，目录和文件使用私有权限。状态文件缺失或损坏时回到一号站。
+套接字默认是 `/run/compute/gate.sock`，也可以用 `PC_SOCKET` 或 `COMPUTE_GATE_SOCKET` 指定绝对路径。`pc --站 N 命令…` 和 `PC_STATION=N pc 命令…` 只为当前命令选择一到三号站，不写当前站状态。没有一次性选择时，`pc 用 N` 会把当前站号保存到用户状态目录，并把连接映射到 `gate.sock`、`gate-2.sock` 或 `gate-3.sock`。Linux 默认状态文件是 `~/.local/state/pc/station`，目录和文件使用私有权限。状态文件缺失或损坏时回到一号站。
+
+命令退出码与原版一致。成功为 `0`，参数或用法错误为 `2`，本地算力站不在线为 `3`，其他失败为 `1`。`PC_SOCKET` 和 `COMPUTE_GATE_SOCKET` 仍优先于站点选择，便于测试时指定明确的套接字。
 
 `toolchain` 会提交固定版本和 SHA-256，随后读取 `exec.read` 直到任务结束。客户端只接受与当前任务编号一致的终态回执，提前结束、缺少终态或其他任务编号都会报错。工具包是否可用仍由 VM 代理和策略决定，离线环境会按原错误返回。`port` 只管理虚拟机回环端口，不能监听主机端口。
 
