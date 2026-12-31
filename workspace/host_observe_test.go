@@ -118,3 +118,28 @@ func TestObserveHostStatusRejectsImplicitOrInvalidRoots(t *testing.T) {
 		t.Fatalf("descendant symlink err = %v", err)
 	}
 }
+
+func TestReadObservedFileRejectsFinalSymlinkAndDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "etc", "os-release")
+	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := readObservedFile(root, "etc/os-release"); err != ErrInvalid {
+		t.Fatalf("final symlink err = %v", err)
+	}
+	dir := filepath.Join(root, "etc", "directory")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readObservedFile(root, "etc/directory"); err != ErrInvalid {
+		t.Fatalf("directory err = %v", err)
+	}
+}

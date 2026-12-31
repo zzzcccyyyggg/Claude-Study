@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,21 +28,14 @@ func ObserveHostStatus(root string) (HostStatusSnapshot, error) {
 	}
 
 	read := func(rel string) ([]byte, bool, error) {
-		name, err := observePath(root, rel)
+		data, err := readObservedFile(root, rel)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
 		}
 		if err != nil {
 			return nil, false, err
 		}
-		data, err := os.ReadFile(name)
-		if err == nil {
-			return data, true, nil
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
+		return data, true, nil
 	}
 	readFirst := func(paths ...string) ([]byte, bool, error) {
 		for _, rel := range paths {
@@ -342,19 +336,45 @@ func declaredUnits(root string) ([]InventoryDeclaration, error) {
 		if entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(entry.Name(), ".service") {
 			continue
 		}
-		name, err := observePath(root, "etc/systemd/system/"+entry.Name())
+		data, err := readObservedFile(root, "etc/systemd/system/"+entry.Name())
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return nil, err
-		}
-		data, err := os.ReadFile(name)
-		if err != nil {
 			return nil, fmt.Errorf("读取 systemd unit 失败")
 		}
 		out = append(out, InventoryDeclaration{Kind: "unit", Name: entry.Name(), Text: string(data)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// readObservedFile closes the race between path validation and opening a
+// host file. A plain os.ReadFile after observePath could follow a symlink that
+// replaced the validated path in between those calls. Open the file, compare
+// its inode with the validated directory entry, and read through that already
+// opened handle. This keeps observation inside the caller-selected root even
+// when an untrusted process mutates the fixture concurrently.
+func readObservedFile(root, rel string) ([]byte, error) {
+	name, err := observePath(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	before, err := os.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, ErrInvalid
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(before, opened) || opened.Mode()&os.ModeSymlink != 0 || !opened.Mode().IsRegular() {
+		return nil, ErrInvalid
+	}
+	return io.ReadAll(f)
 }
