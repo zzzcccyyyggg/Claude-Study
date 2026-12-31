@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.16-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前公开版本是 **v0.1.17-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -30,8 +30,8 @@
 | --- | --- | --- | --- |
 | 微信通信区 | `wxbridge`、消息路由、附件保护、桌面回放 | 离线合成消息、截图和存档已覆盖 | [WXBRIDGE](WXBRIDGE.md) |
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
-| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主。视频信息后备接受带音频轨的 MP4/MOV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏。真实部署身份仍待实机 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
-| 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
+| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主。视频信息后备接受带音频轨的 MP4/MOV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏。真实部署身份仍待实机。`station.status` 回执边界、旧看守回调保护和卸载取消保留隔离目录已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
+| 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收。卸载取消时会保留隔离目录，便于复核和重试 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
 | Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open` 与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。固定任务客户端会再次校验编号、类型和终态。项目 `exec`、`script` 保留助手授权入口，`vm connect` 与真实断点续传、客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |
 
@@ -69,7 +69,7 @@
 - 大文件测试验证了 8 GiB 边界、取消和分块逻辑，尚未完成真实 8 GiB 跨机往返。
 - VM 适配器和桌面状态已经有协议与离线回放，尚未证明真实内置虚拟机镜像可以启动、更新和回滚。
 - 网关审计事件只保留已知操作名，未知值统一记为 `unknown`。真实日志汇聚和告警仍需在 O1 中验收。
-- 网关普通请求和文件传输事件统一经过[审计边界清洗](OBSERVABILITY-AUDIT.md)。这只证明离线事件脱敏，真实日志汇聚和告警仍需在 O1 中验收。
+- 网关普通请求和文件传输事件统一经过[审计边界清洗](OBSERVABILITY-AUDIT.md)。这只证明离线事件脱敏，真实日志汇聚和告警仍需在 O1 中验收。微信看守的旧代际事件不会覆盖当前状态，站端状态回执也不会用异常活动任务替换上一份有效状态。
 
 ## 判断是否达到可交付
 

@@ -411,6 +411,11 @@ def sources(directory):
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):
+            # `go test -c` commonly leaves a root-level *.test binary. It is
+            # an ignored build artifact, never a source input, and should not
+            # make an otherwise valid source package fail.
+            if len(rel.parts) == 1 and path.suffix == ".test":
+                continue
             if top == "dist" and path.name in {ARCHIVE, CHECKSUM, "Claude-Study-Windows-x64.zip",
                                                 "Claude-Study-Windows-x64.zip.sha256"}:
                 continue
