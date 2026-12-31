@@ -57,9 +57,6 @@ func (r OSX11CommandRunner) Run(ctx context.Context, command X11Command) (X11Com
 	if ctx == nil {
 		return X11CommandResult{}, ErrX11Input
 	}
-	if !x11SupportedOS() {
-		return X11CommandResult{}, ErrX11Unsupported
-	}
 	display := r.Display
 	if display == "" {
 		display = os.Getenv("DISPLAY")
@@ -69,6 +66,9 @@ func (r OSX11CommandRunner) Run(ctx context.Context, command X11Command) (X11Com
 	}
 	if strings.ContainsAny(display, "\x00\r\n") {
 		return X11CommandResult{}, ErrX11Input
+	}
+	if !x11SupportedOS() {
+		return X11CommandResult{}, ErrX11Unsupported
 	}
 	process := exec.CommandContext(ctx, command.Name, command.Args...)
 	process.Stdin = bytes.NewReader(command.Stdin)
