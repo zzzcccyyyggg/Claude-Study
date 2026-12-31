@@ -165,18 +165,29 @@ func (p *Plan) Remove(ctx context.Context, dest string) error {
 	if err := p.verifyTree(ctx, dest); err != nil {
 		return err
 	}
-	for i := len(p.Entries) - 1; i >= 0; i-- {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(dest, p.Entries[i].Path)); err != nil {
-			return err
-		}
-	}
-	if err := ctx.Err(); err != nil {
+	// Detach the verified image before deleting anything. This keeps the
+	// published path untouched if cancellation or a later filesystem error
+	// occurs. The quarantine directory is deliberately left for inspection on
+	// failure and is removed only after the complete tree is gone.
+	quarantine, err := os.MkdirTemp(filepath.Dir(dest), ".station-remove-")
+	if err != nil {
 		return err
 	}
-	return os.Remove(dest)
+	if err = os.Remove(quarantine); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = os.Rename(dest, quarantine); err != nil {
+		return err
+	}
+	for i := len(p.Entries) - 1; i >= 0; i-- {
+		if err := os.Remove(filepath.Join(quarantine, p.Entries[i].Path)); err != nil {
+			return err
+		}
+	}
+	return os.Remove(quarantine)
 }
 
 func (p *Plan) verifyTree(ctx context.Context, dest string) error {

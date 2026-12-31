@@ -154,6 +154,22 @@ func TestGuestFileRefusal(t *testing.T) {
 	}
 	noGuestStage(t, home)
 }
+
+func TestGuestFileAcceptsExactMaximumBeforeStreaming(t *testing.T) {
+	f, home := testArea(t, -1)
+	ctx, cancel := context.WithCancel(t.Context())
+	s := newFixtureFile(nil)
+	s.onConfirm = cancel
+	// The exact 8 GiB boundary is accepted by the protocol parser. Cancel
+	// immediately after confirmation so the test does not allocate or stream
+	// an 8 GiB fixture, while still proving that 8 GiB is not rejected as a
+	// bad-size request.
+	err := f.ServeGuestFile(ctx, "put.atomic:8589934592:/home/dev/max.bin", s)
+	if !errors.Is(err, context.Canceled) || !s.confirmed || s.refused != "" || s.fin {
+		t.Fatalf("exact maximum was not admitted before streaming: err=%v refused=%q confirmed=%v fin=%v", err, s.refused, s.confirmed, s.fin)
+	}
+	noGuestStage(t, home)
+}
 func TestGuestFileRejectInvalidTrailer(t *testing.T) {
 	f, home := testArea(t, -1)
 	if e := f.store.root.WriteFile("input", []byte("old"), 0600); e != nil {

@@ -44,6 +44,14 @@ func TestHostInstallRemove(t *testing.T) {
 	if err := p.Install(t.Context(), dest); err != nil {
 		t.Fatal(err)
 	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.Remove(cancelled, dest); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled remove returned %v", err)
+	}
+	if _, err := os.Lstat(dest); err != nil {
+		t.Fatalf("cancelled remove changed image: %v", err)
+	}
 	if err := p.Remove(t.Context(), dest); err != nil {
 		t.Fatal(err)
 	}
