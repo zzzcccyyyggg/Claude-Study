@@ -118,3 +118,16 @@ func TestOfflineVideoInfoTaskWithoutMediaInfo(t *testing.T) {
 		t.Fatalf("expected media error, got %v", err)
 	}
 }
+
+func TestOfflineVideoInfoTaskWithTableOnlyProfile(t *testing.T) {
+	f := newTestFolder(t, -1)
+	f.tools = &desktopTools{files: map[string]verifiedFile{}, tableOnly: true}
+	const name = "素材/表格环境样片.mp4"
+	if err := f.desktop.WriteFile(name, offlineMP4FixtureWithAudio(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.perform(t.Context(), "table-only-probe", station.TaskRequest{Task: "视频信息", Args: []string{name}})
+	if err != nil || out.Video == nil || out.Video.Width != 1920 || out.Video.Height != 1080 {
+		t.Fatalf("table-only video probe failed: %+v %v", out.Video, err)
+	}
+}

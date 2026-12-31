@@ -272,7 +272,10 @@ func (f *FolderService) externalTask(ctx context.Context, id string, q station.T
 	if q.Task == "音频切分" && strings.EqualFold(path.Ext(files[0]), ".wav") {
 		return f.splitWave(ctx, id, q)
 	}
-	if q.Task == "视频信息" && f.tools == nil {
+	// The table-only Windows profile deliberately contains no MediaInfo.exe.
+	// Keep the read-only MP4/MOV probe available in that profile instead of
+	// turning an otherwise independent video-info task into an unsupported one.
+	if q.Task == "视频信息" && (f.tools == nil || f.tools.tableOnly) {
 		return f.offlineVideoInfo(ctx, q)
 	}
 	var total int64
