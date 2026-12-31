@@ -104,6 +104,7 @@ func (z *zoneSession) retire(id string, keep bool) (any, error) {
 
 func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, error) {
 	defer z.prunePairs()
+	previous, existed := z.manager.Get(id)
 	view := row{"id": id, "state": "destroyed", "homeKept": keep}
 	if z.legacyEvents {
 		if err := z.manager.Destroy(id, keep); err != nil {
@@ -132,6 +133,16 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 		if result.Deleted {
 			view["deleted"] = true
 		}
+	}
+	if keep && existed && previous.Role == workspace.Comm {
+		if r := z.routes[id]; r != nil {
+			if z.keptModes == nil {
+				z.keptModes = make(map[string]keptMode)
+			}
+			z.keptModes[id] = keptMode{previous.User, r.wechat.SavedMode(), r.loop.monitor.read(z.now)}
+		}
+	} else {
+		delete(z.keptModes, id)
 	}
 	z.dropTelemetry(id, 0)
 	z.orcaRuntime.Forget(id)

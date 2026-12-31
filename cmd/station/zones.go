@@ -144,6 +144,9 @@ type zoneSession struct {
 
 	store      zoneStorage
 	homes      *heartbeatHomes
+	modeRead   *modeReading
+	keptModes  map[string]keptMode
+	modeUsed   bool
 	supervised *workspacePipe
 	fenced     bool
 
@@ -919,7 +922,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			return nil, errors.New("无效的消息事件")
 		}
 		// A synthetic bubble is the message-reading part of a bridge round.
-		if q.Op == "message" && !z.legacyMode && z.controlMode != "" {
+		if q.Op == "message" && !z.legacyMode && (z.controlMode != "" || z.hasModeTree() || z.modeRead != nil) {
 			z.pollControlMode("")
 		}
 		if !z.ingressReady() || z.connectionIdle() {

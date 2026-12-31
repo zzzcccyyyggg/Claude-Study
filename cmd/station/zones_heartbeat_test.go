@@ -40,7 +40,7 @@ func TestHeartbeatHomeSession(t *testing.T) {
 	status := `{"op":"admin","admin":{"argv":["wxbridge-status","ws02"]}}`
 	detail := `{"op":"panel-api","api":{"method":"GET","path":"/api/workspaces/ws02"}}`
 	tick := `{"op":"bridge-tick","tick":{"window":"logged-out"}}`
-	result := run(homeOptions{home, true}, status, detail, tick, `{"op":"advance","seconds":105}`, status, detail)
+	result := run(homeOptions{dir: home, publish: true}, status, detail, tick, `{"op":"advance","seconds":105}`, status, detail)
 	if strings.Count(result, `"state":"absent"`) != 2 || strings.Count(result, `"age":105`) != 2 {
 		t.Fatal(result)
 	}
@@ -54,18 +54,18 @@ func TestHeartbeatHomeSession(t *testing.T) {
 		t.Fatal(e)
 	}
 	mirror := read(path(home))
-	got := run(homeOptions{home, false}, status, detail, `{"op":"bridge-describe"}`)
+	got := run(homeOptions{dir: home, publish: false}, status, detail, `{"op":"bridge-describe"}`)
 	if strings.Contains(got, "untrusted-marker") || strings.Count(got, `"state":"paused"`) != 2 || !strings.Contains(got, "logged-out") {
 		t.Fatal(got)
 	}
 	if !bytes.Equal(read(saved), before) || !bytes.Equal(read(path(home)), mirror) {
 		t.Fatal("read changed session or file")
 	}
-	got = run(homeOptions{another, true}, status, detail)
+	got = run(homeOptions{dir: another, publish: true}, status, detail)
 	if strings.Count(got, `"age":105`) != 2 || !bytes.Equal(body, read(path(another))) {
 		t.Fatal(got)
 	}
-	if e := runStoredHomes(t.Context(), strings.NewReader(tick), &bytes.Buffer{}, session, false, stationToolset{}, homeOptions{home, true}); e == nil {
+	if e := runStoredHomes(t.Context(), strings.NewReader(tick), &bytes.Buffer{}, session, false, stationToolset{}, homeOptions{dir: home, publish: true}); e == nil {
 		t.Fatal("reused home")
 	}
 	if !bytes.Equal(read(saved), before) || !bytes.Equal(read(path(home)), mirror) {
@@ -76,7 +76,7 @@ func TestHeartbeatHomeSession(t *testing.T) {
 func TestHeartbeatHomeMultipleRoutes(t *testing.T) {
 	f := collectionStart(t, true)
 	h := filepath.Join(t.TempDir(), "homes")
-	if err := f.z.attachHomes(homeOptions{h, true}); err != nil {
+	if err := f.z.attachHomes(homeOptions{dir: h, publish: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.create(`{"name":"工作甲"}`, "ws01")
@@ -113,7 +113,7 @@ func TestHeartbeatHomeMultipleRoutes(t *testing.T) {
 func TestHeartbeatHomeRetryAndDelay(t *testing.T) {
 	f := collectionStart(t, false)
 	h := filepath.Join(t.TempDir(), "heartbeat")
-	if e := f.z.attachHomes(homeOptions{h, true}); e != nil {
+	if e := f.z.attachHomes(homeOptions{dir: h, publish: true}); e != nil {
 		t.Fatal(e)
 	}
 	c, _ := f.z.manager.Get("ws02")
@@ -169,7 +169,7 @@ func TestPanelHeartbeatPoll(t *testing.T) {
 	f := newPanelComputeFixture(t, false)
 	p := f.p
 	h := filepath.Join(t.TempDir(), "homes")
-	if e := p.z.attachHomes(homeOptions{h, true}); e != nil {
+	if e := p.z.attachHomes(homeOptions{dir: h, publish: true}); e != nil {
 		t.Fatal(e)
 	}
 	dir := filepath.Join(t.TempDir(), "session")
@@ -225,7 +225,7 @@ func TestPanelHeartbeatLifetimes(t *testing.T) {
 		scheduled = nil
 	}
 	h := filepath.Join(t.TempDir(), "homes")
-	if err := p.z.attachHomes(homeOptions{h, true}); err != nil {
+	if err := p.z.attachHomes(homeOptions{dir: h, publish: true}); err != nil {
 		t.Fatal(err)
 	}
 	write := func(state string) {

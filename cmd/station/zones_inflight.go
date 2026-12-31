@@ -10,6 +10,7 @@ import (
 // Direct messages need only a short preview. A screen also needs the
 // original synthetic frame so that its preceding bubbles can be replayed.
 type interruptedInput struct {
+	Mode    *modeReading          `json:"mode,omitempty"`
 	Tick    *bridgeTickInput      `json:"tick,omitempty"`
 	Mark    wxbridge.InflightMark `json:"mark"`
 	ID      string                `json:"id"`
@@ -21,6 +22,7 @@ type interruptedInput struct {
 }
 
 func (z *zoneSession) saveInput(m *interruptedInput) error {
+	m.Mode = z.modeRead
 	m.Written = time.Now().UTC()
 	// Reserve the longest recovery record, including an expired marker.
 	m.Expired = true
@@ -71,6 +73,16 @@ func (z *zoneSession) consumeInput(m *interruptedInput) (row, error) {
 		return nil, errRestore
 	}
 	out := row{"action": "input-interrupted", "id": m.ID, "notified": false}
+	if m.Mode != nil {
+		if !m.Mode.valid("") || z.modeRead != nil {
+			return nil, errRestore
+		}
+		z.modeRead, z.modeUsed = m.Mode, false
+		defer func() { z.modeRead, z.modeUsed = nil, false }()
+		if m.Tick == nil && m.Panel == nil {
+			z.pollControlMode("")
+		}
+	}
 	if m.Tick != nil {
 		if m.Panel != nil || m.Capture == "" {
 			return nil, errRestore
@@ -91,7 +103,7 @@ func (z *zoneSession) consumeInput(m *interruptedInput) (row, error) {
 	} else if m.Capture != "" || m.Bubble != 0 || len(m.ID) > 96 {
 		return nil, errRestore
 	}
-	if !z.wechat.ConsumeInflight(m.Mark, m.ID) {
+	if m.Mode != nil && !z.modeUsed || !z.wechat.ConsumeInflight(m.Mark, m.ID) {
 		return nil, errRestore
 	}
 	if m.Expired {

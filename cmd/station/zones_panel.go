@@ -54,6 +54,11 @@ func (z *zoneSession) panelPrefix(id string, p *panelInput, interrupted *interru
 	if err != nil {
 		return nil, err
 	}
+	// The direct frame entry has no outer tick. Observe the runtime files
+	// once, after validating the frame and before marking any bubbles.
+	if z.hasModeTree() || z.modeRead != nil {
+		z.pollControlMode("")
+	}
 	return z.observeFrame(f, nil, time.Time{}, interrupted)
 }
 

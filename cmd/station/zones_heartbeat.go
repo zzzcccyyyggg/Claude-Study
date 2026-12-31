@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"wscompute/workspace"
@@ -15,15 +16,16 @@ import (
 type homeOptions struct {
 	dir     string
 	publish bool
+	runtime bool
 }
 
 func storedOptions(store string, args []string) (homeOptions, stationToolset, error) {
 	var opt homeOptions
-	if len(args) > 0 && (args[0] == "-bridge-homes" || args[0] == "-publish-homes") {
+	if len(args) > 0 && (args[0] == "-bridge-homes" || args[0] == "-publish-homes" || args[0] == "-bridge-runtime") {
 		if len(args) < 2 || args[1] == "" || separateTrees(store, args[1]) != nil {
 			return opt, stationToolset{}, wxbridge.ErrStoreUnsafe
 		}
-		opt = homeOptions{args[1], args[0] == "-publish-homes"}
+		opt = homeOptions{dir: args[1], publish: args[0] != "-bridge-homes", runtime: args[0] == "-bridge-runtime"}
 		args = args[2:]
 	}
 	tools, err := storedToolset(args)
@@ -32,7 +34,14 @@ func storedOptions(store string, args []string) (homeOptions, stationToolset, er
 
 type heartbeatHomes struct {
 	homeOptions
-	tree *wxbridge.HeartbeatTree
+	tree interface {
+		Current() bool
+		Publish(string, json.RawMessage) error
+		Close() error
+	}
+	modes   *wxbridge.ModeTree
+	users   map[string]string
+	retired map[string]bool
 	// The previous allocation's observation must not reappear when a
 	// retired username is reused before the first tick in the new route.
 	written map[string]publishedHeartbeat
@@ -47,14 +56,30 @@ func (z *zoneSession) attachHomes(o homeOptions) error {
 	if o.dir == "" {
 		return nil
 	}
-	tree, err := wxbridge.OpenHeartbeatTree(o.dir, o.publish)
-	if err != nil {
-		return err
+	h := &heartbeatHomes{homeOptions: o, written: make(map[string]publishedHeartbeat)}
+	if o.runtime {
+		tree, err := wxbridge.OpenModeTree(o.dir)
+		if err != nil {
+			return err
+		}
+		h.tree, h.modes, h.users = tree, tree, make(map[string]string)
+		h.retired = make(map[string]bool)
+		h.dir = filepath.Join(o.dir, "home")
+		if err := z.restoreModeTree(h); err != nil {
+			tree.Close()
+			return err
+		}
+	} else {
+		tree, err := wxbridge.OpenHeartbeatTree(o.dir, o.publish)
+		if err != nil {
+			return err
+		}
+		h.tree = tree
 	}
-	z.homes = &heartbeatHomes{homeOptions: o, tree: tree, written: make(map[string]publishedHeartbeat)}
+	z.homes = h
 	// Rebuild only committed observations. Replay never touches disk here.
 	if !z.publishHeartbeats() {
-		tree.Close()
+		h.tree.Close()
 		z.homes = nil
 		return wxbridge.ErrStoreUnsafe
 	}

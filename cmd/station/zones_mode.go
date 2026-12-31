@@ -42,11 +42,17 @@ func (z *zoneSession) requestMode(id, mode string) row {
 	if _, err := workspace.NativeMode(mode, seq); err != nil {
 		return adminFailure(6, "微信桥模式", "没能写给微信桥")
 	}
+	if z.hasModeTree() && z.homes.modes.Request(id, mode, seq) != nil {
+		return adminFailure(6, "微信桥模式", "没能写给微信桥")
+	}
 	z.storeMode(id, mode, seq)
 	return row{"action": "admin", "ok": true, "data": row{"id": id, "mode": mode}}
 }
 
 func (z *zoneSession) applyControlMode(fault string) string {
+	if z.hasModeTree() || z.modeRead != nil {
+		return z.applyModeFile(fault)
+	}
 	if z.controlMode == "" {
 		return "absent"
 	}
@@ -131,7 +137,10 @@ func (z *zoneSession) modeEvent(q zoneInput) (row, error) {
 				return nil, errNoTurn
 			}
 		}
-		result := z.wechat.PauseCommand(q.Params, q.Answer)
+		result, err := z.desktopPause(q)
+		if err != nil {
+			return nil, err
+		}
 		return row{"action": q.Op, "code": result.Code, "text": result.Text, "mode": result.Mode, "changed": result.Changed}, nil
 	}
 	return nil, errNoTurn

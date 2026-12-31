@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 29
+const zoneRevision = 30
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -41,6 +41,8 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 30 records the two independent writes of a mode poll.
+	Mode *modeReading `json:"Mode,omitempty"`
 	// Revision 29 tracks observed communication services separately from pairing.
 	// Revision 28 binds recursive downloads to the selected extraction and its private turn.
 	// Revision 27 preserves first-seen media timestamps, reports unavailable
@@ -209,6 +211,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV27 := h.SeedRevision >= 27
 	currentV28 := h.SeedRevision >= 28
 	currentV29 := h.SeedRevision >= 29
+	currentV30 := h.SeedRevision >= 30
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -245,6 +248,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV23 && rec.Revision < 23 || currentV24 && rec.Revision < 24 ||
 			currentV25 && rec.Revision < 25 || currentV26 && rec.Revision < 26 ||
 			currentV27 && rec.Revision < 27 || currentV28 && rec.Revision < 28 || currentV29 && rec.Revision < 29 ||
+			currentV30 && rec.Revision < 30 || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
 			z.close()
@@ -295,6 +299,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		currentV27 = rec.Revision >= 27
 		z.legacyV26 = !currentV27
 		currentV29 = rec.Revision >= 29
+		currentV30 = rec.Revision >= 30
 		if currentV29 {
 			upgradeOrca()
 		}
@@ -348,7 +353,13 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 				route.outbound.SetLegacyFiles(true)
 			}
 		}
+		z.modeRead, z.modeUsed = rec.Mode, false
 		result, e := z.step(ctx, rec.Request)
+		if rec.Mode != nil && !z.modeUsed {
+			z.close()
+			return nil, errRestore
+		}
+		z.modeRead, z.modeUsed = nil, false
 		if rec.GatewayPoll && (z.legacyV20 || e != nil || result["ok"] != true || !z.refreshPolledTransfers(rec.Request)) {
 			z.close()
 			return nil, errRestore
@@ -618,7 +629,25 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	z.usedDispatchDetail = false
 	z.usedSlotList = false
 	z.usedReturnedNames = false
+	z.modeRead, z.modeUsed = nil, false
+	defer func() { z.modeRead, z.modeUsed = nil, false }()
+	oldMode := ""
+	if z.hasModeTree() && z.wechat != nil && !readOnly {
+		oldMode = z.wechat.Mode()
+	}
 	result, err := z.step(ctx, q)
+	if z.hasModeTree() && !readOnly {
+		if err == nil && !failedWithoutChanges(q, result) {
+			if e := z.finishModeFile(q, oldMode); e != nil {
+				z.fenced = true
+				return nil, e
+			}
+		} else if z.modeUsed {
+			// Do not let an uncommitted poll leak into the next event.
+			z.fenced = true
+			return nil, errRestore
+		}
+	}
 	if gatewayPoll && err == nil && result["ok"] == true {
 		z.refreshPolledTransfers(q)
 	}
@@ -644,7 +673,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
 		z.history.append(zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
-			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome})
+			Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Result: rowHash(result), Outcome: z.outcome, Mode: z.modeRead})
 		z.pairs.recordRestart = false
 	}
 	z.outcome = nil

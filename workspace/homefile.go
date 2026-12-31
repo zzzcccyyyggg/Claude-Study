@@ -77,6 +77,22 @@ func smallCount(raw json.RawMessage) *int {
 	return n
 }
 
+// DecodeHomeObject applies the native Python reader's scalar rules to
+// small status and mode files only. Consumers select their own fields.
+func DecodeHomeObject(raw []byte) map[string]json.RawMessage {
+	var doc map[string]json.RawMessage
+	if len(raw) > BridgeStatusLimit || !utf8.Valid(raw) {
+		return nil
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		doc = nil
+		if json.Unmarshal(statusNumbers(raw), &doc) != nil {
+			return nil
+		}
+	}
+	return doc
+}
+
 // ParseBridgeStatus consumes a synthetic status document. A nil slice
 // means absent. A present but empty or unreadable document means unknown.
 func ParseBridgeStatus(raw []byte, now int64) BridgeStatus {
@@ -84,16 +100,7 @@ func ParseBridgeStatus(raw []byte, now int64) BridgeStatus {
 		return BridgeStatus{State: "absent"}
 	}
 	out := BridgeStatus{State: "unknown"}
-	var doc map[string]json.RawMessage
-	if len(raw) > BridgeStatusLimit || !utf8.Valid(raw) {
-		return out
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		doc = nil
-		if json.Unmarshal(statusNumbers(raw), &doc) != nil {
-			return out
-		}
-	}
+	doc := DecodeHomeObject(raw)
 	if doc == nil {
 		return out
 	}

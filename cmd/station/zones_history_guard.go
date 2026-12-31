@@ -346,6 +346,9 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 		return 0, false
 	}
 	size, events := cost, 1
+	if z.hasModeTree() && (q.Op == "message" || q.Op == "observe" || q.Op == "bridge-tick" || q.Op == "mode-poll" || q.Op == "bridge-pause") {
+		size += 256 // bounded initial state, request and write outcome
+	}
 	// A clock change can age a queued attachment past its startup deadline.
 	// Keep one recovery slot across all allocations.
 	if z.reserveStageRecovery(q) {
