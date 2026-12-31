@@ -35,7 +35,7 @@
 
 ### 尚未接入的直接入口
 
-- `vm connect` 仍缺真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收。
+- `vm connect` 仍缺真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收，连接边界见 [VM 连接审计](VM-CONNECT-AUDIT.md)。
 - `workspace-ctl` 没有单独伪 CLI。它依赖 root、系统账号、挂载、配额和 systemd，由主机安装与站端管理入口承载。
 
 详见 [`docs/PC-CLI.md`](PC-CLI.md) 的入口边界和 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。

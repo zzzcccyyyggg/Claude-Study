@@ -72,7 +72,7 @@ pc toolchain apt --组 基础
 | `sync` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只读取本地项目目录并依赖当前工作区套接字。真实客机、跨机断点和工作区授权仍待实机验收 |
 | `exec` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受无项目、无环境的固定本地检查。助手入口可在本轮授权下核验项目文件。两者都禁止通用 Shell |
 | `script` | `cmd/station` 助手入口 | 需要本轮文件、联系人和站点授权，禁止脱离会话直接调用 |
-| `vm connect` | 尚未接入直接 CLI | 依赖真实 `pc-agent` 部署身份、配对令牌和跨机流连接，不能用本机回放代替 |
+| `vm connect` | 尚未接入直接 CLI | 连接由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
 `workspace-ctl` 也没有单独做成伪 CLI。它依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
 
