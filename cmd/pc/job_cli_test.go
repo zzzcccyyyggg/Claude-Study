@@ -68,6 +68,12 @@ func TestWaitFixedJobRejectsWrongReceiptID(t *testing.T) {
 	}
 }
 
+func TestWaitFixedJobRejectsMalformedVMReceiptID(t *testing.T) {
+	if _, err := waitFixedJobCommand(&client{}, []string{"vm-bad"}, false); err == nil {
+		t.Fatal("accepted malformed VM receipt ID")
+	}
+}
+
 func TestCancelFixedJobWire(t *testing.T) {
 	c := serveOne(t, func(m proto.Msg) proto.Msg {
 		if m.T != "cancel" {

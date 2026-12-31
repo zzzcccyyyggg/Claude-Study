@@ -131,7 +131,10 @@ func waitFixedJobCommand(c *client, args []string, jsonOut bool) error {
 	if len(args) != 1 {
 		return errors.New("用法：pc wait 任务编号")
 	}
-	if validSafeVMJobID(args[0]) {
+	if strings.HasPrefix(args[0], "vm-") {
+		if !validSafeVMJobID(args[0]) {
+			return errors.New("exec 任务编号无效")
+		}
 		return waitSafeExec(c, args[0], jsonOut)
 	}
 	info, err := waitFixedJob(c, args[0], fixedJobWaitLimit)
