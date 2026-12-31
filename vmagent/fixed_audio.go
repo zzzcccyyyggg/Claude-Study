@@ -202,6 +202,9 @@ func (f *FolderService) externalTask(ctx context.Context, id string, q station.T
 	if q.Task == "音频切分" && strings.EqualFold(path.Ext(files[0]), ".wav") {
 		return f.splitWave(ctx, id, q)
 	}
+	if q.Task == "视频信息" && f.tools == nil {
+		return f.offlineVideoInfo(ctx, q)
+	}
 	var total int64
 	for _, v := range files {
 		limit := int64(512 << 20)
