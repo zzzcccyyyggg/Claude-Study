@@ -386,6 +386,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "docs/PANEL.md", "docs/BACKEND.md", "docs/BUBBLES.md", "docs/CLI.md", "docs/STORE.md", "docs/OCR.md",
     "cmd/compute-gate/main.go", "cmd/pc-agent/main_linux.go",
     "cmd/station/main.go", "cmd/vm-agent/main.go",
+    "scripts/four_process_smoke.py", "docs/FOUR-PROCESS-SMOKE.md",
 }
 ALLOWED = REQUIRED | {".gitignore", ".gitattributes", "scripts/demo.py"}
 
