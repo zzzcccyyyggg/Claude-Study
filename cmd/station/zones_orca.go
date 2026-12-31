@@ -13,6 +13,9 @@ type orcaCLIKey struct{}
 type orcaCaller interface {
 	Call(context.Context, orca.Receipt, orca.Transition, string) (orca.Frame, error)
 }
+type orcaInterrupter interface {
+	Interrupt(context.Context, orca.Receipt, string) (bool, error)
+}
 
 // The executable is a process-level capability. No event, saved queue,
 // imported host or panel operation can create one or change its target.
@@ -23,6 +26,7 @@ type zoneCLI struct {
 	selector, source string
 	targets          *orca.TargetConfig
 	call             func(orca.Receipt, orca.Transition, string) (orca.Frame, error)
+	interrupt        func(context.Context, orca.Receipt, string) (bool, error)
 }
 
 func runLocalOrca(ctx context.Context, args []string, r io.Reader, w io.Writer) error {
@@ -53,20 +57,32 @@ func (z *zoneSession) bindOrcaAt(ctx context.Context, client orcaCaller, overrid
 	if err != nil {
 		return err
 	}
+	var interrupt func(context.Context, orca.Receipt, string) (bool, error)
 	if process, ok := client.(*orca.CLIProcess); ok {
 		if process == nil {
 			return errNoTurn
 		}
-		client, err = process.WithWorktree(bound)
-		if err != nil {
-			return err
+		boundProcess, e := process.WithWorktree(bound)
+		if e != nil {
+			return e
+		}
+		client = boundProcess
+		interrupt = func(callCtx context.Context, p orca.Receipt, handle string) (bool, error) {
+			return boundProcess.Interrupt(callCtx, p, handle)
+		}
+	}
+	if interrupt == nil {
+		if interrupter, ok := client.(orcaInterrupter); ok {
+			interrupt = func(callCtx context.Context, p orca.Receipt, handle string) (bool, error) {
+				return interrupter.Interrupt(callCtx, p, handle)
+			}
 		}
 	}
 	z.backend = backend
 	z.cli = &zoneCLI{route: z.zoneRoute, allocation: z.allocation, work: z.work, comm: z.comm, selector: selector, source: source,
 		call: func(p orca.Receipt, n orca.Transition, cmd string) (orca.Frame, error) {
 			return client.Call(ctx, p, n, cmd)
-		}}
+		}, interrupt: interrupt}
 	return nil
 }
 

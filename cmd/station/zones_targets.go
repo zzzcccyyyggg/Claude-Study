@@ -96,6 +96,19 @@ func (z *zoneSession) bindOrcaTargets(ctx context.Context, client *orca.CLIProce
 				return orca.Frame{}, e
 			}
 			return bound.Call(ctx, p, n, cmd)
+		}, interrupt: func(callCtx context.Context, p orca.Receipt, handle string) (bool, error) {
+			if p.Workspace != c.Workspace() {
+				return false, errNoTurn
+			}
+			selector, e := c.Select(p.Agent, p.Sender)
+			if e != nil {
+				return false, e
+			}
+			bound, e := client.WithWorktree(selector)
+			if e != nil {
+				return false, e
+			}
+			return bound.Interrupt(callCtx, p, handle)
 		}}
 	return nil
 }

@@ -162,6 +162,31 @@ func (c *CLIProcess) Call(ctx context.Context, p Receipt, need Transition, comma
 	return Frame{Kind: need.Next, Handle: need.Handle, Retry: need.Retry, Envelope: raw}, nil
 }
 
+// Interrupt sends the fixed escape key used by the original bridge's
+// `/停` path. It deliberately does not accept arbitrary terminal bytes. The
+// caller must already have checked that handle belongs to the same live
+// session and route. A successful return means the remote CLI accepted the
+// key event, not that the assistant has become idle.
+func (c *CLIProcess) Interrupt(ctx context.Context, p Receipt, handle string) (bool, error) {
+	if c == nil || ctx == nil || !p.route().valid() || !worktreeEnvironment(p.Workspace) ||
+		(p.Agent != "claude" && p.Agent != "codex") || !terminalID.MatchString(handle) {
+		return false, ErrInvalid
+	}
+	plan := CLIPlan{Args: []string{
+		"orca", "terminal", "send", "--terminal", handle, "--text", "\x1b",
+		"--environment", p.Workspace, "--json",
+	}, TimeoutMS: 30_000}
+	raw := c.run(ctx, plan)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	var env cliFields
+	if len(raw) > cliOutputLimit || json.Unmarshal(raw, &env) != nil || !cliTruthy(env["ok"]) {
+		return false, nil
+	}
+	return cliTruthy(env.object("result").object("send")["accepted"]), nil
+}
+
 func (c *CLIProcess) run(ctx context.Context, plan CLIPlan) json.RawMessage {
 	const (
 		missing = "{\"ok\":false,\"error\":{\"code\":\"cli_missing\"}}"

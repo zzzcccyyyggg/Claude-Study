@@ -14,6 +14,7 @@ import (
 type localOrcaTest struct {
 	terminal      orca.Fixture
 	calls         []string
+	interrupts    []string
 	retries       []string
 	fail, command string
 }
@@ -70,6 +71,14 @@ func (c *localOrcaTest) Call(ctx context.Context, p orca.Receipt, n orca.Transit
 	return frame, e
 }
 
+func (c *localOrcaTest) Interrupt(ctx context.Context, p orca.Receipt, handle string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	c.interrupts = append(c.interrupts, handle)
+	return c.fail != "interrupt", nil
+}
+
 func localOrcaFlow(t *testing.T) (*collectionFlow, *localOrcaTest, string) {
 	t.Helper()
 	f := collectionStart(t, false)
@@ -111,6 +120,23 @@ func TestLocalOrcaBoundQueue(t *testing.T) {
 	f.reject(assistCommand(id, ""))
 	if len(c.calls) != 5 {
 		t.Fatal(c.calls)
+	}
+}
+
+func TestLocalOrcaInterruptsLiveTerminal(t *testing.T) {
+	f, c, id := localOrcaFlow(t)
+	start := f.send(assistCommand(id, ""), "assistant")
+	if start["next"] != "wait" {
+		t.Fatal(start)
+	}
+	f.send(assistMessage("queued", "稍后处理"), "forward")
+	stop := f.send(assistMessage("stop", "/停"), "reply")
+	if len(c.interrupts) != 1 || c.interrupts[0] != start["handle"] ||
+		!strings.Contains(stop["text"].(string), "已发中断") {
+		t.Fatal(stop, c.interrupts)
+	}
+	if c.fail = "interrupt"; strings.Contains(f.send(assistMessage("again", "/停"), "reply")["text"].(string), "已发中断") {
+		t.Fatal("failed interrupt was reported as accepted")
 	}
 }
 

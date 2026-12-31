@@ -1,12 +1,46 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"wscompute/orca"
 	"wscompute/wxbridge"
 )
+
+// interruptOrca sends the original bridge's fixed ESC control byte to the
+// currently owned terminal. It never accepts arbitrary key data and it does
+// not change queue progress. A successful call only proves that Orca accepted
+// the key event, so the submitted request remains in-flight until a later
+// screen observation reports its final state.
+func (z *zoneSession) interruptOrca(r wxbridge.Result) bool {
+	if z == nil || z.cli == nil || z.cli.interrupt == nil || !z.cliBound() ||
+		!z.authorized(&zoneTurn{work: z.work, peer: r.Peer, member: r.Sender}) {
+		return false
+	}
+	session := ""
+	for _, p := range z.queue.Pending() {
+		if p.Workspace == z.work && p.Sender == r.Thread && p.Agent == r.Agent &&
+			z.terminalOwners[p.Session] == r.Peer {
+			session = p.Session
+			break
+		}
+	}
+	if session == "" {
+		return false
+	}
+	handle := z.backend.OwnedHandle(session)
+	if handle == "" {
+		return false
+	}
+	p := orca.Receipt{Session: session, Workspace: z.work, Sender: r.Thread, Agent: r.Agent}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ok, err := z.cli.interrupt(ctx, p, handle)
+	return err == nil && ok
+}
 
 // Timings use the shared synthetic clock. Neither status nor listing
 // includes terminal text, file names, retry handles or request bodies.
@@ -188,7 +222,11 @@ func (z *zoneSession) dispatchObserved(r wxbridge.Result, out row, mode string) 
 	if z.legacyEvents {
 		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条，保留进行中的 %d 条。", prefix, r.Agent, count, status.pending-count)
 	} else if z.cli != nil {
-		out["text"] = fmt.Sprintf("%s[%s] 已清掉排队的 %d 条。进行中的请求需要在 Orca 终端手动中断。", prefix, r.Agent, count)
+		if z.interruptOrca(r) {
+			out["text"] = fmt.Sprintf("%s[%s] 已发中断，清掉了排队的 %d 条", prefix, r.Agent, count)
+		} else {
+			out["text"] = fmt.Sprintf("%s[%s] 中断没发出去（%s），清掉了排队的 %d 条", prefix, r.Agent, unreachableText, count)
+		}
 	} else if !z.legacyWorkflow && mode != "interrupt-failed" && z.terminal(r.Peer, r.Thread, r.Agent).Live {
 		out["text"] = fmt.Sprintf("%s[%s] 已发中断，清掉了排队的 %d 条", prefix, r.Agent, count)
 	} else {

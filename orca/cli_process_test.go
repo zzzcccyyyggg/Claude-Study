@@ -46,6 +46,13 @@ func fakeCLI() int {
 	case "workflow":
 		result := map[string]string{"list": agentList, "read": agentBefore, "wait": agentIdle, "send": agentSent}
 		fmt.Printf("{\"ok\":true,\"result\":%s}", result[os.Args[2]])
+	case "interrupt":
+		want := []string{"terminal", "send", "--terminal", "term_A", "--text", "\x1b", "--environment", "ws01", "--json"}
+		if !slices.Equal(os.Args[1:], want) {
+			fmt.Print("{\"ok\":true,\"result\":{\"send\":{\"accepted\":false}}}")
+			return 0
+		}
+		fmt.Print("{\"ok\":true,\"result\":{\"send\":{\"accepted\":true}}}")
 	case "retry":
 		fmt.Print("{\"ok\":false,\"error\":{\"code\":\"runtime_timeout\",\"data\":{\"orchestrationRequestId\":\"new-id\"}}}")
 		return 9
@@ -238,6 +245,40 @@ func TestCLIProcessCancellation(t *testing.T) {
 	raw := c.run(t.Context(), plan)
 	if string(raw) != "{\"ok\":false,\"error\":{\"code\":\"cli_timeout\"}}" || time.Since(start) > 8*time.Second {
 		t.Fatal("CLI timeout failed to discard partial stdout and reap child")
+	}
+}
+
+func TestCLIProcessInterrupt(t *testing.T) {
+	_, c := cliImage(t)
+	setCLIFixture(t, c, "interrupt")
+	ok, err := c.Interrupt(t.Context(), cliReceipt(), "term_A")
+	if err != nil || !ok {
+		t.Fatalf("interrupt was not accepted: %v, %v", ok, err)
+	}
+	setCLIFixture(t, c, `{"ok":true,"result":{"send":{"accepted":false}}}`)
+	if ok, err := c.Interrupt(t.Context(), cliReceipt(), "term_A"); err != nil || ok {
+		t.Fatalf("rejected interrupt accepted: %v, %v", ok, err)
+	}
+	setCLIFixture(t, c, "not-json")
+	if ok, err := c.Interrupt(t.Context(), cliReceipt(), "term_A"); err != nil || ok {
+		t.Fatalf("malformed interrupt accepted: %v, %v", ok, err)
+	}
+	setCLIFixture(t, c, "interrupt")
+	for _, p := range []Receipt{
+		{Workspace: "ws01", Agent: "other", Sender: "ext-other"},
+		{Workspace: "ws99", Agent: "codex", Sender: "ext-codex"},
+	} {
+		if ok, err := c.Interrupt(t.Context(), p, "term_A"); err != ErrInvalid || ok {
+			t.Fatalf("invalid interrupt accepted: %+v, %v", p, err)
+		}
+	}
+	if ok, err := c.Interrupt(t.Context(), cliReceipt(), "term_bad/"); err != ErrInvalid || ok {
+		t.Fatalf("invalid handle accepted: %v, %v", ok, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ok, err := c.Interrupt(ctx, cliReceipt(), "term_A"); err != context.Canceled || ok {
+		t.Fatalf("cancelled interrupt produced a result: %v, %v", ok, err)
 	}
 }
 
