@@ -147,7 +147,7 @@ func (d *desktop) publishLocked(state string) error {
 	}
 	return d.session.Send(m)
 }
-func (d *desktop) update(jobsChanged bool) error {
+func (d *desktop) update(ctx context.Context, jobsChanged bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
@@ -155,7 +155,11 @@ func (d *desktop) update(jobsChanged bool) error {
 		d.power.Touch(now)
 		return d.publishLocked(d.power.State())
 	}
-	for _, s := range d.power.ExpireIdle(now, d.activityLocked()) {
+	states, err := d.power.ExpireIdleContext(ctx, now, d.activityLocked())
+	if err != nil {
+		return err
+	}
+	for _, s := range states {
 		if err := d.publishLocked(s); err != nil {
 			return err
 		}

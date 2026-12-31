@@ -194,7 +194,7 @@ func run() error {
 				changed = true
 			case <-tick.C:
 			}
-			if d.update(changed) != nil {
+			if d.update(ctx, changed) != nil {
 				s.Close()
 				return
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -118,5 +119,28 @@ func TestLiveCopyCancellation(t *testing.T) {
 	wg.Wait()
 	if len(d.copies) > 0 || d.power.State() != "running" {
 		t.Fatal("bad state after cancel")
+	}
+}
+
+func TestDesktopUpdatePropagatesIdleCancellation(t *testing.T) {
+	d, _ := localDesktop(t)
+	now := time.Now().Add(-6 * time.Minute)
+	status := proto.StationStatus{VMState: "running", Tiers: []string{"native"}, Workload: &proto.Workload{MemoryMB: 4096, CPUPercent: 80, MaxJobs: 4}}
+	profile := station.DesktopProfile{
+		Host:   station.HostFacts{MemoryMB: 16384, CPUCount: 8, HasDisk: true, FreeBytes: 64 << 30},
+		Region: proto.WorkspaceRegion{Timezone: "UTC", Locale: "en_US"},
+	}
+	d.power = station.NewPower(profile, status, now)
+	minutes := 5
+	if err := d.power.Save(station.VMResourcePatch{IdleMinutes: &minutes}, station.GuestActivity{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := d.update(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("update error=%v", err)
+	}
+	if d.power.State() != "running" {
+		t.Fatalf("idle cancellation changed state to %q", d.power.State())
 	}
 }
