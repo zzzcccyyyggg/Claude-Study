@@ -309,10 +309,14 @@ func run() error {
 		}
 		select {
 		case reads <- struct{}{}:
+			// Capture the request before starting the long poll. Recv reuses the
+			// loop variable on the next iteration, so the worker must own this
+			// message identity and its output cursor.
+			msg := m
 			workers.Add(1)
 			go func() {
 				defer func() { <-reads; workers.Done() }()
-				if reply(m) != nil {
+				if reply(msg) != nil {
 					s.Close()
 				}
 			}()

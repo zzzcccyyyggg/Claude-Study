@@ -1,0 +1,309 @@
+package vmagent
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"runtime"
+	"strings"
+	"time"
+	"wscompute/vmproto"
+)
+
+// ToolchainRunner is deliberately opt-in. A nil runner leaves the replay
+// process in receipt-only mode, while a guest-local runner can perform the
+// original install operation. The root is the private station filesystem and
+// must never be a host-wide directory.
+type ToolchainRunner interface {
+	InstallArchive(context.Context, *os.Root, vmproto.ToolchainPin) error
+	InstallApt(context.Context, []string) error
+}
+
+// LinuxToolchainRunner performs the two side effects used by the original
+// guest toolchain path. Construct it only inside the VM namespace. It uses
+// fixed argv for apt-get and HTTPS catalog URLs, then verifies the archive
+// digest before extraction. No shell is involved.
+type LinuxToolchainRunner struct {
+	HTTP    *http.Client
+	AptPath string
+}
+
+func NewLinuxToolchainRunner() *LinuxToolchainRunner {
+	return &LinuxToolchainRunner{
+		HTTP:    &http.Client{Timeout: 20 * time.Minute},
+		AptPath: "/usr/bin/apt-get",
+	}
+}
+
+const (
+	toolArchiveLimit = int64(2 << 30)
+	toolExtractLimit = int64(8 << 30)
+)
+
+func (r *LinuxToolchainRunner) InstallApt(ctx context.Context, packages []string) error {
+	if runtime.GOOS != "linux" {
+		return errors.New("real apt installation requires a Linux guest")
+	}
+	if len(packages) == 0 || r == nil || r.AptPath == "" {
+		return errors.New("empty apt request")
+	}
+	args := []string{"-y", "--no-install-recommends", "install"}
+	for _, name := range packages {
+		if !vmproto.ValidAptPackage(name) {
+			return fmt.Errorf("invalid apt package %q", name)
+		}
+		args = append(args, name)
+	}
+	cmd := exec.CommandContext(ctx, r.AptPath, args...)
+	cmd.Env = []string{"DEBIAN_FRONTEND=noninteractive", "LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+	return cmd.Run()
+}
+
+func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root, pin vmproto.ToolchainPin) error {
+	if r == nil {
+		return errors.New("nil toolchain runner")
+	}
+	if root == nil || !strings.HasPrefix(pin.URL, "https://") || !validHash(pin.SHA256) {
+		return errors.New("invalid toolchain pin")
+	}
+	if pin.Root == "" || strings.ContainsRune(pin.Root, 0) || pin.Format != "tar.gz" && pin.Format != "zip" {
+		return fmt.Errorf("unsupported archive format %q (xz extraction is intentionally disabled)", pin.Format)
+	}
+	if runtime.GOOS != "linux" {
+		return errors.New("real tool installation requires a Linux guest")
+	}
+	client := r.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 20 * time.Minute}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pin.URL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("tool download returned %s", resp.Status)
+	}
+	tmp := resultTemp()
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	h := sha256.New()
+	count, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, toolArchiveLimit+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if count > toolArchiveLimit {
+		return errors.New("tool archive is too large")
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, pin.SHA256) {
+		return fmt.Errorf("tool archive checksum mismatch: got %s", got)
+	}
+	if err := root.RemoveAll(path.Join("tools", pin.ID)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := makeToolDir(root, path.Join("tools", pin.ID)); err != nil {
+		return err
+	}
+	var extractErr error
+	if pin.Format == "tar.gz" {
+		extractErr = extractTarGz(root, tmp, pin)
+	} else {
+		extractErr = extractZip(root, tmp, pin)
+	}
+	if extractErr != nil {
+		_ = root.RemoveAll(path.Join("tools", pin.ID))
+	}
+	return extractErr
+}
+
+func makeToolDir(root *os.Root, rel string) error {
+	parent, leaf, err := copyParent(root, rel, true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err = parent.Mkdir(leaf, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return nil
+}
+
+func archiveMember(name, wantRoot string) (string, bool) {
+	name = strings.ReplaceAll(name, "\\", "/")
+	raw := strings.TrimSuffix(name, "/")
+	clean := path.Clean(raw)
+	if raw == "" || clean == "." || strings.HasPrefix(raw, "/") || clean != raw || strings.HasPrefix(clean, "../") || clean == ".." {
+		return "", false
+	}
+	prefix := wantRoot + "/"
+	if clean == wantRoot {
+		return "", true
+	}
+	if !strings.HasPrefix(clean, prefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(clean, prefix), true
+}
+
+func writeToolMember(root *os.Root, base, name string, mode os.FileMode, src io.Reader, limit *int64) error {
+	if name == "" {
+		return nil
+	}
+	parent, leaf, err := copyParent(root, path.Join(base, name), true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	f, err := parent.OpenFile(leaf, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm()&0777)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(io.MultiWriter(f, toolLimitWriter{limit}), src)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	*limit += n
+	if *limit > toolExtractLimit {
+		return errors.New("expanded tool archive is too large")
+	}
+	return nil
+}
+
+type toolLimitWriter struct{ n *int64 }
+
+func (w toolLimitWriter) Write(p []byte) (int, error) {
+	if *w.n+int64(len(p)) > toolExtractLimit {
+		return 0, errors.New("expanded tool archive is too large")
+	}
+	return len(p), nil
+}
+
+func ensureToolMemberDir(root *os.Root, base, name string) error {
+	if name == "" {
+		return nil
+	}
+	parent, leaf, err := copyParent(root, path.Join(base, name), true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err = parent.Mkdir(leaf, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return nil
+}
+
+func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin) error {
+	f, err := root.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tarReader := tar.NewReader(gz)
+	base := path.Join("tools", pin.ID)
+	var total int64
+	for {
+		h, e := tarReader.Next()
+		if errors.Is(e, io.EOF) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		rel, ok := archiveMember(h.Name, pin.Root)
+		if !ok {
+			return fmt.Errorf("archive member outside pinned root: %q", h.Name)
+		}
+		if rel == "" {
+			continue
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if e = ensureToolMemberDir(root, base, rel); e != nil {
+				return e
+			}
+		case tar.TypeReg:
+			if e = writeToolMember(root, base, rel, h.FileInfo().Mode(), tarReader, &total); e != nil {
+				return e
+			}
+		default:
+			return fmt.Errorf("unsupported tar member type %d", h.Typeflag)
+		}
+	}
+}
+
+func extractZip(root *os.Root, archive string, pin vmproto.ToolchainPin) error {
+	f, err := root.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	z, err := zip.NewReader(f, info.Size())
+	if err != nil {
+		return err
+	}
+	base := path.Join("tools", pin.ID)
+	var total int64
+	for _, item := range z.File {
+		rel, ok := archiveMember(item.Name, pin.Root)
+		if !ok {
+			return fmt.Errorf("archive member outside pinned root: %q", item.Name)
+		}
+		if rel == "" {
+			continue
+		}
+		if item.Mode()&os.ModeSymlink != 0 || item.Mode()&os.ModeType != 0 && !item.Mode().IsDir() {
+			return fmt.Errorf("unsupported zip member type %q", item.Name)
+		}
+		if item.FileInfo().IsDir() || strings.HasSuffix(item.Name, "/") {
+			if err = ensureToolMemberDir(root, base, rel); err != nil {
+				return err
+			}
+			continue
+		}
+		stream, e := item.Open()
+		if e != nil {
+			return e
+		}
+		e = writeToolMember(root, base, rel, item.Mode(), stream, &total)
+		stream.Close()
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}

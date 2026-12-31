@@ -1,12 +1,67 @@
 package vmagent
 
 import (
+	"context"
+	"errors"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+	"wscompute/proto"
 	"wscompute/vmproto"
 )
+
+type recordingToolRunner struct {
+	archives []string
+	apt      [][]string
+}
+
+type failingToolRunner struct{}
+
+func (failingToolRunner) InstallArchive(context.Context, *os.Root, vmproto.ToolchainPin) error {
+	return errors.New("download failed")
+}
+func (failingToolRunner) InstallApt(context.Context, []string) error {
+	return errors.New("apt failed")
+}
+
+type serialToolRunner struct {
+	mu     sync.Mutex
+	active int
+	max    int
+}
+
+func (r *serialToolRunner) enter() {
+	r.mu.Lock()
+	r.active++
+	if r.active > r.max {
+		r.max = r.active
+	}
+	r.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	r.mu.Lock()
+	r.active--
+	r.mu.Unlock()
+}
+func (r *serialToolRunner) InstallArchive(context.Context, *os.Root, vmproto.ToolchainPin) error {
+	r.enter()
+	return nil
+}
+func (r *serialToolRunner) InstallApt(context.Context, []string) error {
+	r.enter()
+	return nil
+}
+
+func (r *recordingToolRunner) InstallArchive(_ context.Context, _ *os.Root, pin vmproto.ToolchainPin) error {
+	r.archives = append(r.archives, pin.ID+"/"+pin.SHA256)
+	return nil
+}
+func (r *recordingToolRunner) InstallApt(_ context.Context, packages []string) error {
+	r.apt = append(r.apt, append([]string(nil), packages...))
+	return nil
+}
 
 func TestOfflineReceipts(t *testing.T) {
 	j := testJobs(t)
@@ -79,4 +134,121 @@ func TestToolchainListArchiveReceipts(t *testing.T) {
 	if got := listArchiveTools(pins, receipts); got != want {
 		t.Fatalf("list:\n%s", got)
 	}
+}
+
+func TestToolchainRunnerOptInUpdatesReceipts(t *testing.T) {
+	j := testJobs(t)
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) == 0 {
+		t.Fatal(err)
+	}
+	runner := new(recordingToolRunner)
+	j.SetToolchainRunner(runner)
+	check := func(q vmproto.ToolchainRequest, code int, want string) {
+		t.Helper()
+		job, e := j.toolchain(q)
+		if e != nil {
+			t.Fatal(e)
+		}
+		text, exit := readAll(t, j, job.ID)
+		if exit.Code != code || !strings.Contains(text, want) {
+			t.Fatalf("job=%+v text=%q exit=%+v", job, text, exit)
+		}
+	}
+	check(vmproto.ToolchainRequest{Op: "add", Tool: pins[0].ID, SHA256: pins[0].SHA256}, 0, "已安装")
+	check(vmproto.ToolchainRequest{Op: "list"}, 0, "已安装 "+pins[0].Version)
+	check(vmproto.ToolchainRequest{Op: "apt", Packages: []string{"jq", "git"}}, 0, "系统包已安装 jq git")
+	check(vmproto.ToolchainRequest{Op: "apt", Packages: []string{"jq", "git"}}, 0, "系统包记录已存在")
+	check(vmproto.ToolchainRequest{Op: "rm", Tool: pins[0].ID}, 0, "已移除")
+	if len(runner.archives) != 1 || runner.archives[0] != pins[0].ID+"/"+pins[0].SHA256 {
+		t.Fatalf("archives=%v", runner.archives)
+	}
+	if len(runner.apt) != 1 || strings.Join(runner.apt[0], ",") != "jq,git" {
+		t.Fatalf("apt=%v", runner.apt)
+	}
+}
+
+func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	runner := NewLinuxToolchainRunner()
+	err = runner.InstallArchive(context.Background(), root, vmproto.ToolchainPin{
+		ID: "node@22", URL: "https://example.invalid/node.tar.xz", Format: "tar.xz",
+		SHA256: strings.Repeat("a", 64), Root: "node-v22",
+	})
+	if err == nil || !strings.Contains(err.Error(), "xz extraction is intentionally disabled") {
+		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestToolchainRunnerFailureDoesNotWriteReceipt(t *testing.T) {
+	j := testJobs(t)
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) == 0 {
+		t.Fatal(err)
+	}
+	j.SetToolchainRunner(failingToolRunner{})
+	job, err := j.toolchain(vmproto.ToolchainRequest{Op: "add", Tool: pins[0].ID, SHA256: pins[0].SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, exit := readAll(t, j, job.ID)
+	if exit.Code != 1 || !strings.Contains(text, "工具包安装失败") {
+		t.Fatalf("text=%q exit=%+v", text, exit)
+	}
+	j.SetToolchainRunner(nil)
+	list, exit := readAll(t, j, mustToolchainJob(t, j, vmproto.ToolchainRequest{Op: "list"}).ID)
+	if exit.Code != 0 || !strings.Contains(list, "可安装 "+pins[0].Version) {
+		t.Fatalf("list=%q exit=%+v", list, exit)
+	}
+}
+
+func TestToolchainRunnerSerializesConcurrentRequests(t *testing.T) {
+	j := testJobs(t)
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) == 0 {
+		t.Fatal(err)
+	}
+	runner := new(serialToolRunner)
+	j.SetToolchainRunner(runner)
+	queries := []vmproto.ToolchainRequest{
+		{Op: "add", Tool: pins[0].ID, SHA256: pins[0].SHA256},
+		{Op: "apt", Packages: []string{"jq"}},
+	}
+	var wg sync.WaitGroup
+	for _, q := range queries {
+		q := q
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			job, e := j.toolchain(q)
+			if e != nil {
+				t.Errorf("toolchain: %v", e)
+				return
+			}
+			_, exit := readAll(t, j, job.ID)
+			if exit.Code != 0 {
+				t.Errorf("exit=%+v", exit)
+			}
+		}()
+	}
+	wg.Wait()
+	runner.mu.Lock()
+	max := runner.max
+	runner.mu.Unlock()
+	if max != 1 {
+		t.Fatalf("runner concurrency=%d", max)
+	}
+}
+
+func mustToolchainJob(t *testing.T, j *LocalJobs, q vmproto.ToolchainRequest) proto.ActiveJob {
+	t.Helper()
+	job, err := j.toolchain(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
 }

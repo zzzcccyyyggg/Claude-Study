@@ -1,6 +1,7 @@
 package vmagent
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -131,6 +132,15 @@ func (j *LocalJobs) SeedToolReceipts(tools, packages []string) error {
 	return e
 }
 func (j *LocalJobs) tools(q vmproto.ToolchainRequest) (string, int) {
+	j.mu.Lock()
+	runner := j.toolRunner
+	j.mu.Unlock()
+	j.toolMu.Lock()
+	defer j.toolMu.Unlock()
+	return j.toolsWithRunner(context.Background(), runner, q)
+}
+
+func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner, q vmproto.ToolchainRequest) (string, int) {
 	r, e := j.toolDir()
 	if e != nil {
 		return "工具链记录不可用", 1
@@ -161,7 +171,29 @@ func (j *LocalJobs) tools(q vmproto.ToolchainRequest) (string, int) {
 		if idx >= 0 && t.Tools[idx].SHA256 == q.SHA256 {
 			return "安装记录已存在 " + q.Tool + " " + t.Tools[idx].Version, 0
 		}
-		return "离线环境没有此工具包，未下载安装", 1
+		if runner == nil {
+			return "离线环境没有此工具包，未下载安装", 1
+		}
+		pins, err := vmproto.Catalog(runtime.GOARCH)
+		if err != nil {
+			return "工具链清单不可用", 1
+		}
+		pinIndex := slices.IndexFunc(pins, func(p vmproto.ToolchainPin) bool { return p.ID == q.Tool && p.SHA256 == q.SHA256 })
+		if pinIndex < 0 {
+			return "工具链校验值不匹配", 1
+		}
+		if err := runner.InstallArchive(ctx, r, pins[pinIndex]); err != nil {
+			return "工具包安装失败: " + err.Error(), 1
+		}
+		if idx >= 0 {
+			t.Tools[idx] = archiveToolReceipt{ID: q.Tool, Version: pins[pinIndex].Version, SHA256: q.SHA256}
+		} else {
+			t.Tools = append(t.Tools, archiveToolReceipt{ID: q.Tool, Version: pins[pinIndex].Version, SHA256: q.SHA256})
+		}
+		if saveReceipts(r, t) != nil {
+			return "记录未能更新", 1
+		}
+		return "已安装 " + q.Tool + " " + pins[pinIndex].Version, 0
 	case "apt":
 		missing := []string{}
 		for _, name := range q.Packages {
@@ -172,7 +204,17 @@ func (j *LocalJobs) tools(q vmproto.ToolchainRequest) (string, int) {
 		if len(missing) == 0 {
 			return "系统包记录已存在", 0
 		}
-		return "离线环境缺少系统包，未安装 " + strings.Join(missing, " "), 1
+		if runner == nil {
+			return "离线环境缺少系统包，未安装 " + strings.Join(missing, " "), 1
+		}
+		if err := runner.InstallApt(ctx, missing); err != nil {
+			return "系统包安装失败: " + err.Error(), 1
+		}
+		t.Apt.Packages = append(t.Apt.Packages, missing...)
+		if saveReceipts(r, t) != nil {
+			return "记录未能更新", 1
+		}
+		return "系统包已安装 " + strings.Join(missing, " "), 0
 	}
 	return "工具链请求无效", 1
 }
@@ -185,21 +227,30 @@ func (j *LocalJobs) toolchainStart(id string, q vmproto.ToolchainRequest) (proto
 		return job, fileFailure("bad_request", "工具链版本、校验值或系统包参数不匹配")
 	}
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	if j.closing {
+		j.mu.Unlock()
 		return job, fileFailure("offline", "工具链不可用")
 	}
 	if j.nativeDisabled {
+		j.mu.Unlock()
 		return job, &vmproto.Error{Code: "disabled", Msg: "当前策略不允许工具链命令"}
 	}
 	if _, e := j.history.agent.get(id); e == nil {
+		j.mu.Unlock()
 		return job, &vmproto.Error{Code: "exists", Msg: "id already used"}
 	}
 	start := time.Now()
 	if e := j.history.Start(id, 32<<20); e != nil {
+		j.mu.Unlock()
 		return job, e
 	}
-	text, code := j.tools(q)
+	runner := j.toolRunner
+	j.mu.Unlock()
+	j.toolMu.Lock()
+	text, code := j.toolsWithRunner(context.Background(), runner, q)
+	j.toolMu.Unlock()
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	if e := j.history.Append(id, []byte(text+"\n")); e != nil {
 		j.history.discard(id)
 		return job, e

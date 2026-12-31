@@ -25,6 +25,8 @@ type LocalJobs struct {
 	order          []string
 	workers        sync.WaitGroup
 	nativeDisabled bool
+	toolRunner     ToolchainRunner
+	toolMu         sync.Mutex
 	closing        bool
 	changed        chan struct{}
 }
@@ -62,6 +64,14 @@ func (j *LocalJobs) cancelActiveLocked() {
 	if changed {
 		j.notify()
 	}
+}
+
+// SetToolchainRunner opts in to real guest-side installations. The default nil
+// runner deliberately keeps the offline receipt-only behavior.
+func (j *LocalJobs) SetToolchainRunner(r ToolchainRunner) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.toolRunner = r
 }
 
 // SetNativeAllowed handles one-way policy changes. Jobs stay in the output
