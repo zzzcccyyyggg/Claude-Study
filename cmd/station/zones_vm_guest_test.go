@@ -32,6 +32,30 @@ func zoneGuestTestLink(t *testing.T) (*nativeLink, func()) {
 	return n, closeGuest
 }
 
+func TestZoneVMGuestCheckRequestUsesLocalExecWhitelist(t *testing.T) {
+	g := &zoneVMGuest{}
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want bool
+	}{
+		{name: "pwd", argv: []string{"pwd"}, want: true},
+		{name: "echo", argv: []string{"echo", "hello"}, want: true},
+		{name: "shell", argv: []string{"sh", "-c", "echo unsafe"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := station.NativeCommand{Argv: tc.argv}
+			m, err := proto.NewMsg("exec", 1, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.checkRequest(m); got != tc.want {
+				t.Fatalf("checkRequest(%s)=%v want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
 // Drive the same control stream used by nativeLink.pump. No status may
 // overtake a reply or appear for an idempotent power request.
 func zoneGuestControl(t *testing.T, n *nativeLink, kind string, body any, code string, states ...string) {
