@@ -113,6 +113,39 @@ func TestRunPairRejectsRecordMismatchAndUnknownFields(t *testing.T) {
 	}
 }
 
+func TestPairRecordRejectsSymlinkedAncestor(t *testing.T) {
+	root := t.TempDir()
+	actual := filepath.Join(root, "actual")
+	if err := os.Mkdir(actual, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, material := writePairFixture(t, actual, "0123456789abcdef")
+	link := filepath.Join(root, "linked")
+	if err := os.Symlink(actual, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	redirected := filepath.Join(link, filepath.Base(path))
+	if err := os.Rename(path, filepath.Join(actual, "redirected.json")); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the record below the real directory so the test exercises the
+	// ancestor walk rather than a missing leaf.
+	data, err := json.Marshal(struct {
+		PairID      string `json:"pair_id"`
+		PublicKey   string `json:"public_key"`
+		Fingerprint string `json:"fingerprint"`
+	}{material.PairID, material.PublicKey, material.Fingerprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(actual, filepath.Base(path)), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPairStore(redirected, material.PairID); err == nil {
+		t.Fatal("pair record through symlinked ancestor was accepted")
+	}
+}
+
 func pairRecordJSON(material pcagent.PairingMaterial) []byte {
 	b, _ := json.Marshal(struct {
 		PairID      string `json:"pair_id"`

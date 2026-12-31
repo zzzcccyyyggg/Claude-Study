@@ -110,12 +110,27 @@ func loadPairStore(path, pairID string) (*gate.MemoryPairStore, error) {
 var errPairRecordPath = errors.New("pair record must be an absolute regular file without symlink")
 
 func validatePairRecordPath(path string) error {
-	if path == "" || !filepath.IsAbs(path) {
+	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errPairRecordPath
 	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return errPairRecordPath
+	}
+	// Checking only the leaf still permits a symlinked parent to redirect the
+	// pair record after the caller has validated the path. Walk every ancestor
+	// before the rename transaction so the record stays inside the intended
+	// installation tree. Sticky runtime directories remain valid, while a
+	// symlink or non-directory ancestor is always rejected.
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		parent, err := os.Lstat(dir)
+		if err != nil || parent.Mode()&os.ModeSymlink != 0 || !parent.IsDir() {
+			return errPairRecordPath
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			break
+		}
 	}
 	return nil
 }
