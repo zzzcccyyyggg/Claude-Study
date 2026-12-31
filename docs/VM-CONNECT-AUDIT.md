@@ -1,0 +1,58 @@
+# VM 连接审计
+
+[返回项目总览](PROJECT-STATUS.md) · [电脑端命令](PC-CLI.md) · [四进程接线复测](FOUR-PROCESS-SMOKE.md) · [待办清单](../TODO.md)
+
+## 结论
+
+当前项目没有独立的 `pc vm connect` 控制帧。虚拟机工作流由 Linux `pc-agent` 常驻进程自动维护。它发现本机工作区的 `gate.sock`，通过 `stream.pc` 建立网关到算力站的复用流，再由 `station` 和 `vm-agent` 转发 VM 文件、端口和桌面控制请求。
+
+把这个过程伪装成一个直接 CLI 会丢失部署身份、Unix 对端凭据、配对策略和撤权生命周期。现阶段保留 `vm ensure`、`vm stop`、`vm open`、`vm put/get` 等已有控制入口，`vm connect` 继续列为真实部署待办。
+
+## 现有连接路径
+
+1. `cmd/pc-agent/main_linux.go` 要求普通 Linux 账号运行，拒绝 root。常驻模式使用 `--keep`，按站号为每个网关维护独立 PID 锁和重试循环。
+2. `pcagent/keeper.go` 逐站发现 `gate.sock`、`gate-2.sock`、`gate-3.sock`。连接前先获得该站 PID 锁，连接结束释放锁。缺少套接字会结束当前发现周期，暂时拒绝会进入较长退避，普通断线按 10 秒、20 秒、40 秒逐步退避，最长 120 秒。
+3. `pcagent/status_linux.go` 只接受 `/run/compute/gate.sock` 或 `/run/workspace-compute/wsNN/gate(-2|-3).sock`。它拒绝路径穿越、符号链接祖先、非套接字、错误目录权限、root 属主、当前账号属主和不属于当前账号的目录组。
+4. `GateUID` 返回网关目录的预期对端 UID。拨号后通过 Linux `SO_PEERCRED` 核对实际 Unix 对端 UID。目录身份检查通过后，仍会拒绝对端进程替换或冒用。
+5. `pcagent/stream.go` 发送 `stream.pc`，收到网关确认后进入复用帧循环。空闲模式会在 30 分钟后结束，`--keep` 模式持续保留连接。断线、拒绝和取消都会关闭当前流并清理挂起请求。
+6. `cmd/station/native.go` 接收站端连接，维护 VM 状态和能力。`vm-agent` 负责 `vm.files.*`、`exec.*`、项目同步和 `vm.desktop.open`。`vm.desktop.open` 是桌面内回环网址控制请求，不是另一种连接命令。
+
+## 为什么没有直接 `vm connect`
+
+- 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。
+- `cmd/pc` 是工作区控制客户端。它不能代替 `pc-agent` 持有普通账号、部署目录、PID 锁和 peer UID 校验。
+- 现有离线回放没有真实配对令牌、另一台电脑的站端身份或跨机传输端点。新增一个本地 `vm connect` 只能返回模拟成功，无法证明原始功能。
+- `cmd/station/zones_vm_guest.go` 对 VM 请求已经按权限、VM 状态、能力和回执编号做边界检查。绕过 `pc-agent` 增加直连入口会破坏撤权、断线清理和复用流的所有权。
+
+## Linux 实机复测步骤
+
+以下步骤只适用于一次性测试主机。账号名、站号和二进制路径应以安装器实际生成的值为准。`pc-agent` 必须由工作区普通账号运行。
+
+```sh
+# 1. 确认当前账号不是 root，网关目录和套接字来自安装器
+id
+stat -c '%U %G %a %F' /run/workspace-compute/ws01 /run/workspace-compute/ws01/gate.sock
+
+# 2. 在普通工作区账号下启动常驻连接
+/usr/local/bin/pc-agent --keep \
+  --socket /run/workspace-compute/ws01/gate.sock
+
+# 3. 另一个终端观察网关状态和流状态
+PC_SOCKET=/run/workspace-compute/ws01/gate.sock \
+  /usr/local/bin/pc --json status
+
+# 4. 终止 pc-agent 后确认网关清除 stream-connected，重新启动后恢复一次连接
+kill -TERM "$(cat ~/.cache/pc/pc-agent.pid)"
+```
+
+验收时需要保留套接字属主、属组、模式、进程 UID、PID 文件 inode、状态中的 `stream_connected`、重连时间和撤权后的最终状态。旧 PID 文件、符号链接目录、root 运行、错误属组和错误对端 UID 都应失败。测试结束后确认没有残留 `pc-agent`、网关流和临时 PID 锁。
+
+仓库内的 [`scripts/four_process_smoke.py`](../scripts/four_process_smoke.py) 可在 POSIX 主机验证 `compute-gate`、`station` 和 `vm-agent` 的临时接线。它不会伪造 `/run` 身份，也不会绕过 `pc-agent` 的部署检查。Windows 环境会明确跳过 Unix socketpair 部分。
+
+## 关联待办
+
+- **S1**　另一台电脑安装、首次配对、续期、换机和撤权。
+- **S2**　真实 VM 启停、桌面、镜像导入、重置和更新回退。
+- **S6**　Linux 主机启动真实 `pc-agent`，核对非 root 身份、PID 锁、重连和退出清理。
+- **S7**　补充原版命令边界和实机错误码记录，确认 `vm connect` 的真实入口是否由 `pc-agent` 常驻模式承担。
+- **E1/E4**　真实三区端到端交付和 Linux arm64 真机差异。
