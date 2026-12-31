@@ -17,10 +17,36 @@ import (
 
 func pidName(socket string) string { return pcagent.PIDName(socket) }
 
+// The PID file is a local coordination primitive. Keep every existing
+// ancestor either owned by this account or a non-writable system directory so
+// another account cannot replace the parent between MkdirAll and OpenFile.
+func validatePIDParent(name string) error {
+	dir := filepath.Dir(name)
+	uid := uint32(os.Getuid())
+	for {
+		st, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !ok || !st.IsDir() || (sys.Uid != uid && st.Mode().Perm()&0022 != 0 && st.Mode()&os.ModeSticky == 0) {
+			return pcagent.ErrRefused
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+}
+
 // Never replace a different user file with a PID. Existing PID files must be
 // private, single-link, ordinary files containing only a previous number.
 func lockPID(name string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		return nil, err
+	}
+	if err := validatePIDParent(name); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
