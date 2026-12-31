@@ -2,7 +2,7 @@
 
 [首页](README.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.13-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验和 `pc-agent` 路径安全检查。项目 `exec`、`script` 仍保留在助手授权入口，`vm connect` 和独立 `workspace-ctl` 仍未接入直接 CLI。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
+当前基线为 **v0.1.14-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计和临时部署身份拒绝探测。项目 `exec`、`script` 仍保留在助手授权入口，`vm connect` 和独立 `workspace-ctl` 仍未接入直接 CLI。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 

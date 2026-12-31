@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.13-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前公开版本是 **v0.1.14-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -30,7 +30,7 @@
 | --- | --- | --- | --- |
 | 微信通信区 | `wxbridge`、消息路由、附件保护、桌面回放 | 离线合成消息、截图和存档已覆盖 | [WXBRIDGE](WXBRIDGE.md) |
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
-| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测三进程链路，`pc-agent` 的真实部署身份仍待实机 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
+| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，并检查 `pc-agent` 拒绝临时部署路径。真实部署身份仍待实机 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
 | Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open` 与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。项目 `exec`、`script` 保留助手授权入口，`vm connect` 与真实断点续传、客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |
@@ -54,7 +54,7 @@
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |
 | 私有复验资料 | 见 `outputs/EnvBuilder-算力站研究/原版复原/验收/` 和 `审计/`，不纳入公开仓库 |
-| 算力站接线脚本 | `scripts/four_process_smoke.py` 已完成静态检查。当前 Windows 环境只会跳过，POSIX 实跑仍待专用测试机 |
+| 算力站接线脚本 | `scripts/four_process_smoke.py` 已完成静态检查和 `pc-agent` 临时路径拒绝探测。当前 Windows 环境只会跳过，POSIX 实跑仍待专用测试机 |
 
 ## 明确的边界
 
