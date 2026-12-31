@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
 	"wscompute/orca"
 	"wscompute/station"
+	"wscompute/workspace"
 	"wscompute/wxbridge"
 )
 
@@ -240,7 +242,23 @@ func sensitiveEvent(q zoneInput) bool {
 	return err != nil || restrictedJSON(raw)
 }
 
+func registrationEvent(q zoneInput) bool {
+	return q.Admin != nil && len(q.Admin.Argv) >= 2 && q.Admin.Argv[0] == "compute" && q.Admin.Argv[1] == "register-key"
+}
+
+func invalidRegistrationEvent(q zoneInput) bool {
+	return registrationEvent(q) && !reflect.DeepEqual(q, zoneInput{Op: "admin", Admin: q.Admin})
+}
+
 func sensitiveRecord(rec zoneRecord) bool {
+	// register-key is a fixture-only service event. Neither an old revision
+	// nor a manually supplied transcript may smuggle an opaque key payload.
+	if a := rec.Request.Admin; registrationEvent(rec.Request) {
+		if rec.Revision < 32 || invalidRegistrationEvent(rec.Request) ||
+			len(a.Argv) != 3 || workspace.ValidateStationRegistration(a.Payload) != nil {
+			return true
+		}
+	}
 	if sensitiveEvent(rec.Request) {
 		return true
 	}

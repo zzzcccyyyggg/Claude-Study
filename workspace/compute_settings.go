@@ -175,6 +175,7 @@ func (m *Manager) DisconnectStation(id string, raw []byte) (Disconnection, error
 			out.Disconnected = out.Disconnected || v.Online
 			delete(s.rows, n)
 			s.local[n] = nil
+			s.registeredIDs[n] = ""
 			s.expiry[n] = time.Time{}
 		}
 	}

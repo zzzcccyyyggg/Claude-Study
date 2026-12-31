@@ -86,7 +86,7 @@ func (s *stationSet) loadStationRows(raw []byte, registry bool, maxSlots int) bo
 	return true
 }
 
-func (s *stationSet) loadStationLive(raw []byte, allowPending bool) bool {
+func (s *stationSet) loadStationLive(raw []byte, revision uint8) bool {
 	var version int
 	var rows []json.RawMessage
 	var pending json.RawMessage
@@ -94,18 +94,24 @@ func (s *stationSet) loadStationLive(raw []byte, allowPending bool) bool {
 	if e != nil || !keys["stations"] || version != 1 || len(rows) != len(s.rows) {
 		return false
 	}
-	if keys["pending"] && (!allowPending || !s.loadPending(pending)) {
+	if keys["pending"] && (revision < 31 || !s.loadPending(pending)) {
 		return false
 	}
 	seen := map[int]bool{}
 	for _, record := range rows {
 		var status nativeStationLive
-		fields, e := requestFields(record, map[string]any{"slot": &status.Slot, "online": &status.Online, "paused": &status.Paused, "jobs": &status.Jobs, "localPreferences": &status.Local})
+		fields, e := requestFields(record, map[string]any{"slot": &status.Slot, "online": &status.Online, "paused": &status.Paused, "jobs": &status.Jobs, "localPreferences": &status.Local, "pairId": &status.PairID})
 		row, known := s.rows[status.Slot]
 		if e != nil || !known || seen[status.Slot] || !fields["online"] || !fields["paused"] || !validStationJobs(status.Jobs) {
 			return false
 		}
 		seen[status.Slot] = true
+		if fields["pairId"] {
+			if revision < 32 || !s.validOfferID(status.PairID) || s.hasOfferID(status.PairID) {
+				return false
+			}
+			s.registeredIDs[status.Slot] = status.PairID
+		}
 		row.Online, row.Paused, row.Jobs = status.Online, status.Paused, status.Jobs
 		if !s.loadSettings(row, status.Local) {
 			return false

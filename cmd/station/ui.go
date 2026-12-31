@@ -16,6 +16,7 @@ import (
 	"wscompute/station"
 	"wscompute/vmagent"
 	"wscompute/vmproto"
+	"wscompute/workspace"
 )
 
 // Local operator-side fixture, separate from the guest RPC channel. One
@@ -109,6 +110,16 @@ func (p *operatorPanel) call(ctx context.Context, now time.Time, q operatorReque
 		route = q.Path
 	}
 	switch route {
+	case "pair.request", "pair.result", "pair.timeout":
+		if q.Method != "FIXTURE" || q.Binary != nil || q.ContentType != "" ||
+			(route == "pair.request" && q.Body != nil) || (route != "pair.request" && q.Sample != "") {
+			return operatorReply{Status: 400, Body: "无效的登记事件"}, nil
+		}
+		if route == "pair.request" {
+			r = p.pairing.Register(now, p.view, q.Sample, workspace.StationDeviceFingerprint(q.Sample))
+		} else {
+			r = p.pairing.RegistrationResult(now, p.view, q.Body, route == "pair.timeout")
+		}
 	case "pair.complete":
 		// Separate fixture callback. The owner API cannot accept a peer receipt.
 		var event struct {

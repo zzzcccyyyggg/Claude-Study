@@ -60,7 +60,7 @@ func (z *zoneSession) executeAdmin(a *adminInput) row {
 		return adminFailure(usage.Code, usage.Step, usage.Message)
 	}
 	if err == nil && !z.legacyStationPolicy && cmd.Name == "compute" {
-		if denied := z.computePreflight(cmd); denied != nil {
+		if denied := z.computePreflight(cmd, a.Payload); denied != nil {
 			return denied
 		}
 	}
@@ -206,7 +206,8 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			// Only operations with typed payloads reach their decoders below.
 		case "compute":
 			offer := !z.legacyV30 && (cmd.Option == "pair-file" || cmd.Option == "revoke-pair")
-			if !offer && cmd.Option != "status" && cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
+			register := !z.legacyV31 && cmd.Option == "register-key"
+			if !offer && !register && cmd.Option != "status" && cmd.Option != "stations" && cmd.Option != "renew" && cmd.Option != "set" && cmd.Option != "remove" {
 				return nil, workspace.ErrInvalid
 			}
 		default:
@@ -453,6 +454,15 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 		}
 	case "compute":
 		switch cmd.Option {
+		case "register-key":
+			if z.legacyV31 {
+				return nil, errUnsupported
+			}
+			result, e := m.RegisterStation(id, raw, z.now)
+			if e == nil && result.Paired && result.Slot > 0 {
+				z.replaceStation(id, result.Slot)
+			}
+			return result, e
 		case "pair-file":
 			if z.legacyV30 {
 				return nil, errUnsupported
@@ -512,18 +522,7 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			result, e := m.DisconnectStation(id, raw)
 			if e == nil {
 				z.dropTelemetry(id, result.Slot)
-				z.stationDisconnected(id, result.Slot)
-				for _, route := range z.routes {
-					if route.work != id {
-						continue
-					}
-					for n, s := range route.slots {
-						if result.Slot == 0 || result.Slot == n {
-							s.close()
-							delete(route.slots, n)
-						}
-					}
-				}
+				z.releaseStation(id, result.Slot)
 			}
 			return result, e
 		default:

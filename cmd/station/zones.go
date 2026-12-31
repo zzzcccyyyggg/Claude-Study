@@ -23,6 +23,7 @@ import (
 type zoneInput struct {
 	PC          *assistantPCInput       `json:"pc,omitempty"`
 	Pair        *pairFixture            `json:"pair,omitempty"`
+	PairID      string                  `json:"pairId,omitempty"`
 	Days        int                     `json:"days,omitempty"`
 	Seen        *seenInput              `json:"seen,omitempty"`
 	Calibration *calibrationInput       `json:"calibration,omitempty"`
@@ -114,6 +115,7 @@ type zoneSession struct {
 	legacyV26                    bool
 	legacyV27                    bool
 	legacyV30                    bool
+	legacyV31                    bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
 	legacySlotList, usedSlotList bool
@@ -728,6 +730,9 @@ func (z *zoneSession) deliver(q zoneInput) (row, error) {
 }
 
 func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
+	if q.Op == "station-link" || q.PairID != "" {
+		return z.stationLink(q)
+	}
 	if q.PC != nil || q.Op == "assistant-pc" {
 		return nil, errNoTurn
 	}

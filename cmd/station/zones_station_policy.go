@@ -9,9 +9,16 @@ import (
 
 // Preserve the original order: workspace, installation, request, then slot.
 // A rejected request must not touch a route or its existing work.
-func (z *zoneSession) computePreflight(cmd workspace.Command) row {
+func (z *zoneSession) computePreflight(cmd workspace.Command, raw []byte) row {
 	const step = "本地算力站"
 	switch cmd.Option {
+	case "register-key":
+		// The service checks the request before looking up the workspace.
+		// A valid but unavailable target gets a gateway acknowledgement.
+		if !z.legacyV31 && workspace.ValidateStationRegistration(raw) != nil {
+			return adminFailure(2, "参数校验", "请求不合法")
+		}
+		return nil
 	case "stations", "set", "renew", "remove", "status":
 	case "pair-file", "revoke-pair":
 		if z.legacyV30 {
@@ -39,6 +46,33 @@ func (z *zoneSession) computePreflight(cmd workspace.Command) row {
 		}
 	}
 	return nil
+}
+
+// A replacement starts offline. Keep host-wide readings and limits, while
+// retiring only the predecessor's observations and live channels.
+func (z *zoneSession) replaceStation(id string, slot int) {
+	if slot < 1 || slot > 3 {
+		return
+	}
+	if q, ok := z.telemetry[id]; ok {
+		q.Slots = slices.DeleteFunc(q.Slots, func(v workspace.TelemetryObservation) bool { return v.Slot == slot })
+		z.telemetry[id] = q
+	}
+	z.releaseStation(id, slot)
+}
+
+func (z *zoneSession) releaseStation(id string, slot int) {
+	z.stationDisconnected(id, slot)
+	for _, route := range z.routes {
+		if route.work == id {
+			for n, s := range route.slots {
+				if slot == 0 || slot == n {
+					s.close()
+					delete(route.slots, n)
+				}
+			}
+		}
+	}
 }
 
 func (z *zoneSession) computeFailure(cmd workspace.Command, raw []byte, err error) row {

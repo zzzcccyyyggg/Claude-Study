@@ -38,33 +38,45 @@ func (s *stationSet) loadPending(raw []byte) bool {
 	if err != nil || len(keys) != 2 || s.offerSerial == 0 || s.offerSerial > maxOfferSerial || len(rows) > 3 {
 		return false
 	}
-	seen := map[string]bool{}
 	for _, record := range rows {
 		var v nativePendingSlot
 		fields, e := requestFields(record, map[string]any{"slot": &v.Slot, "pairId": &v.PairID, "expires": &v.Expires, "stationDays": &v.StationDays})
-		if e != nil || len(fields) != 4 || v.Slot < 1 || v.Slot > 3 || s.pending[v.Slot].id != "" || v.StationDays < 0 || v.StationDays > 3650 || seen[v.PairID] {
+		if e != nil || len(fields) != 4 || v.Slot < 1 || v.Slot > 3 || s.pending[v.Slot].id != "" || v.StationDays < 0 || v.StationDays > 3650 || s.hasOfferID(v.PairID) {
 			return false
 		}
-		id, e := strconv.ParseUint(v.PairID, 16, 64)
 		expires, ok := telemetryTime(v.Expires)
-		if e != nil || id == 0 || id > s.offerSerial || fmt.Sprintf("%016x", id) != v.PairID || !ok || expires.IsZero() {
+		if !s.validOfferID(v.PairID) || !ok || expires.IsZero() {
 			return false
 		}
-		seen[v.PairID] = true
 		s.pending[v.Slot] = stationOffer{id: v.PairID, expires: expires, stationDays: v.StationDays}
 	}
 	return true
+}
+
+func (s *stationSet) validOfferID(raw string) bool {
+	id, err := strconv.ParseUint(raw, 16, 64)
+	return err == nil && id > 0 && id <= s.offerSerial && fmt.Sprintf("%016x", id) == raw
+}
+
+func (s *stationSet) hasOfferID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for n, p := range s.pending {
+		if p.id == id || s.registeredIDs[n] == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *stationSet) conflictingOffers(other *stationSet) bool {
 	if s.offerSerial == other.offerSerial {
 		return true
 	}
-	for _, p := range s.pending {
-		for _, q := range other.pending {
-			if p.id != "" && p.id == q.id {
-				return true
-			}
+	for n, p := range s.pending {
+		if other.hasOfferID(p.id) || other.hasOfferID(s.registeredIDs[n]) {
+			return true
 		}
 	}
 	return false

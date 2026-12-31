@@ -25,15 +25,16 @@ func (s Station) Ready() bool    { return s.Online && !s.Paused && !s.Expired }
 func (s Station) clone() Station { s.Jobs = slices.Clone(s.Jobs); return s }
 
 type stationSet struct {
-	local       [4]*station.Settings
-	grant       []string
-	expiry      [4]time.Time
-	pending     [4]stationOffer
-	offerSerial uint64
-	labels      map[int]string
-	mode        string
-	preferred   int
-	rows        map[int]Station
+	local         [4]*station.Settings
+	grant         []string
+	expiry        [4]time.Time
+	pending       [4]stationOffer
+	registeredIDs [4]string
+	offerSerial   uint64
+	labels        map[int]string
+	mode          string
+	preferred     int
+	rows          map[int]Station
 }
 
 func (s stationSet) current() int {
@@ -136,6 +137,7 @@ func (m *Manager) SetStationsAt(id, mode string, stations []Station, now time.Ti
 		if row, ok := rows[slot]; !ok {
 			s.expiry[slot] = time.Time{}
 			s.local[slot] = nil
+			s.registeredIDs[slot] = ""
 		} else if !s.expiry[slot].IsZero() {
 			row.Expired = s.rows[slot].Expired
 			rows[slot] = row

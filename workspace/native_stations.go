@@ -33,6 +33,7 @@ type nativeStationLive struct {
 	Paused bool            `json:"paused"`
 	Jobs   []string        `json:"jobs,omitempty"`
 	Local  json.RawMessage `json:"localPreferences,omitempty"`
+	PairID string          `json:"pairId,omitempty"`
 }
 
 // A station's display label is the only free text. Accept synthetic labels,
@@ -82,7 +83,7 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 			if !validStationJobs(r.Jobs) {
 				return nil, ErrInvalid
 			}
-			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs, s.localSettings(n)})
+			local = append(local, nativeStationLive{n, r.Online, r.Paused, r.Jobs, s.localSettings(n), s.registeredIDs[n]})
 		}
 	}
 	live := map[string]any{"v": 1, "stations": local}
@@ -115,15 +116,20 @@ func (m *Manager) NativeStations(workID string) (map[string][]byte, error) {
 // LoadNativeStations replaces the station set only after all supplied
 // documents agree. The caller advances expiry using its own replay clock.
 func (m *Manager) LoadNativeStations(workID string, files map[string][]byte) error {
-	return m.loadNativeStations(workID, files, true)
+	return m.loadNativeStations(workID, files, 32)
+}
+
+// LoadNativeStationsV31 permits offers but no registered device identifiers.
+func (m *Manager) LoadNativeStationsV31(workID string, files map[string][]byte) error {
+	return m.loadNativeStations(workID, files, 31)
 }
 
 // LoadNativeStationsLegacy keeps pre-v31 host seeds closed to new fields.
 func (m *Manager) LoadNativeStationsLegacy(workID string, files map[string][]byte) error {
-	return m.loadNativeStations(workID, files, false)
+	return m.loadNativeStations(workID, files, 30)
 }
 
-func (m *Manager) loadNativeStations(workID string, files map[string][]byte, allowPending bool) error {
+func (m *Manager) loadNativeStations(workID string, files map[string][]byte, revision uint8) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w, e := m.computeUnit(workID)
@@ -165,7 +171,7 @@ func (m *Manager) loadNativeStations(workID string, files map[string][]byte, all
 		return ErrInvalid
 	}
 	if raw, ok := files[stationsLocal]; ok {
-		if !hasPublished || !s.loadStationLive(raw, allowPending) {
+		if !hasPublished || !s.loadStationLive(raw, revision) {
 			return ErrInvalid
 		}
 	}

@@ -36,11 +36,12 @@ type PairResult struct {
 	At      time.Time `json:"at"`
 }
 type PairPanel struct {
-	Mac      bool
-	staged   PackageInfo
-	active   PackageInfo
-	receipt  *PairResult
-	revision uint64
+	Mac          bool
+	staged       PackageInfo
+	active       PackageInfo
+	receipt      *PairResult
+	revision     uint64
+	registration *registrationAttempt
 }
 
 const pairLimit = 16 << 10
@@ -146,6 +147,13 @@ func (p *PairPanel) Handle(now time.Time, ui *VMUI, method, target, contentType 
 // Complete is an explicit fixture event. Keep the previous owner when a
 // pending request fails, expires, or is overtaken by a disconnect.
 func (p *PairPanel) Complete(now time.Time, ui *VMUI, id string, ok bool) VMUIReply {
+	if p.registration != nil {
+		return uiError(409, "请等待登记结果")
+	}
+	return p.finish(now, ui, id, ok, "network", "没有连上新的隔离区")
+}
+
+func (p *PairPanel) finish(now time.Time, ui *VMUI, id string, ok bool, code, message string) VMUIReply {
 	if ui == nil || ui.Power == nil || p.receipt == nil || !p.receipt.Pending || p.staged.PairID != id {
 		return uiError(409, "没有相符的待确认连接")
 	}
@@ -156,7 +164,7 @@ func (p *PairPanel) Complete(now time.Time, ui *VMUI, id string, ok bool) VMUIRe
 	case !now.Before(p.staged.Expires):
 		r.Code, r.Msg = "expired", "配对文件已过期"
 	case !ok:
-		r.Code, r.Msg = "network", "没有连上新的隔离区"
+		r.Code, r.Msg = code, message
 	default:
 		s, cfg, _ := ui.status()
 		s.Online, s.Paired, s.Account, s.Since = false, true, p.staged.Zone, now
@@ -171,6 +179,7 @@ func (p *PairPanel) Complete(now time.Time, ui *VMUI, id string, ok bool) VMUIRe
 		r.OK, r.User, r.Msg = true, p.active.Zone, "配对成功"
 	}
 	p.staged = PackageInfo{}
+	p.registration = nil
 	p.receipt = &r
 	return uiJSON(r)
 }
