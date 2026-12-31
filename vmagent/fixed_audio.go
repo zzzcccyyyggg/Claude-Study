@@ -2,6 +2,7 @@ package vmagent
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -22,6 +23,11 @@ type waveAudio struct {
 
 func parseWave(in io.ReaderAt, size int64) (a waveAudio, err error) {
 	le := binary.LittleEndian
+	// WAVE_FORMAT_EXTENSIBLE stores the PCM subtype as a GUID after the
+	// standard 16-byte format header.  Accept only the canonical PCM GUID.
+	// Other extensible codecs need the Windows decoder and must not enter the
+	// raw PCM fallback.
+	pcmGUID := [16]byte{1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113}
 	var head [16]byte
 	if size < 44 {
 		return a, errWave
@@ -48,12 +54,32 @@ func parseWave(in io.ReaderAt, size int64) (a waveAudio, err error) {
 			if a.channels != 0 || n < 16 {
 				return a, errWave
 			}
+			// Read the fixed portion first. The optional extensible fields are
+			// read below only after their declared size has been checked.
 			if _, e := in.ReadAt(head[:], pos); e != nil {
 				return a, errWave
 			}
+			format := le.Uint16(head[:])
 			channels := int(le.Uint16(head[2:]))
 			rate := int64(le.Uint32(head[4:]))
-			if le.Uint16(head[:]) != 1 || channels < 1 || channels > 2 || rate < 8000 || rate > 192000 || int64(le.Uint32(head[8:])) != rate*int64(channels)*2 || int(le.Uint16(head[12:])) != channels*2 || le.Uint16(head[14:]) != 16 {
+			bits := le.Uint16(head[14:])
+			valid := bits
+			if format == 0xfffe {
+				if n < 40 {
+					return a, errWave
+				}
+				var ext [24]byte
+				if _, e := in.ReadAt(ext[:], pos+16); e != nil {
+					return a, errWave
+				}
+				if le.Uint16(ext[:]) != 22 || le.Uint16(ext[2:]) != 16 || !bytes.Equal(ext[8:], pcmGUID[:]) {
+					return a, errWave
+				}
+				valid = le.Uint16(ext[2:])
+			} else if format != 1 {
+				return a, errWave
+			}
+			if channels < 1 || channels > 2 || rate < 8000 || rate > 192000 || valid != 16 || int64(le.Uint32(head[8:])) != rate*int64(channels)*2 || int(le.Uint16(head[12:])) != channels*2 {
 				return a, errWave
 			}
 			a.channels = channels
