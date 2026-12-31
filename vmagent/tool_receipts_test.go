@@ -195,6 +195,26 @@ func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
 	}
 }
 
+func TestToolchainRunnerRequiresPrivateAbsoluteRoot(t *testing.T) {
+	rel, err := os.OpenRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateToolRoot(rel); err == nil {
+		t.Fatal("accepted relative tool root")
+	}
+	_ = rel.Close()
+
+	private, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	if err := validateToolRoot(private); err != nil {
+		t.Fatalf("private root rejected: %v", err)
+	}
+}
+
 func TestArchiveMemberRejectsTraversal(t *testing.T) {
 	for _, name := range []string{"../escape", "/root/file", "go/../../escape", "other/file", "go/\\..\\escape", "go/bad\x00name"} {
 		if rel, ok := archiveMember(name, "go"); ok {

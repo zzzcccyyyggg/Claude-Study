@@ -37,7 +37,15 @@ type localJob struct {
 }
 
 func NewLocalJobs(store *DiskProjects, history *OutputHistory) *LocalJobs {
-	return &LocalJobs{store: store, history: history, jobs: map[string]*localJob{}, changed: make(chan struct{}, 1)}
+	return NewLocalJobsWithToolchainRunner(store, history, nil)
+}
+
+// NewLocalJobsWithToolchainRunner is the explicit guest-runtime constructor.
+// Callers that have already entered the disposable guest namespace may inject
+// a runner here. The ordinary constructor remains receipt-only and has no
+// network or package-manager side effects.
+func NewLocalJobsWithToolchainRunner(store *DiskProjects, history *OutputHistory, runner ToolchainRunner) *LocalJobs {
+	return &LocalJobs{store: store, history: history, jobs: map[string]*localJob{}, toolRunner: runner, changed: make(chan struct{}, 1)}
 }
 func (j *LocalJobs) notify() {
 	select {

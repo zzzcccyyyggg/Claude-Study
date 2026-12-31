@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -73,7 +74,10 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 	if r == nil {
 		return errors.New("nil toolchain runner")
 	}
-	if root == nil || !strings.HasPrefix(pin.URL, "https://") || !validHash(pin.SHA256) {
+	if err := validateToolRoot(root); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(pin.URL, "https://") || !validHash(pin.SHA256) {
 		return errors.New("invalid toolchain pin")
 	}
 	pins, err := vmproto.Catalog(runtime.GOARCH)
@@ -149,6 +153,29 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 		_ = root.RemoveAll(path.Join("tools", pin.ID))
 	}
 	return extractErr
+}
+
+// validateToolRoot prevents an explicitly injected runner from being pointed
+// at a host-wide or world-writable directory. The normal station path is a
+// private .pc/offline-tools root. A VM adapter must pass an already-open root
+// for the guest's private filesystem.
+func validateToolRoot(root *os.Root) error {
+	if root == nil {
+		return errors.New("toolchain root is required")
+	}
+	name := root.Name()
+	clean := filepath.Clean(name)
+	if !filepath.IsAbs(name) || clean == filepath.Dir(clean) {
+		return errors.New("toolchain root must be an absolute private directory")
+	}
+	info, err := root.Lstat(".")
+	if err != nil || !info.IsDir() {
+		return errors.New("toolchain root is not a directory")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0002 != 0 {
+		return errors.New("toolchain root is world-writable")
+	}
+	return nil
 }
 
 func makeToolDir(root *os.Root, rel string) error {
