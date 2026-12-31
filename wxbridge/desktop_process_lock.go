@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -36,7 +37,7 @@ func AcquireDesktopProcessLock(path string) (*DesktopProcessLock, error) {
 	}
 	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 		info, err := os.Lstat(parent)
-		if err != nil || !info.IsDir() || storeLink(info) {
+		if err != nil || !desktopLockParentSafe(info) {
 			return nil, ErrDesktopProcessUnsafe
 		}
 		next := filepath.Dir(parent)
@@ -56,6 +57,22 @@ func AcquireDesktopProcessLock(path string) (*DesktopProcessLock, error) {
 		return nil, err
 	}
 	return &DesktopProcessLock{file: f, path: path}, nil
+}
+
+func desktopLockParentSafe(info os.FileInfo) bool {
+	if !info.IsDir() || storeLink(info) {
+		return false
+	}
+	// Windows ACLs are not represented by FileMode. The platform opener
+	// rejects reparse points, while the directory ACL remains an adapter
+	// deployment responsibility.
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	perm := info.Mode().Perm()
+	// A sticky system directory such as /tmp may be shared. Group/world
+	// writable non-sticky parents could let another account replace the lock.
+	return perm&0020 == 0 && (perm&0002 == 0 || info.Mode()&os.ModeSticky != 0)
 }
 
 // Path returns the normalized path used for this lock.

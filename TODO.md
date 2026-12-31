@@ -24,7 +24,7 @@
 - [x] 卸载隔离目录的再次核验与续删，拒绝非法隔离名，并在失败时返回可复核路径。
 - [x] `pc vm connect` 的明确边界错误和 `pc-agent` 流连接取消钩子，避免直接 CLI 绕过部署身份或在取消后遗留阻塞流。
 - [x] 外部助手 CLI 在 Unix 上使用独立进程组，超时或取消时终止整组，避免分页器或语言运行时泄漏；Windows 保留原生取消路径。
-- [x] 微信桌面适配器可使用 `DesktopLease` 记录 owner、PID 和启动代际，拒绝第二个活动进程并忽略旧进程迟到的退出通知。另有 `AcquireDesktopProcessLock`，Unix 使用 `flock`，Windows 使用 `LockFileEx`，锁由打开句柄持有并在进程退出后自动释放。该适配器不伪造微信登录或窗口识别。
+- [x] 微信桌面适配器可使用 `DesktopLease` 记录 owner、PID 和启动代际，拒绝第二个活动进程并忽略旧进程迟到的退出通知。另有 `AcquireDesktopProcessLock`，Unix 使用 `flock`，Windows 使用 `LockFileEx`，锁由打开句柄持有并在进程退出后自动释放，路径祖先会拒绝 symlink 和非 sticky 的组或其他用户可写目录。该适配器不伪造微信登录或窗口识别。
 
 ## 当前未完成事项按区域汇总
 
