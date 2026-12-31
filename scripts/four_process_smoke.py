@@ -10,8 +10,10 @@ opened.
 under ``/run/compute`` (or ``/run/workspace-compute/wsNN``), with a directory
 owned by a different non-root account.  A disposable temporary socket cannot
 meet that policy.  Therefore this smoke test uses a tiny protocol client for
-the PC leg and reports the guard explicitly.  Pass ``--pc-agent`` on a real
-Linux test host only when an already prepared deployment path is supplied.
+the PC leg and reports the guard explicitly.  The script does not accept a
+``--pc-agent`` option because launching one against a prepared deployment
+socket would consume a real station stream and change deployment state.  Run
+the installed ``pc-agent`` separately during the S1 host test.
 """
 
 from __future__ import annotations
