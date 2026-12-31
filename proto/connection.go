@@ -54,7 +54,11 @@ func Handshake(c net.Conn, local Hello, timeout time.Duration) (Negotiated, erro
 	if err = hello.Decode(&peer); err != nil {
 		return Negotiated{}, fmt.Errorf("%w: %v", ErrProtocol, err)
 	}
-	return Negotiate(local, peer)
+	n, err := Negotiate(local, peer)
+	if err != nil {
+		return Negotiated{}, fmt.Errorf("%w: %v", ErrProtocol, err)
+	}
+	return n, nil
 }
 
 // NewSession starts the two timers visible in proto/session.go. Recv must

@@ -98,6 +98,21 @@ func TestHandshakeRejectsNonzeroHelloID(t *testing.T) {
 	}
 }
 
+func TestHandshakeRejectsMalformedPeerHello(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() {
+		if _, err := ReadMsg(b); err == nil {
+			_ = WriteMsg(b, Msg{T: "hello", Body: []byte(`{"role":"station","min":3,"max":1}`)})
+		}
+	}()
+	_, err := Handshake(a, Hello{Role: "gate", Min: 1, Max: 1}, time.Second)
+	if !errors.Is(err, ErrProtocol) {
+		t.Fatal(err)
+	}
+}
+
 func TestHandshakeRejectsMalformedLocalHelloBeforeWrite(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close()
