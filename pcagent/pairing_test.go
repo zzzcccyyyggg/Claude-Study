@@ -74,6 +74,10 @@ func TestPairAndStationAuthorizedKeyLines(t *testing.T) {
 	if ValidatePairAuthorizedKeyLine(pair, material.PairID, expires) == nil {
 		t.Fatal("expired pair accepted")
 	}
+	forever, err := PairAuthorizedKeyLine(material.PairID, material.PublicKey, nil)
+	if err != nil || ValidatePairAuthorizedKeyLine(forever, material.PairID, expires) != nil {
+		t.Fatalf("forever pair rejected: %v", err)
+	}
 
 	station, err := StationAuthorizedKeyLine(material.PublicKey, 2, nil)
 	if err != nil {

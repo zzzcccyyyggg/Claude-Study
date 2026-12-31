@@ -238,8 +238,13 @@ func ValidatePairAuthorizedKeyLine(line, pairID string, now time.Time) error {
 		return errPairing
 	}
 	entry, err := ParseComputeAuthorizedKey(line)
-	if err != nil || entry.PairID != pairID || entry.Slot != 0 || entry.ExpiresAt == nil {
+	if err != nil || entry.PairID != pairID || entry.Slot != 0 {
 		return errPairing
+	}
+	// A nil expiry is the original COMPUTE_PAIR_FOREVER sentinel. The key is
+	// still single-use because the root registration flow removes the line.
+	if entry.ExpiresAt == nil {
+		return nil
 	}
 	if now.IsZero() {
 		now = time.Now()
