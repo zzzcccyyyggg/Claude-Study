@@ -235,7 +235,7 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 				g.guest = nil
 			}
 			if ownerStop {
-				states, err = g.power.Stop(station.GuestActivity{})
+				states, err = g.power.StopContext(ctx, station.GuestActivity{})
 			}
 		}
 		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
@@ -246,7 +246,7 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			g.jobs.SetNativeAllowed(true)
 		}
 		if p.Region != nil && *p.Region != g.region {
-			states, err = g.power.SetRegion(time.Now(), *p.Region)
+			states, err = g.power.SetRegionContext(ctx, time.Now(), *p.Region)
 			if err != nil {
 				return err
 			}
@@ -263,12 +263,12 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			return sendFailure(s, m.ID, "badrequest", "开关机请求无效")
 		}
 		if m.T == "vm.ensure" {
-			states, err = g.power.Ensure(time.Now())
+			states, err = g.power.EnsureContext(ctx, time.Now())
 		} else {
 			if g.disk.SyncActive() {
 				return sendFailure(s, m.ID, "busy", "项目同步尚未结束")
 			}
-			states, err = g.power.Stop(station.GuestActivity{Copies: len(g.copies), Jobs: len(g.jobs.List(true))})
+			states, err = g.power.StopContext(ctx, station.GuestActivity{Copies: len(g.copies), Jobs: len(g.jobs.List(true))})
 		}
 	case "exec", "wait", "cancel":
 		if !g.grants.native || !g.checkRequest(m) {

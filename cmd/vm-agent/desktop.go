@@ -47,6 +47,10 @@ func (d *desktop) activityLocked() station.GuestActivity {
 // A region change reconfigures the existing session. Keep its task history,
 // active sync transaction and disk settings intact.
 func (d *desktop) updateRegion(region proto.WorkspaceRegion) error {
+	return d.updateRegionContext(context.Background(), region)
+}
+
+func (d *desktop) updateRegionContext(ctx context.Context, region proto.WorkspaceRegion) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if region == d.region {
@@ -54,7 +58,7 @@ func (d *desktop) updateRegion(region proto.WorkspaceRegion) error {
 	}
 	next := *d.power
 	now := time.Now()
-	states, e := next.SetRegion(now, region)
+	states, e := next.SetRegionContext(ctx, now, region)
 	if e != nil {
 		return e
 	}
@@ -167,15 +171,19 @@ func (d *desktop) update(ctx context.Context, jobsChanged bool) error {
 	return nil
 }
 func (d *desktop) control(m proto.Msg) error {
+	return d.controlContext(context.Background(), m)
+}
+
+func (d *desktop) controlContext(ctx context.Context, m proto.Msg) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var states []string
 	var err error
 	switch m.T {
 	case "vm.ensure":
-		states, err = d.power.Ensure(time.Now())
+		states, err = d.power.EnsureContext(ctx, time.Now())
 	case "vm.stop":
-		states, err = d.power.Stop(d.activityLocked())
+		states, err = d.power.StopContext(ctx, d.activityLocked())
 	}
 	if err != nil {
 		var e *station.PowerError

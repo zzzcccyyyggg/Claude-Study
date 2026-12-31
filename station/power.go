@@ -94,14 +94,34 @@ func (e *PowerError) Error() string { return e.Message }
 // SetRegion represents a change from the local configuration owner. A region
 // update on a stopped guest does not implicitly start it.
 func (p *Power) SetRegion(now time.Time, r proto.WorkspaceRegion) ([]string, error) {
+	return p.SetRegionContext(context.Background(), now, r)
+}
+
+// SetRegionContext stages a region change and carries cancellation through a
+// running guest's lifecycle check. A failed running transition restores the
+// previous region so a cancelled or failed host operation cannot leave local
+// settings ahead of the guest.
+func (p *Power) SetRegionContext(ctx context.Context, now time.Time, r proto.WorkspaceRegion) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !r.Valid() {
 		return nil, &PowerError{"region", "隔离区时区或语言无效"}
 	}
+	previous := p.profile.Region
 	p.profile.Region = r
 	if p.state != "running" {
 		return nil, nil
 	}
-	return p.Ensure(now)
+	states, err := p.EnsureContext(ctx, now)
+	if err != nil {
+		p.profile.Region = previous
+		return nil, err
+	}
+	return states, nil
 }
 
 // Ensure uses the automatic-start branch. A previous failed boot needs

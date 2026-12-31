@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"wscompute/proto"
 )
 
 type recordingVMLifecycle struct {
@@ -179,6 +180,22 @@ func TestPowerContextCancellationDoesNotCommitLocalState(t *testing.T) {
 	cancel()
 	if states, err := p.StopContext(ctx, GuestActivity{}); !errors.Is(err, context.Canceled) || len(states) != 0 || p.State() != "running" {
 		t.Fatalf("stop states=%v err=%v state=%s", states, err, p.State())
+	}
+}
+
+func TestSetRegionContextCancellationRestoresRegion(t *testing.T) {
+	profile, status := testProfile()
+	now := time.Unix(100, 0)
+	status.VMState = "running"
+	p := NewPower(profile, status, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	want := proto.WorkspaceRegion{Timezone: "UTC", Locale: "en_US"}
+	if states, err := p.SetRegionContext(ctx, now, want); !errors.Is(err, context.Canceled) || len(states) != 0 {
+		t.Fatalf("states=%v err=%v", states, err)
+	}
+	if p.profile.Region != profile.Region {
+		t.Fatalf("region changed after cancellation: got=%+v want=%+v", p.profile.Region, profile.Region)
 	}
 }
 

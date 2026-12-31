@@ -38,6 +38,10 @@ type fixture struct {
 
 // Policy is a station-to-guest notification. It has no request ID or reply.
 func (d *desktop) applyPolicy(m proto.Msg) error {
+	return d.applyPolicyContext(context.Background(), m)
+}
+
+func (d *desktop) applyPolicyContext(ctx context.Context, m proto.Msg) error {
 	var p proto.Policy
 	if m.T != "policy" || m.ID != 0 || station.DecodeStrict(m.Body, &p) != nil {
 		d.fileAccess(false)
@@ -61,7 +65,7 @@ func (d *desktop) applyPolicy(m proto.Msg) error {
 	if p.Region == nil {
 		return nil
 	}
-	return d.updateRegion(*p.Region)
+	return d.updateRegionContext(ctx, *p.Region)
 }
 func run() error {
 	if len(os.Args) != 7 || os.Args[1] != "-replay" || os.Args[3] != "-home" || os.Args[5] != "-local-fd" {
@@ -224,7 +228,7 @@ func run() error {
 			}
 			return s.Send(response)
 		case "vm.ensure", "vm.stop":
-			return d.control(m)
+			return d.controlContext(ctx, m)
 		case "vm.files.put", "vm.files.get", "vm.files.cancel":
 			if ms != nil {
 				return d.reject(m, "disabled", "请使用独立文件流")
@@ -287,7 +291,7 @@ func run() error {
 		}
 		switch m.T {
 		case "policy":
-			if err = d.applyPolicy(m); err != nil {
+			if err = d.applyPolicyContext(ctx, m); err != nil {
 				return err
 			}
 			continue
