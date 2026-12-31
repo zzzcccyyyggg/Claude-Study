@@ -27,6 +27,12 @@
 
 `pcagent.GeneratePairingMaterial`、`PairAuthorizedKeyLine` 和 `StationAuthorizedKeyLine` 只在本地生成或校验配对材料。它们复现了原始部署的关键格式。一次性行使用 `restrict,command="/usr/local/sbin/compute-gate --pair <pairId>",expiry-time="YYYYMMDDHHMMSS"`、`ssh-ed25519` 公钥和 `compute-pair-<pairId>` 注释。登记成功后，长期行使用 `restrict,command="/usr/local/sbin/compute-gate"` 和 `compute-station`、`compute-station-2` 或 `compute-station-3` 注释。`ParseComputeAuthorizedKey`、`ValidatePairAuthorizedKeyLine` 和 `ValidateStationAuthorizedKeyLine` 拒绝命令注入、错误角色、错误槽位、格式异常和过期材料。
 
+## pair 帧的离线边界
+
+`gate.NewPairFrameHandler` 是一个明确的、可注入的 pair 帧处理边界。它对应原始自检里的顺序：算力站先发送 `hello`，网关返回 `role=gate` 的 `hello`，随后接收 `pair` 帧并返回 `reply.fingerprint`。处理器会拒绝错误角色或版本、重复字段、未知字段、重复配对、过期记录、错误公钥和零编号。`gate.MemoryPairStore` 仅用于进程内测试，消费在锁内一次完成；生产调用方可以注入自己的原子登记回调。
+
+这个边界默认不联网，不调用 ssh/sshd，不写系统 `authorized_keys`，也不创建 root 登记单元。它只证明收到的公钥与注入记录的指纹相同并完成一次性消费。原始部署中由 sshd 强制命令、`workspace-compute-register@.path` 和 root 侧文件删除组成的真实登记仍未实现，pair 帧成功不能被当作 SSH 登录或跨机配对成功。
+
 `GeneratePairingMaterial` 产生 OpenSSH `OPENSSH PRIVATE KEY` ed25519 私钥、标准公钥行和 `SHA256:` 指纹。该实现不会写文件、调用 `ssh-keygen`、改动 `authorized_keys` 或启动 sshd。真实流程仍需把 `pair-file` 的私钥只交给目标电脑，由网关提交 `pair` 首帧，root 侧登记单元核对请求、替换长期钥匙并删除一次性记录。仓库中的材料库提供格式和拒绝条件证据，不能替代这条跨机器事务链。
 
 ## `vm connect` 的边界
