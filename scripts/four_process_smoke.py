@@ -10,10 +10,11 @@ opened.
 under ``/run/compute`` (or ``/run/workspace-compute/wsNN``), with a directory
 owned by a different non-root account.  A disposable temporary socket cannot
 meet that policy.  Therefore this smoke test uses a tiny protocol client for
-the PC leg and reports the guard explicitly.  The script does not accept a
-``--pc-agent`` option because launching one against a prepared deployment
-socket would consume a real station stream and change deployment state.  Run
-the installed ``pc-agent`` separately during the S1 host test.
+the PC leg, runs a negative identity probe against a temporary socket, and
+reports the guard explicitly.  It never starts ``pc-agent`` against a prepared
+deployment socket, because that would consume a real station stream and
+change deployment state.  Run the installed ``pc-agent`` separately during
+the S1 host test.
 """
 
 from __future__ import annotations
@@ -181,6 +182,25 @@ def wait_for_socket(path: Path, processes: Iterable[subprocess.Popen[bytes]], ti
     raise TimeoutError(f"timed out waiting for {path}")
 
 
+def probe_pc_agent_guard(binary: Path, temp: Path) -> dict[str, object]:
+    """Check that a temporary deployment path is rejected without side effects."""
+    socket = temp / "pc-agent-test.sock"
+    pid = temp / "pc-agent-test.pid"
+    result = subprocess.run(
+        [str(binary), "-socket", str(socket), "-pid-file", str(pid)],
+        cwd=ROOT, capture_output=True, text=True, check=False, timeout=5,
+    )
+    if result.returncode == 0:
+        raise RuntimeError("pc-agent accepted a temporary deployment path")
+    if pid.exists() and not pid.is_file():
+        raise RuntimeError("pc-agent guard probe left a non-file PID artifact")
+    return {
+        "rejected": True,
+        "exit_code": result.returncode,
+        "stderr": result.stderr.strip(),
+    }
+
+
 def build_commands(args: argparse.Namespace, temp: Path) -> dict[str, Path]:
     supplied = {name: getattr(args, name) for name in ("compute_gate", "station", "vm_agent")}
     if any(supplied[name] for name in ("compute_gate", "station", "vm_agent")):
@@ -189,6 +209,9 @@ def build_commands(args: argparse.Namespace, temp: Path) -> dict[str, Path]:
         out = {name: Path(value) for name, value in supplied.items() if value}
         if args.pc:
             out["pc"] = Path(args.pc)
+        pc_agent = getattr(args, "pc_agent", None)
+        if pc_agent:
+            out["pc_agent"] = Path(pc_agent)
         return out
     out: dict[str, Path] = {}
     env = dict(os.environ)
@@ -291,7 +314,10 @@ def run(args: argparse.Namespace) -> dict:
 
             extra["station_connected"] = station.poll() is None
             extra["vm_connected"] = vm.poll() is None
-            extra["pc_agent"] = "not launched: cmd/pc-agent requires an installed deployment socket and ordinary UID"
+            if "pc_agent" in binaries:
+                extra["pc_agent_guard"] = probe_pc_agent_guard(binaries["pc_agent"], temp)
+            else:
+                extra["pc_agent_guard"] = "not probed: supply --pc-agent with prebuilt binaries"
             names = ["compute-gate", "station", "vm-agent"]
             if pc_status is not None:
                 names.append("pc")
@@ -327,6 +353,7 @@ def main() -> int:
     parser.add_argument("--station")
     parser.add_argument("--vm-agent")
     parser.add_argument("--pc", help="optional cmd/pc executable for a fourth child-process client")
+    parser.add_argument("--pc-agent", help="optional pc-agent executable for a temporary-path rejection probe")
     result = run(parser.parse_args())
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

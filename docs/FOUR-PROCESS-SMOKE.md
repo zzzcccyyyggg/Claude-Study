@@ -8,14 +8,15 @@
 python scripts/four_process_smoke.py
 ```
 
-脚本默认用本地 Go 工具链构建 `compute-gate`、`station` 和 `vm-agent`。也可以把已经构建好的三个路径一起传入，避免再次编译。
+脚本默认用本地 Go 工具链构建 `compute-gate`、`station`、`vm-agent`、`pc-agent` 和 `pc`。也可以把已经构建好的路径传入，避免再次编译。`pc-agent` 只用于临时路径拒绝探测，不连接真实部署。
 
 ```sh
 python scripts/four_process_smoke.py \
   --compute-gate ./compute-gate \
   --station ./station \
   --vm-agent ./vm-agent \
-  --pc ./pc
+  --pc ./pc \
+  --pc-agent ./pc-agent
 ```
 
 启动顺序和接线如下。
@@ -25,7 +26,7 @@ python scripts/four_process_smoke.py \
 3. `station` 的标准输入和输出接到第二个 Unix socketpair，`compute-gate -local-fd` 使用另一端。
 4. 网关创建临时 `gate.sock`。如果提供 `cmd/pc`，脚本先把它作为第四个子进程运行 `pc --json status`，再用与 `pc` 相同的四字节大端长度前缀 JSON 帧发送 `status` 和 `jobs`，核对在线状态、站点状态和回执编号，然后按逆序关闭三个服务进程。未提供 `pc` 时使用进程内协议客户端完成同一请求。
 
-输出是 JSON，包含 `station_connected`、`vm_connected`、`status` 和 `jobs_reply`。所有工作目录在退出时删除。
+输出是 JSON，包含 `station_connected`、`vm_connected`、`status`、`jobs_reply` 和 `pc_agent_guard`。默认构建的 `pc-agent` 会用临时 socket 和临时 PID 文件做一次负向身份探测，确认它拒绝临时部署路径并且不留下非普通 PID 文件。所有工作目录在退出时删除。
 
 ## pc-agent 的边界
 
