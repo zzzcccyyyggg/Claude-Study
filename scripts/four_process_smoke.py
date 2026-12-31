@@ -246,6 +246,7 @@ def run(args: argparse.Namespace) -> dict:
         processes: list[subprocess.Popen[bytes]] = []
         relay = Relay()
         extra: dict[str, object] = {}
+        result: dict[str, object] | None = None
         try:
             vm = subprocess.Popen(
                 [str(binaries["vm_agent"]), "-replay", str(temp / "vm.json"), "-home", str(root), "-local-fd", str(vm_child.fileno())],
@@ -321,7 +322,7 @@ def run(args: argparse.Namespace) -> dict:
             names = ["compute-gate", "station", "vm-agent"]
             if pc_status is not None:
                 names.append("pc")
-            return {"skipped": False, "processes": names, **extra}
+            result = {"skipped": False, "processes": names, **extra}
         finally:
             for handle in (gate_parent, vm_parent):
                 try:
@@ -344,6 +345,23 @@ def run(args: argparse.Namespace) -> dict:
                     process.kill()
                     process.wait(timeout=3)
             relay.close()
+            # Keep lifecycle evidence in the JSON result.  This is checked
+            # before TemporaryDirectory removes the fixture, so a successful
+            # run proves that the three children and all relay threads were
+            # actually torn down rather than merely losing their temp path.
+            if result is not None:
+                result["cleanup"] = {
+                    "processes_exited": all(process.poll() is not None for process in processes),
+                    "exit_codes": [process.returncode for process in processes],
+                    "socket_removed": not gate_socket.exists(),
+                    "relay_threads_stopped": all(not thread.is_alive() for thread in relay.threads),
+                }
+        if result is None:
+            raise RuntimeError("four-process smoke produced no result")
+        cleanup = result.get("cleanup")
+        if not isinstance(cleanup, dict) or not all(cleanup.get(key) is True for key in ("processes_exited", "socket_removed", "relay_threads_stopped")):
+            raise RuntimeError(f"process cleanup incomplete: {cleanup!r}")
+        return result
 
 
 def main() -> int:

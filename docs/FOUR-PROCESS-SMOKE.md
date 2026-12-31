@@ -26,7 +26,7 @@ python scripts/four_process_smoke.py \
 3. `station` 的标准输入和输出接到第二个 Unix socketpair，`compute-gate -local-fd` 使用另一端。
 4. 网关创建临时 `gate.sock`。如果提供 `cmd/pc`，脚本先把它作为第四个子进程运行 `pc --json status`，再用与 `pc` 相同的四字节大端长度前缀 JSON 帧发送 `status` 和 `jobs`，核对在线状态、站点状态和回执编号，然后按逆序关闭三个服务进程。未提供 `pc` 时使用进程内协议客户端完成同一请求。
 
-输出是 JSON，包含 `station_connected`、`vm_connected`、`status`、`jobs_reply` 和 `pc_agent_guard`。默认构建的 `pc-agent` 会用临时 socket 和临时 PID 文件做一次负向身份探测，确认它拒绝临时部署路径并且不留下非普通 PID 文件。所有工作目录在退出时删除。
+输出是 JSON，包含 `station_connected`、`vm_connected`、`status`、`jobs_reply`、`pc_agent_guard` 和 `cleanup`。`cleanup` 会记录所有子进程退出码、临时 gate 套接字是否已删除以及 relay 线程是否停止。默认构建的 `pc-agent` 会用临时 socket 和临时 PID 文件做一次负向身份探测，确认它拒绝临时部署路径并且不留下非普通 PID 文件。所有工作目录在退出时删除。
 
 ## pc-agent 的边界
 
