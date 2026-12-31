@@ -110,6 +110,8 @@ REQUIRED = CATALOG | XIMAGE | {
     "station/registration.go", "station/registration_test.go",
     "scripts/assistant_tree_resume.py", "docs/ASSISTANT-TREE-RESUME.md",
     "scripts/assistant_host_refresh.py", "docs/ASSISTANT-HOST-REFRESH.md",
+    "gate/socket_linux.go", "gate/socket_linux_test.go", "gate/socket_other.go", "docs/GATE-SOCKET.md",
+    "scripts/host_two_pending.py", "docs/HOST-TWO-PENDING.md", "docs/STATUS.md",
     "cmd/station/zones_host_refresh.go", "cmd/station/zones_host_refresh_test.go",
     "cmd/station/zones_host_contacts.go", "cmd/station/zones_host_contacts_test.go",
     "workspace/host_refresh.go", "workspace/host_refresh_test.go",

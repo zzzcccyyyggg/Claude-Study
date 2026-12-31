@@ -37,12 +37,17 @@ func stationSlot(label string) int {
 	return 0
 }
 
-// Listen only on a new filesystem socket. The replay never unlinks a stale
-// endpoint or changes ownership of a directory on behalf of a caller.
-func listenSock(name string) (*controlListener, error) {
+// The replay only claims a fresh path. Take the slot lock around publication,
+// not around the lifetime of a connection or around the other station slots.
+func listenSock(name string, gid int) (*controlListener, error) {
 	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
 		return nil, errors.New("expected an absolute socket path")
 	}
+	unlock, err := gateFileLock(name)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := os.Lstat(name); !os.IsNotExist(err) {
 		return nil, errors.New("socket path already in use")
 	}
@@ -57,20 +62,31 @@ func listenSock(name string) (*controlListener, error) {
 		return nil, err
 	}
 	c := &controlListener{UnixListener: l, path: name, inode: info}
-	if err = os.Chmod(name, 0660); err != nil {
-		c.Close()
+	if err = publishSocket(c, gid); err != nil {
+		// Already holding the lock. Do not call Close, which acquires it again.
+		l.Close()
+		c.removeOwned()
 		return nil, err
 	}
 	return c, nil
 }
 func (l *controlListener) Close() error {
 	err := l.UnixListener.Close()
+	unlock, lockErr := gateFileLock(l.path)
+	if lockErr != nil {
+		return errors.Join(err, lockErr)
+	}
+	defer unlock()
+	return errors.Join(err, l.removeOwned())
+}
+
+func (l *controlListener) removeOwned() error {
 	if now, e := os.Lstat(l.path); e == nil && os.SameFile(now, l.inode) {
-		if e = os.Remove(l.path); e != nil && !os.IsNotExist(e) {
-			return errors.Join(err, e)
+		if e = os.Remove(l.path); !os.IsNotExist(e) {
+			return e
 		}
 	}
-	return err
+	return nil
 }
 
 // Traffic records structural metadata for the offline comparison. File contents,
@@ -312,7 +328,11 @@ func (r *Replay) ServeLocalPolicy(ctx context.Context, name, policy string, emit
 	if policy != "" && r.peer == nil {
 		return errors.New("policy requires a local station")
 	}
-	l, err := listenSock(name)
+	gid, err := socketGroup(name)
+	if err != nil {
+		return err
+	}
+	l, err := listenSock(name, gid)
 	if err != nil {
 		return err
 	}
@@ -324,6 +344,7 @@ func (r *Replay) ServeLocalPolicy(ctx context.Context, name, policy string, emit
 	defer cancel()
 	if r.peer != nil {
 		r.peer.controlSocket = l.inode
+		r.peer.cfg.SockGID = gid
 		r.peer.cfg.SockPath = name
 		r.peer.cfg.PolicyPath = policy
 		go func() {
