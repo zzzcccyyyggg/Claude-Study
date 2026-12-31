@@ -175,10 +175,21 @@ func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
 	}
 	defer root.Close()
 	runner := NewLinuxToolchainRunner()
-	err = runner.InstallArchive(context.Background(), root, vmproto.ToolchainPin{
-		ID: "node@22", URL: "https://example.invalid/node.tar.xz", Format: "tar.xz",
-		SHA256: strings.Repeat("a", 64), Root: "node-v22",
-	})
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin vmproto.ToolchainPin
+	for _, candidate := range pins {
+		if candidate.Format == "tar.xz" {
+			pin = candidate
+			break
+		}
+	}
+	if pin.ID == "" {
+		t.Fatal("catalog has no xz pin")
+	}
+	err = runner.InstallArchive(context.Background(), root, pin)
 	if err == nil || !strings.Contains(err.Error(), "xz extraction is intentionally disabled") {
 		t.Fatalf("error=%v", err)
 	}

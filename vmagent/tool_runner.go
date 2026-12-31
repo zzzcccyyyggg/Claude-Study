@@ -76,6 +76,20 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 	if root == nil || !strings.HasPrefix(pin.URL, "https://") || !validHash(pin.SHA256) {
 		return errors.New("invalid toolchain pin")
 	}
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil {
+		return errors.New("toolchain catalog unavailable")
+	}
+	fixed := false
+	for _, candidate := range pins {
+		if candidate == pin {
+			fixed = true
+			break
+		}
+	}
+	if !fixed {
+		return errors.New("toolchain pin is not in the embedded catalog")
+	}
 	if pin.Root == "" || strings.ContainsRune(pin.Root, 0) || pin.Format != "tar.gz" && pin.Format != "zip" {
 		return fmt.Errorf("unsupported archive format %q (xz extraction is intentionally disabled)", pin.Format)
 	}
