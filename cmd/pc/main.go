@@ -264,7 +264,7 @@ func run(args []string) error {
 		args = filtered
 	}
 	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|port|toolchain")
+		return errors.New("用法：pc [--json] status|站|用|jobs|port|toolchain|vm|tasks")
 	}
 	if args[0] == "用" {
 		if len(args) != 2 {
@@ -298,6 +298,9 @@ func run(args []string) error {
 		}
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
+	}
+	if args[0] == "vm" && (len(args) != 2 || args[1] != "ensure" && args[1] != "stop") {
+		return errors.New("用法：pc vm ensure|stop")
 	}
 	c, err := connect(socketPath())
 	if err != nil {
@@ -373,9 +376,6 @@ func run(args []string) error {
 			}
 		}
 	case "vm":
-		if len(args) != 2 || args[1] != "ensure" && args[1] != "stop" {
-			return errors.New("用法：pc vm ensure|stop")
-		}
 		out, e := requestVMPower(c, args[1])
 		if e != nil {
 			err = e
