@@ -78,3 +78,25 @@ func installHost(ctx context.Context, action, src, dest string, out io.Writer) e
 		*hostinstall.Plan
 	}{action, p})
 }
+
+func installHostUpgrade(ctx context.Context, oldSrc, newSrc, dest string, out io.Writer) error {
+	if separateTrees(oldSrc, newSrc) != nil || separateTrees(newSrc, dest) != nil || separateTrees(oldSrc, dest) != nil {
+		return errHostTree
+	}
+	previous, err := hostInstallPlan(ctx, oldSrc)
+	if err != nil {
+		return err
+	}
+	next, err := hostInstallPlan(ctx, newSrc)
+	if err != nil {
+		return err
+	}
+	if err = next.Upgrade(ctx, previous, dest); err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Action   string            `json:"action"`
+		Previous *hostinstall.Plan `json:"previous"`
+		*hostinstall.Plan
+	}{"host-upgrade", previous, next})
+}

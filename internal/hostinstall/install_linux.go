@@ -191,6 +191,80 @@ func (p *Plan) RepairPermissions(ctx context.Context, dest string) error {
 	return p.verifyTree(ctx, dest)
 }
 
+// Upgrade verifies the published image against the previous export, builds
+// the new image beside it, and swaps the two paths atomically. The old image
+// stays in a private quarantine until the new tree has been verified. If the
+// new tree cannot be published or verified, the previous path is restored.
+// This operation is limited to static images. It does not migrate live files,
+// accounts, mounts or services.
+func (p *Plan) Upgrade(ctx context.Context, previous *Plan, dest string) error {
+	if previous == nil {
+		return errLayout
+	}
+	if err := p.validate(dest); err != nil {
+		return err
+	}
+	if err := previous.validate(dest); err != nil {
+		return err
+	}
+	if err := previous.verifyTree(ctx, dest); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	parent := filepath.Dir(dest)
+	stage, err := os.MkdirTemp(parent, ".station-upgrade-")
+	if err != nil {
+		return err
+	}
+	if err = os.Remove(stage); err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	stageLive := true
+	defer func() {
+		if stageLive {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	if err = p.Install(ctx, stage); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	backup, err := os.MkdirTemp(parent, ".station-rollback-")
+	if err != nil {
+		return err
+	}
+	if err = os.Remove(backup); err != nil {
+		_ = os.RemoveAll(backup)
+		return err
+	}
+	if err = os.Rename(dest, backup); err != nil {
+		return err
+	}
+	rollback := func(cause error) error {
+		_ = os.RemoveAll(dest)
+		if restore := os.Rename(backup, dest); restore != nil {
+			return errors.Join(cause, fmt.Errorf("hostinstall: rollback failed: %w", restore))
+		}
+		return cause
+	}
+	if err = os.Rename(stage, dest); err != nil {
+		return rollback(err)
+	}
+	stageLive = false
+	if err = p.Verify(context.Background(), dest); err != nil {
+		return rollback(err)
+	}
+	if err = os.RemoveAll(backup); err != nil {
+		return fmt.Errorf("hostinstall: remove rollback image: %w", err)
+	}
+	return nil
+}
+
 // Remove deletes a static image only after it still matches the export. This
 // is intended for a freshly installed disposable image. A changed or
 // partially populated tree is left untouched so an operator can inspect it.

@@ -132,6 +132,79 @@ func TestHostInstallRepairRefusesContentDrift(t *testing.T) {
 	}
 }
 
+func cloneHostInstallPlan(p *Plan) *Plan {
+	q := *p
+	q.Entries = make([]Entry, len(p.Entries))
+	for i, e := range p.Entries {
+		q.Entries[i] = e
+		q.Entries[i].data = append([]byte(nil), e.data...)
+	}
+	return &q
+}
+
+func TestHostInstallUpgrade(t *testing.T) {
+	old, dest := imageFixture(t)
+	if err := old.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	next := cloneHostInstallPlan(old)
+	next.Entries[2].data = []byte("upgraded")
+	if err := next.Upgrade(t.Context(), old, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Verify(t.Context(), dest); err != nil {
+		t.Fatal("new image not published", err)
+	}
+	if err := old.Verify(t.Context(), dest); err == nil {
+		t.Fatal("old image still matches after upgrade")
+	}
+	entries, err := os.ReadDir(filepath.Dir(dest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != filepath.Base(dest) {
+			t.Fatalf("rollback or staging residue remains: %s", entry.Name())
+		}
+	}
+}
+
+func TestHostInstallUpgradeRefusesDrift(t *testing.T) {
+	old, dest := imageFixture(t)
+	if err := old.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "state"), []byte("changed"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	next := cloneHostInstallPlan(old)
+	next.Entries[2].data = []byte("upgraded")
+	if err := next.Upgrade(t.Context(), old, dest); err == nil {
+		t.Fatal("drifted image upgraded")
+	}
+	data, err := os.ReadFile(filepath.Join(dest, "state"))
+	if err != nil || string(data) != "changed" {
+		t.Fatalf("old image changed after refusal: %q %v", data, err)
+	}
+}
+
+func TestHostInstallUpgradeCancellationLeavesOldImage(t *testing.T) {
+	old, dest := imageFixture(t)
+	if err := old.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	next := cloneHostInstallPlan(old)
+	next.Entries[2].data = []byte("upgraded")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := next.Upgrade(ctx, old, dest); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled upgrade returned %v", err)
+	}
+	if err := old.Verify(t.Context(), dest); err != nil {
+		t.Fatal("canceled upgrade changed old image", err)
+	}
+}
+
 func TestHostInstallRollback(t *testing.T) {
 	p, dest := imageFixture(t)
 	// Files are populated before any ACL is applied. A duplicate user

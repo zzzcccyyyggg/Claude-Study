@@ -307,6 +307,9 @@ func run() error {
 			return transferHost(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
 		}
 	}
+	if len(os.Args) == 5 && os.Args[1] == "-offline-host-upgrade" {
+		return installHostUpgrade(ctx, os.Args[2], os.Args[3], os.Args[4], os.Stdout)
+	}
 	if len(os.Args) >= 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
 		homes, tools, err := storedOptions(os.Args[2], os.Args[3:])
 		if err != nil {
