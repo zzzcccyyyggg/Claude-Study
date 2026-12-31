@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -367,5 +366,3 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-var _ = io.EOF
