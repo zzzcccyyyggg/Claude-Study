@@ -30,6 +30,6 @@ python scripts/four_process_smoke.py \
 
 Linux `pc-agent` 会拒绝 root，并且只接受安装器创建的 `/run/compute/gate.sock` 或 `/run/workspace-compute/wsNN/gate.sock`。临时目录无法满足这个目录属主和对端 UID 策略，因此默认复测使用一个短小的协议客户端覆盖同一网关请求。脚本会在结果中明确写出这一点，不会通过环境变量或新参数绕过安全检查。
 
-如果测试机已经有专用安装目录，可以额外传 `--pc-agent` 记录该部署条件。脚本仍不会修改 `/run` 或创建系统账号。真实 `pc-agent` 的身份、属组和 PID 锁仍由 [S1 实机联调](../TODO.md#p0-实机联调)验证。
+脚本不会修改 `/run` 或创建系统账号。真实 `pc-agent` 的身份、属组和 PID 锁仍由 [S1 实机联调](../TODO.md#p0-实机联调)验证。
 
 Windows 没有这条 Unix socketpair 接线，使用既有的 `scripts/three_zones.py` 进行便携回放。

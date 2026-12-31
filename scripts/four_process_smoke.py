@@ -170,7 +170,7 @@ def wait_for_socket(path: Path, processes: Iterable[subprocess.Popen[bytes]], ti
 
 
 def build_commands(args: argparse.Namespace, temp: Path) -> dict[str, Path]:
-    supplied = {name: getattr(args, name) for name in ("compute_gate", "station", "vm_agent", "pc_agent")}
+    supplied = {name: getattr(args, name) for name in ("compute_gate", "station", "vm_agent")}
     if any(supplied[name] for name in ("compute_gate", "station", "vm_agent")):
         if not all(supplied[name] for name in ("compute_gate", "station", "vm_agent")):
             raise SystemExit("--compute-gate, --station and --vm-agent must be supplied together")
@@ -258,13 +258,7 @@ def run(args: argparse.Namespace) -> dict:
 
             extra["station_connected"] = station.poll() is None
             extra["vm_connected"] = vm.poll() is None
-            if args.pc_agent:
-                if os.geteuid() == 0:
-                    extra["pc_agent"] = "skipped: pc-agent refuses root"
-                else:
-                    extra["pc_agent"] = "skipped: deployment socket path is required"
-            else:
-                extra["pc_agent"] = "protocol client used; cmd/pc-agent guard requires deployment path"
+            extra["pc_agent"] = "not launched: cmd/pc-agent requires an installed deployment socket and ordinary UID"
             return {"skipped": False, "processes": ["compute-gate", "station", "vm-agent"], **extra}
         finally:
             for handle in (gate_parent, vm_parent):
@@ -296,7 +290,6 @@ def main() -> int:
     parser.add_argument("--compute-gate")
     parser.add_argument("--station")
     parser.add_argument("--vm-agent")
-    parser.add_argument("--pc-agent", help="record deployment pc-agent availability; no temporary bypass is made")
     result = run(parser.parse_args())
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
