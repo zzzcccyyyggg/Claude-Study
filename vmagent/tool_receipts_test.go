@@ -184,6 +184,17 @@ func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
 	}
 }
 
+func TestArchiveMemberRejectsTraversal(t *testing.T) {
+	for _, name := range []string{"../escape", "/root/file", "go/../../escape", "other/file", "go/\\..\\escape"} {
+		if rel, ok := archiveMember(name, "go"); ok {
+			t.Fatalf("accepted %q as %q", name, rel)
+		}
+	}
+	if rel, ok := archiveMember("go/bin/tool", "go"); !ok || rel != "bin/tool" {
+		t.Fatalf("valid member: %q %v", rel, ok)
+	}
+}
+
 func TestToolchainRunnerFailureDoesNotWriteReceipt(t *testing.T) {
 	j := testJobs(t)
 	pins, err := vmproto.Catalog(runtime.GOARCH)
