@@ -127,7 +127,7 @@ func auditOperation(kind, op string) string {
 		return ""
 	}
 	allowed := map[string][]string{
-		"sync.project": {"begin", "plan", "manifest", "want", "blob", "commit", "abort"},
+		"sync.project": {"begin", "plan", "manifest", "want", "blob", "commit", "abort", "xfer.blob"},
 		"port":         {"list", "open", "close"},
 		"toolchain":    {"list", "add", "apt", "rm", "owner-apt-remove"},
 	}
@@ -135,6 +135,50 @@ func auditOperation(kind, op string) string {
 		return op
 	}
 	return "unknown"
+}
+
+var auditMessageName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+
+// sanitizeTraffic is the final boundary before an audit callback. Most
+// events come from summarize, but transfer progress is also emitted from
+// fixed local paths. Keeping one final sanitizer prevents a future path from
+// accidentally turning a request field into a log sink.
+func sanitizeTraffic(t Traffic) Traffic {
+	if !auditMessageName.MatchString(t.Request) {
+		t.Request = "unknown"
+	}
+	if !auditMessageName.MatchString(t.Response) {
+		t.Response = "unknown"
+	}
+	switch t.Request {
+	case "sync.project", "port", "toolchain":
+		t.Op = auditOperation(t.Request, t.Op)
+	case "xfer.pc":
+		if t.Op != "" && t.Op != "put" && t.Op != "get" {
+			t.Op = "unknown"
+		}
+	case "chunk":
+		if t.Op != "" && t.Op != "raw" && t.Op != "zlib" {
+			t.Op = "unknown"
+		}
+	default:
+		if t.Op != "" {
+			t.Op = "unknown"
+		}
+	}
+	if t.Entries < 0 {
+		t.Entries = 0
+	}
+	if t.Items < 0 {
+		t.Items = 0
+	}
+	if t.Bytes < 0 {
+		t.Bytes = 0
+	}
+	if t.Offset != nil && *t.Offset < 0 {
+		t.Offset = nil
+	}
+	return t
 }
 
 // This local fixture owns the PC side of the stream until EOF. It records
@@ -146,6 +190,12 @@ type control struct {
 	attached bool
 	ports    *portEpoch
 	delivery *policyDelivery
+}
+
+func (c *control) emitTraffic(t Traffic) {
+	if c.emit != nil {
+		c.emit(sanitizeTraffic(t))
+	}
 }
 
 func (c *control) openWorkspaceStream(m proto.Msg) (proto.Msg, error) {
@@ -226,9 +276,7 @@ func (c *control) serveStream(ctx context.Context, conn net.Conn, m proto.Msg) {
 			c.mu.Unlock()
 		}
 	}
-	if c.emit != nil {
-		c.emit(summarize(m, resp))
-	}
+	c.emitTraffic(summarize(m, resp))
 	if proto.WriteMsg(conn, resp) != nil || resp.T != "reply" || conn.SetDeadline(time.Time{}) != nil {
 		return
 	}
@@ -253,8 +301,8 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		if ctx.Err() != nil {
 			return false
 		}
-		if err == nil && c.emit != nil {
-			c.emit(summarize(m, resp))
+		if err == nil {
+			c.emitTraffic(summarize(m, resp))
 		}
 		if err != nil || proto.WriteMsg(conn, resp) != nil {
 			cancel()

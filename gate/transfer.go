@@ -237,18 +237,16 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 		if err != nil {
 			return err
 		}
-		if c.emit != nil {
-			event := summarize(req, answer)
-			if req.T == "chunk" {
-				var meta chunkHeader
-				if req.Decode(&meta) == nil && meta.Z == "zlib" {
-					event.Op = "zlib"
-				} else {
-					event.Op = "raw"
-				}
+		event := summarize(req, answer)
+		if req.T == "chunk" {
+			var meta chunkHeader
+			if req.Decode(&meta) == nil && meta.Z == "zlib" {
+				event.Op = "zlib"
+			} else {
+				event.Op = "raw"
 			}
-			c.emit(event)
 		}
+		c.emitTraffic(event)
 		return proto.WriteMsg(conn, answer)
 	}
 	reject := func(req proto.Msg, why string) { _ = send(req, "error", proto.ErrorBody{Code: "sync", Msg: why}) }
@@ -276,9 +274,7 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 			r.releaseFolder(attach.Xfer)
 		}
 	}()
-	if c.emit != nil {
-		c.emit(Traffic{Request: "xfer.pc", Response: "attached", Lane: &attach.N, Op: q.folder})
-	}
+	c.emitTraffic(Traffic{Request: "xfer.pc", Response: "attached", Lane: &attach.N, Op: q.folder})
 	if q.folder != "" {
 		c.serveFolderTransfer(ctx, conn, q, attach.Xfer, send)
 		return
@@ -332,9 +328,7 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 				if err != nil {
 					return err
 				}
-				if c.emit != nil {
-					c.emit(Traffic{Request: "sync.project", Response: resp.T, Op: "xfer.blob", Offset: &off, Bytes: len(data), Final: final})
-				}
+				c.emitTraffic(Traffic{Request: "sync.project", Response: resp.T, Op: "xfer.blob", Offset: &off, Bytes: len(data), Final: final})
 				if resp.T != "reply" {
 					if resp.T == "error" {
 						_ = resp.Decode(&body)
