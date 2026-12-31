@@ -1,6 +1,7 @@
 package station
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"reflect"
@@ -132,5 +133,22 @@ func TestMaintenanceDesktopActivation(t *testing.T) {
 	cfg := fieldsOf(t, m.Handle(now, ui, "POST", "/api/vm/restart", []byte("{\"confirm\":true}")))
 	if cfg["desktop_state"] != "attached" {
 		t.Fatal(cfg)
+	}
+}
+
+func TestMaintenanceResetContextRoutesVMLifecycle(t *testing.T) {
+	ui, now := testVMUI()
+	r := &recordingVMLifecycle{}
+	if err := ui.Power.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	m := Maintenance{Disk: VMWorkDisk{ID: "sample", SystemChanges: []string{"edited"}}}
+	token := m.View(ui).DiskToken
+	reply := m.HandleContext(context.Background(), now, ui, "POST", "/api/vm/reset-system", maintenanceBody(token))
+	if reply.Status != 200 {
+		t.Fatalf("status=%d body=%s", reply.Status, reply.Body)
+	}
+	if r.ensures != 1 || r.stops != 0 || ui.Power.State() != "running" || len(m.Disk.SystemChanges) != 0 {
+		t.Fatalf("ensures=%d stops=%d state=%s changes=%v", r.ensures, r.stops, ui.Power.State(), m.Disk.SystemChanges)
 	}
 }

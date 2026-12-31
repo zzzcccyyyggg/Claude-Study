@@ -1,6 +1,7 @@
 package station
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -152,6 +153,10 @@ func (m *Maintenance) prepare(ui *VMUI, body []byte) VMUIReply {
 }
 
 func (m *Maintenance) diskAction(now time.Time, ui *VMUI, reset bool, body []byte) VMUIReply {
+	return m.diskActionContext(context.Background(), now, ui, reset, body)
+}
+
+func (m *Maintenance) diskActionContext(ctx context.Context, now time.Time, ui *VMUI, reset bool, body []byte) VMUIReply {
 	var confirm bool
 	var token string
 	if !uiObject(body, map[string]any{"confirm": &confirm, "disk_token": &token}) || !confirm {
@@ -177,7 +182,7 @@ func (m *Maintenance) diskAction(now time.Time, ui *VMUI, reset bool, body []byt
 		}
 		access := ManualAccess{Online: s.Online, Disconnected: cfg.Disconnected, NativeEffective: slices.Contains(s.Effective, "native")}
 		plan := *p
-		if _, err := plan.Manual(now, "start", true, access, ui.Activity); err != nil {
+		if _, err := plan.ManualContext(ctx, now, "start", true, access, ui.Activity); err != nil {
 			return uiError(409, err.Error())
 		}
 		*p = plan
@@ -196,6 +201,12 @@ func (m *Maintenance) diskAction(now time.Time, ui *VMUI, reset bool, body []byt
 // Handle is an optional, serialized in-memory wrapper around VMUI.Handle.
 // No files, machine services or network endpoints are touched.
 func (m *Maintenance) Handle(now time.Time, ui *VMUI, method, path string, body []byte) VMUIReply {
+	return m.HandleContext(context.Background(), now, ui, method, path, body)
+}
+
+// HandleContext carries cancellation into VM lifecycle actions while keeping
+// Handle as the deterministic offline wrapper used by existing callers.
+func (m *Maintenance) HandleContext(ctx context.Context, now time.Time, ui *VMUI, method, path string, body []byte) VMUIReply {
 	switch path {
 	case "/api/vm/verify", "/api/vm/clear", "/api/vm/reset-system", "/api/vm/prepare-desktop":
 		if method != "POST" {
@@ -209,10 +220,10 @@ func (m *Maintenance) Handle(now time.Time, ui *VMUI, method, path string, body 
 		case "/api/vm/prepare-desktop":
 			return m.prepare(ui, body)
 		default:
-			return m.diskAction(now, ui, path == "/api/vm/reset-system", body)
+			return m.diskActionContext(ctx, now, ui, path == "/api/vm/reset-system", body)
 		}
 	default:
-		r := ui.Handle(now, method, path, body)
+		r := ui.HandleContext(ctx, now, method, path, body)
 		if r.Status == 200 && (path == "/api/vm/config" || path == "/api/vm/restart") {
 			return uiJSON(m.View(ui))
 		}
