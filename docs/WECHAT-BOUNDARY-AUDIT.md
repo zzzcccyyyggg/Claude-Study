@@ -9,7 +9,7 @@
 | W1 窗口状态 | `CheckChatWindow` 只在输入候选中选择可见客户端窗口，区分无窗口、需校准、已登出、其他会话和可用状态。标题必须匹配已登记联系人或群。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、[`wxbridge/chat_test.go`](../wxbridge/chat_test.go) |
 | W1 未读和群提及 | `UnreadChats` 只处理调用方传入的裁剪图和 OCR 行。私聊按屏幕顺序，群聊按名单顺序并要求提及提示。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、`TestChatUnread` |
 | W1 选中会话 | `HandleSelected` 对已选标题再次做精确校验，群成员使用名单精确匹配。标题变化会丢弃事件，不会自动切换到近似联系人。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`docs/WXBRIDGE.md`](WXBRIDGE.md) |
-| W2 稳定读取 | `Cycle` 记录移动后的三秒保持期、截图基线、旧消息重读和未知会话。`Watch` 只建模单次轮询、退避和重启结果。带代际的 `CompleteFor`、`ExitFor` 会拒绝迟到的旧 worker 回调，避免旧循环改变新循环的退避或停止状态。`DesktopLease` 记录经过平台适配器核验的 owner、PID 和启动代际，拒绝第二个活动进程，并忽略旧进程的迟到退出通知。 | [`wxbridge/cycle.go`](../wxbridge/cycle.go)、[`wxbridge/watch.go`](../wxbridge/watch.go)、[`wxbridge/desktop_lease.go`](../wxbridge/desktop_lease.go)、[`wxbridge/cycle_test.go`](../wxbridge/cycle_test.go)、[`wxbridge/watch_test.go`](../wxbridge/watch_test.go)、[`wxbridge/desktop_lease_test.go`](../wxbridge/desktop_lease_test.go) |
+| W2 稳定读取 | `Cycle` 记录移动后的三秒保持期、截图基线、旧消息重读和未知会话。`Watch` 只建模单次轮询、退避和重启结果。带代际的 `CompleteFor`、`ExitFor` 会拒绝迟到的旧 worker 回调，避免旧循环改变新循环的退避或停止状态。`DesktopLease` 记录经过平台适配器核验的 owner、PID 和启动代际，拒绝第二个活动进程，并忽略旧进程的迟到退出通知。`AcquireDesktopProcessLock` 在 Unix 使用 `flock`，在 Windows 使用 `LockFileEx`，由打开的句柄持有单实例锁，进程退出后由操作系统释放。 | [`wxbridge/cycle.go`](../wxbridge/cycle.go)、[`wxbridge/watch.go`](../wxbridge/watch.go)、[`wxbridge/desktop_lease.go`](../wxbridge/desktop_lease.go)、[`wxbridge/desktop_process_lock.go`](../wxbridge/desktop_process_lock.go)、[`wxbridge/cycle_test.go`](../wxbridge/cycle_test.go)、[`wxbridge/watch_test.go`](../wxbridge/watch_test.go)、[`wxbridge/desktop_lease_test.go`](../wxbridge/desktop_lease_test.go)、[`wxbridge/desktop_process_lock_test.go`](../wxbridge/desktop_process_lock_test.go) |
 | W2 人工接管 | `manual` 会阻止收发、排队刷出和自动选择。仅允许恢复命令。暂停标志和序号使用安全的本地状态文件。 | [`wxbridge/pause.go`](../wxbridge/pause.go)、[`wxbridge/mode_tree.go`](../wxbridge/mode_tree.go)、[`wxbridge/pause_test.go`](../wxbridge/pause_test.go) |
 | W3 入件 | 入件只接受字节快照，检查类型、扩展名、大小、图片解码和重名。不会打开传入名称对应的主机路径。 | [`wxbridge/files.go`](../wxbridge/files.go)、[`wxbridge/fileguard.go`](../wxbridge/fileguard.go)、[`wxbridge/files_test.go`](../wxbridge/files_test.go) |
 | W3 出件保护 | 出件检查保留名、格式、大小、敏感文本、接收人、确认和内容摘要。只有明确排队后才有一次性领取 ID，错误接收人不能取走副本。 | [`wxbridge/outbound.go`](../wxbridge/outbound.go)、[`wxbridge/outbound_policy.go`](../wxbridge/outbound_policy.go)、[`wxbridge/outbound_test.go`](../wxbridge/outbound_test.go) |
@@ -22,7 +22,7 @@
 
 这项保护只覆盖状态机中的回调顺序。它没有替代真实桌面进程锁、进程退出通知或微信客户端的崩溃恢复。实机长期运行仍在 TODO 中。
 
-`DesktopLease` 是给真实桌面适配器使用的内存所有权边界。适配器必须先用操作系统方式获得进程锁并核验 PID，再调用 `Start`。进程退出时把 owner、generation、退出码和时间传给 `Exit`。它不会自行查找进程、启动微信或把合成 PID 当成真实进程。锁文件、Windows 互斥体、窗口枚举和退出回调仍需要 W1、W2 的实机适配器完成。
+`DesktopLease` 是给真实桌面适配器使用的内存所有权边界。适配器应先调用 `AcquireDesktopProcessLock` 获得句柄，再核验真实 PID 并调用 `Start`。进程退出时把 owner、generation、退出码和时间传给 `Exit`，最后关闭锁句柄。它不会自行查找进程、启动微信或把合成 PID 当成真实进程。Windows 互斥体、窗口枚举、退出回调和把这套锁接进真实 watcher 仍需要 W1、W2 的实机适配器完成。
 
 ## 送达状态的离线约束
 
@@ -44,7 +44,7 @@
 1. 微信账号登录、二维码、重登和登录失效检测没有真实客户端输入。
 2. 窗口枚举、前台激活、遮挡检测、系统缩放和字体主题没有真实桌面读数。
 3. 剪贴板写入、回读、按键发送和聊天气泡滚动没有实机执行。
-4. 通知栏、前后台切换、进程锁、崩溃恢复和人工接管没有长期运行样本。
+4. 通知栏、前后台切换、OS 锁接入真实 watcher、崩溃恢复和人工接管没有长期运行样本。
 5. 附件下载中断、微信临时文件、复杂文档正文和压缩包成员安全性没有在真实客户端验证。
 6. `sent` 只代表合成证据满足规则，`unsure` 只代表不确定性被保留下来。两者都不是微信服务器的送达回执。
 
