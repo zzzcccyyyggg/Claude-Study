@@ -313,7 +313,7 @@ func run(args []string) error {
 		args = filtered
 	}
 	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|ls|du|mv|rm|port|toolchain|vm|tasks")
+		return errors.New("用法：pc [--json] status|站|用|jobs|ls|du|mv|rm|put|get|port|toolchain|vm|tasks")
 	}
 	if args[0] == "用" {
 		if len(args) != 2 {
@@ -438,6 +438,10 @@ func run(args []string) error {
 		} else {
 			_, err = fmt.Fprintf(os.Stdout, "已删除 %d 项\n", out.Removed)
 		}
+	case "put":
+		err = runPut(c, args[1:], jsonOut)
+	case "get":
+		err = runGet(c, args[1:], jsonOut)
 	case "port":
 		if len(args) < 2 {
 			return errors.New("用法：pc port list|open|close [端口]")

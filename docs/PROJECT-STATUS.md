@@ -22,7 +22,7 @@
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
 | 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测三进程链路，`pc-agent` 的真实部署身份仍待实机 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖 | [主机安装](HOST-INSTALL.md) |
-| Linux 用户端 | `cmd/pc` | 状态、选站、作业、`ls/du/mv/rm` 文件夹管理、端口、工具链、任务清单和 VM 电源入口已覆盖。大文件 `put/get` 仍走三区助手入口 | [PC CLI](PC-CLI.md) |
+| Linux 用户端 | `cmd/pc` | 状态、选站、作业、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、端口、工具链、任务清单和 VM 电源入口已覆盖。真实断点续传与客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |
 
 ## 已经能复现的主流程

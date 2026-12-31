@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -412,4 +415,158 @@ func TestFolderOutputModes(t *testing.T) {
 	if err := printFolderUsage(station.DuReply{Path: "成果", Files: 2, Dirs: 1, Bytes: 7}, true); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestTransferHelpers(t *testing.T) {
+	got, err := parseTransferOptions([]string{"--force", "source.bin", "素材/source.bin"})
+	if err != nil || !got.force || !reflect.DeepEqual(got.args, []string{"source.bin", "素材/source.bin"}) {
+		t.Fatalf("options %#v %v", got, err)
+	}
+	if _, err := parseTransferOptions([]string{"--unknown"}); err == nil {
+		t.Fatal("accepted unknown transfer flag")
+	}
+	missing, err := missingBlocks(int64(3*station.ChunkSize+1), [][2]int{{0, 0}, {2, 2}})
+	if err != nil || !reflect.DeepEqual(missing, []int{1, 3}) {
+		t.Fatalf("missing %#v %v", missing, err)
+	}
+	if _, err := missingBlocks(int64(station.ChunkSize), [][2]int{{1, 1}}); err == nil {
+		t.Fatal("accepted out of range block")
+	}
+}
+
+func TestRunPutInline(t *testing.T) {
+	d := t.TempDir()
+	local := filepath.Join(d, "source.txt")
+	body := []byte("inline upload")
+	if err := os.WriteFile(local, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "put" {
+			t.Errorf("request %#v", m)
+		}
+		var q proto.PutReq
+		if m.Decode(&q) != nil || q.Path != "素材/source.txt" || q.Size != int64(len(body)) || !reflect.DeepEqual(q.Data, body) || q.Sha256 != digestBytes(body) {
+			t.Errorf("put %#v", q)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, proto.PutReply{Done: true})
+		return r
+	})
+	defer c.close()
+	if err := runPut(c, []string{local, "素材/source.txt"}, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunGetInline(t *testing.T) {
+	d := t.TempDir()
+	target := filepath.Join(d, "download.txt")
+	body := []byte("inline download")
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "get" {
+			t.Errorf("request %#v", m)
+		}
+		var q proto.GetReq
+		if m.Decode(&q) != nil || q.Path != "成果/result.txt" || q.Max != pcMaxFile {
+			t.Errorf("get %#v", q)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, proto.GetReply{Size: int64(len(body)), Sha256: digestBytes(body), Data: body})
+		return r
+	})
+	defer c.close()
+	if err := runGet(c, []string{"成果/result.txt", target}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || !reflect.DeepEqual(got, body) {
+		t.Fatalf("download %#v %v", got, err)
+	}
+}
+
+func TestDecodeChunkDataRaw(t *testing.T) {
+	body := []byte("chunk body")
+	h := sha256.Sum256(body)
+	left, right := net.Pipe()
+	defer left.Close()
+	go func() { _, _ = right.Write(body); _ = right.Close() }()
+	got, err := decodeChunkData(left, proto.ChunkHdr{I: 0, Sha256: hex.EncodeToString(h[:])}, len(body))
+	if err != nil || !reflect.DeepEqual(got, body) {
+		t.Fatalf("chunk %#v %v", got, err)
+	}
+}
+
+func TestSendUploadChunkWire(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "chunk.bin")
+	body := []byte("upload chunk")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	left, right := net.Pipe()
+	defer left.Close()
+	go func() {
+		defer right.Close()
+		m, err := proto.ReadMsg(right)
+		if err != nil || m.T != "chunk" || m.ID != 0 {
+			t.Errorf("header %#v %v", m, err)
+			return
+		}
+		var h proto.ChunkHdr
+		if station.DecodeStrict(m.Body, &h) != nil || h.I != 0 || h.Sha256 != digestBytes(body) {
+			t.Errorf("chunk header %#v", h)
+			return
+		}
+		got := make([]byte, len(body))
+		if _, err := io.ReadFull(right, got); err != nil || !reflect.DeepEqual(got, body) {
+			t.Errorf("payload %#v %v", got, err)
+			return
+		}
+		ack, _ := proto.NewMsg("ok", 0, map[string]int{"i": 0})
+		_ = proto.WriteMsg(right, ack)
+	}()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := sendUploadChunk(left, f, int64(len(body)), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadLargeSameIsIdempotent(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "large.bin")
+	body := bytes.Repeat([]byte("x"), station.InlineBytes+1)
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		var q proto.PutReq
+		if m.T != "put" || m.Decode(&q) != nil || q.Size != int64(len(body)) || q.Path != "素材/large.bin" {
+			t.Errorf("request %#v", m)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, proto.PutReply{Same: true})
+		return r
+	})
+	defer c.close()
+	if err := uploadLarge(c, "素材/large.bin", path, int64(len(body)), digestBytes(body), false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDigestFileRejectsSizeDrift(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "drift.bin")
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := digestFile(path, 2); err == nil {
+		t.Fatal("accepted a file whose size differs from the request")
+	}
+}
+
+func digestBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
