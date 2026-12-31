@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.23-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前公开版本是 **v0.1.24-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -14,7 +14,7 @@
 
 | 结论 | 当前状态 |
 | --- | --- |
-| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装、目标根计划、X11 命令边界和工具链安装失败回滚 |
+| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装、目标根计划、X11 窗口/剪贴板/鼠标/键盘命令边界、工具链三种归档格式的安全安装边界和本地部署身份预检 |
 | 已接入直接 CLI | `pc run`、受控 `pc exec`、`pc wait`、`pc cancel` 只接受固定任务、固定本地检查和任务编号。`pc sync` 只读取本地项目目录并通过当前工作区套接字提交清单和文件。助手入口会继续叠加联系人、工作区、入件清单和站点授权 |
 | 已有代码但只在助手上下文使用 | `pc script` 和带项目文件的 `pc exec`。这些入口需要本轮文件来源和站点授权 |
 | 尚未形成直接入口 | `pc vm connect` 的真实跨机配对流。CLI 已按原版方式启动 `pc-agent` 并等待 `stream_connected`，实际长连接由常驻流承担（见 [VM 连接审计](VM-CONNECT-AUDIT.md)）。仍缺依赖 root、systemd、账号和挂载的真实 `workspace-ctl` 执行，仓库提供 `workspace-ctl --offline`、`--plan-target` 和 `--target-root --plan` 作为计划入口 |
@@ -30,7 +30,7 @@
 | --- | --- | --- | --- |
 | 微信通信区 | `wxbridge`、消息路由、附件保护、桌面回放 | 离线合成消息、截图和存档已覆盖 | [WXBRIDGE](WXBRIDGE.md) |
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
-| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主。VM 工具链 runner 只在显式注入的 guest root 中工作，下载校验后采用 staging 和原子替换。视频信息后备接受带音频轨的 MP4/MOV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏。真实部署身份仍待实机。桌面租约可由真实平台适配器接入 OS 锁，X11 命令边界已独立成可注入适配器，真实微信退出回调和窗口控制仍待实机。`station.status` 回执边界、旧看守回调保护、卸载隔离目录续删和 `pc-agent` 流取消保护已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
+| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主，并可选校验本地部署身份清单的精确路由、pairId、指纹、摘要和过期时间。VM 工具链 runner 只在显式注入的 guest root 中工作，下载校验后将 `tar.gz`、`zip` 或 `tar.xz` 安全解包到 staging 再原子替换。身份清单不代替原版 SSH 配对或跨机撤权。视频信息后备接受带音频轨的 MP4/MOV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏。桌面租约可由真实平台适配器接入 OS 锁，X11 命令边界已独立成可注入适配器，真实微信退出回调和窗口控制仍待实机。`station.status` 回执边界、旧看守回调保护、卸载隔离目录续删和 `pc-agent` 流取消保护已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收。卸载取消时会保留隔离目录，便于复核和重试，`ResumeRemove` 会在再次核验后继续删除 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
 | Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open`、流连接与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。固定任务客户端会再次校验编号、类型和终态。项目 `exec`、`script` 保留助手授权入口，真实断点续传、配对和客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |

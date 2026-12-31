@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.23-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.24-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 微信通信区 | 合成私聊、群聊、附件归属、分段、重试、领取、确认和回放 | 微信登录、窗口识别、实际收发、送达回执、桌面长时间运行和人工接管 |
 | 隔离区与助手 | 工作区、权限、队列、迁移、文件历史、失败回滚、断网目录安装和安全卸载 | 系统账号、挂载、配额、systemd、网络隔离、真实外部助手和主机级删除。卸载取消保留隔离目录、续删前再核验的行为已有离线测试 |
-| 算力站 | `compute-gate`、`station`、`pc-agent`、`vm-agent` 的协议、配对状态、固定任务、文件与项目传输、回执和权限拒绝。`pc-agent` 有离线套接字身份守卫，固定任务回执和 `station.status` 回执有客户端边界校验，微信看守会拒绝迟到旧代际回调。MP4/MOV 视频信息后备支持含音频轨文件，审计操作字段已固定白名单。`pc vm connect` 已有固定 `pc-agent` 启动和 `stream_connected` 轮询边界 | 另一台电脑安装、真实配对、`pc-agent` 部署身份、VM 启停与桌面、工具链安装和跨机长时间运行。Unix 外部助手进程组取消、微信桌面 `DesktopLease`、OS 单实例锁和 Orca `/停` 仅是离线适配边界。`pc vm connect` 的真实常驻流、配对和撤权仍待实机。`workspace-ctl --offline` 只输出管理计划，不执行系统动作 |
+| 算力站 | `compute-gate`、`station`、`pc-agent`、`vm-agent` 的协议、配对状态、固定任务、文件与项目传输、回执和权限拒绝。`pc-agent` 有离线套接字身份守卫，并可选校验本地部署身份清单，固定任务回执和 `station.status` 回执有客户端边界校验，微信看守会拒绝迟到旧代际回调。MP4/MOV 视频信息后备支持含音频轨文件，审计操作字段已固定白名单。`pc vm connect` 已有固定 `pc-agent` 启动和 `stream_connected` 轮询边界，工具链归档支持 `tar.gz`、`zip` 和 `tar.xz` 的安全解包 | 另一台电脑安装、真实 SSH 配对、`pc-agent` 远端部署身份、VM 启停与桌面、工具链真实下载和跨机长时间运行。身份清单、Unix 外部助手进程组取消、微信桌面 `DesktopLease`、OS 单实例锁和 Orca `/停` 仅是离线适配边界。`pc vm connect` 的真实常驻流、配对和撤权仍待实机。`workspace-ctl --offline` 只输出管理计划，不执行系统动作 |
 | 运营交付 | 合成三区联调、断网 Linux 目录验收、Windows x64 体验包、跨平台构建 | 真实微信和助手共同参与的端到端交付、8 GiB 跨机往返、日志告警、密钥轮换、备份恢复和长期运行 |
 
 ## `pc` 命令分层
@@ -44,7 +44,7 @@
 
 - 四进程接线脚本在 POSIX 环境会把四个子进程的退出码、网关套接字删除和 relay 线程停止都作为成功条件。Windows 环境明确跳过 Unix socket 实跑。
 - `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`，`workspace-ctl` 暴露 `--plan-target` 与 `--target-root --plan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
-- `wxbridge` 增加可注入的 X11 命令适配器，固定 `xdotool`、`xwininfo`、`xclip` 白名单和 argv。VM 工具链安装采用显式 guest-root、清单 pin、SHA-256 和 staging 原子替换。两者都不会自动登录微信、联网安装或启动真实 VM。
+- `wxbridge` 增加可注入的 X11 命令适配器，固定 `xdotool`、`xwininfo`、`xclip` 白名单和 argv，并覆盖经过范围校验的鼠标、键盘和剪贴板动作。VM 工具链安装采用显式 guest-root、清单 pin、SHA-256、`tar.gz`/`zip`/`tar.xz` 安全解包和 staging 原子替换。`pc-agent --identity-file` 只做本地清单预检，不执行 SSH 配对。它们都不会自动登录微信、联网安装或启动真实 VM。
 - 这些内容已经写入 [TODO.md](../TODO.md) 的已完成离线基线，真实主机执行仍属于 H1/H2/H3/H4/S6。
 ## 已有证据
 
