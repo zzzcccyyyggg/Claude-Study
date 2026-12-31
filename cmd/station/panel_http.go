@@ -24,6 +24,8 @@ import (
 var panelAssets embed.FS
 
 type localPanel struct {
+	bridgeCache     map[string]*panelHeartbeat
+	enqueueBridge   func(func())
 	computeCache    panelComputeCache
 	memoryCache     map[string]panelMemory
 	storeFailed     bool
@@ -255,6 +257,10 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status := result["status"].(int)
 		if result["ok"] == true {
 			p.projectCompute(r.Method, apiPath, result)
+			p.projectHeartbeats(r.Method, apiPath, result["data"])
+			if result["heartbeat_error"] != nil {
+				w.Header().Set("X-Local-Heartbeat", "WRITE_FAILED")
+			}
 			if r.Method == http.MethodGet {
 				p.projectMemory(apiPath, result["data"])
 			}
@@ -298,6 +304,15 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	// This explicit button advances one normal cycle. It cannot inject a
+	// screenshot, a receipt, a target change, or a clock value.
+	if event.Op == "bridge-poll" {
+		if p.z.wechat == nil {
+			reject(409, "PRECONDITION")
+			return
+		}
+		event = zoneInput{Op: "bridge-tick", Tick: &bridgeTickInput{ElapsedMS: 10000}}
 	}
 	data, ok := p.perform(r.Context(), event, reject)
 	if !ok {
@@ -364,7 +379,7 @@ func browserEvent(q zoneInput) bool {
 		return false
 	}
 	switch q.Op {
-	case "mode-poll", "mode-status", "bridge-status":
+	case "mode-poll", "mode-status", "bridge-status", "bridge-poll":
 		return reflect.DeepEqual(q, zoneInput{Op: q.Op})
 	case "workspace-output":
 		return q.Output != nil && q.Output.Action == "put" && q.Output.Name == "示例报告.txt" && q.Output.Fault == "" && sampleReport.Match(q.Output.Data)

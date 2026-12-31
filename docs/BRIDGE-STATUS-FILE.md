@@ -1,5 +1,7 @@
 # 通讯区 status.json
 
+[通信区心跳与管理面板](ASSISTANT-HEARTBEATS.md)说明怎样把主循环最近一次实际写出的状态保存到独立的离线目录，供管理命令与面板读取。
+
 站端用 `(*zoneSession).bridgeStatusFile()` 提取当前通讯区的强制快照，调用方可以将返回值直接交给 `wxbridge.Store.Save("status.json", value)`。只在已确定当前配属的事件循环内读取。快照不会推进时钟、切换会话、确认回执、修改名单或刷新 `bridge-status` 的缓存。[主循环](CYCLE.md)仍负责普通状态写入的十秒间隔和状态变化时的强制写入。写出位置和时机由上层管理。
 
 ## 字段和取值

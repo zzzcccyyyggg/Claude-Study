@@ -8,7 +8,7 @@
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 72 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 73 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -16,7 +16,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [64 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,465 次交互、254 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [65 个分项](docs/VALIDATION.md#仓库内可复测)，预期 **5,550 次交互、257 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -71,6 +71,7 @@ python scripts/three_zones.py --all
 | 70 | [通信区角色与控制目录](docs/COMM-ROLE.md)，修复两区配置，迁移后在一号站打包，防止跨区误领 |
 | 71 | [撤销和补配文件通道](docs/ASSISTANT-FILELINK.md)，保留私聊文字，恢复配对后由二号站打包原附件并交付一次 |
 | 72 | [通信转发与配对](docs/ASSISTANT-ORCALINK.md)，重启通信区并切换工作区端口，保留二号站任务及原私聊的领取权 |
+| 73 | [读取通信区心跳](docs/ASSISTANT-HEARTBEATS.md)，核对文件缺失、损坏、停机和重启，二号站只打包一次，原私聊确认 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](docs/VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。

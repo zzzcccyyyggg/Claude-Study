@@ -303,11 +303,11 @@ func run() error {
 		}
 	}
 	if len(os.Args) >= 3 && (os.Args[1] == "-offline-panel-store" || os.Args[1] == "-offline-panel-empty-store") {
-		tools, err := storedToolset(os.Args[3:])
+		homes, tools, err := storedOptions(os.Args[2], os.Args[3:])
 		if err != nil {
 			return err
 		}
-		return serveStoredPanelTools(os.Args[2], os.Args[1] == "-offline-panel-empty-store", nil, tools)
+		return serveStoredPanelHomes(os.Args[2], os.Args[1] == "-offline-panel-empty-store", nil, tools, homes)
 	}
 	if len(os.Args) == 4 && (os.Args[1] == "-offline-bridge-import" || os.Args[1] == "-offline-bridge-export") {
 		return transferBridge(ctx, os.Args[1][len("-offline-"):], os.Args[2], os.Args[3], os.Stdout)
@@ -318,14 +318,18 @@ func run() error {
 	if len(os.Args) >= 3 {
 		switch mode := os.Args[1]; mode {
 		case "-offline-zones-store", "-offline-zones-empty-store", "-offline-zones-supervised", "-offline-zones-empty-supervised":
-			tools, err := storedToolset(os.Args[3:])
+			if mode == "-offline-zones-supervised" || mode == "-offline-zones-empty-supervised" {
+				tools, err := storedToolset(os.Args[3:])
+				if err != nil {
+					return err
+				}
+				return runSupervised(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-supervised", tools)
+			}
+			homes, tools, err := storedOptions(os.Args[2], os.Args[3:])
 			if err != nil {
 				return err
 			}
-			if mode == "-offline-zones-supervised" || mode == "-offline-zones-empty-supervised" {
-				return runSupervised(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-supervised", tools)
-			}
-			return runStoredHost(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-store", tools)
+			return runStoredHomes(ctx, os.Stdin, os.Stdout, os.Args[2], mode == "-offline-zones-empty-store", tools, homes)
 		}
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "-offline-panel" {

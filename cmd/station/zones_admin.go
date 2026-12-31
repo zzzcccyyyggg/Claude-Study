@@ -408,13 +408,20 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			z.rosterSynced(id)
 		}
 	case "wxbridge-mode", "wxbridge-status":
-		if _, ok := m.Get(id); !ok {
+		rec, ok := m.Get(id)
+		if !ok {
 			return nil, workspace.ErrNotFound
 		}
 		r := z.routes[id]
+		var raw []byte
+		if cmd.Name == "wxbridge-status" && rec.Role == workspace.Comm && rec.State != "destroyed" && (z.homes != nil || rec.State != "running") {
+			raw = z.lastHeartbeat(rec)
+		} else {
+			raw = z.bridgeObservation(rec)
+		}
 		if r == nil {
 			if cmd.Name == "wxbridge-status" {
-				return m.WXBridgeStatus(id, nil, z.now.Unix())
+				return m.WXBridgeStatus(id, raw, z.now.Unix())
 			}
 			return nil, workspace.ErrDenied
 		}
@@ -423,10 +430,10 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 				return nil, workspace.ErrState
 			}
 			r.controlMode, r.controlSeq = cmd.Option, z.now.UnixMilli()
+			raw = z.bridgeObservation(rec)
 		}
-		rec, _ := m.Get(id)
 		active := m.BridgeEnabled(id) && !r.yield.Blocked() && z.runtimeReady(id, r.work) && m.Authorize(id, r.work) == nil
-		status, _ := m.WXBridgeStatus(id, z.bridgeObservation(rec), z.now.Unix())
+		status, _ := m.WXBridgeStatus(id, raw, z.now.Unix())
 		return row{"id": id, "mode": r.wechat.Mode(), "ready": active, "status": status}, nil
 	case "orcalink":
 		switch cmd.Option {

@@ -95,6 +95,7 @@ func (p *localPanel) stopComputeCache() {
 	p.mu.Lock()
 	p.computeCache.stopped = true
 	p.computeCache.entries = nil
+	p.bridgeCache = nil
 	p.mu.Unlock()
 	p.computeCache.workers.Wait()
 }

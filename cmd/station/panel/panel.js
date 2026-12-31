@@ -688,6 +688,99 @@ function memoryBox(rec,detail=false){
   drawMemory(box,rec);
   return box;
 }
+// A missing cache entry means that no observation is available yet. Only
+// an explicit "absent" from the home reader means there was no file.
+const bridgeReasons=new Map(Object.entries({
+  "no-orca":"请检查会话通道是否开启并已配对。",
+  "many-orca":"有多个 Orca 环境，暂时无法确定目标。",
+  "bad-config":"微信桥配置无法读取。",
+  "bad-worktree":"请检查配置中的工作树。",
+  "bad-targets":"请检查智能体目标表。",
+  "no-peers":"请在微信名单中添加私聊联系人或群。"
+}));
+function bridgeIndicator(rec){
+  const s=rec?.wxbridge;
+  if(rec?.role!=="comm"||rec.state!=="running"||!s)return null;
+  const mark=(text,tone,title)=>({text,tone,title});
+  if(s.state==="absent")return mark("微信桥没在跑","bad","还没有收到这个通讯区的状态文件。");
+  if(s.state==="unknown")return mark("微信桥状态无法读取","idle","请核对状态文件格式和版本。");
+  if(s.state==="diag")return mark("微信桥正在让出桌面","idle","诊断或校准结束后，微信桥会重新接管桌面。");
+  if(s.state!=="off"&&s.age>90)return mark("微信桥没在跑","bad","最后一次状态更新在 "+Math.floor(s.age/60)+" 分钟前。");
+  if(s.contactsBad&&(s.state==="running"||s.state==="paused"))
+    return mark("微信名单读取异常","warn","微信桥只识别到一个联系人。请重新保存微信名单。");
+  const why=bridgeReasons.get(s.why),extra=why?" "+why:"";
+  switch(s.state){
+    case "running":{
+      const peers=[s.contacts>0?s.contacts+" 个微信号":"",s.groups>0?s.groups+" 个群":""].filter(Boolean);
+      return mark("微信桥运行中","ok",peers.length?"已识别 "+peers.join("、"):"可以通过 /桥 查看状态。");
+    }
+    case "starting":return mark("微信桥启动中","idle","请稍后刷新。");
+    case "paused":return mark("微信桥处于人工模式","warn","如需恢复收发，请切至自动模式。"+extra);
+    case "off":return mark("微信桥已关闭","idle","请在详情中开启微信桥服务。");
+    case "not-ready":return s.why==="no-peers"?mark("微信名单为空","warn",why):
+      mark("微信桥未连接工作区","bad",why||"请检查通讯区和目标工作区的连接。");
+    case "no-window":return mark("未找到微信窗口","bad","请检查通讯区桌面上的微信窗口。"+extra);
+    case "logged-out":return mark("微信已掉线，等待扫码","bad","请在通讯区桌面重新登录微信。"+extra);
+    case "needs-calibration":return mark("微信窗口需要校准","warn","请恢复窗口大小并检查五点校准。"+extra);
+    case "wrong-chat":return mark("未能切换到主控会话","warn","请核对联系人名称与备注。"+extra);
+    default:return null;
+  }
+}
+function bridgeMode(rec){
+  const s=rec?.wxbridge;
+  if(rec?.role!=="comm"||rec.state!=="running"||!s)return null;
+  const manual=typeof s.manual==="boolean"?s.manual:s.state==="paused";
+  if(rec.components?.wxbridge===false||s.state==="off")
+    return {manual,switchable:false,hint:"请先开启微信桥服务，再选择工作模式。"};
+  const waiting=s.state==="absent"||s.state==="unknown"||s.age>90;
+  return {manual,switchable:true,hint:waiting?"设置会保留，微信桥恢复运行后生效。":"切换约需 10 秒。"};
+}
+// The lab sends synthetic events directly to the selected allocation.
+// A delayed desktop observation can neither grant nor revoke that access.
+function labBridgeReady(status,comm,work){
+  return status.linked===true&&status.mode==="auto"&&
+    comm?.role==="comm"&&comm.state==="running"&&comm.id===status.comm&&
+    comm.components?.desktop!==false&&comm.components?.wxbridge!==false&&
+    comm.targetValid!==false&&comm.target===status.work&&
+    work?.role==="work"&&work.state==="running"&&work.id===status.work;
+}
+function bridgePill(mark){
+  const pill=node("span","pill bridge-"+mark.tone,mark.text);
+  pill.title=mark.title;
+  return pill;
+}
+function drawBridgeDetail(box,rec){
+  const mark=bridgeIndicator(rec),mode=bridgeMode(rec);
+  const current=selected.comm===rec.id?selected.mode:null;
+  const key=JSON.stringify([mark,mode,current,rec.modeRequest,rec.state]);
+  if(key===box.dataset.display)return;
+  box.dataset.display=key;
+  if(!mark||!mode){
+    box.replaceChildren(node("strong","","微信桥"),small(rec.state==="running"?"等待状态更新":"通讯区未运行"));
+    return;
+  }
+  box.replaceChildren(bridgePill(mark),hint(mark.title));
+  if(mode.switchable){
+    const applied=current?current==="manual":mode.manual;
+    const pending=rec.modeRequest;
+    const manual=pending?pending==="manual":applied;
+    const label=(applied?"人工模式":"自动模式")+(pending?" · 待切至"+(manual?"人工":"自动"):"");
+    const toggle=button(manual?"切至自动":"切至人工",()=>update(async()=>{
+      await eventCall("advance",{seconds:1});
+      await change(rec,"wxbridge-mode",{mode:manual?"auto":"manual"});
+      if(selected.comm===rec.id)await eventCall("mode-poll");
+    },()=>details(get(rec.id))));
+    const tip=applied?"人工模式暂停自动收发。":"操作微信前可以先切至人工模式。";
+    box.append(node("strong","",current?"联调模式":"工作模式"),small(label),toggle,hint(tip+mode.hint));
+  }else{
+    box.append(hint(mode.hint));
+  }
+}
+async function readBridgeDetail(box){
+  const view=await request("/api/workspaces/"+box.dataset.bridgeDetail);
+  if(dialog.open&&box.isConnected&&view.id===box.dataset.bridgeDetail&&view.role==="comm")
+    drawBridgeDetail(box,view);
+}
 function details(rec){
   const controls=node("div","");
   const modify=(title,path,body={})=>button(title,()=>update(()=>change(rec,path,body),()=>details(get(rec.id))));
@@ -702,17 +795,11 @@ function details(rec){
       row("文件通道",small(rec.xfer.keyed?"已就绪":"未就绪"),
         modify(rec.xfer.enabled?"关闭":"开启","filelink",{on:!rec.xfer.enabled}));
       if(rec.xfer.enabled&&!rec.xfer.keyed)row("文件授权",modify("重新授权","filelink",{on:true}));
-      const manual=rec.wxbridge?.manual;
-      const requested=rec.modeRequest;
-      const desired=requested?requested==="manual":manual;
-      const current=rec.state==="running"?(manual?"人工模式":"自动模式"):"未运行";
-      const pending=requested?" · 待切至"+(desired?"人工":"自动"):"";
-      row("微信桥",small(current+pending),
-        button(desired?"切至自动":"切至人工",()=>update(async()=>{
-          await eventCall("advance",{seconds:1});
-          await change(rec,"wxbridge-mode",{mode:desired?"auto":"manual"});
-          if(rec.state==="running"&&selected.comm===rec.id)await eventCall("mode-poll");
-        },()=>details(get(rec.id)))));
+      const bridge=node("div","item bridge-detail");
+      bridge.dataset.bridgeDetail=rec.id;
+      drawBridgeDetail(bridge,rec);
+      controls.append(bridge);
+      if(rec.state==="running")readBridgeDetail(bridge).catch(()=>{}); // retried on the next panel poll
       row("微信名单",button("编辑联系人与群",()=>contacts(rec)));
       if(selected.comm!==rec.id)row("三区联调",button("选用此通讯区",()=>update(async()=>{
         await eventCall("use-comm",{id:rec.id});
@@ -778,17 +865,18 @@ function card(rec){
   }
   actions.append(spacer(),button("详情",()=>details(rec)));
   const summary=node("p","",note);
-  if(!comm){
+  if(!comm||active){
     const status=node("span","");
     status.dataset.badgeFor=rec.id;
     drawBadge(status,rec);
     summary.append(status);
-    if(active)summary.append(memoryBox(rec));
+    if(!comm&&active)summary.append(memoryBox(rec));
   }
   return node("article","",head,stats,summary,actions);
 }
 function drawBadge(status,rec){
-  const badge=stationBadge(rec);
+  const mark=bridgeIndicator(rec);
+  const badge=mark?bridgePill(mark):stationBadge(rec);
   status.replaceChildren(...(badge?[node("br",""),badge]:[]));
 }
 // Refresh just the readings. No dialog, selection, work queue or editable
@@ -808,7 +896,12 @@ async function watchBadges(){
     if(!active())return;
     for(const status of $("cards").querySelectorAll("[data-badge-for]")){
       const record=list.find(r=>r.id===status.dataset.badgeFor);
-      if(record&&record.role==="work")drawBadge(status,record);
+      const current=get(status.dataset.badgeFor);
+      if(!current||record?.role!==current.role)status.replaceChildren();
+      else{
+        drawBadge(status,record);
+        if(record.role==="comm")current.wxbridge=record.wxbridge;
+      }
     }
     for(const box of document.querySelectorAll("[data-memory-for]")){
       const record=list.find(r=>r.id===box.dataset.memoryFor);
@@ -817,6 +910,8 @@ async function watchBadges(){
       const current=get(box.dataset.memoryFor);
       if(current)current.memoryNow=box.hidden?null:record.memoryNow;
     }
+    const bridge=dialog.open&&content.querySelector("[data-bridge-detail]");
+    if(bridge&&active())await readBridgeDetail(bridge);
     const target=stationDetails;
     if(target?.box.isConnected&&dialog.open){
       const view=await request("/api/workspaces/"+target.rec.id+"/compute");
@@ -843,7 +938,7 @@ function render(){
 }
 
 function outputRestriction(status,comm,work){
-  if(!status.linked||comm?.state!=="running"||work?.state!=="running"||comm.wxbridge?.state!=="running")
+  if(!labBridgeReady(status,comm,work))
     return "请启动两个分区和微信桥，并开启会话通道。";
   if(status.mode!=="auto"||comm.contacts?.length!==1||comm.contacts[0].name!=="主控")
     return "工作区出件示例需要自动模式，且私聊联系人只有「主控」。";
@@ -900,6 +995,12 @@ async function readBridgeStatus(){
 }
 $("bridgeStatus").ontoggle=readBridgeStatus;
 $("bridgeRefresh").onclick=readBridgeStatus;
+$("bridgePoll").onclick=()=>run(async()=>{
+  const tick=await eventCall("bridge-poll");
+  await refresh();
+  if(tick.heartbeat_error)notify("轮询已保存，未能写入心跳目录。");
+  else notify(tick.result==="waiting"?"微信桥仍在等待下一轮。":"已推进 10 秒，管理卡片按缓存周期更新。");
+});
 async function refresh(){
   const [{capacity:c},list,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
@@ -926,14 +1027,14 @@ async function refresh(){
   const ready=slot?.online&&!slot.paused&&!slot.expired&&!ownerOff&&inventory(work)?.taskEnabled;
   const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));
   $("route").replaceChildren(
-    step("微信通讯区",comm?.name,comm?.wxbridge?.state==="running"),
+    step("微信通讯区 · 模拟私聊",comm?.name,labBridgeReady(status,comm,work)),
     step("隔离工作区",work?.name,work?.state==="running"),
     step("算力站",slot?.label||"未登记",ready)
   );
   const reason=!comm?"先创建工作区，登记本地算力站，再创建与它配对的通讯区。":
     !status.linked?"请启动两个分区并在通讯区详情中开启会话通道。":
     status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
-    comm.wxbridge?.state!=="running"?"请检查通讯区的桌面和微信桥服务。":
+    !labBridgeReady(status,comm,work)?"请检查通讯区的桌面、微信桥服务和目标工作区。":
     !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
     work?.computeDisabled?"当前主机配置未启用算力站。":
     !slot?"请在工作区的「本地算力站」中勾选一台站点。":
@@ -944,7 +1045,7 @@ async function refresh(){
     !inventory(work)?.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
   $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
     (status.files?"可打包两份附件，或按门店合并销量和区域表。":"打包和合表需在通讯区详情中开启文件通道。"));
-  $("dispatch").disabled=!status.linked||comm?.wxbridge?.state!=="running"||!comm.contacts?.length;
+  $("dispatch").disabled=!labBridgeReady(status,comm,work)||!comm.contacts?.length;
   const pending=status.pending+(status.notices||0);
   $("review").hidden=!pending;
   $("review").textContent="待处理 "+pending+" 条";

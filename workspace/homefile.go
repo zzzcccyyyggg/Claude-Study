@@ -3,7 +3,7 @@ package workspace
 import (
 	"encoding/json"
 	"errors"
-	"math"
+	"math/big"
 	"regexp"
 	"slices"
 	"unicode/utf8"
@@ -58,6 +58,7 @@ func ReadHomeSample(user string, parts []string, s HomeSample, maxBytes int) ([]
 // BridgeStatus intentionally excludes messages, names and arbitrary fields.
 // Pointer fields distinguish a missing observation from zero or false.
 type BridgeStatus struct {
+	wideAge     string
 	ID          string  `json:"id,omitempty"`
 	State       string  `json:"state"`
 	Why         *string `json:"why"`
@@ -84,7 +85,16 @@ func ParseBridgeStatus(raw []byte, now int64) BridgeStatus {
 	}
 	out := BridgeStatus{State: "unknown"}
 	var doc map[string]json.RawMessage
-	if len(raw) > BridgeStatusLimit || !utf8.Valid(raw) || json.Unmarshal(raw, &doc) != nil || doc == nil {
+	if len(raw) > BridgeStatusLimit || !utf8.Valid(raw) {
+		return out
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		doc = nil
+		if json.Unmarshal(statusNumbers(raw), &doc) != nil {
+			return out
+		}
+	}
+	if doc == nil {
 		return out
 	}
 	var state, why string
@@ -100,13 +110,17 @@ func ParseBridgeStatus(raw []byte, now int64) BridgeStatus {
 			out.Why = &why
 		}
 	}
-	var updated *int64
-	if json.Unmarshal(doc["updatedAt"], &updated) == nil && updated != nil {
-		if *updated >= now {
+	// A JSON integer in the Python document can exceed a native timestamp.
+	// Decimal points, exponents, quoted numbers and booleans are not ints.
+	if updated, ok := new(big.Int).SetString(string(doc["updatedAt"]), 10); ok {
+		age := new(big.Int).Sub(big.NewInt(now), updated)
+		if age.Sign() <= 0 {
 			out.Age = new(int64)
-		} else if *updated >= 0 || now <= math.MaxInt64+*updated {
-			elapsed := now - *updated
-			out.Age = &elapsed
+		} else if age.IsInt64() {
+			n := age.Int64()
+			out.Age = &n
+		} else {
+			out.wideAge = age.String()
 		}
 	}
 	out.Contacts = smallCount(doc["contacts"])
@@ -149,9 +163,16 @@ func (m *Manager) PanelBridgeStatus(id string, raw []byte, now int64) *BridgeSta
 	if u == nil || u.Role != Comm || u.State != "running" {
 		return nil
 	}
+	return FilterPanelHeartbeat(raw, now)
+}
+
+// FilterPanelHeartbeat is also used for a refresh already in flight
+// when the communication workspace was stopped.
+func FilterPanelHeartbeat(raw []byte, now int64) *BridgeStatus {
 	out := ParseBridgeStatus(raw, now)
 	if out.Age != nil && *out.Age >= 1_000_000_000 {
 		out.Age = nil
 	}
+	out.wideAge = ""
 	return &out
 }

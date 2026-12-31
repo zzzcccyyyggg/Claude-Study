@@ -12,6 +12,10 @@ func serveStoredPanel(dir string, empty bool, ocr *localOCR) error {
 }
 
 func serveStoredPanelTools(dir string, empty bool, ocr *localOCR, tools stationToolset) error {
+	return serveStoredPanelHomes(dir, empty, ocr, tools, homeOptions{})
+}
+
+func serveStoredPanelHomes(dir string, empty bool, ocr *localOCR, tools stationToolset, homes homeOptions) error {
 	store, e := wxbridge.OpenStore(dir)
 	if e != nil {
 		return e
@@ -24,6 +28,10 @@ func serveStoredPanelTools(dir string, empty bool, ocr *localOCR, tools stationT
 	}
 	z.store = store
 	z.tools = tools
+	if err := z.attachHomes(homes); err != nil {
+		z.close()
+		return err
+	}
 	return servePanelSession(z, ocr)
 }
 

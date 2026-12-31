@@ -23,6 +23,10 @@ h3{font-size:17px;overflow-wrap:anywhere}
 .pill{border-radius:20px}
 .pill.running{background:#e3f7ef;color:#137457}
 .pill.failed{background:#fff0e7;color:#bb5107}
+.pill.bridge-ok{background:#e3f7ef;color:#11654c}
+.pill.bridge-warn{background:#fff1db;color:#874403}
+.pill.bridge-bad{background:#fff0f0;color:#a12b34}
+.bridge-detail .hint{flex-basis:100%;overflow-wrap:anywhere}
 #summary,#trial,article,.empty,dialog{background:white;border:1px solid var(--line);border-radius:10px}
 #summary,#route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 #summary{margin:24px 0 30px;padding:18px 0}

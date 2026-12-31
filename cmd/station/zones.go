@@ -143,6 +143,7 @@ type zoneSession struct {
 	telemetry   map[string]workspace.TelemetryFixture
 
 	store      zoneStorage
+	homes      *heartbeatHomes
 	supervised *workspacePipe
 	fenced     bool
 

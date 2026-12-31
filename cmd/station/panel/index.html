@@ -26,7 +26,8 @@
 <details id="bridgeStatus" hidden>
 <summary>微信桥状态</summary>
 <div id="bridgeData" role="status"></div>
-<div class="line"><small id="bridgeUpdated"></small><div class="spacer"></div><button type="button" id="bridgeRefresh">刷新微信桥状态</button></div>
+<div class="line"><small id="bridgeUpdated"></small><div class="spacer"></div><button type="button" id="bridgeRefresh">刷新微信桥状态</button><button type="button" id="bridgePoll">推进 10 秒并轮询</button></div>
+<p class="hint">轮询会处理已到期的离线消息和出件。刷新只读取状态。</p>
 </details>
 </section>
 <footer>Claude-Study · 当前进程内的测试环境。退出程序后清空，不连接真实微信或外部助手。</footer>

@@ -181,6 +181,10 @@ func runStored(ctx context.Context, r io.Reader, w io.Writer, dir string) error 
 }
 
 func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool, tools stationToolset) error {
+	return runStoredHomes(ctx, r, w, dir, empty, tools, homeOptions{})
+}
+
+func runStoredHomes(ctx context.Context, r io.Reader, w io.Writer, dir string, empty bool, tools stationToolset, homes homeOptions) error {
 	s, e := wxbridge.OpenStore(dir)
 	if e != nil {
 		return e
@@ -194,6 +198,9 @@ func runStoredHost(ctx context.Context, r io.Reader, w io.Writer, dir string, em
 	z.processes = ctx.Value(stationProcesses{}) == true
 	z.tools = tools
 	z.store = s
+	if err := z.attachHomes(homes); err != nil {
+		return err
+	}
 	in := bufio.NewScanner(r)
 	in.Buffer(make([]byte, 4096), outputEventLimit)
 	out := json.NewEncoder(w)
@@ -218,6 +225,9 @@ func (z *zoneSession) storedRequest(ctx context.Context, raw []byte) (row, error
 		reply = row{"action": "error", "error": "此输入不能写入持久会话"}
 	default:
 		reply, e = z.persistEvent(ctx, q)
+		if e == nil {
+			z.projectHomeQuery(q, reply)
+		}
 		if e != nil {
 			if z.fenced {
 				return nil, e
@@ -248,6 +258,9 @@ func (z *zoneSession) persistEvent(ctx context.Context, q zoneInput) (row, error
 			return nil, e
 		}
 		z.fenced = false
+		if !z.publishHeartbeats() {
+			reply["heartbeat_error"] = "WRITE_FAILED"
+		}
 	}
 	return reply, nil
 }

@@ -90,6 +90,10 @@ func (r *zoneRoute) closeSlots() {
 	}
 }
 func (z *zoneSession) close() {
+	if z.homes != nil {
+		z.homes.tree.Close()
+		z.homes = nil
+	}
 	for _, r := range z.routes {
 		r.close()
 	}

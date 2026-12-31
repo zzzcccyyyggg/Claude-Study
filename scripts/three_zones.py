@@ -96,6 +96,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_role", "复核两个通信区的角色和控制目录，恢复后由原私聊领取算力站成果", 80, 4, 1))
         cases.append(("assistant_filelink", "撤销与补配文件通道，保留文字通信并从二号站一次取回附件", 83, 4, 1))
         cases.append(("assistant_orcalink", "恢复通信转发与配对，隔离区换端口后在原私聊领取二号站成果", 101, 4, 1))
+        cases.append(("assistant_heartbeats", "读写通信区心跳，验证状态异常后仍由原私聊领取二号站成果", 85, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:
