@@ -18,6 +18,17 @@ func GateUID(name string) (uint32, error) {
 	if !localGate.MatchString(name) {
 		return 0, ErrRefused
 	}
+	// Discovery normally filters with isSocket, but the one-shot client gets
+	// here directly.  Refuse symlinks and ordinary files before dialing.  The
+	// peer credential check below still protects the small race between this
+	// check and connect(2).
+	socket, err := os.Lstat(name)
+	if err != nil {
+		return 0, err
+	}
+	if socket.Mode()&os.ModeSocket == 0 {
+		return 0, ErrRefused
+	}
 	st, err := os.Lstat(filepath.Dir(name))
 	if err != nil {
 		return 0, err
