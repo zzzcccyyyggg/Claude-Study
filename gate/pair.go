@@ -80,6 +80,7 @@ type PairFrameHandler struct {
 	Now     func() time.Time
 
 	mu       sync.Mutex
+	pairMu   sync.Mutex
 	hello    bool
 	consumed bool
 }
@@ -144,6 +145,12 @@ func (h *PairFrameHandler) handlePair(ctx context.Context, m proto.Msg) (proto.M
 	if m.ID == 0 {
 		return pairError(m.ID, "bad_request", "pair 编号无效")
 	}
+	// Serialize the injected consumer as well as the final consumed flag. A
+	// durable caller should still use an atomic transaction, but an injected
+	// callback must never receive two concurrent attempts for the same one-shot
+	// forced command.
+	h.pairMu.Lock()
+	defer h.pairMu.Unlock()
 	h.mu.Lock()
 	ready, done := h.hello, h.consumed
 	h.mu.Unlock()

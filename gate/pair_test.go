@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,5 +193,62 @@ func TestMemoryPairStoreConcurrentOneShot(t *testing.T) {
 	}
 	if !ok || !used {
 		t.Fatalf("concurrent consume results missing success/used: ok=%v used=%v", ok, used)
+	}
+}
+
+type blockingPairConsumer struct {
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c *blockingPairConsumer) ConsumePair(ctx context.Context, attempt PairAttempt) (PairReceipt, error) {
+	c.calls.Add(1)
+	select {
+	case <-c.started:
+	default:
+		close(c.started)
+	}
+	select {
+	case <-c.release:
+		return PairReceipt{PairID: attempt.PairID, Fingerprint: attempt.Fingerprint, ConsumedAt: attempt.At}, nil
+	case <-ctx.Done():
+		return PairReceipt{}, ctx.Err()
+	}
+}
+
+func TestPairFrameHandlerSerializesInjectedConsumer(t *testing.T) {
+	m := pairTestMaterial(t)
+	c := &blockingPairConsumer{started: make(chan struct{}), release: make(chan struct{})}
+	h, err := NewPairFrameHandler(m.PairID, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairHello(t, h)
+	req1, _ := proto.NewMsg("pair", 1, proto.PairRequest{Pub: m.PublicKey})
+	req2, _ := proto.NewMsg("pair", 2, proto.PairRequest{Pub: m.PublicKey})
+	results := make(chan proto.Msg, 2)
+	go func() { r, _ := h.Handle(context.Background(), req1); results <- r }()
+	<-c.started
+	go func() { r, _ := h.Handle(context.Background(), req2); results <- r }()
+	time.Sleep(10 * time.Millisecond)
+	if got := c.calls.Load(); got != 1 {
+		t.Fatalf("consumer called concurrently: %d", got)
+	}
+	close(c.release)
+	var replies, used int
+	for range 2 {
+		r := <-results
+		switch r.T {
+		case "reply":
+			replies++
+		case "error":
+			if pairErrCode(t, r) == "pair_used" {
+				used++
+			}
+		}
+	}
+	if replies != 1 || used != 1 || c.calls.Load() != 1 {
+		t.Fatalf("replies=%d used=%d calls=%d", replies, used, c.calls.Load())
 	}
 }
