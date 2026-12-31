@@ -566,6 +566,25 @@ func TestDigestFileRejectsSizeDrift(t *testing.T) {
 	}
 }
 
+func TestSendUploadChunkRejectsShortFile(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "short.bin")
+	if err := os.WriteFile(path, []byte("short"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	if err := sendUploadChunk(left, f, int64(station.InlineBytes+1), 0); err == nil {
+		t.Fatal("accepted a short local file")
+	}
+}
+
 func digestBytes(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

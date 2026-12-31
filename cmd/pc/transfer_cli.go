@@ -158,7 +158,11 @@ func sendUploadChunk(conn net.Conn, f *os.File, size int64, index int) error {
 		return errors.New("分块序号无效")
 	}
 	data := make([]byte, length)
-	if _, err := f.ReadAt(data, int64(index)*station.ChunkSize); err != nil && !errors.Is(err, io.EOF) {
+	n, err := f.ReadAt(data, int64(index)*station.ChunkSize)
+	if err != nil || n != len(data) {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		return err
 	}
 	h := sha256.Sum256(data)
