@@ -12,6 +12,9 @@ var ErrSilent = errors.New("peer silent")
 // Handshake exchanges a protocol hello over an already supplied connection.
 // This exchange negotiates versions and capabilities. It does not establish identity.
 func Handshake(c net.Conn, local Hello, timeout time.Duration) (Negotiated, error) {
+	if err := validateHello(local); err != nil {
+		return Negotiated{}, fmt.Errorf("%w: %v", ErrProtocol, err)
+	}
 	if timeout > 0 {
 		if err := c.SetDeadline(time.Now().Add(timeout)); err != nil {
 			return Negotiated{}, err
@@ -43,6 +46,9 @@ func Handshake(c net.Conn, local Hello, timeout time.Duration) (Negotiated, erro
 	}
 	if hello.T != "hello" {
 		return Negotiated{}, fmt.Errorf("%w: expected hello", ErrProtocol)
+	}
+	if hello.ID != 0 {
+		return Negotiated{}, fmt.Errorf("%w: hello id must be zero", ErrProtocol)
 	}
 	var peer Hello
 	if err = hello.Decode(&peer); err != nil {

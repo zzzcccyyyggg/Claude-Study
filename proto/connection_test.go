@@ -3,6 +3,7 @@ package proto
 import (
 	"errors"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
@@ -79,5 +80,35 @@ func TestHandshakeRejectsWrongMessage(t *testing.T) {
 	_, err := Handshake(a, Hello{Role: "gate", Min: 1, Max: 1}, time.Second)
 	if !errors.Is(err, ErrProtocol) {
 		t.Fatal(err)
+	}
+}
+
+func TestHandshakeRejectsNonzeroHelloID(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() {
+		if _, err := ReadMsg(b); err == nil {
+			_ = WriteMsg(b, Msg{T: "hello", ID: 1, Body: []byte(`{"role":"station","min":1,"max":1}`)})
+		}
+	}()
+	_, err := Handshake(a, Hello{Role: "gate", Min: 1, Max: 1}, time.Second)
+	if !errors.Is(err, ErrProtocol) {
+		t.Fatal(err)
+	}
+}
+
+func TestHandshakeRejectsMalformedLocalHelloBeforeWrite(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	if _, err := Handshake(a, Hello{Role: "gate", Min: 2, Max: 1}, time.Second); !errors.Is(err, ErrProtocol) {
+		t.Fatal(err)
+	}
+	if err := b.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadMsg(b); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("malformed local hello was written: %v", err)
 	}
 }

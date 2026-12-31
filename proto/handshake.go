@@ -10,8 +10,24 @@ type Negotiated struct {
 	Caps    []string
 }
 
+func validateHello(h Hello) error {
+	if h.Role == "" {
+		return fmt.Errorf("empty role")
+	}
+	if h.Min < 1 || h.Max < h.Min {
+		return fmt.Errorf("invalid version range %d..%d", h.Min, h.Max)
+	}
+	return nil
+}
+
 // Negotiate is pure. It does not open a connection or authenticate a peer.
 func Negotiate(local, peer Hello) (Negotiated, error) {
+	if err := validateHello(local); err != nil {
+		return Negotiated{}, err
+	}
+	if err := validateHello(peer); err != nil {
+		return Negotiated{}, err
+	}
 	if local.Role == peer.Role {
 		return Negotiated{}, fmt.Errorf("same role %q", peer.Role)
 	}

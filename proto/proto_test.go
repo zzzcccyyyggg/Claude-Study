@@ -120,6 +120,29 @@ func TestNegotiate(t *testing.T) {
 		t.Fatal("no overlap")
 	}
 }
+
+func TestNegotiateRejectsMalformedHello(t *testing.T) {
+	valid := Hello{Role: "station", Min: 1, Max: 3}
+	for _, tc := range []struct {
+		name  string
+		local Hello
+		peer  Hello
+	}{
+		{"empty local role", Hello{Min: 1, Max: 3}, valid},
+		{"empty peer role", Hello{Role: "gate", Min: 1, Max: 3}, Hello{Min: 1, Max: 3}},
+		{"zero local minimum", Hello{Role: "gate", Min: 0, Max: 3}, valid},
+		{"negative local minimum", Hello{Role: "gate", Min: -1, Max: 3}, valid},
+		{"reversed local range", Hello{Role: "gate", Min: 3, Max: 2}, valid},
+		{"zero peer maximum", Hello{Role: "gate", Min: 1, Max: 3}, Hello{Role: "station", Min: 1, Max: 0}},
+		{"reversed peer range", Hello{Role: "gate", Min: 1, Max: 3}, Hello{Role: "station", Min: 4, Max: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Negotiate(tc.local, tc.peer); err == nil {
+				t.Fatal("malformed hello accepted")
+			}
+		})
+	}
+}
 func TestRegionAndRTT(t *testing.T) {
 	good := WorkspaceRegion{Timezone: "Asia/Shanghai", Locale: "zh_CN.UTF-8"}
 	if !good.Valid() {
