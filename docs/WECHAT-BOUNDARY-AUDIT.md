@@ -9,12 +9,18 @@
 | W1 窗口状态 | `CheckChatWindow` 只在输入候选中选择可见客户端窗口，区分无窗口、需校准、已登出、其他会话和可用状态。标题必须匹配已登记联系人或群。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、[`wxbridge/chat_test.go`](../wxbridge/chat_test.go) |
 | W1 未读和群提及 | `UnreadChats` 只处理调用方传入的裁剪图和 OCR 行。私聊按屏幕顺序，群聊按名单顺序并要求提及提示。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、`TestChatUnread` |
 | W1 选中会话 | `HandleSelected` 对已选标题再次做精确校验，群成员使用名单精确匹配。标题变化会丢弃事件，不会自动切换到近似联系人。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`docs/WXBRIDGE.md`](WXBRIDGE.md) |
-| W2 稳定读取 | `Cycle` 记录移动后的三秒保持期、截图基线、旧消息重读和未知会话。`Watch` 只建模单次轮询、退避和重启结果。 | [`wxbridge/cycle.go`](../wxbridge/cycle.go)、[`wxbridge/watch.go`](../wxbridge/watch.go)、[`wxbridge/cycle_test.go`](../wxbridge/cycle_test.go) |
+| W2 稳定读取 | `Cycle` 记录移动后的三秒保持期、截图基线、旧消息重读和未知会话。`Watch` 只建模单次轮询、退避和重启结果。带代际的 `CompleteFor`、`ExitFor` 会拒绝迟到的旧 worker 回调，避免旧循环改变新循环的退避或停止状态。 | [`wxbridge/cycle.go`](../wxbridge/cycle.go)、[`wxbridge/watch.go`](../wxbridge/watch.go)、[`wxbridge/cycle_test.go`](../wxbridge/cycle_test.go)、[`wxbridge/watch_test.go`](../wxbridge/watch_test.go) |
 | W2 人工接管 | `manual` 会阻止收发、排队刷出和自动选择。仅允许恢复命令。暂停标志和序号使用安全的本地状态文件。 | [`wxbridge/pause.go`](../wxbridge/pause.go)、[`wxbridge/mode_tree.go`](../wxbridge/mode_tree.go)、[`wxbridge/pause_test.go`](../wxbridge/pause_test.go) |
 | W3 入件 | 入件只接受字节快照，检查类型、扩展名、大小、图片解码和重名。不会打开传入名称对应的主机路径。 | [`wxbridge/files.go`](../wxbridge/files.go)、[`wxbridge/fileguard.go`](../wxbridge/fileguard.go)、[`wxbridge/files_test.go`](../wxbridge/files_test.go) |
 | W3 出件保护 | 出件检查保留名、格式、大小、敏感文本、接收人、确认和内容摘要。只有明确排队后才有一次性领取 ID，错误接收人不能取走副本。 | [`wxbridge/outbound.go`](../wxbridge/outbound.go)、[`wxbridge/outbound_policy.go`](../wxbridge/outbound_policy.go)、[`wxbridge/outbound_test.go`](../wxbridge/outbound_test.go) |
 | W3 未知送达 | `CheckDelivery` 的 `pending` 表示证据不足，`unsure` 表示输入被清空或画面改变但没有足够的气泡证据。站端会把 `unsure` 记为 `unconfirmed`，只推进到下一段，不重放已经不确定的段落。 | [`wxbridge/chat_delivery.go`](../wxbridge/chat_delivery.go)、[`cmd/station/zones_delivery.go`](../cmd/station/zones_delivery.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
-| W3 重复发送 | 带事件 ID 的入件保留最近 50 个 ID，重复 ID 直接丢弃。待发段落、确认编号、文件领取和失败归档分别有一次性消费规则。没有 ID 的事件按原设计不按正文去重。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`wxbridge/seen.go`](../wxbridge/seen.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
+| W3 重复发送 | 带事件 ID 的入件保留最近 50 个 ID，重复 ID 直接丢弃。ID 为空时按原设计不按正文去重。非空 ID 与中断恢复记录共用标签、控制字符和敏感文本检查，避免把不可安全持久化的值加入去重窗口。待发段落、确认编号、文件领取和失败归档分别有一次性消费规则。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`wxbridge/inflight.go`](../wxbridge/inflight.go)、[`wxbridge/seen.go`](../wxbridge/seen.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
+
+### 代际回调门卫
+
+`Watch.Poll` 启动子循环时返回单调递增的 `Generation`。并发拥有 worker 的调用方应把这个值传给 `CompleteFor` 或 `ExitFor`。如果旧 worker 在新一代已经启动后才返回，门卫会返回 `phase=stale`、`ignored=true`，而且不修改当前 worker 的 `running`、退避、关闭或下一次唤醒时间。旧的 `Complete`、`Exit` 保留给同一事件循环内已串行化的调用方，兼容已有离线样本。
+
+这项保护只覆盖状态机中的回调顺序。它没有替代真实桌面进程锁、进程退出通知或微信客户端的崩溃恢复。实机长期运行仍在 TODO 中。
 
 ## 送达状态的离线约束
 

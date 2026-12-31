@@ -176,6 +176,26 @@ func TestEvidenceConfirmationAndRetry(t *testing.T) {
 	}
 }
 
+func TestEventIDReplayGuardRejectsUnsafeIDs(t *testing.T) {
+	b := testBridge(t)
+	for _, id := range []string{" leading", "trailing ", "line\nfeed", "nul\x00byte", "密码=secret", "token=secret", "\xff"} {
+		e := direct("不要处理")
+		e.ID = id
+		if r := b.Handle(epoch, e); r.Action != "drop" || r.Reason != "invalid-event" {
+			t.Fatalf("unsafe id %q accepted: %+v", id, r)
+		}
+	}
+	// A valid ID still deduplicates after it has been admitted.
+	e := direct("只处理一次")
+	e.ID = "wechat-msg-001"
+	if r := b.Handle(epoch, e); r.Action != "forward" {
+		t.Fatal(r)
+	}
+	if r := b.Handle(epoch, e); r.Reason != "duplicate" {
+		t.Fatal(r)
+	}
+}
+
 func TestGroupMembershipLimitsAndPrivateConfirmation(t *testing.T) {
 	b := testBridge(t)
 	g := room("@助手\u2005检查")

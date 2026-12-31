@@ -18,6 +18,7 @@ type WatchStep struct {
 	Generation uint64 `json:"generation"`
 	Launch     bool   `json:"launch,omitempty"`
 	Run        bool   `json:"run,omitempty"`
+	Ignored    bool   `json:"ignored,omitempty"`
 	WaitMS     int64  `json:"wait_ms"`
 	Code       int    `json:"exit_code"`
 }
@@ -90,8 +91,18 @@ func (w *Watch) Running() bool { return w.live }
 // Exit is an observed child termination. Code zero (for example a local
 // keyboard interrupt) differs from a successful iteration of a live child.
 func (w *Watch) Exit(now time.Time, code int, off bool) WatchStep {
+	return w.ExitFor(now, w.generation, code, off)
+}
+
+// ExitFor is the generation-aware form of Exit. A worker must pass the
+// generation returned by its launch Poll. A late exit from an older worker is
+// reported as ignored and cannot stop or reschedule the current worker.
+func (w *Watch) ExitFor(now time.Time, generation uint64, code int, off bool) WatchStep {
 	if !w.live {
 		return w.Status(now)
+	}
+	if generation == 0 || generation != w.generation {
+		return w.ignored(now, generation)
 	}
 	w.live = false
 	if w.once {
@@ -110,11 +121,21 @@ func (w *Watch) Exit(now time.Time, code int, off bool) WatchStep {
 // handler. An empty roster has its own five-second loop. Exit code 3 waits
 // on the switch, other exits always sleep before the next launch.
 func (w *Watch) Complete(now time.Time, step CycleStep, empty, off bool) WatchStep {
+	return w.CompleteFor(now, w.generation, step, empty, off)
+}
+
+// CompleteFor is the generation-aware form of Complete. It protects the
+// supervisor when a previous cycle reports after a restart. The stale result
+// is observable through Ignored and leaves all watch state unchanged.
+func (w *Watch) CompleteFor(now time.Time, generation uint64, step CycleStep, empty, off bool) WatchStep {
 	if !w.live {
 		return w.Status(now)
 	}
+	if generation == 0 || generation != w.generation {
+		return w.ignored(now, generation)
+	}
 	if step.ExitCode != 0 {
-		return w.Exit(now, step.ExitCode, off)
+		return w.ExitFor(now, generation, step.ExitCode, off)
 	}
 	if empty {
 		return w.sleep(now, "idle", watchSleep)
@@ -123,4 +144,12 @@ func (w *Watch) Complete(now time.Time, step CycleStep, empty, off bool) WatchSt
 		return w.sleep(now, "backoff", time.Duration(step.WaitMS)*time.Millisecond+time.Second)
 	}
 	return w.sleep(now, "running", time.Second)
+}
+
+func (w *Watch) ignored(now time.Time, generation uint64) WatchStep {
+	step := w.Status(now)
+	step.Phase = "stale"
+	step.Generation = generation
+	step.Ignored = true
+	return step
 }

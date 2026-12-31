@@ -399,7 +399,11 @@ func (b *Bridge) handle(now, captionAt time.Time, p *route, e Event, screenIndex
 	if e.Side != "L" {
 		return r.drop("own")
 	}
-	if len(e.ID) > 256 || len(e.Sender) > 1024 || !e.ValidTextEvidence() || b.legacyMessages && e.RetryCopy != nil {
+	// IDs are retained for replay protection and may be handed to the
+	// interrupted-input journal. Keep the live path on the same label and
+	// control/sensitive-text policy as that journal. Empty IDs remain valid for
+	// desktop samples that cannot expose a stable message identifier.
+	if e.ID != "" && !validInflightID(e.ID) || len(e.Sender) > 1024 || !e.ValidTextEvidence() || b.legacyMessages && e.RetryCopy != nil {
 		return r.drop("invalid-event")
 	}
 	if e.ID != "" && slices.Contains(p.seen, e.ID) {

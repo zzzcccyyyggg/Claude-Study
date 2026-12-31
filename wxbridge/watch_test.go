@@ -95,3 +95,40 @@ func TestWatchCrashAndLateWake(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestWatchGenerationGuardsLateWorker(t *testing.T) {
+	var w Watch
+	now := time.Unix(100, 0)
+	if !w.Start(false) {
+		t.Fatal("start")
+	}
+	first := w.Poll(now, false, false)
+	if !first.Launch || first.Generation != 1 {
+		t.Fatal(first)
+	}
+	if got := w.ExitFor(now, first.Generation, 1, false); got.Phase != "restart" {
+		t.Fatal(got)
+	}
+	second := w.Poll(now.Add(5*time.Second), false, false)
+	if !second.Launch || second.Generation != 2 {
+		t.Fatal(second)
+	}
+	// A completion from generation 1 must not put generation 2 to sleep or
+	// apply the old failure code to the currently live worker.
+	late := w.CompleteFor(now.Add(5*time.Second), first.Generation,
+		CycleStep{ExitCode: 7, Result: "error", WaitMS: 60000}, false, false)
+	if !late.Ignored || late.Phase != "stale" || late.Generation != first.Generation {
+		t.Fatal(late)
+	}
+	if got := w.Poll(now.Add(5*time.Second), false, false); !got.Run || got.Generation != second.Generation || got.Phase != "running" {
+		t.Fatal(got)
+	}
+	// Exit has the same guard. The live generation remains untouched.
+	late = w.ExitFor(now.Add(5*time.Second), first.Generation, 0, false)
+	if !late.Ignored || late.Phase != "stale" {
+		t.Fatal(late)
+	}
+	if !w.Running() {
+		t.Fatal("late exit stopped current worker")
+	}
+}
