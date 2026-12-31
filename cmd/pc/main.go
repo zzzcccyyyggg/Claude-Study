@@ -88,7 +88,41 @@ func socketPath() string {
 	if p := os.Getenv("COMPUTE_GATE_SOCKET"); p != "" {
 		return p
 	}
-	return "/run/compute/gate.sock"
+	base := "/run/compute/gate.sock"
+	return stationSocketPath(base, selectedStation())
+}
+
+// selectedStation reads the last explicit `pc 用 N` choice.  An absent or
+// damaged state file leaves the primary station selected, matching the
+// deployment default without inventing a station entry.
+func selectedStation() int {
+	b, err := os.ReadFile(statePath())
+	if err != nil {
+		return 1
+	}
+	slot, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || slot < 1 || slot > 3 {
+		return 1
+	}
+	return slot
+}
+
+// stationSocketPath maps the selected slot onto the gate naming convention.
+// Keep the slash spelling because these are Unix paths even when the client
+// is cross-built on another host.  Unknown base names are returned unchanged.
+func stationSocketPath(base string, slot int) string {
+	if slot <= 1 {
+		return base
+	}
+	slash := strings.LastIndexByte(base, '/')
+	if slash < 0 {
+		return base
+	}
+	dir, name := base[:slash+1], base[slash+1:]
+	if name != "gate.sock" {
+		return base
+	}
+	return dir + "gate-" + strconv.Itoa(slot) + ".sock"
 }
 
 func statusText(s proto.PcStatus) string {

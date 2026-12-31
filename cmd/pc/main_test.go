@@ -157,6 +157,59 @@ func TestSelectStationUsesPrivateState(t *testing.T) {
 	}
 }
 
+func TestSocketPathUsesSelectedStation(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", d)
+	t.Setenv("PC_SOCKET", "")
+	t.Setenv("COMPUTE_GATE_SOCKET", "")
+	if got := socketPath(); got != "/run/compute/gate.sock" {
+		t.Fatalf("default socket = %q", got)
+	}
+	if err := selectStation(2); err != nil {
+		t.Fatal(err)
+	}
+	if got := socketPath(); got != "/run/compute/gate-2.sock" {
+		t.Fatalf("selected socket = %q", got)
+	}
+	if err := selectStation(3); err != nil {
+		t.Fatal(err)
+	}
+	if got := socketPath(); got != "/run/compute/gate-3.sock" {
+		t.Fatalf("selected socket = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(d, "pc", "station"), []byte("broken\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := socketPath(); got != "/run/compute/gate.sock" {
+		t.Fatalf("invalid state socket = %q", got)
+	}
+}
+
+func TestSocketPathEnvironmentOverridesSelection(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", d)
+	if err := selectStation(3); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PC_SOCKET", "/custom/pc.sock")
+	t.Setenv("COMPUTE_GATE_SOCKET", "/custom/compute.sock")
+	if got := socketPath(); got != "/custom/pc.sock" {
+		t.Fatalf("PC_SOCKET = %q", got)
+	}
+	t.Setenv("PC_SOCKET", "")
+	if got := socketPath(); got != "/custom/compute.sock" {
+		t.Fatalf("COMPUTE_GATE_SOCKET = %q", got)
+	}
+}
+
+func TestStationSocketPathLeavesUnknownBase(t *testing.T) {
+	for _, base := range []string{"gate.sock", "/run/compute/control.sock", "/run/compute/gate-2.sock"} {
+		if got := stationSocketPath(base, 2); got != base {
+			t.Fatalf("base %q changed to %q", base, got)
+		}
+	}
+}
+
 func TestStatusJSONIsStable(t *testing.T) {
 	got, err := json.Marshal(proto.PcStatus{Online: true, Effective: []string{"task"}})
 	if err != nil || string(got) != `{"online":true,"effective":["task"]}` {
