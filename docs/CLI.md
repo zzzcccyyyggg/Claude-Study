@@ -30,6 +30,18 @@ cmd, err := workspace.ParseCommand([]string{"compute", "status", "ws02"})
 - 先检查参数个数和固定选项，再核对编号，最后检查端口。错误返回零值 `Command` 和 `*workspace.UsageError`。错误的 `Code` 为 2，`Step` 为“参数校验”，`Message` 取固定文案。调用方可用 `errors.Is(err, workspace.ErrInvalid)` 判断。
 - 特殊维护词也按字面参与语法验证。通过校验只表示格式可识别。运行时可用的操作、权限与状态转换须单独判断。
 
+## 独立 `workspace-ctl` 离线计划入口
+
+仓库现在提供 `cmd/workspace-ctl` 作为独立的离线计划入口。它要求显式传入 `--offline`，只调用 `workspace.ParseCommand`，输出一行 JSON 计划，不读取主机状态、不读标准输入、不调用 systemd，也不产生文件、网络、账号或挂载变化。
+
+```powershell
+go run ./cmd/workspace-ctl --offline compute status ws02
+```
+
+成功回执会标记 `mode: "offline-plan"`、`execution: "not-executed"`、`hostEffects: "none"`、`requiresRoot: true` 和 `requiresHostState: true`。这表示原版操作需要特权主机环境，当前入口只完成参数解析和边界说明。省略 `--offline` 会返回固定的入口边界错误。
+
+这个入口不能代替原始部署中的 root、systemd、网络命名空间、账号和挂载操作。真实主机控制仍按 [`TODO.md` 的 S7](../TODO.md#s7-原版命令边界与主机控制入口) 进行实机验收。
+
 ## 从解析到离线处理
 
 站端的 [`admin` 分派器](../cmd/station/zones_admin.go)为 **40/40 个命令名**提供了本地处理。命令名只计一次，包含多个动作的命令也只计一项。运行 `go run ./cmd/station -offline-zones` 后，可逐行输入以下合成请求。
