@@ -115,7 +115,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "internal/hostinstall/plan.go", "internal/hostinstall/identity.go", "internal/hostinstall/identity_test.go",
     "internal/hostinstall/acl_linux.go", "internal/hostinstall/acl_linux_test.go",
     "internal/hostinstall/install_linux.go", "internal/hostinstall/install_linux_test.go",
-    "internal/hostinstall/install_other.go", "scripts/host_install.py", "docs/HOST-INSTALL.md",
+    "internal/hostinstall/install_other.go", "scripts/host_install.py", "docs/HOST-INSTALL.md", "docs/HOST-LIFECYCLE-AUDIT.md",
     "scripts/host_two_pending.py", "docs/HOST-TWO-PENDING.md", "docs/STATUS.md",
     "cmd/station/zones_host_refresh.go", "cmd/station/zones_host_refresh_test.go",
     "cmd/station/zones_host_contacts.go", "cmd/station/zones_host_contacts_test.go",
