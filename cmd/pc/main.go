@@ -17,7 +17,7 @@ import (
 	"wscompute/vmproto"
 )
 
-const maxRead = 256 << 10
+const maxRead = vmproto.MaxRead
 
 type client struct {
 	conn net.Conn
@@ -275,6 +275,9 @@ func readTool(c *client, job proto.ActiveJob) (string, int, error) {
 		if out.Done {
 			if out.Exit == nil {
 				return "", 1, errors.New("工具链结束回复缺少退出信息")
+			}
+			if out.Exit.ID != job.ID {
+				return "", 1, errors.New("工具链结束回执编号不一致")
 			}
 			return text.String(), out.Exit.Code, nil
 		}

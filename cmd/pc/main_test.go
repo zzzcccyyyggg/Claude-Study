@@ -124,6 +124,18 @@ func TestReadToolRejectsOffsetDrift(t *testing.T) {
 	}
 }
 
+func TestReadToolRejectsWrongExitID(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		body := vmproto.ExecOutput{Done: true, Exit: &vmproto.ExecExit{ID: "other-job", Code: 0}}
+		r, _ := proto.NewMsg("reply", m.ID, body)
+		return r
+	})
+	defer c.close()
+	if _, _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
+		t.Fatal("accepted an exit receipt for a different job")
+	}
+}
+
 func TestRequestVMPower(t *testing.T) {
 	for _, op := range []string{"ensure", "stop"} {
 		op := op
