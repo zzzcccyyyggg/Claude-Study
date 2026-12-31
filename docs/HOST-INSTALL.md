@@ -60,3 +60,7 @@ station -offline-host-upgrade /fixture/old /fixture/new /fixture/image
 | 管理与通信 | 管理组为 6100，状态文件 `0640`，通信控制父目录 `0700` | 重新生成每个通信区的四份固定角色配置，拒绝内容冲突 |
 
 实现入口见 [命令分派](../cmd/station/zones_install.go)、[目录规划](../internal/hostinstall/plan.go)、[账号](../internal/hostinstall/identity.go)、[安装与核验](../internal/hostinstall/install_linux.go) 和 [ACL](../internal/hostinstall/acl_linux.go)。
+
+## 显式目标根的执行计划
+
+`internal/hostinstall.BuildExecutionPlan` 接收一个显式绝对目标根和已经解析的 `workspace.Command`，输出固定步骤、是否会改变主机以及是否需要 root。`TargetRoot` 会拒绝当前系统根目录、相对路径、路径穿越和不安全分隔符；在真正执行前可调用 `TargetRoot.Validate`，它逐级 `Lstat` 并拒绝符号链接或非目录。该 API 只生成计划，不运行命令、不调用 systemd、不创建账号、不改网络或挂载。真实平台执行器仍须在一次性 Linux 主机上显式接入并单独核对权限。

@@ -29,6 +29,7 @@
 - [x] 受控 Orca CLI 已补上原版 `/停` 的固定 ESC 中断入口，校验 `send.accepted` 后保留原任务继续等待，不把“接受按键”误报为空闲。
 - [x] 独立 `cmd/workspace-ctl --offline` 入口只解析原版管理命令并输出无副作用计划，明确标记 root 和主机状态依赖。
 - [x] `cmd/workspace-ctl --observe ABSOLUTE_ROOT` 只读采集显式根目录的主机准备字段，逐级拒绝 symlink，不读取当前电脑默认根目录，不执行命令或服务管理。
+- [x] `internal/hostinstall` 提供显式 `TargetRoot` 和 `BuildExecutionPlan` 边界，固定映射主机命令步骤并拒绝隐式当前根目录；它只生成计划，真实账号、服务、网络和挂载执行仍未接入。
 
 ## 当前未完成事项按区域汇总
 
