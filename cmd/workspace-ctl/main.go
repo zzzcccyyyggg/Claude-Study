@@ -29,6 +29,16 @@ type Failure struct {
 	Message string `json:"message"`
 }
 
+// Observation is the read-only host status entry. Root is intentionally not
+// echoed because it can contain a username or another local path. The report
+// contains only normalized observations and fixed diagnostics.
+type Observation struct {
+	Action string                     `json:"action"`
+	OK     bool                       `json:"ok"`
+	Mode   string                     `json:"mode"`
+	Report workspace.HostStatusReport `json:"report"`
+}
+
 func writeJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -45,6 +55,23 @@ func fail(w io.Writer, code int, step, message string) int {
 // run accepts only the explicit --offline mode. The real workspace-ctl is a
 // privileged root/systemd program and is deliberately not emulated here.
 func run(argv []string, out io.Writer) int {
+	if len(argv) > 0 && argv[0] == "--observe" {
+		if len(argv) != 2 {
+			return fail(out, 2, "观察主机", "--observe 需要一个绝对目录")
+		}
+		snapshot, err := workspace.ObserveHostStatus(argv[1])
+		if err != nil {
+			return fail(out, 2, "观察主机", "无法读取指定的主机根目录")
+		}
+		report, err := workspace.SummarizeHostStatus(snapshot, nil)
+		if err != nil {
+			return fail(out, 2, "观察主机", "主机观察结果无法汇总")
+		}
+		if err := writeJSON(out, Observation{Action: "workspace-ctl", OK: true, Mode: "read-only-observe", Report: report}); err != nil {
+			return 1
+		}
+		return 0
+	}
 	if len(argv) == 0 || argv[0] != "--offline" {
 		return fail(out, 2, "入口边界", "此构建只提供 --offline 计划模式，真实主机操作需要原始特权入口")
 	}

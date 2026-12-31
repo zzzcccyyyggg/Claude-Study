@@ -42,6 +42,16 @@ go run ./cmd/workspace-ctl --offline compute status ws02
 
 这个入口不能代替原始部署中的 root、systemd、网络命名空间、账号和挂载操作。真实主机控制仍按 [`TODO.md` 的 S7](../TODO.md#s7-原版命令边界与主机控制入口) 进行实机验收。
 
+## 显式根目录的只读观察
+
+`workspace-ctl --observe ABSOLUTE_ROOT` 只读取调用方指定的根目录，并将可见的 `/etc`、`/proc`、`/run` 和固定软件路径整理成 `HostStatusReport`。它不会默认读取当前电脑的 `/`，不会跟随根目录下的 symlink，不会执行命令，不会调用 systemd，也不会修改账号、网络、挂载或文件。缺失文件会作为未通过的观察项返回，不能把观察结果当成服务已启动或权限已配置。
+
+```powershell
+go run ./cmd/workspace-ctl --observe C:\\lab\\host-root
+```
+
+该入口适合对断网导出的主机根目录做只读检查，也可在专用 Linux 测试机上显式指定 `/`。路径和文件内容不回写 JSON，主机状态文件、服务管理和运行时账号仍需按 [`TODO.md` 的 H1、H2、H3、H4](../TODO.md#p0-实机联调) 进行实机验收。
+
 ## 从解析到离线处理
 
 站端的 [`admin` 分派器](../cmd/station/zones_admin.go)为 **40/40 个命令名**提供了本地处理。命令名只计一次，包含多个动作的命令也只计一项。运行 `go run ./cmd/station -offline-zones` 后，可逐行输入以下合成请求。
