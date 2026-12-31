@@ -1,0 +1,156 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+	"wscompute/station"
+)
+
+const fixedJobWaitLimit = 30 * time.Minute
+
+// parseFixedRunArgs accepts only the fixed-task grammar. The station performs
+// the same validation again after the request crosses the gate boundary.
+// --bg may appear anywhere before --, matching the assistant parser.
+func parseFixedRunArgs(args []string) (station.TaskRequest, bool, error) {
+	background := false
+	separator := false
+	positional := make([]string, 0, len(args))
+	for _, arg := range args {
+		if !separator {
+			switch arg {
+			case "--bg":
+				background = true
+				continue
+			case "--":
+				separator = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				return station.TaskRequest{}, false, errors.New("固定任务选项无效")
+			}
+		}
+		positional = append(positional, arg)
+	}
+	if len(positional) == 0 {
+		return station.TaskRequest{}, false, errors.New("用法：pc run [--bg] 任务 [参数 ...]")
+	}
+	q := station.TaskRequest{Task: positional[0], Args: positional[1:]}
+	if err := q.Validate(); err != nil {
+		return station.TaskRequest{}, false, err
+	}
+	return q, background, nil
+}
+
+func fixedJobDone(state string) bool {
+	switch state {
+	case "done", "failed", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+// waitFixedJob polls the station's non-blocking wait endpoint until it has a
+// terminal receipt. The station keeps the authoritative result and task ID.
+func waitFixedJob(c *client, id string, limit time.Duration) (station.JobInfo, error) {
+	if id == "" || len(id) > 64 || strings.ContainsAny(id, "\r\n\x00") {
+		return station.JobInfo{}, errors.New("任务编号无效")
+	}
+	deadline := time.Now().Add(limit)
+	var last station.JobInfo
+	for {
+		var info station.JobInfo
+		if err := c.call("wait", station.TaskAction{ID: id}, &info); err != nil {
+			return station.JobInfo{}, err
+		}
+		if info.ID != "" && info.ID != id {
+			return station.JobInfo{}, errors.New("任务回执编号不一致")
+		}
+		if info.ID == "" {
+			return station.JobInfo{}, errors.New("任务回执缺少编号")
+		}
+		last = info
+		if fixedJobDone(info.State) {
+			return info, nil
+		}
+		if time.Now().After(deadline) {
+			return last, errors.New("任务等待超时")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func printFixedJob(info station.JobInfo, jsonOut bool) error {
+	if jsonOut {
+		return printJSON(info)
+	}
+	if info.ID == "" {
+		return errors.New("任务回执缺少编号")
+	}
+	if _, err := fmt.Fprintf(os.Stdout, "%s\t%s\t%s\n", info.ID, info.State, info.Task); err != nil {
+		return err
+	}
+	if info.Step != "" {
+		if _, err := fmt.Fprintln(os.Stdout, info.Step); err != nil {
+			return err
+		}
+	}
+	if info.Message != "" {
+		_, err := fmt.Fprintln(os.Stdout, info.Message)
+		return err
+	}
+	return nil
+}
+
+func runFixedJob(c *client, args []string, jsonOut bool) error {
+	q, background, err := parseFixedRunArgs(args)
+	if err != nil {
+		return err
+	}
+	var info station.JobInfo
+	if err := c.call("run", q, &info); err != nil {
+		return err
+	}
+	if info.ID == "" {
+		return errors.New("任务回执缺少编号")
+	}
+	if !background && !fixedJobDone(info.State) {
+		info, err = waitFixedJob(c, info.ID, fixedJobWaitLimit)
+		if err != nil {
+			return err
+		}
+	}
+	return printFixedJob(info, jsonOut)
+}
+
+func waitFixedJobCommand(c *client, args []string, jsonOut bool) error {
+	if len(args) != 1 {
+		return errors.New("用法：pc wait 任务编号")
+	}
+	info, err := waitFixedJob(c, args[0], fixedJobWaitLimit)
+	if err != nil {
+		return err
+	}
+	return printFixedJob(info, jsonOut)
+}
+
+func cancelFixedJob(c *client, args []string, jsonOut bool) error {
+	if len(args) != 1 {
+		return errors.New("用法：pc cancel 任务编号")
+	}
+	id := args[0]
+	if id == "" || len(id) > 64 || strings.ContainsAny(id, "\r\n\x00") {
+		return errors.New("任务编号无效")
+	}
+	var info station.JobInfo
+	if err := c.call("cancel", station.TaskAction{ID: id}, &info); err != nil {
+		return err
+	}
+	if info.ID != "" && info.ID != id {
+		return errors.New("任务回执编号不一致")
+	}
+	return printFixedJob(info, jsonOut)
+}

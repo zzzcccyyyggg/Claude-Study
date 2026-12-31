@@ -316,7 +316,7 @@ func run(args []string) error {
 		args = filtered
 	}
 	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|ls|du|mv|rm|put|get|port|toolchain|vm|tasks")
+		return errors.New("用法：pc [--json] status|站|用|jobs|run|wait|cancel|ls|du|mv|rm|put|get|sync|port|toolchain|vm|tasks")
 	}
 	if args[0] == "用" {
 		if len(args) != 2 {
@@ -383,6 +383,12 @@ func run(args []string) error {
 				}
 			}
 		}
+	case "run":
+		err = runFixedJob(c, args[1:], jsonOut)
+	case "wait":
+		err = waitFixedJobCommand(c, args[1:], jsonOut)
+	case "cancel":
+		err = cancelFixedJob(c, args[1:], jsonOut)
 	case "ls":
 		path, e := folderArgs(args[1:])
 		if e != nil {
@@ -445,6 +451,8 @@ func run(args []string) error {
 		err = runPut(c, args[1:], jsonOut)
 	case "get":
 		err = runGet(c, args[1:], jsonOut)
+	case "sync":
+		err = runSync(c, args[1:], jsonOut)
 	case "port":
 		if len(args) < 2 {
 			return errors.New("用法：pc port list|open|close [端口]")
