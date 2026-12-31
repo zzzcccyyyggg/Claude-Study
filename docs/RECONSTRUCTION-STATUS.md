@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.22-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.23-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -43,7 +43,8 @@
 ## 本版新增的可复测边界
 
 - 四进程接线脚本在 POSIX 环境会把四个子进程的退出码、网关套接字删除和 relay 线程停止都作为成功条件。Windows 环境明确跳过 Unix socket 实跑。
-- `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
+- `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`，`workspace-ctl` 暴露 `--plan-target` 与 `--target-root --plan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
+- `wxbridge` 增加可注入的 X11 命令适配器，固定 `xdotool`、`xwininfo`、`xclip` 白名单和 argv。VM 工具链安装采用显式 guest-root、清单 pin、SHA-256 和 staging 原子替换。两者都不会自动登录微信、联网安装或启动真实 VM。
 - 这些内容已经写入 [TODO.md](../TODO.md) 的已完成离线基线，真实主机执行仍属于 H1/H2/H3/H4/S6。
 ## 已有证据
 

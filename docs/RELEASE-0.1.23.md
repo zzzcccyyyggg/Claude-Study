@@ -1,15 +1,15 @@
-# v0.1.22-offline 版本记录
+# v0.1.23-offline 版本记录
 
 [返回首页](../README.md) · [项目总览](PROJECT-STATUS.md) · [待办清单](../TODO.md) · [验证方法](VALIDATION.md)
 
-这是在 v0.1.21-offline 之后整理的离线复原版本。它把算力站现场接线、主机目标根目录规划和清理验证纳入同一份可复测基线，同时继续把真实微信、真实助手、真实主机服务和跨机 VM 运行列为未完成事项。
+这是在上一版离线基线之后继续整理的离线复原版本。它把算力站现场接线、主机目标根目录规划和清理验证纳入同一份可复测基线，同时继续把真实微信、真实助手、真实主机服务和跨机 VM 运行列为未完成事项。
 
 ## 本版纳入
 
 - 四进程 POSIX 接线脚本现在检查四个子进程退出码、网关套接字清理和 relay 线程停止。Windows 由于没有 Unix domain socket，仍按设计跳过实跑并明确记录原因。
 - `internal/hostinstall` 提供显式绝对 `TargetRoot`、逐级符号链接拒绝、路径拼接校验和固定命令到步骤的 `BuildExecutionPlan`。它只生成无副作用计划，不执行 root、systemd、账号、网络或挂载操作。
 - `vmagent` 增加显式注入的 `ToolchainRunner`。Linux runner 只接受当前架构内嵌清单中的 HTTPS pin，固定调用 `apt-get`，下载后核对 SHA-256，并把 `tar.gz` 或 `zip` 安全解包到私有工具目录。默认 `-replay` 入口仍不注入 runner，因此不会联网或执行 apt。
-- `pc vm connect`、一次性选站、`workspace-ctl --observe` 和 `DesktopSupervisor` 的边界说明与 TODO 统一更新，保留真实部署身份、跨机配对、桌面和主机生命周期缺口。
+- `workspace-ctl --plan-target`、`--target-root --plan`、X11 桌面命令适配和 VM 工具链原子替换纳入同一边界，保留真实部署身份、跨机配对、桌面和主机生命周期缺口。
 
 ## 验收结果
 
