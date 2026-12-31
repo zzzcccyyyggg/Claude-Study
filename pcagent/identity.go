@@ -69,6 +69,16 @@ func LoadDeploymentIdentity(path string) (DeploymentIdentity, error) {
 		return out, err
 	}
 	defer f.Close()
+	// Lstat and Open are separate operations.  Re-check the opened inode so a
+	// concurrent rename or symlink replacement cannot turn the preflight into a
+	// read of a different file.
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(st, opened) {
+		return out, ErrRefused
+	}
+	if err := validateIdentityFile(opened); err != nil {
+		return out, err
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, identityMaxBytes+1))
 	if err != nil || len(raw) > identityMaxBytes {
 		return out, ErrRefused
