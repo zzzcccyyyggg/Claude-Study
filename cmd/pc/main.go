@@ -233,6 +233,20 @@ func readTool(c *client, job proto.ActiveJob) (string, int, error) {
 	return "", 1, errors.New("工具链输出超时")
 }
 
+func requestVMPower(c *client, op string) (map[string]any, error) {
+	if op != "ensure" && op != "stop" {
+		return nil, errors.New("虚拟机操作无效")
+	}
+	var out map[string]any
+	if err := c.call("vm."+op, struct{}{}, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
 func run(args []string) error {
 	jsonOut := false
 	if len(args) > 0 && args[0] == "--json" {
@@ -357,6 +371,20 @@ func run(args []string) error {
 			if code != 0 {
 				return fmt.Errorf("工具链退出码 %d", code)
 			}
+		}
+	case "vm":
+		if len(args) != 2 || args[1] != "ensure" && args[1] != "stop" {
+			return errors.New("用法：pc vm ensure|stop")
+		}
+		out, e := requestVMPower(c, args[1])
+		if e != nil {
+			err = e
+		} else if jsonOut {
+			err = json.NewEncoder(os.Stdout).Encode(out)
+		} else if args[1] == "stop" {
+			_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机已关机")
+		} else {
+			_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机启动请求已发送")
 		}
 	default:
 		return errors.New("暂不支持该 pc 子命令")

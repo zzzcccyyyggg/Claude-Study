@@ -115,6 +115,31 @@ func TestReadToolRejectsOffsetDrift(t *testing.T) {
 	}
 }
 
+func TestRequestVMPower(t *testing.T) {
+	for _, op := range []string{"ensure", "stop"} {
+		op := op
+		c := serveOne(t, func(m proto.Msg) proto.Msg {
+			if m.T != "vm."+op || m.ID != 1 {
+				t.Errorf("request %#v", m)
+			}
+			var body map[string]any
+			if m.Decode(&body) != nil || len(body) != 0 {
+				t.Errorf("body %#v", body)
+			}
+			r, _ := proto.NewMsg("reply", m.ID, map[string]any{})
+			return r
+		})
+		out, err := requestVMPower(c, op)
+		c.close()
+		if err != nil || len(out) != 0 {
+			t.Fatalf("%s: %#v %v", op, out, err)
+		}
+	}
+	if _, err := requestVMPower(&client{}, "reset"); err == nil {
+		t.Fatal("accepted an unknown VM power operation")
+	}
+}
+
 func TestSelectStationUsesPrivateState(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", d)
