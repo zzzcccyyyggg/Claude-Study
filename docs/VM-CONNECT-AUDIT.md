@@ -23,6 +23,12 @@
 
 这个开关是本地安装边界，默认关闭，不会建立额外网络连接，也不会绕过 Unix socket 的属主、权限、`SO_PEERCRED` 或 `stream.pc` 握手。原版证据显示真正的配对仍依赖一次性 SSH ed25519 key、`authorized_keys` 的 `compute-gate --pair` 强制命令和 root 侧登记单元。当前清单没有实现 SSH 私钥挑战、远端公钥登记、跨机撤权或换机，因此通过预检不代表真实电脑已经配对，也不代表跨机流已建立。Windows 只做文件类型和大小检查，ACL 仍需安装器和实机验收。
 
+## 已恢复的 SSH 配对材料边界
+
+`pcagent.GeneratePairingMaterial`、`PairAuthorizedKeyLine` 和 `StationAuthorizedKeyLine` 只在本地生成或校验配对材料。它们复现了原始部署的关键格式。一次性行使用 `restrict,command="/usr/local/sbin/compute-gate --pair <pairId>",expiry-time="YYYYMMDDHHMMSS"`、`ssh-ed25519` 公钥和 `compute-pair-<pairId>` 注释。登记成功后，长期行使用 `restrict,command="/usr/local/sbin/compute-gate"` 和 `compute-station`、`compute-station-2` 或 `compute-station-3` 注释。`ParseComputeAuthorizedKey`、`ValidatePairAuthorizedKeyLine` 和 `ValidateStationAuthorizedKeyLine` 拒绝命令注入、错误角色、错误槽位、格式异常和过期材料。
+
+`GeneratePairingMaterial` 产生 OpenSSH `OPENSSH PRIVATE KEY` ed25519 私钥、标准公钥行和 `SHA256:` 指纹。该实现不会写文件、调用 `ssh-keygen`、改动 `authorized_keys` 或启动 sshd。真实流程仍需把 `pair-file` 的私钥只交给目标电脑，由网关提交 `pair` 首帧，root 侧登记单元核对请求、替换长期钥匙并删除一次性记录。仓库中的材料库提供格式和拒绝条件证据，不能替代这条跨机器事务链。
+
 ## `vm connect` 的边界
 
 - 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。
