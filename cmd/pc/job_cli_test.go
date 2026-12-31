@@ -92,6 +92,27 @@ func TestCancelFixedJobWire(t *testing.T) {
 	}
 }
 
+func TestCancelSafeExecWireAndIDValidation(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "cancel" {
+			t.Errorf("request type %q", m.T)
+		}
+		var a station.TaskAction
+		if m.Decode(&a) != nil || a.ID != testSafeVMJobID {
+			t.Errorf("request body %#v", a)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, proto.ActiveJob{ID: a.ID, Task: "虚拟机命令", State: "cancelling"})
+		return r
+	})
+	defer c.close()
+	if err := cancelFixedJob(c, []string{testSafeVMJobID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancelFixedJob(&client{}, []string{"vm-bad"}, false); err == nil {
+		t.Fatal("accepted malformed VM cancel ID")
+	}
+}
+
 func TestRunFixedJobForegroundPollsUntilDone(t *testing.T) {
 	a, b := net.Pipe()
 	done := make(chan struct{})
