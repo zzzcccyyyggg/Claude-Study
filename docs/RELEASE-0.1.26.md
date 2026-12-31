@@ -16,8 +16,8 @@
 | 检查 | 结果 |
 | --- | --- |
 | `go test -count=1 ./gate ./station ./internal/hostinstall ./cmd/workspace-ctl` | 通过 |
-| `python -I -B -X utf8 scripts/check.py --quick` | 通过此前全量离线基线，包含 Go 单测和 `go vet` |
-| 三区离线联调 | 79 组、5,990 次交互、279 个会话的此前基线通过 |
+| `python -I -B -X utf8 scripts/check.py --quick` | 当前提交通过，包含 Go 单测和 `go vet` |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 当前提交通过，79 组、5,990 次交互、279 个会话 |
 | 断网 Linux 独立目录验收 | 已有私有安装、权限、升级回退和卸载报告 |
 | POSIX 四进程接线 | Windows 按设计跳过 Unix socket 实跑 |
 
