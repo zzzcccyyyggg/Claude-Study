@@ -177,6 +177,8 @@ def build_commands(args: argparse.Namespace, temp: Path) -> dict[str, Path]:
         return {name: Path(value) for name, value in supplied.items() if value}
     out: dict[str, Path] = {}
     env = dict(os.environ)
+    for key in ("GOOS", "GOARCH", "GOWORK", "GOFLAGS", "GOTOOLCHAIN", "GOPROXY"):
+        env.pop(key, None)
     env.update(GOENV="off", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off", CGO_ENABLED="0")
     for name, package in (("compute_gate", "./cmd/compute-gate"), ("station", "./cmd/station"), ("vm_agent", "./cmd/vm-agent"), ("pc_agent", "./cmd/pc-agent")):
         target = temp / name
