@@ -106,10 +106,20 @@ func run() int {
 	if *keep && (*pid != "" || !filepath.IsAbs(*socket) || filepath.Base(*socket) != "gate.sock") {
 		return fail(2, "常驻模式需要这一套的 gate.sock 绝对路径，按站号分别加锁")
 	}
+	gateUID := pcagent.GateUID
 	if *identity != "" {
 		manifest, err := pcagent.LoadDeploymentIdentity(*identity)
 		if err != nil || manifest.ValidateForSocket(*socket, time.Now()) != nil {
 			return fail(2, "部署身份清单与 gate 套接字不匹配")
+		}
+		// Keep discovers the three local slots.  A single manifest is bound to
+		// one exact route, so refuse the other slots instead of silently using
+		// an identity preflight for only the first socket.
+		gateUID = func(name string) (uint32, error) {
+			if manifest.ValidateForSocket(name, time.Now()) != nil {
+				return 0, pcagent.ErrRefused
+			}
+			return pcagent.GateUID(name)
 		}
 	}
 	cache, err := os.UserCacheDir()
@@ -126,7 +136,7 @@ func run() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if *keep {
-		pcagent.Keep(ctx, *socket, pcagent.GateUID, lock, pcagent.RunPersistent)
+		pcagent.Keep(ctx, *socket, gateUID, lock, pcagent.RunPersistent)
 		return 0
 	}
 	release, err := lock(*socket)
@@ -137,7 +147,7 @@ func run() int {
 		return fail(1, "无法锁定 pc-agent")
 	}
 	defer release()
-	uid, err := pcagent.GateUID(*socket)
+	uid, err := gateUID(*socket)
 	if err != nil || pcagent.Run(ctx, *socket, uid) != nil {
 		return fail(1, "未能建立已授权的虚拟机流连接")
 	}
