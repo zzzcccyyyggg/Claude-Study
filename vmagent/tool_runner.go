@@ -137,22 +137,63 @@ func (r *LinuxToolchainRunner) InstallArchive(ctx context.Context, root *os.Root
 	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, pin.SHA256) {
 		return fmt.Errorf("tool archive checksum mismatch: got %s", got)
 	}
-	if err := root.RemoveAll(path.Join("tools", pin.ID)); err != nil && !os.IsNotExist(err) {
+	target := path.Join("tools", pin.ID)
+	stage := path.Join("tools", resultTemp())
+	backup := path.Join("tools", resultTemp())
+	if err := makeToolDir(root, stage); err != nil {
 		return err
 	}
-	if err := makeToolDir(root, path.Join("tools", pin.ID)); err != nil {
-		return err
-	}
+	defer root.RemoveAll(stage)
 	var extractErr error
 	if pin.Format == "tar.gz" {
-		extractErr = extractTarGz(root, tmp, pin)
+		extractErr = extractTarGz(root, tmp, pin, stage)
 	} else {
-		extractErr = extractZip(root, tmp, pin)
+		extractErr = extractZip(root, tmp, pin, stage)
 	}
 	if extractErr != nil {
-		_ = root.RemoveAll(path.Join("tools", pin.ID))
+		return extractErr
 	}
-	return extractErr
+	return replaceToolDirectory(root, stage, target, backup)
+}
+
+// replaceToolDirectory swaps a fully extracted staging directory into place.
+// The previous installation is retained until the new tree is visible and is
+// restored if cleanup of the backup fails. This keeps a failed update from
+// destroying a known-good receipt's files.
+func replaceToolDirectory(root *os.Root, stage, target, backup string) error {
+	if root == nil || stage == "" || target == "" || backup == "" {
+		return errors.New("invalid tool directory replacement")
+	}
+	if info, err := root.Lstat(stage); err != nil || !info.IsDir() {
+		return errors.New("tool staging directory is missing")
+	}
+	hadOld := false
+	if info, err := root.Lstat(target); err == nil {
+		if !info.IsDir() {
+			return errors.New("existing tool path is not a directory")
+		}
+		if err = root.Rename(target, backup); err != nil {
+			return err
+		}
+		hadOld = true
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := root.Rename(stage, target); err != nil {
+		if hadOld {
+			_ = root.Rename(backup, target)
+		}
+		return err
+	}
+	if !hadOld {
+		return nil
+	}
+	if err := root.RemoveAll(backup); err != nil {
+		_ = root.RemoveAll(target)
+		_ = root.Rename(backup, target)
+		return fmt.Errorf("remove previous tool installation: %w", err)
+	}
+	return nil
 }
 
 // validateToolRoot prevents an explicitly injected runner from being pointed
@@ -259,7 +300,7 @@ func ensureToolMemberDir(root *os.Root, base, name string) error {
 	return nil
 }
 
-func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin) error {
+func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin, base string) error {
 	f, err := root.Open(archive)
 	if err != nil {
 		return err
@@ -271,7 +312,6 @@ func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin) error
 	}
 	defer gz.Close()
 	tarReader := tar.NewReader(gz)
-	base := path.Join("tools", pin.ID)
 	var total int64
 	for {
 		h, e := tarReader.Next()
@@ -303,7 +343,7 @@ func extractTarGz(root *os.Root, archive string, pin vmproto.ToolchainPin) error
 	}
 }
 
-func extractZip(root *os.Root, archive string, pin vmproto.ToolchainPin) error {
+func extractZip(root *os.Root, archive string, pin vmproto.ToolchainPin, base string) error {
 	f, err := root.Open(archive)
 	if err != nil {
 		return err
@@ -317,7 +357,6 @@ func extractZip(root *os.Root, archive string, pin vmproto.ToolchainPin) error {
 	if err != nil {
 		return err
 	}
-	base := path.Join("tools", pin.ID)
 	var total int64
 	for _, item := range z.File {
 		rel, ok := archiveMember(item.Name, pin.Root)

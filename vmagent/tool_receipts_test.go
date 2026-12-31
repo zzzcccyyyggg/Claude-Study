@@ -215,6 +215,66 @@ func TestToolchainRunnerRequiresPrivateAbsoluteRoot(t *testing.T) {
 	}
 }
 
+func TestReplaceToolDirectoryKeepsOldInstallUntilSwap(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = root.Mkdir("tools", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.Mkdir("tools/go@1.26", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile("tools/go@1.26/bin", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.Mkdir("tools/.stage", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile("tools/.stage/bin", []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = replaceToolDirectory(root, "tools/.stage", "tools/go@1.26", "tools/.backup"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := root.ReadFile("tools/go@1.26/bin")
+	if err != nil || string(got) != "new" {
+		t.Fatalf("new install=%q err=%v", got, err)
+	}
+	if _, err = root.Stat("tools/.backup"); !os.IsNotExist(err) {
+		t.Fatalf("backup remains: %v", err)
+	}
+}
+
+func TestReplaceToolDirectoryRejectsFileWithoutRemovingIt(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = root.Mkdir("tools", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile("tools/go@1.26", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.Mkdir("tools/.stage", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile("tools/.stage/bin", []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = replaceToolDirectory(root, "tools/.stage", "tools/go@1.26", "tools/.backup"); err == nil {
+		t.Fatal("accepted a file as installed directory")
+	}
+	got, readErr := root.ReadFile("tools/go@1.26")
+	if readErr != nil || string(got) != "old" {
+		t.Fatalf("old install=%q err=%v", got, readErr)
+	}
+}
+
 func TestArchiveMemberRejectsTraversal(t *testing.T) {
 	for _, name := range []string{"../escape", "/root/file", "go/../../escape", "other/file", "go/\\..\\escape", "go/bad\x00name"} {
 		if rel, ok := archiveMember(name, "go"); ok {
