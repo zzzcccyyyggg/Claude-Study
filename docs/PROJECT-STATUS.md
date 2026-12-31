@@ -1,6 +1,6 @@
 # 项目总览与当前状态
 
-[返回首页](../README.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
+[返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
 当前公开版本是 **v0.1.11-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
@@ -9,6 +9,15 @@
 ```
 
 这里的“可用”指本机或断网测试环境中的可复测实现。真实微信、真实外部助手、跨机器配对和整机服务生命周期仍需要专用测试环境验证。
+
+## 先看这张版本边界表
+
+| 结论 | 当前状态 |
+| --- | --- |
+| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装 |
+| 已有代码但只在助手上下文使用 | `pc run`、`pc wait`、`pc cancel`、`pc sync`、`pc exec`、`pc script`。这些入口需要联系人、工作区、入件清单和站点授权 |
+| 尚未形成直接入口 | `pc vm connect` 的真实跨机配对流，以及依赖 root、systemd、账号和挂载的独立 `workspace-ctl` |
+| 交付前必须实机证明 | 真实微信收发、真实外部助手、另一台电脑配对、真实 VM 桌面和 8 GiB 跨机往返。完整清单见 [TODO.md](../TODO.md) |
 
 ## 一句话结论
 
@@ -22,7 +31,7 @@
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
 | 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测三进程链路，`pc-agent` 的真实部署身份仍待实机 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖 | [主机安装](HOST-INSTALL.md) |
-| Linux 用户端 | `cmd/pc` | 状态、选站、作业、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open` 与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。真实断点续传与客机环境仍待验收 | [PC CLI](PC-CLI.md) |
+| Linux 用户端 | `cmd/pc` | 状态、选站、作业、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open` 与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。`run/wait/cancel/sync/exec/script` 保留助手授权入口，`vm connect` 与真实断点续传、客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |
 
 ## 已经能复现的主流程
