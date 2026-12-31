@@ -351,8 +351,16 @@ func run(args []string) error {
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
-	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "open" && args[1] != "放" && args[1] != "取" && args[1] != "开") {
+	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "open" && args[1] != "放" && args[1] != "取" && args[1] != "开" && args[1] != "connect") {
 		return errors.New("用法：pc vm ensure|stop|put|get|open")
+	}
+	// `stream.pc` is an owned pc-agent lifecycle. Do not turn `pc vm connect`
+	// into a second direct stream client because that would bypass the Linux
+	// deployment identity, PID lease and revocation cleanup. Keep this refusal
+	// before dialing so a missing socket cannot hide the boundary behind a
+	// generic offline error.
+	if args[0] == "vm" && args[1] == "connect" {
+		return errors.New("vm connect 由 pc-agent 的 stream.pc 常驻流维护，请启动隔离区普通账号下的 pc-agent")
 	}
 	c, err := connect(socketPath())
 	if err != nil {

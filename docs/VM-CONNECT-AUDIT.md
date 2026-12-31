@@ -6,7 +6,7 @@
 
 当前项目没有独立的 `pc vm connect` 控制帧。虚拟机工作流由 Linux `pc-agent` 常驻进程自动维护。它发现本机工作区的 `gate.sock`，通过 `stream.pc` 建立网关到算力站的复用流，再由 `station` 和 `vm-agent` 转发 VM 文件、端口和桌面控制请求。
 
-把这个过程伪装成一个直接 CLI 会丢失部署身份、Unix 对端凭据、配对策略和撤权生命周期。现阶段保留 `vm ensure`、`vm stop`、`vm open`、`vm put/get` 等已有控制入口，`vm connect` 继续列为真实部署待办。
+把这个过程伪装成一个直接 CLI 会丢失部署身份、Unix 对端凭据、配对策略和撤权生命周期。现阶段保留 `vm ensure`、`vm stop`、`vm open`、`vm put/get` 等已有控制入口。`pc vm connect` 会在连接前明确拒绝，要求使用 `pc-agent` 常驻流，避免绕过部署身份。真实配对和跨机链路仍列为待办。
 
 ## 现有连接路径
 
@@ -20,7 +20,7 @@
 ## 为什么没有直接 `vm connect`
 
 - 当前协议类型表没有 `vm.connect`。网关的长连接入口是 `stream.pc`，由 `pc-agent` 进程独占首帧和生命周期。
-- `cmd/pc` 是工作区控制客户端。它不能代替 `pc-agent` 持有普通账号、部署目录、PID 锁和 peer UID 校验。
+- `cmd/pc` 是工作区控制客户端。它不能代替 `pc-agent` 持有普通账号、部署目录、PID 锁和 peer UID 校验。`pc vm connect` 现在保留这一边界并返回稳定的明确错误。
 - 现有离线回放没有真实配对令牌、另一台电脑的站端身份或跨机传输端点。新增一个本地 `vm connect` 只能返回模拟成功，无法证明原始功能。
 - `cmd/station/zones_vm_guest.go` 对 VM 请求已经按权限、VM 状态、能力和回执编号做边界检查。绕过 `pc-agent` 增加直连入口会破坏撤权、断线清理和复用流的所有权。
 

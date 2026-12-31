@@ -1,10 +1,18 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"wscompute/proto"
 	"wscompute/station"
 )
+
+func TestVMConnectKeepsPcAgentBoundary(t *testing.T) {
+	err := run([]string{"vm", "connect"})
+	if err == nil || !strings.Contains(err.Error(), "pc-agent") {
+		t.Fatalf("vm connect boundary error = %v", err)
+	}
+}
 
 func TestRunVMFilePutWire(t *testing.T) {
 	c := serveOne(t, func(m proto.Msg) proto.Msg {
