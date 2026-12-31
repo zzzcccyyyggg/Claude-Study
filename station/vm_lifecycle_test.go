@@ -3,6 +3,7 @@ package station
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -109,6 +110,75 @@ func TestManualContextUsesAttachedLifecycle(t *testing.T) {
 	states, err = p.ManualContext(context.Background(), time.Unix(42, 0), "stop", true, ownerAccess, GuestActivity{})
 	if err != nil || len(states) != 2 || states[len(states)-1] != "off" || r.stops != 1 {
 		t.Fatalf("states=%v err=%v stops=%d", states, err, r.stops)
+	}
+}
+
+func TestExpireIdleContextUsesAttachedLifecycle(t *testing.T) {
+	profile, status := testProfile()
+	now := time.Unix(100, 0)
+	p := NewPower(profile, status, now)
+	r := &recordingVMLifecycle{}
+	if err := p.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	states, err := p.ExpireIdleContext(context.Background(), now.Add(11*time.Minute), GuestActivity{})
+	if err != nil || !slices.Equal(states, []string{"stopping", "off"}) {
+		t.Fatalf("states=%v err=%v", states, err)
+	}
+	if r.stops != 1 || r.last.Name != "workspace-vm" {
+		t.Fatalf("lifecycle stops=%d target=%q", r.stops, r.last.Name)
+	}
+}
+
+type canceledStopVMLifecycle struct{}
+
+func (canceledStopVMLifecycle) State(context.Context, VMTarget) (VMState, error) {
+	return VMStateRunning, nil
+}
+func (canceledStopVMLifecycle) Ensure(context.Context, VMTarget) (VMState, error) {
+	return VMStateRunning, nil
+}
+func (canceledStopVMLifecycle) Stop(ctx context.Context, _ VMTarget, _ bool) error {
+	return ctx.Err()
+}
+
+func TestExpireIdleContextReturnsLifecycleCancellation(t *testing.T) {
+	profile, status := testProfile()
+	now := time.Unix(100, 0)
+	p := NewPower(profile, status, now)
+	if err := p.SetVMLifecycle(canceledStopVMLifecycle{}, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	states, err := p.ExpireIdleContext(ctx, now.Add(11*time.Minute), GuestActivity{})
+	if !errors.Is(err, context.Canceled) || len(states) != 0 || p.State() != "running" {
+		t.Fatalf("states=%v err=%v state=%s", states, err, p.State())
+	}
+}
+
+func TestPowerContextCancellationDoesNotCommitLocalState(t *testing.T) {
+	profile, status := testProfile()
+	now := time.Unix(100, 0)
+	p := NewPower(profile, status, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if states, err := p.EnsureContext(ctx, now); !errors.Is(err, context.Canceled) || len(states) != 0 || p.State() != "off" {
+		t.Fatalf("ensure states=%v err=%v state=%s", states, err, p.State())
+	}
+	if _, err := p.EnsureContext(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	if states, err := p.StopContext(ctx, GuestActivity{}); !errors.Is(err, context.Canceled) || len(states) != 0 || p.State() != "running" {
+		t.Fatalf("stop states=%v err=%v state=%s", states, err, p.State())
 	}
 }
 

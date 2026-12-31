@@ -112,6 +112,12 @@ func (p *Power) Ensure(now time.Time) ([]string, error) {
 
 // EnsureContext invokes the optional host lifecycle before committing local state.
 func (p *Power) EnsureContext(ctx context.Context, now time.Time) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if p.manual != nil {
 		return nil, &PowerError{"busy", "请等待机主的开关机操作完成"}
 	}
@@ -157,6 +163,12 @@ func (p *Power) Stop(a GuestActivity) ([]string, error) {
 
 // StopContext invokes the optional host lifecycle before releasing reservations.
 func (p *Power) StopContext(ctx context.Context, a GuestActivity) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if a.busy() {
 		return nil, &PowerError{"busy", "虚拟机还有任务或连接正在使用"}
 	}
@@ -174,10 +186,20 @@ func (p *Power) StopContext(ctx context.Context, a GuestActivity) ([]string, err
 }
 
 func (p *Power) ExpireIdle(now time.Time, a GuestActivity) []string {
+	states, _ := p.ExpireIdleContext(context.Background(), now, a)
+	return states
+}
+
+// ExpireIdleContext applies the automatic idle-stop policy through the same
+// lifecycle and cancellation boundary as an explicit stop. The legacy
+// ExpireIdle wrapper keeps its no-error return shape for offline callers.
+func (p *Power) ExpireIdleContext(ctx context.Context, now time.Time, a GuestActivity) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d := IdleDuration(p.profile.Preferences.IdleMinutes)
 	if p.state != "running" || a.busy() || d <= 0 || now.Sub(p.lastUse) < d {
-		return nil
+		return nil, nil
 	}
-	states, _ := p.Stop(a)
-	return states
+	return p.StopContext(ctx, a)
 }
