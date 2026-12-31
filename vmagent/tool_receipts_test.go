@@ -196,7 +196,7 @@ func TestLinuxToolchainRunnerRejectsXZ(t *testing.T) {
 }
 
 func TestArchiveMemberRejectsTraversal(t *testing.T) {
-	for _, name := range []string{"../escape", "/root/file", "go/../../escape", "other/file", "go/\\..\\escape"} {
+	for _, name := range []string{"../escape", "/root/file", "go/../../escape", "other/file", "go/\\..\\escape", "go/bad\x00name"} {
 		if rel, ok := archiveMember(name, "go"); ok {
 			t.Fatalf("accepted %q as %q", name, rel)
 		}

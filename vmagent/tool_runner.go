@@ -167,7 +167,7 @@ func archiveMember(name, wantRoot string) (string, bool) {
 	name = strings.ReplaceAll(name, "\\", "/")
 	raw := strings.TrimSuffix(name, "/")
 	clean := path.Clean(raw)
-	if raw == "" || clean == "." || strings.HasPrefix(raw, "/") || clean != raw || strings.HasPrefix(clean, "../") || clean == ".." {
+	if raw == "" || strings.ContainsRune(raw, 0) || clean == "." || strings.HasPrefix(raw, "/") || clean != raw || strings.HasPrefix(clean, "../") || clean == ".." {
 		return "", false
 	}
 	prefix := wantRoot + "/"
