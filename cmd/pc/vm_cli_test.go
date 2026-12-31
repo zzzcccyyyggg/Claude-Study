@@ -59,3 +59,29 @@ func TestVMFileValidation(t *testing.T) {
 		t.Fatal("accepted internal result path")
 	}
 }
+
+func TestOpenVMPageWire(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		if m.T != "vm.desktop.open" || m.ID != 1 {
+			t.Errorf("request %#v", m)
+		}
+		var q struct {
+			URL string `json:"url"`
+		}
+		if m.Decode(&q) != nil || q.URL != "http://127.0.0.1:8123/ready" {
+			t.Errorf("open request %#v", q)
+		}
+		r, _ := proto.NewMsg("reply", m.ID, map[string]any{})
+		return r
+	})
+	defer c.close()
+	if err := openVMPage(c, "http://127.0.0.1:8123/ready", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenVMPageRejectsExternalURL(t *testing.T) {
+	if err := openVMPage(&client{}, "https://example.com", false); err == nil {
+		t.Fatal("accepted an external URL")
+	}
+}

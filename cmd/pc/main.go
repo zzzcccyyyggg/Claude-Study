@@ -351,8 +351,8 @@ func run(args []string) error {
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
-	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "放" && args[1] != "取") {
-		return errors.New("用法：pc vm ensure|stop|put|get")
+	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "open" && args[1] != "放" && args[1] != "取" && args[1] != "开") {
+		return errors.New("用法：pc vm ensure|stop|put|get|open")
 	}
 	c, err := connect(socketPath())
 	if err != nil {
@@ -492,6 +492,11 @@ func run(args []string) error {
 	case "vm":
 		if args[1] == "put" || args[1] == "get" || args[1] == "放" || args[1] == "取" {
 			err = runVMFile(c, args[1], args[2:], jsonOut)
+		} else if args[1] == "open" || args[1] == "开" {
+			if len(args) != 3 {
+				return errors.New("用法：pc vm open http(s)://127.0.0.1[:端口]/路径")
+			}
+			err = openVMPage(c, args[2], jsonOut)
 		} else {
 			out, e := requestVMPower(c, args[1])
 			if e != nil {

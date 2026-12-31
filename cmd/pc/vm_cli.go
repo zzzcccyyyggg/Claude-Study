@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"wscompute/station"
+	"wscompute/vmproto"
 )
 
 // The VM copy operation is deliberately exposed only through the gate's
@@ -116,5 +117,21 @@ func runVMFile(c *client, op string, args []string, jsonOut bool) error {
 			_, err = fmt.Fprintln(os.Stdout, "已使用新的安全文件名")
 		}
 	}
+	return err
+}
+
+func openVMPage(c *client, raw string, jsonOut bool) error {
+	q := vmproto.DesktopOpen{URL: raw}
+	if err := q.Validate(); err != nil {
+		return errors.New("只可打开虚拟机的 http(s) 回环地址")
+	}
+	var out map[string]any
+	if err := c.call("vm.desktop.open", q, &out); err != nil {
+		return err
+	}
+	if jsonOut {
+		return printJSON(map[string]any{"url": raw, "opened": true})
+	}
+	_, err := fmt.Fprintln(os.Stdout, "地址已发送到虚拟机桌面")
 	return err
 }
