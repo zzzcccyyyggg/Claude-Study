@@ -387,7 +387,7 @@ func extractTarReader(root *os.Root, tarReader *tar.Reader, pin vmproto.Toolchai
 				return e
 			}
 		case tar.TypeReg:
-			if h.Size < 0 || h.Size > toolExtractLimit || total > toolExtractLimit-h.Size {
+			if !toolMemberFits(total, h.Size) {
 				return errors.New("expanded tool archive is too large")
 			}
 			if e = writeToolMember(root, base, rel, h.FileInfo().Mode(), tarReader, &total); e != nil {
@@ -397,6 +397,10 @@ func extractTarReader(root *os.Root, tarReader *tar.Reader, pin vmproto.Toolchai
 			return fmt.Errorf("unsupported tar member type %d", h.Typeflag)
 		}
 	}
+}
+
+func toolMemberFits(total, size int64) bool {
+	return size >= 0 && size <= toolExtractLimit && total >= 0 && total <= toolExtractLimit-size
 }
 
 func extractZip(root *os.Root, archive string, pin vmproto.ToolchainPin, base string) error {

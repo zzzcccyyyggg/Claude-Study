@@ -324,16 +324,19 @@ func TestExtractTarReaderRejectsLinksAndOversizedMembers(t *testing.T) {
 		t.Fatalf("regular member=%q err=%v", got, readErr)
 	}
 
-	var oversized bytes.Buffer
-	tw = tar.NewWriter(&oversized)
-	if err = tw.WriteHeader(&tar.Header{Name: "go/too-large", Mode: 0600, Size: toolExtractLimit + 1, Typeflag: tar.TypeReg}); err != nil {
-		t.Fatal(err)
-	}
-	if err = tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err = extractTarReader(root, tar.NewReader(bytes.NewReader(oversized.Bytes())), pin, "stage"); err == nil || !strings.Contains(err.Error(), "expanded tool archive is too large") {
-		t.Fatalf("size error=%v", err)
+	for _, item := range []struct {
+		total int64
+		size  int64
+		want  bool
+	}{
+		{total: 0, size: toolExtractLimit + 1, want: false},
+		{total: toolExtractLimit, size: 1, want: false},
+		{total: toolExtractLimit - 1, size: 1, want: true},
+		{total: 0, size: -1, want: false},
+	} {
+		if got := toolMemberFits(item.total, item.size); got != item.want {
+			t.Fatalf("member size total=%d size=%d got=%v want=%v", item.total, item.size, got, item.want)
+		}
 	}
 }
 
