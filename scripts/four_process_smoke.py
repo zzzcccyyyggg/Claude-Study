@@ -58,7 +58,7 @@ def read_frame(stream: socket.socket, timeout: float = 10.0) -> dict:
             raise RuntimeError("gate closed before a frame header")
         header.extend(chunk)
     size = struct.unpack(">I", header)[0]
-    if size == 0 or size > 16 * 1024 * 1024:
+    if size == 0 or size > 1 * 1024 * 1024:
         raise RuntimeError(f"invalid frame length {size}")
     body = bytearray()
     while len(body) < size:
