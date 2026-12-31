@@ -7,6 +7,7 @@
 | 范围 | 当前行为 | 主要证据 |
 | --- | --- | --- |
 | W1 窗口状态 | `CheckChatWindow` 只在输入候选中选择可见客户端窗口，区分无窗口、需校准、已登出、其他会话和可用状态。标题必须匹配已登记联系人或群。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、[`wxbridge/chat_test.go`](../wxbridge/chat_test.go) |
+| W1 X11 命令边界 | 新增可注入的 `X11Adapter`，覆盖 `xdotool` 搜索、`xwininfo` 几何、窗口标题、前台切换、终端聚焦和 `xclip` 剪贴板。所有调用使用固定可执行文件白名单和 argv，不自动启动或登录。 | [`wxbridge/x11_adapter.go`](../wxbridge/x11_adapter.go)、[`docs/WECHAT-X11-ADAPTER.md`](WECHAT-X11-ADAPTER.md)、[`wxbridge/x11_adapter_test.go`](../wxbridge/x11_adapter_test.go) |
 | W1 未读和群提及 | `UnreadChats` 只处理调用方传入的裁剪图和 OCR 行。私聊按屏幕顺序，群聊按名单顺序并要求提及提示。 | [`wxbridge/chat.go`](../wxbridge/chat.go)、`TestChatUnread` |
 | W1 选中会话 | `HandleSelected` 对已选标题再次做精确校验，群成员使用名单精确匹配。标题变化会丢弃事件，不会自动切换到近似联系人。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`docs/WXBRIDGE.md`](WXBRIDGE.md) |
 | W2 稳定读取 | `Cycle` 记录移动后的三秒保持期、截图基线、旧消息重读和未知会话。`Watch` 只建模单次轮询、退避和重启结果。带代际的 `CompleteFor`、`ExitFor` 会拒绝迟到的旧 worker 回调，避免旧循环改变新循环的退避或停止状态。`DesktopLease` 记录经过平台适配器核验的 owner、PID 和启动代际，拒绝第二个活动进程，并忽略旧进程的迟到退出通知。`AcquireDesktopProcessLock` 在 Unix 使用 `flock`，在 Windows 使用 `LockFileEx`，由打开的句柄持有单实例锁，进程退出后由操作系统释放。`DesktopSupervisor` 将 OS 锁、逻辑租约和 `Watch` 代际串在一个适配器边界中，要求平台适配器在真实启动后显式提交核验过的 PID，并在退出时提交同一代际。路径会遍历祖先目录，拒绝 symlink、非目录以及非 sticky 的组或其他用户可写目录。 | [`wxbridge/cycle.go`](../wxbridge/cycle.go)、[`wxbridge/watch.go`](../wxbridge/watch.go)、[`wxbridge/desktop_lease.go`](../wxbridge/desktop_lease.go)、[`wxbridge/desktop_process_lock.go`](../wxbridge/desktop_process_lock.go)、[`wxbridge/cycle_test.go`](../wxbridge/cycle_test.go)、[`wxbridge/watch_test.go`](../wxbridge/watch_test.go)、[`wxbridge/desktop_lease_test.go`](../wxbridge/desktop_lease_test.go)、[`wxbridge/desktop_process_lock_test.go`](../wxbridge/desktop_process_lock_test.go) |
@@ -42,8 +43,8 @@
 以下项目仍应留在 [`TODO.md`](../TODO.md) 的 W1、W2、W3 中。
 
 1. 微信账号登录、二维码、重登和登录失效检测没有真实客户端输入。
-2. 窗口枚举、前台激活、遮挡检测、系统缩放和字体主题没有真实桌面读数。
-3. 剪贴板写入、回读、按键发送和聊天气泡滚动没有实机执行。
+2. X11 命令适配器虽然已经有显式 argv 边界，但窗口枚举、前台激活、遮挡检测、系统缩放和字体主题仍没有真实桌面读数。
+3. 剪贴板写入、回读、按键发送和聊天气泡滚动没有实机执行。当前适配器没有开放通用按键入口。
 4. 通知栏、前后台切换、OS 锁接入真实 watcher、崩溃恢复和人工接管没有长期运行样本。
 5. 附件下载中断、微信临时文件、复杂文档正文和压缩包成员安全性没有在真实客户端验证。
 6. `sent` 只代表合成证据满足规则，`unsure` 只代表不确定性被保留下来。两者都不是微信服务器的送达回执。
