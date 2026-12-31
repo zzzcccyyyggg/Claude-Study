@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"wscompute/internal/hostinstall"
 	"wscompute/workspace"
 )
 
@@ -39,6 +40,21 @@ type Observation struct {
 	Report workspace.HostStatusReport `json:"report"`
 }
 
+// TargetPlan is the explicit host-root planning boundary. It carries the
+// fixed execution plan while making it clear that no host action occurred.
+// The target is echoed because this is an explicit local operator request.
+type TargetPlan struct {
+	Action       string                        `json:"action"`
+	OK           bool                          `json:"ok"`
+	Mode         string                        `json:"mode"`
+	Target       string                        `json:"target"`
+	Command      workspace.Command             `json:"command"`
+	Execution    string                        `json:"execution"`
+	HostEffects  string                        `json:"hostEffects"`
+	RequiresRoot bool                          `json:"requiresRoot"`
+	Plan         hostinstall.HostExecutionPlan `json:"plan"`
+}
+
 func writeJSON(w io.Writer, value any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -55,6 +71,45 @@ func fail(w io.Writer, code int, step, message string) int {
 // run accepts only the explicit --offline mode. The real workspace-ctl is a
 // privileged root/systemd program and is deliberately not emulated here.
 func run(argv []string, out io.Writer) int {
+	if len(argv) > 0 && argv[0] == "--plan-target" {
+		if len(argv) < 3 {
+			return fail(out, 2, "目标根计划", "--plan-target 需要绝对目录和工作区子命令")
+		}
+		target := argv[1]
+		commandArgs := argv[2:]
+		if commandArgs[0] == "--" {
+			commandArgs = commandArgs[1:]
+		}
+		if len(commandArgs) == 0 {
+			return fail(out, 2, "目标根计划", "--plan-target 需要工作区子命令")
+		}
+		cmd, err := workspace.ParseCommand(commandArgs)
+		if err != nil {
+			var usage *workspace.UsageError
+			if errors.As(err, &usage) {
+				return fail(out, usage.Code, usage.Step, usage.Message)
+			}
+			return fail(out, 2, "参数校验", "工作区命令无法解析")
+		}
+		plan, err := hostinstall.BuildExecutionPlan(target, cmd)
+		if err != nil {
+			return fail(out, 2, "目标根计划", "目标根目录或主机命令无效")
+		}
+		if err := writeJSON(out, TargetPlan{
+			Action:       "workspace-ctl",
+			OK:           true,
+			Mode:         "offline-target-plan",
+			Target:       plan.Target,
+			Command:      cmd,
+			Execution:    "not-executed",
+			HostEffects:  "none",
+			RequiresRoot: plan.RequiresRoot,
+			Plan:         plan,
+		}); err != nil {
+			return 1
+		}
+		return 0
+	}
 	if len(argv) > 0 && argv[0] == "--observe" {
 		if len(argv) != 2 {
 			return fail(out, 2, "观察主机", "--observe 需要一个绝对目录")

@@ -64,3 +64,11 @@ station -offline-host-upgrade /fixture/old /fixture/new /fixture/image
 ## 显式目标根的执行计划
 
 `internal/hostinstall.BuildExecutionPlan` 接收一个显式绝对目标根和已经解析的 `workspace.Command`，输出固定步骤、是否会改变主机以及是否需要 root。`TargetRoot` 会拒绝当前系统根目录、相对路径、路径穿越和不安全分隔符；在真正执行前可调用 `TargetRoot.Validate`，它逐级 `Lstat` 并拒绝符号链接或非目录。该 API 只生成计划，不运行命令、不调用 systemd、不创建账号、不改网络或挂载。真实平台执行器仍须在一次性 Linux 主机上显式接入并单独核对权限。
+
+命令行也提供同样的无副作用边界
+
+```sh
+go run ./cmd/workspace-ctl --plan-target /fixture/host-root -- set-port ws02 7768
+```
+
+它会输出 `offline-target-plan` JSON 和固定步骤。目标目录可以尚不存在，计划不会创建目录或读取主机。真实执行仍需独立 runner，并继续按 [`TODO.md` 的 H1、H2、H3、H4、S7](../TODO.md#p0-实机联调) 验收。

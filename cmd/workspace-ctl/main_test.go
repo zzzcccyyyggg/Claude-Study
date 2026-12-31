@@ -50,6 +50,45 @@ func TestOfflinePlanKeepsParserDiagnosticsFixed(t *testing.T) {
 	}
 }
 
+func TestTargetPlanUsesExplicitRootWithoutCreatingIt(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "future-root")
+	var out bytes.Buffer
+	if code := run([]string{"--plan-target", target, "--", "set-port", "ws02", "7768"}, &out); code != 0 {
+		t.Fatalf("exit = %d, output %s", code, out.String())
+	}
+	var got TargetPlan
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || got.Mode != "offline-target-plan" || got.Execution != "not-executed" || got.HostEffects != "none" || !got.RequiresRoot || got.Target != target || got.Command.Name != "set-port" || got.Plan.Target != target || len(got.Plan.Steps) != 4 || !got.Plan.MutatesHost {
+		t.Fatalf("target plan = %+v", got)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target was touched: %v", err)
+	}
+}
+
+func TestTargetPlanRejectsInvalidTargetAndMissingCommand(t *testing.T) {
+	for _, argv := range [][]string{
+		{"--plan-target", "relative", "host-status"},
+		{"--plan-target", t.TempDir()},
+		{"--plan-target", t.TempDir(), "--", "unknown"},
+	} {
+		var out bytes.Buffer
+		if code := run(argv, &out); code != 2 {
+			t.Fatalf("argv=%v exit=%d output=%s", argv, code, out.String())
+		}
+		var got Failure
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.OK || got.Code != 2 || got.Message == "" {
+			t.Fatalf("argv=%v failure=%+v", argv, got)
+		}
+	}
+}
+
 func TestObserveReadsExplicitRootWithoutHostEffects(t *testing.T) {
 	root := t.TempDir()
 	name := filepath.Join(root, "etc", "os-release")

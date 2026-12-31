@@ -105,6 +105,7 @@ var hostExecutionSteps = map[string][]string{
 	"destroy":         {"read-host-status", "stop-units", "remove-managed-units", "remove-identity"},
 	"set-port":        {"read-host-status", "validate-workspace", "write-port-config", "reload-systemd"},
 	"set-component":   {"read-host-status", "validate-workspace", "write-component-config", "reload-systemd"},
+	"link":            {"read-host-status", "validate-workspace", "apply-link", "reload-systemd"},
 	"wxbridge-mode":   {"read-host-status", "validate-communication", "write-bridge-mode", "reload-systemd"},
 	"agent":           {"read-host-status", "validate-workspace", "apply-agent-package", "reload-systemd"},
 	"orcalink":        {"read-host-status", "validate-communication", "apply-orca-link", "reload-systemd"},

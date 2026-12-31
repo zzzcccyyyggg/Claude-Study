@@ -42,6 +42,16 @@ go run ./cmd/workspace-ctl --offline compute status ws02
 
 这个入口不能代替原始部署中的 root、systemd、网络命名空间、账号和挂载操作。真实主机控制仍按 [`TODO.md` 的 S7](../TODO.md#s7-原版命令边界与主机控制入口) 进行实机验收。
 
+## 显式目标根的固定执行计划
+
+`workspace-ctl --plan-target ABSOLUTE_ROOT [--] COMMAND ...` 会把同一套工作区命令映射成主机生命周期步骤。它只生成 JSON 计划，不要求目标目录已经存在，不创建目录，也不调用 root、systemd、账号、网络或挂载操作。`--` 可用于清楚分隔计划选项与工作区子命令。
+
+```powershell
+go run ./cmd/workspace-ctl --plan-target C:\\lab\\host-root -- set-port ws02 7768
+```
+
+成功回执会标记 `mode: "offline-target-plan"`、`execution: "not-executed"`、`hostEffects: "none"`，并在 `plan.steps` 中列出固定步骤。目标根必须是明确的绝对路径，路径规范和工作区命令仍按同一解析器校验。这个入口只为后续真实平台 runner 提供可审计计划，不能当作安装或服务已完成。
+
 ## 显式根目录的只读观察
 
 `workspace-ctl --observe ABSOLUTE_ROOT` 只读取调用方指定的根目录，并将可见的 `/etc`、`/proc`、`/run` 和固定软件路径整理成 `HostStatusReport`。它不会默认读取当前电脑的 `/`，不会跟随根目录下的 symlink，不会执行命令，不会调用 systemd，也不会修改账号、网络、挂载或文件。缺失文件会作为未通过的观察项返回，不能把观察结果当成服务已启动或权限已配置。
