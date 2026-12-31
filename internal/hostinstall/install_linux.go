@@ -292,12 +292,23 @@ func (p *Plan) Remove(ctx context.Context, dest string) error {
 	if err = os.Rename(dest, quarantine); err != nil {
 		return err
 	}
-	for i := len(p.Entries) - 1; i >= 0; i-- {
-		if err := os.Remove(filepath.Join(quarantine, p.Entries[i].Path)); err != nil {
+	return removeEntries(ctx, quarantine, p.Entries, os.Remove)
+}
+
+// removeEntries keeps a cancelled removal in quarantine. The callback is
+// injected so the cancellation boundary can be tested without mutating a
+// host filesystem. A live host caller can inspect the quarantine after a
+// cancellation or deletion error and retry only after re-verification.
+func removeEntries(ctx context.Context, root string, entries []Entry, remove func(string) error) error {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := remove(filepath.Join(root, entries[i].Path)); err != nil {
 			return err
 		}
 	}
-	return os.Remove(quarantine)
+	return remove(root)
 }
 
 func (p *Plan) verifyTree(ctx context.Context, dest string) error {

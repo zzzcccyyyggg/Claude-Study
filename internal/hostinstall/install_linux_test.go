@@ -63,6 +63,23 @@ func TestHostInstallRemove(t *testing.T) {
 	}
 }
 
+func TestRemoveEntriesCancellationLeavesQuarantine(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entries := []Entry{{Path: "a", Kind: "file"}, {Path: "b", Kind: "file"}}
+	calls := 0
+	err := removeEntries(ctx, "/quarantine", entries, func(name string) error {
+		calls++
+		if calls == 1 {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("cancellation did not stop quarantine deletion: err=%v calls=%d", err, calls)
+	}
+}
+
 func TestHostInstallRemoveRefusesDrift(t *testing.T) {
 	p, dest := imageFixture(t)
 	if err := p.Install(t.Context(), dest); err != nil {
