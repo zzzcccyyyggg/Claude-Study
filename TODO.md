@@ -1,6 +1,6 @@
 # 待办清单
 
-[首页](README.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
+[首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
 当前基线为 **v0.1.25-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、微信桌面边界审计、可注入 X11 窗口、剪贴板、鼠标和键盘命令适配、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、可选的本地部署身份清单预检、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、显式 `workspace-ctl --plan-target` 与 `--target-root --plan` 计划入口、显式根目录的 `workspace-ctl --observe` 只读主机摘要、主机执行器固定步骤和逆序回滚、固定 `virsh` VM 生命周期边界，以及 guest-root 工具链安装的清单校验、`tar.gz`/`zip`/`tar.xz` 安全解包、staging 原子替换和失败回滚。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec`、`script` 仍保留在助手授权入口。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，身份清单和 SSH 配对材料库也不实现真实 SSH 配对、跨机流或撤权。所有 `workspace-ctl` 计划和观察入口都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
 
