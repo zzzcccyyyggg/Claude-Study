@@ -1,0 +1,24 @@
+# VM 生命周期接线边界
+
+[返回 VM 连接审计](VM-CONNECT-AUDIT.md) · [站端架构](ARCHITECTURE.md) · [待办清单](../TODO.md)
+
+`station.VirshVMRunner` 是一个显式注入的 Linux 主机适配器。它把已安装的虚拟机名称接到固定的 `virsh` 命令，不创建镜像，不修改 libvirt XML，不处理 SSH 配对，也不提供桌面登录。
+
+## 支持的操作
+
+| Go 方法 | 固定命令 | 说明 |
+| --- | --- | --- |
+| `State` | `virsh domstate NAME` | 只接受 `running`、`paused`、`in shutdown`、`shut off` 等固定状态 |
+| `Start` | `virsh start NAME` | 只启动已经存在的虚拟机 |
+| `Stop(..., false)` | `virsh shutdown NAME` | 请求正常关机 |
+| `Stop(..., true)` | `virsh destroy NAME` | 仅由上层确认后的强制关机路径调用 |
+| `Ensure` | `domstate` 后按需 `start` | 运行中不重复启动，暂停、关机中和崩溃状态拒绝隐式恢复 |
+| `WaitStopped` | 重复 `domstate` | 必须传入有限轮询间隔，调用方通过 `context` 取消 |
+
+虚拟机名称限制为 64 个 ASCII 字符，只允许字母、数字、点、下划线和连字符。命令使用 `exec.CommandContext` 参数数组，环境只保留 `LC_ALL=C` 和固定 `PATH`，没有 shell、继承的标准输入或调用方环境。
+
+默认的 `station` 面板和 `vm-agent -replay` 不创建这个 runner。只有主机安装器或专用 Linux 现场接线显式构造 `NewVirshVMRunner` 并把它交给上层生命周期控制器时，才会触碰 `virsh`。当前仓库没有在 Windows 上模拟 `virsh`，也没有把 fake runner 测试当成真实 VM 启停证明。
+
+## 仍需实机验证
+
+真实镜像导入、QEMU/libvirt 安装、VM 内桌面、内存调整、忙碌取消、更新回退、启动失败恢复和 Windows 生命周期仍在 [`TODO.md`](../TODO.md) 的 S2、S6、E4 中。该适配器只补上主机命令的参数和取消边界，不能替代这些验收。
