@@ -6,7 +6,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -351,9 +350,7 @@ func run(args []string) error {
 }
 
 func main() {
-	flag.CommandLine.SetOutput(os.Stderr)
-	flag.Parse()
-	if err := run(flag.Args()); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
