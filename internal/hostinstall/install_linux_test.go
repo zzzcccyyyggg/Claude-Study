@@ -39,6 +39,38 @@ func TestHostInstallFresh(t *testing.T) {
 	}
 }
 
+func TestHostInstallRemove(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Remove(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("image remains: %v", err)
+	}
+	if err := p.Remove(t.Context(), dest); err == nil {
+		t.Fatal("missing image accepted")
+	}
+}
+
+func TestHostInstallRemoveRefusesDrift(t *testing.T) {
+	p, dest := imageFixture(t)
+	if err := p.Install(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "state"), []byte("changed"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Remove(t.Context(), dest); err == nil {
+		t.Fatal("changed image removed")
+	}
+	if _, err := os.Lstat(dest); err != nil {
+		t.Fatal("changed image disappeared", err)
+	}
+}
+
 func TestHostInstallRollback(t *testing.T) {
 	p, dest := imageFixture(t)
 	// Files are populated before any ACL is applied. A duplicate user

@@ -155,6 +155,30 @@ func (p *Plan) Verify(ctx context.Context, dest string) error {
 	return p.verifyTree(ctx, dest)
 }
 
+// Remove deletes a static image only after it still matches the export. This
+// is intended for a freshly installed disposable image. A changed or
+// partially populated tree is left untouched so an operator can inspect it.
+func (p *Plan) Remove(ctx context.Context, dest string) error {
+	if err := p.validate(dest); err != nil {
+		return err
+	}
+	if err := p.verifyTree(ctx, dest); err != nil {
+		return err
+	}
+	for i := len(p.Entries) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(dest, p.Entries[i].Path)); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Remove(dest)
+}
+
 func (p *Plan) verifyTree(ctx context.Context, dest string) error {
 	children := map[string][]Entry{}
 	for _, e := range p.Entries {

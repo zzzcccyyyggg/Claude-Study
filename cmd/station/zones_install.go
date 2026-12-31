@@ -63,6 +63,8 @@ func installHost(ctx context.Context, action, src, dest string, out io.Writer) e
 		err = p.Install(ctx, dest)
 	case "host-verify":
 		err = p.Verify(ctx, dest)
+	case "host-remove":
+		err = p.Remove(ctx, dest)
 	default:
 		return errHostTree
 	}

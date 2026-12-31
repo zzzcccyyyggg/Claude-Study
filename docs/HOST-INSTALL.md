@@ -35,11 +35,13 @@ station -offline-host-export /fixture/store /fixture/source
 station -offline-host-plan /fixture/source
 station -offline-host-install /fixture/source /fixture/image
 station -offline-host-verify /fixture/source /fixture/image
+station -offline-host-remove /fixture/source /fixture/image
 ```
 
 - 输入可用普通导出或 [通信区角色导出](COMM-ROLE.md)。含历史备份须先按[迁移指南](HOST-FILES.md)恢复，保留备份直至所有未决回执已核对。安装清单不会复制 `study/` 的迁移数据。
 - Linux 上源目录及子目录须由当前用户持有，权限为 `0700`，文件为 `0600`。目标须使用独立、规范的绝对路径。安装要求目标不存在，父目录由 root 持有且组和其他人不可写。拒绝链接跳转和源、目标嵌套。
 - 安装先在同一父目录暂存，完成写入、授权和核验后改名发布。普通错误会清理本次暂存目录。核验只读，适用于刚生成的静态目录，运行中产生的额外文件也会被判为变化。
+- `-offline-host-remove` 只接受仍与来源清单完全一致的静态目录。它会先完成同样的只读核验，再按清单逆序删除文件和目录。发现新增文件、篡改、链接或权限变化时保留现场并拒绝删除，来源目录始终不变。
 - `source_sha256` 是来源清单的 SHA-256。报告列出路径和身份，不包含文件正文。请使用自建测试导出，摘要只用于一致性核对。
 
 ## 权限如何分配
