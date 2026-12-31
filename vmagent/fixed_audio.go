@@ -12,11 +12,12 @@ import (
 	"wscompute/station"
 )
 
-var errWave = fileFailure("format", "离线切分仅支持 48 kHz、16 位、单声道或双声道 PCM WAV")
+var errWave = fileFailure("format", "离线切分仅支持 8–192 kHz、16 位、单声道或双声道 PCM WAV")
 
 type waveAudio struct {
 	start, frames int64
 	channels      int
+	sampleRate    int64
 }
 
 func parseWave(in io.ReaderAt, size int64) (a waveAudio, err error) {
@@ -51,10 +52,12 @@ func parseWave(in io.ReaderAt, size int64) (a waveAudio, err error) {
 				return a, errWave
 			}
 			channels := int(le.Uint16(head[2:]))
-			if le.Uint16(head[:]) != 1 || channels < 1 || channels > 2 || le.Uint32(head[4:]) != 48000 || int(le.Uint32(head[8:])) != 48000*channels*2 || int(le.Uint16(head[12:])) != channels*2 || le.Uint16(head[14:]) != 16 {
+			rate := int64(le.Uint32(head[4:]))
+			if le.Uint16(head[:]) != 1 || channels < 1 || channels > 2 || rate < 8000 || rate > 192000 || int64(le.Uint32(head[8:])) != rate*int64(channels)*2 || int(le.Uint16(head[12:])) != channels*2 || le.Uint16(head[14:]) != 16 {
 				return a, errWave
 			}
 			a.channels = channels
+			a.sampleRate = rate
 		case "data":
 			if a.start != 0 || n == 0 {
 				return a, errWave
@@ -64,13 +67,17 @@ func parseWave(in io.ReaderAt, size int64) (a waveAudio, err error) {
 		}
 		pos += n + n%2
 	}
-	if pos != size || a.start == 0 || a.channels == 0 || dataSize%int64(a.channels*2) != 0 {
+	if pos != size || a.start == 0 || a.channels == 0 || a.sampleRate == 0 || dataSize%int64(a.channels*2) != 0 {
 		return a, errWave
 	}
 	a.frames = dataSize / int64(a.channels*2)
 	return a, nil
 }
-func waveHeader(frames int64) []byte {
+func waveHeader(frames int64, sampleRates ...int64) []byte {
+	rate := int64(48000)
+	if len(sampleRates) > 0 && sampleRates[0] > 0 {
+		rate = sampleRates[0]
+	}
 	b := make([]byte, 44)
 	le := binary.LittleEndian
 	copy(b, "RIFF")
@@ -79,8 +86,8 @@ func waveHeader(frames int64) []byte {
 	le.PutUint32(b[16:], 16)
 	le.PutUint16(b[20:], 1)
 	le.PutUint16(b[22:], 2)
-	le.PutUint32(b[24:], 48000)
-	le.PutUint32(b[28:], 192000)
+	le.PutUint32(b[24:], uint32(rate))
+	le.PutUint32(b[28:], uint32(rate*4))
 	le.PutUint16(b[32:], 4)
 	le.PutUint16(b[34:], 16)
 	copy(b[36:], "data")
@@ -88,7 +95,11 @@ func waveHeader(frames int64) []byte {
 	return b
 }
 func (a waveAudio) write(ctx context.Context, fd *os.File, dst io.Writer, begin, end int64) error {
-	if _, e := dst.Write(waveHeader(end - begin)); e != nil {
+	rate := a.sampleRate
+	if rate == 0 {
+		rate = 48000
+	}
+	if _, e := dst.Write(waveHeader(end-begin, rate)); e != nil {
 		return e
 	}
 	width := int64(a.channels * 2)
@@ -116,6 +127,31 @@ func (a waveAudio) write(ctx context.Context, fd *os.File, dst io.Writer, begin,
 	}
 	return nil
 }
+
+// waveCutFrames converts the client-facing 48 kHz frame cuts back to
+// milliseconds and then into source-rate frame positions. SplitCutFrames
+// deliberately uses integer milliseconds, so floor conversion preserves that
+// contract for rates which do not divide evenly into one thousand.
+func waveCutFrames(cuts []int64, sampleRate int64) ([]int64, error) {
+	if len(cuts) == 0 || sampleRate < 8000 || sampleRate > 192000 {
+		return nil, errWave
+	}
+	out := make([]int64, len(cuts))
+	prev := int64(0)
+	for i, cut := range cuts {
+		if cut <= 0 || cut%48 != 0 {
+			return nil, errFolderRequest
+		}
+		ms := cut / 48
+		frames := ms * sampleRate / 1000
+		if frames <= prev {
+			return nil, errFolderRequest
+		}
+		out[i] = frames
+		prev = frames
+	}
+	return out, nil
+}
 func (f *FolderService) splitWave(ctx context.Context, id string, q station.TaskRequest) (out station.TaskResult, err error) {
 	cuts, e := station.SplitCutFrames(q.Args[1:])
 	if e != nil {
@@ -134,13 +170,21 @@ func (f *FolderService) splitWave(ctx context.Context, id string, q station.Task
 }
 func (f *FolderService) packageAudio(ctx context.Context, id string, in *os.File, st os.FileInfo, a waveAudio, cuts []int64) (station.TaskResult, error) {
 	var out station.TaskResult
-	if cuts[len(cuts)-1] >= a.frames {
+	rate := a.sampleRate
+	if rate == 0 {
+		rate = 48000
+	}
+	converted, e := waveCutFrames(cuts, rate)
+	if e != nil {
+		return out, e
+	}
+	if converted[len(converted)-1] >= a.frames {
 		return out, fileFailure("bounds", "切点必须早于音轨结尾")
 	}
 	return f.stageResult(ctx, "成果/split-"+id+".zip", 2<<30, func(w io.Writer) error {
 		z := zip.NewWriter(w)
 		start := int64(0)
-		for i, end := range append(cuts, a.frames) {
+		for i, end := range append(converted, a.frames) {
 			member, e := z.Create(fmt.Sprintf("%02d.wav", i+1))
 			if e != nil {
 				return e
