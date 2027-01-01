@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -144,6 +145,73 @@ func TestGuestToolchainStartReturnsAck(t *testing.T) {
 	q.ID = "../other"
 	guestCall(t, g, "toolchain.start", q, "bad_request")
 }
+
+type blockingToolRunner struct {
+	started chan struct{}
+}
+
+func (r blockingToolRunner) InstallArchive(ctx context.Context, _ *os.Root, _ vmproto.ToolchainPin) error {
+	close(r.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (r blockingToolRunner) InstallApt(ctx context.Context, _ []string) error {
+	close(r.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestGuestToolchainCancellationReleasesGuestLock(t *testing.T) {
+	j := testJobs(t)
+	g := j.AttachGuest()
+	defer g.Close()
+	configure(t, g)
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) == 0 {
+		t.Fatal(err)
+	}
+	runner := blockingToolRunner{started: make(chan struct{})}
+	j.SetToolchainRunner(runner)
+	q := vmproto.ToolchainStart{ID: "vm-cancel", ToolchainRequest: vmproto.ToolchainRequest{Op: "add", Tool: pins[0].ID, SHA256: pins[0].SHA256}}
+	m, err := vmproto.NewMsg("toolchain.start", 48, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, e := g.Handle(context.Background(), m)
+		done <- e
+	}()
+	select {
+	case <-runner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolchain runner did not start")
+	}
+	closed := make(chan struct{})
+	go func() {
+		g.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest close blocked behind toolchain runner")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolchain request did not finish after guest close")
+	}
+	text, exit := readAll(t, j, q.ID)
+	if exit.Code == 0 || !strings.Contains(text, "工具包安装失败") {
+		t.Fatalf("text=%q exit=%+v", text, exit)
+	}
+}
+
 func TestGuestReplacementReleasesProject(t *testing.T) {
 	j := testJobs(t)
 	g := j.AttachGuest()

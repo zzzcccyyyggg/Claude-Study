@@ -141,6 +141,12 @@ func (j *LocalJobs) tools(q vmproto.ToolchainRequest) (string, int) {
 }
 
 func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner, q vmproto.ToolchainRequest) (string, int) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "工具链操作已取消", 1
+	}
 	r, e := j.toolDir()
 	if e != nil {
 		return "工具链记录不可用", 1
@@ -185,6 +191,9 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		if err := runner.InstallArchive(ctx, r, pins[pinIndex]); err != nil {
 			return "工具包安装失败: " + err.Error(), 1
 		}
+		if err := ctx.Err(); err != nil {
+			return "工具链操作已取消", 1
+		}
 		if idx >= 0 {
 			t.Tools[idx] = archiveToolReceipt{ID: q.Tool, Version: pins[pinIndex].Version, SHA256: q.SHA256}
 		} else {
@@ -210,6 +219,9 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		if err := runner.InstallApt(ctx, missing); err != nil {
 			return "系统包安装失败: " + err.Error(), 1
 		}
+		if err := ctx.Err(); err != nil {
+			return "工具链操作已取消", 1
+		}
 		t.Apt.Packages = append(t.Apt.Packages, missing...)
 		if saveReceipts(r, t) != nil {
 			return "记录未能更新", 1
@@ -222,7 +234,17 @@ func (j *LocalJobs) toolchain(q vmproto.ToolchainRequest) (proto.ActiveJob, erro
 	return j.toolchainStart("vm-"+strings.ToLower(rand.Text()[:26]), q)
 }
 func (j *LocalJobs) toolchainStart(id string, q vmproto.ToolchainRequest) (proto.ActiveJob, error) {
+	return j.toolchainStartContext(context.Background(), id, q)
+}
+
+func (j *LocalJobs) toolchainStartContext(ctx context.Context, id string, q vmproto.ToolchainRequest) (proto.ActiveJob, error) {
 	var job proto.ActiveJob
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return job, err
+	}
 	if (vmproto.ExecRead{ID: id}).Validate() != nil || q.Validate() != nil {
 		return job, fileFailure("bad_request", "工具链版本、校验值或系统包参数不匹配")
 	}
@@ -247,7 +269,7 @@ func (j *LocalJobs) toolchainStart(id string, q vmproto.ToolchainRequest) (proto
 	runner := j.toolRunner
 	j.mu.Unlock()
 	j.toolMu.Lock()
-	text, code := j.toolsWithRunner(context.Background(), runner, q)
+	text, code := j.toolsWithRunner(ctx, runner, q)
 	j.toolMu.Unlock()
 	j.mu.Lock()
 	defer j.mu.Unlock()

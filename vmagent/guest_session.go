@@ -111,7 +111,12 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 		defer cancel()
 		return j.history.Read(call, q)
 	}
-	defer j.guestMu.Unlock()
+	released := false
+	defer func() {
+		if !released {
+			j.guestMu.Unlock()
+		}
+	}()
 	switch m.T {
 	case "setup":
 		// The agent clears ready before decoding replacement settings. Invalid
@@ -181,7 +186,13 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 		if m.Decode(&q) != nil || (vmproto.ExecRead{ID: q.ID}).Validate() != nil || q.Validate() != nil {
 			return bad("invalid toolchain request")
 		}
-		return j.toolchainStart(q.ID, q.ToolchainRequest)
+		call, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(g.life, cancel)
+		j.guestMu.Unlock()
+		released = true
+		defer stop()
+		defer cancel()
+		return j.toolchainStartContext(call, q.ID, q.ToolchainRequest)
 	}
 	var q vmproto.ToolInventoryQuery
 	if m.T == "toolchain.inventory" && (m.Decode(&q) != nil || len(q.After) > 140) {
