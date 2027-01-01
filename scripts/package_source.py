@@ -408,7 +408,7 @@ def sources(directory):
             raise SystemExit(f"Unexpected path {name}")
         top = rel.parts[0]
         if stat.S_ISDIR(info.st_mode):
-            if name in XIMAGE_DIRS or top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "scripts/testdata", "scripts/testdata/orca"}:
+            if name in XIMAGE_DIRS or top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "recovered", "recovered/workspace-mgr", "scripts/testdata", "scripts/testdata/orca"}:
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):
@@ -422,7 +422,8 @@ def sources(directory):
                 continue
             doc = top == "docs" and path.suffix == ".md"
             go = top in GO_DIRS and path.suffix == ".go" and not name.startswith("vmproto/catalog/")
-            if name in ALLOWED or doc or go:
+            recovered = top == "recovered" and path.suffix in {".py", ".md"}
+            if name in ALLOWED or doc or go or recovered:
                 yield name
                 continue
         raise SystemExit(f"Unexpected entry {name}")
