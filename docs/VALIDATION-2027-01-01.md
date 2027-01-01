@@ -71,7 +71,8 @@ Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对�
 本轮静态复核还确认原 `configureToolFiles` 的两个用户目录相对路径是
 `.m2/settings.xml` 与 `.gradle/gradle.properties`。仓库的
 `vmagent.ToolProxyFiles.HomeFileSet` 已覆盖这两个路径。环境文件和 APT 配置的
-绝对落点仍由原始 guest setup 选择，复原代码不会在默认启动中写入它们。
+绝对落点仍由原始 guest setup 选择，复原代码不会在默认启动中写入它们。Maven
+配置按二进制证据生成 `wscompute-http` 与 `wscompute-https` 两个代理条目。
 
 ### pc-agent QEMU 现场边界
 
