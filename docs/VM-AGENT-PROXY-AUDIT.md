@@ -43,6 +43,8 @@ Agent.streamTCP
 - `proxyListener.Accept` 调用底层 listener 的接受方法，成功后构造 `proxyClient`，并把 listener 的并发槽和 idle 配置传入客户端生命周期。
 - `proxyTarget` 对 `CONNECT` 请求和 HTTP URL 请求分别取出目标。HTTP 分支要求无用户信息、无查询、无片段，并对方括号 IPv6 主机做单独处理。
 
+同一段 `StartProxy` 还初始化了 HTTP server 的几个固定字段。IDA 反汇编能直接读出 `ReadHeaderTimeout=10s`、`IdleTimeout=30s` 和 `MaxHeaderBytes=32768`。关闭路径使用约 600 秒的优雅停止上下文。`proxyClient.Read` 和 `Write` 只有在底层返回正字节数时更新时间戳，`Close` 先关闭底层连接，再调用一次性槽位释放回调。
+
 这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
 
 ## 当前仓库的边界
