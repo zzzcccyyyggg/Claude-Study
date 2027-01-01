@@ -31,6 +31,20 @@ Agent.streamTCP
 `notes/vm-agent-linux-amd64.reading.json` 对 `proxyRequest` 的记录是“客机请求侧”，对
 `streamTCP` 的记录是“客机侧 TCP 流，可见确认、拒绝与转发”。这些材料能证明存在多路复用流、目标解析和 TCP relay，不能单独证明允许的目标地址、端口清单、连接超时、空闲回收或撤权时序。
 
+## 已复核的监听证据
+
+对电脑端样本 `vm-agent-installed.elf`（SHA-256
+`187ec6eb33b6f85371c5b75d4effefee4e0ea1a1beda59c2091c8b84f25485f0`）按 `names.json`
+中的虚拟地址重新反汇编后，`Agent.StartProxy` 直接构造了 IPv4 loopback 地址和端口字段。
+
+- 地址字段写入 `0x0100007f`，对应 `127.0.0.1`。
+- 端口字段写入 `0x0c38`，对应 `3128`。
+- 随后调用网络监听路径，并把返回的 TCP listener 交给 `proxyListener`。
+- `proxyListener.Accept` 调用底层 listener 的接受方法，成功后构造 `proxyClient`，并把 listener 的并发槽和 idle 配置传入客户端生命周期。
+- `proxyTarget` 对 `CONNECT` 请求和 HTTP URL 请求分别取出目标。HTTP 分支要求无用户信息、无查询、无片段，并对方括号 IPv6 主机做单独处理。
+
+这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
+
 ## 当前仓库的边界
 
 - `vmagent` 不启动 live proxy、TCP listener 或 `net.Dial` 转发。默认 guest session 也明确不设置主机代理。
