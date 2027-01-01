@@ -153,7 +153,7 @@ func TestLocalSlotChunkOutputBeforeGet(t *testing.T) {
 	for _, size := range []int64{-1, station.InlineBytes + 124, gate.LocalAttachmentLimit + 1} {
 		v := labTask{ID: "test", Task: "ZIP打包", State: "done"}
 		result := station.JobInfo{ID: v.ID, Task: v.Task, State: v.State}
-		result.Output = &station.OutputFile{Path: "成果/样本-test.zip", Bytes: size}
+		result.Output = &station.OutputFile{Path: "成果/packed-test.zip", Bytes: size}
 		job, err := s.collectFixed(ctx, v, result, slotJobCheck{task: v.Task})
 		if err == nil || job.File != nil || s.seq != 0 || len(job.Trace) != 0 {
 			t.Fatal(size, job.Trace, err)

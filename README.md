@@ -1,14 +1,14 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.68-offline**　[本轮变化](docs/RELEASE-0.1.68.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.68.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.69-offline**　[本轮变化](docs/RELEASE-0.1.69.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.69.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
-可以从[第 84 组群任务](docs/WECHAT-GROUP-WAITING.md#第-84-组群任务)看三个区怎样协作。群成员发起请求，隔离区调度二号站自检。两次迁移后，主控收到等待提示，原群收到最终答复。要看附件交付，可接着试[第 83 组明细复核](docs/WECHAT-ANSWER.md#第-83-组明细复核)。
+从[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)可以跟一份文件走完全程。隔离区列出四套工作区的文件通道，演示脚本只选出乙区的两行。乙区私聊提交 CSV，工作区重启后一号算力站完成打包，原来的会话可以领取。甲区开通自己的文件通道后也领不到这份 ZIP。
 
-本版还支持[资源与功能配置一起导入](docs/WORKSPACE-INSTALLED-PROFILE.md)、[恢复未发布的站点备注](docs/WORKSPACE-REPUBLISH.md)和[校验普通上传的续传记录](docs/VM-UPLOAD-RESUME.md)。
+本版还补了[电脑端任务回执](docs/PC-TASK-OUTPUT.md)、[直连虚拟机的排队数](docs/VM-AGENT-QUEUE.md)，并验证了[通信区写入期间进程中止后的恢复](docs/WECHAT-SESSION-INTERRUPT.md)。[上一版群任务](docs/WECHAT-GROUP-WAITING.md#第-84-组群任务)展示二号站自检后，主控和群成员各自收到什么。
 
 ## 哪些来自原版
 
@@ -56,7 +56,7 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 84 组，6,493 次交互，348 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 85 组，6,565 次交互，353 个外层会话 |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 核对文件、关机与桌面命令 | `python -I -B -X utf8 scripts/pc_vm_compare.py` | [95 组原版 VM 命令](docs/PC-VM-FILE.md)与合成回复对照 |
 | 核对多站连接与端口登记 | `python -I -B -X utf8 scripts/pc_routing_compare.py` | [115 组路由和回执](docs/PC-ROUTING.md)，其中两处纠正报错站号 |

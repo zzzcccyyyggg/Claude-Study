@@ -13,11 +13,10 @@ import (
 )
 
 // Keep terminal observations separate from the short, private reply offered
-// to the chat. Archive tasks share the same transcript and opt-in history
-// field. Old journals without observations retain their original rows.
-type tableReceipt struct {
+// to the chat. Old journals without observations retain their original rows.
+type taskReceipt struct {
 	TransferLimited bool                     `json:"transfer_limited,omitempty"`
-	Progress        []tableProgress          `json:"progress"`
+	Progress        []taskProgress           `json:"progress"`
 	CSV             *station.CSVOverview     `json:"csv,omitempty"`
 	Stats           *station.CSVStats        `json:"stats,omitempty"`
 	Query           *station.CSVQuery        `json:"query,omitempty"`
@@ -25,11 +24,44 @@ type tableReceipt struct {
 	Output          *station.OutputFile      `json:"output,omitempty"`
 	Checksum        *station.ArchiveDigest   `json:"checksum,omitempty"`
 	Unpacked        *station.UnpackedArchive `json:"unpacked,omitempty"`
+	Video           *station.VideoInfo       `json:"video,omitempty"`
+	Frame           *station.VideoFrame      `json:"frame,omitempty"`
+	Loudness        *station.LoudnessResult  `json:"loudness,omitempty"`
 }
-type tableProgress struct {
+type taskProgress struct {
+	Repeat  int    `json:"repeat,omitempty"` // Additional identical pending observations in revision 40.
 	State   string `json:"state"`
 	Step    string `json:"step,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+// The poll trace still records every accepted request. Only adjacent,
+// identical pending lines share storage so slow tasks do not exhaust the
+// observation budget while printing one line of progress.
+func mergeProgress(dst, more []taskProgress) []taskProgress {
+	for _, p := range more {
+		if n := len(dst); n != 0 && p.Repeat == 0 && slotJobPending(p.State) {
+			last := &dst[n-1]
+			if last.State == p.State && last.Step == p.Step && last.Message == p.Message {
+				last.Repeat++
+				continue
+			}
+		}
+		dst = append(dst, p)
+	}
+	return dst
+}
+
+// Subtract from the actual trace length so an invalid repetition count
+// cannot overflow or force a replay loop based on untrusted metadata.
+func matchesProgress(progress []taskProgress, requests int) bool {
+	for _, p := range progress {
+		if p.Repeat < 0 || p.Repeat >= requests || p.Repeat > 0 && !slotJobPending(p.State) {
+			return false
+		}
+		requests -= p.Repeat + 1
+	}
+	return requests == 0
 }
 
 func tableTask(name string) bool {
@@ -159,7 +191,7 @@ func limitTablePreview(q *station.CSVQuery, envelope any) (*station.CSVQuery, *t
 	return nil, &tableCounts{Rows: q.Rows, Columns: len(q.Columns)}
 }
 
-func (r *tableReceipt) limitPreview() {
+func (r *taskReceipt) limitPreview() {
 	if r != nil && r.Counts == nil {
 		r.Query, r.Counts = limitTablePreview(r.Query, r)
 	}
@@ -187,7 +219,13 @@ func tableQuery(q *station.CSVQuery) (string, bool) {
 	return b.String(), true
 }
 
-func (r *tableReceipt) summary(j labTask) (string, bool) {
+func (r *taskReceipt) summary(j labTask) (string, bool) {
+	if !tableTask(j.Task) && !archiveTask(j.Task) {
+		return r.mediaSummary(j)
+	}
+	if r.Video != nil || r.Frame != nil || r.Loudness != nil {
+		return "", false
+	}
 	done := j.State == "done"
 	if (r.CSV != nil) != (done && j.Task == "表格概览") || (r.Stats != nil) != (done && j.Task == "表格统计") ||
 		(r.Query != nil || r.Counts != nil) != (done && j.Task == "表格查询") ||
@@ -221,8 +259,7 @@ func (r *tableReceipt) summary(j labTask) (string, bool) {
 	f := r.Output
 	// The CLI can describe a file larger than this lab can download.
 	// The transfer itself still uses the local attachment limit.
-	prefix, ext, ok := strings.Cut(nativeFixedOutput[j.Task], ".")
-	if f == nil || !ok || f.Bytes <= 0 || f.Bytes >= 4<<30 || f.Path != "成果/"+prefix+"-"+j.ID+"."+ext {
+	if f == nil || f.Bytes <= 0 || f.Bytes >= 4<<30 || !station.FixedOutputFormat(j.Task).Matches(j.ID, f.Path) {
 		return "", false
 	}
 	out := fmt.Sprintf("%s：%s\n大小：%s", outputLabel(j.Task), f.Path, pcSize(float64(f.Bytes)))
@@ -238,15 +275,15 @@ func (r *tableReceipt) summary(j labTask) (string, bool) {
 	return out, true
 }
 
-func (r *tableReceipt) stdout(j labTask) (string, bool) {
-	if r == nil || !tableTask(j.Task) && !archiveTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || len(r.Progress) == 0 ||
+func (r *taskReceipt) stdout(j labTask) (string, bool) {
+	if r == nil || !validSlotJob(j.ID, j.Task, j.State) || len(r.Progress) == 0 ||
 		r.Progress[len(r.Progress)-1].State != j.State {
 		return "", false
 	}
-	// Archives have no preview. Keep their trace inside the standard
+	// Non-table results have no preview. Keep their trace inside the standard
 	// observation allowance, leaving room for station metadata and requests.
 	limit := station.InlineBytes
-	if archiveTask(j.Task) {
+	if !tableTask(j.Task) {
 		limit = 32 << 10
 	}
 	if raw := nativeJSON(r); len(raw) > limit || restrictedJSON(raw) {
@@ -272,7 +309,7 @@ func (r *tableReceipt) stdout(j labTask) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
-func (p tableProgress) line(j labTask) (string, bool) {
+func (p taskProgress) line(j labTask) (string, bool) {
 	label := pcExecState(p.State)
 	if label == "" || utf8.RuneCountInString(p.Step) > 120 || utf8.RuneCountInString(p.Message) > 300 ||
 		pcVisible(p.Step) != p.Step || pcVisible(p.Message) != p.Message {
@@ -288,31 +325,23 @@ func (p tableProgress) line(j labTask) (string, bool) {
 	return line, true
 }
 
-func terminalObservation(info station.JobInfo) tableReceipt {
+func terminalObservation(info station.JobInfo) taskReceipt {
 	visible := func(s string, n int) string {
 		r := []rune(pcVisible(s))
 		return string(r[:min(len(r), n)])
 	}
-	return tableReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Checksum: info.Checksum, Unpacked: info.Unpacked,
-		Progress: []tableProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
+	return taskReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Video: info.Video, Frame: info.Frame, Loudness: info.Loudness, Checksum: info.Checksum, Unpacked: info.Unpacked,
+		Progress: []taskProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
 }
 
-func tableObservation(info station.JobInfo) *tableReceipt {
-	if !tableTask(info.Task) && !archiveTask(info.Task) {
-		return nil
-	}
-	r := terminalObservation(info)
-	return &r
-}
-
-func (j labTask) tableFailure() bool {
-	return j.Table != nil && (j.State == "failed" || j.State == "cancelled")
+func (j labTask) taskFailure() bool {
+	return j.Receipt != nil && (j.State == "failed" || j.State == "cancelled")
 }
 
 // One observation follows each run or wait request. Uploads and downloads
 // only move bytes and must not introduce terminal status lines.
-func (j labTask) tableOutput(out row, background bool) bool {
-	r := j.Table
+func (j labTask) taskOutput(out row, background bool) bool {
+	r := j.Receipt
 	if r == nil {
 		return true
 	}
@@ -326,7 +355,7 @@ func (j labTask) tableOutput(out row, background bool) bool {
 			n++
 		}
 	}
-	if n != len(r.Progress) {
+	if !matchesProgress(r.Progress, n) {
 		return false
 	}
 	if r.TransferLimited {
@@ -352,17 +381,30 @@ func (j labTask) tableOutput(out row, background bool) bool {
 			expected = fmt.Sprintf("表格共 %d 行，%d 列。", r.CSV.Rows, len(r.CSV.Columns))
 		case r.Stats != nil:
 			expected = fmt.Sprintf("统计完成，共 %d 行，%d 列。", r.Stats.Rows, len(r.Stats.Columns))
-		case r.Output != nil:
+		case r.Video != nil:
+			expected = fmt.Sprintf("视频 %d × %d，时长 %d 毫秒。", r.Video.Width, r.Video.Height, r.Video.DurationMS)
+		case r.Output != nil || r.Frame != nil:
 			f := r.Output
-			if j.File == nil || !validDeferredOutput(j.ID, j.Task, *f) || j.File.Name != path.Base(f.Path) || int64(len(j.File.Data)) != f.Bytes {
+			if f == nil {
+				f = &station.OutputFile{Path: r.Frame.Path, Bytes: -1}
+			}
+			if j.File == nil || !validDeferredOutput(j.ID, j.Task, *f) || j.File.Name != path.Base(f.Path) {
 				return false
 			}
-			expected = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", j.Task, f.Bytes)
+			size := int64(len(j.File.Data))
+			if f.Bytes != -1 && size != f.Bytes || f.Bytes == -1 && (size == 0 || size > station.InlineBytes) {
+				return false
+			}
+			expected = fmt.Sprintf("%s已完成，生成 %d 字节的文件。", j.Task, size)
+		case j.Task == "工具自检":
+			expected = "工具自检已完成。"
+		case j.Task == "自检":
+			expected = "算力站自检已完成。"
 		}
-		if j.Text != expected || (j.File != nil) != (r.Output != nil) {
+		if j.Text != expected || (j.File != nil) != (r.Output != nil || r.Frame != nil) {
 			return false
 		}
-	} else if !j.tableFailure() || j.Text != "" || j.File != nil {
+	} else if !j.taskFailure() || j.Text != "" || j.File != nil {
 		return false
 	}
 	if out != nil {
@@ -375,7 +417,9 @@ func (j labTask) tableOutput(out row, background bool) bool {
 			out["sha256"], out["size"] = r.Checksum.SHA256, r.Checksum.Bytes
 		case r.Unpacked != nil:
 			out["path"], out["files"], out["size"] = r.Unpacked.Path, r.Unpacked.Files, r.Unpacked.Bytes
-		case j.Task == "ZIP打包" && r.Output != nil:
+		case r.Frame != nil:
+			out["path"] = r.Frame.Path
+		case !tableTask(j.Task) && r.Output != nil:
 			out["path"], out["size"] = r.Output.Path, r.Output.Bytes
 		}
 		if !background && j.State != "done" {

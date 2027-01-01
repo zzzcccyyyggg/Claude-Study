@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.68-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.68.md)和[复测记录](docs/VALIDATION-0.1.68.md)。
+当前基线为 **v0.1.69-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.69.md)和[复测记录](docs/VALIDATION-0.1.69.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 
@@ -23,18 +23,22 @@
 
 详细验收条件仍按下面的 P0、P1、P2 顺序维护。发现新的缺口时，先归入这张表，再补到对应编号，避免未完成事项散落在各文档中。
 
-## 下一轮离线对照
+## 下一步核验
 
-- [ ] 对照 `pc run`、`wait` 的文件校验、ZIP 打包与解包结果。核对前台收取、后台立即结束、JSON 输出和不完整的结果。
-- [ ] 给普通工作区副本补只读 `files-list`，仅列出从清单确定的通道字段。核对空目录清单、自定义用户名、已销毁记录及带索引的副本。
-- [ ] 比较电脑端没有安装算力功能和网关暂时离线的提示，分别核对普通输出和 JSON。
-- [ ] 将通信区写入中断、会话提交期间进程中断和真实断电分开验收。已验证同名文件拒绝、7 字节限制下的部分写入和历史回退。仍需专用环境复核实际磁盘耗尽与掉电。
+- [ ] 在可重置环境分别观测通信区磁盘空间耗尽、真实掉电和重启，核对收件去重及待确认答复。当前只测了文件大小限制、局部写入和[进程中止](docs/WECHAT-SESSION-INTERRUPT.md)。
+- [ ] 取同一测试工作区的[静态文件通道清单](docs/WORKSPACE-FILES-LIST.md)与实际安装、开关、权限、连接结果逐项核对。确认配属变化后旧联系人和错误窗口都不能领取。
+- [ ] 在专用测试电脑验证任务排队与取消的实时显示。对照直连和经由站端的排队数，确认初始值是否包含新接收的任务。逐类核验原版工具产生的文件和回执，保留超限与失败用例。
 
 ## 代理生命周期补充
 
 已验证 `StartProxyHTTP` 的本地监听、超时、请求头限制与关闭，`proxyListener` 的槽位归还和空闲回收，以及 `ProxyStream` 的注入式转发。原始 `CONNECT` 从 `RequestURI` 读取目标，普通 HTTP 允许查询串并拒绝用户信息、不透明 URL 和片段。仍需验证真实授权、撤权后活动连接关闭次序、槽位容量及上游取消来源。见[目标解析](docs/VM-PROXY-TARGET.md)和[代理审计](docs/VM-AGENT-PROXY-AUDIT.md)。
 
 ## 已完成的离线基线
+
+- [x] [第 85 组](docs/WORKSPACE-FILES-DELIVERY.md)从带索引的副本选出乙区两行清单，模拟私聊提交并领取 ZIP，验证甲区及错误窗口不能领取。
+- [x] [静态文件通道](docs/WORKSPACE-FILES-LIST.md)覆盖空目录、自定义用户、已销毁记录、链接和索引副本。查询不修改目录。
+- [x] [命令和成果](docs/PC-TASK-OUTPUT.md)区分目录缺失和暂时离线。校验、ZIP、表格等在前台、后台和延后领取路径核对回执。另测限速后等待、重复进度、旧会话及[直连 VM 排队数](docs/VM-AGENT-QUEUE.md)。
+- [x] [通信区进程中止](docs/WECHAT-SESSION-INTERRUPT.md)在收件改名前、确认提交后分别中断并重开，验证重试和重复确认行为。
 
 - [x] [群等待提示](docs/WECHAT-GROUP-WAITING.md#第-84-组群任务)连续迁移两次，提示和最终答复各自归属于原主控及原群。更换主控或撤销成员后不能改投。
 - [x] [资源与功能](docs/WORKSPACE-INSTALLED-PROFILE.md)共 23 组配置核对，含 6 组导入、导出与重开。预留端口和零值分别保存，旧版历史沿用旧读取逻辑。
@@ -61,7 +65,7 @@
 
 - [x] [原始部署归档](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md)按 129 个文件核对，并单独检查 84 份 Python 语法。
 - [x] [隔离区副本管理](docs/ISOLATION-PARITY.md)读写指定目录中的清单和组件状态，异常写入可回退。单独刷新通信名单与原函数连续六轮对照。[微信与助手](docs/WECHAT-PARITY.md)完成 124 组明文对照，含旧快照回放、问题回显、已确认请求恢复和收件人撤销。
-- [x] [pc 命令](docs/PC-SOURCE-PARITY.md)通过 237 组直接对照及 4 组全局 JSON 扩展检查。另有 [95 组 VM 命令](docs/PC-VM-FILE.md)覆盖文件、关机与桌面回环地址。电脑端[控制面](docs/COMPUTE-STATION-CLI.md)对比两份程序的状态与退出结果。
+- [x] [pc 命令](docs/PC-SOURCE-PARITY.md)通过 333 组直接对照及 4 组全局 JSON 扩展检查。另有 [95 组 VM 命令](docs/PC-VM-FILE.md)覆盖文件、关机与桌面回环地址。电脑端[控制面](docs/COMPUTE-STATION-CLI.md)对比两份程序的状态与退出结果。
 - [x] [断网五进程联调](docs/PC-AGENT-LAB.md)验证非 root 的实际常驻连接、网关重启后重连、任务与环境转发、端口清空及 PID 锁释放。[三站常驻](docs/PC-AGENT-KEEP.md)补测晚加入和单站独立重连。
 - [x] [VM 工具配置](docs/VM-TOOL-PROXIES.md)对照原版和复原程序的文件字节、返回位及重复执行，另有 [APT](docs/VM-AGENT-APT.md)、[归档](docs/VM-TOOL-ARCHIVES.md)和[链接](docs/VM-ARCHIVE-LINKS.md)的合成验证。
 - [x] [直接传输](docs/PC-TRANSFER.md)完成 8 GiB 的本机实盘往返和四次进程中断。[原客户端交换续传](docs/PC-TRANSFER-LAB.md)确认同一份下载记录能双向复用。

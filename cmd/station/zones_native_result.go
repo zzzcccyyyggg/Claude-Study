@@ -70,33 +70,24 @@ func summaryNumbers(text, format string, numbers ...*int64) bool {
 	return fmt.Sprintf(format, args...) == text
 }
 
-// Match the output names of the fixed workers. Selected ZIP members
-// retain the caller's chosen basename and are checked separately.
-var nativeFixedOutput = map[string]string{
-	"ZIP打包": "packed.zip", "表格查询": "query.csv", "表格转Excel": "sheet.xlsx",
-	"视频抽帧": "frame.png", "视频截取": "clip.mp4", "视频转码": "convert.mp4", "视频预览": "preview.mp4",
-	"视频缩略图": "thumbs.jpg", "提取音频": "audio.m4a", "视频拼接": "joined.mp4",
-	"按剪辑单渲染": "edit.mp4", "加字幕": "subtitle.mp4", "音频切分": "split.zip",
-	"文档转Word": "doc.docx", "文档转PDF": "doc.pdf", "PDF合并": "merged.pdf",
-	"PDF拆分": "pages.pdf", "PDF转图片": "pdf-images.zip", "字幕直显": "burned.mp4",
-	"语音转文字": "transcript.txt", "OCR文字识别": "ocr.txt", "图片放大": "upscale.png",
+// Frame results use their own protocol field. Include them when checking
+// a finished station filename, but not in the pc output-object table.
+func nativeOutputFormat(task string) station.OutputFormat {
+	if task == "视频抽帧" {
+		return station.OutputFormat{Label: "图片", Prefix: "frame", Extension: "png"}
+	}
+	return station.FixedOutputFormat(task)
 }
 
+// An unpacked member belongs to its original directory receipt. Other
+// result names must carry a known task prefix and a valid job ID.
 func validNativeOutputName(task, name string) bool {
 	if task == "ZIP解包" {
 		return true
 	}
-	ext := path.Ext(name)
-	pattern := nativeFixedOutput[task]
-	switch {
-	case isPCImageTask(task) && (ext == ".png" || ext == ".jpg"):
-		pattern = "image" + ext
-	case task == "响度统一" && (ext == ".m4a" || ext == ".mp4"):
-		pattern = "loudness" + ext
-	}
-	prefix, _, ok := strings.Cut(pattern, ".")
-	id, match := strings.CutPrefix(strings.TrimSuffix(name, ext), prefix+"-")
-	return ok && match && path.Ext(pattern) == ext && validSlotJob(id, task, "done")
+	spec := nativeOutputFormat(task)
+	id, ok := strings.CutPrefix(strings.TrimSuffix(name, path.Ext(name)), spec.Prefix+"-")
+	return ok && validSlotJob(id, task, "done") && spec.Matches(id, "成果/"+name)
 }
 
 func (r nativeResult) validHeader() bool {

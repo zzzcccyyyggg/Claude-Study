@@ -274,16 +274,14 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				run = context.WithValue(run, receiveInterrupt{}, true)
 			}
 			traces := []string{}
-			var states []string
-			var tableSteps []tableProgress
+			var steps []taskProgress
 			for {
 				job, err = s.wait(run, q.ID)
 				traces = append(traces, job.Trace...)
-				if job.Table != nil {
-					tableSteps = append(tableSteps, job.Table.Progress...)
-				}
-				if deferGet {
-					states = append(states, job.State)
+				if job.Receipt != nil {
+					steps = mergeProgress(steps, job.Receipt.Progress)
+				} else if job.WaitInfo != nil {
+					steps = mergeProgress(steps, job.WaitInfo.Progress)
 				}
 				if run.Err() != nil {
 					return nil, run.Err()
@@ -314,16 +312,20 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				}
 			}
 			job.Trace = traces
-			if job.Table != nil {
-				job.Table.Progress = tableSteps
-				job.Table.limitPreview()
-				if !job.tableOutput(nil, false) {
+			if job.Receipt != nil {
+				job.Receipt.Progress = steps
+				job.Receipt.limitPreview()
+				if !job.taskOutput(nil, false) {
 					failed = true
 					job = labTask{ID: q.ID, Task: p.task, State: "failed", Trace: traces}
 				}
 			}
 			if job.WaitInfo != nil {
-				job.WaitInfo.States = states
+				job.WaitInfo.Progress = steps
+				if preview := job.WaitInfo.receipt(job); preview != nil {
+					preview.limitPreview()
+					job.WaitInfo.Query, job.WaitInfo.Counts = preview.Query, preview.Counts
+				}
 			}
 		}
 		snap := s.lastStatus()
@@ -347,7 +349,7 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 		z.captureStation(t.work, t.stationSlot, job.Status)
 	}
 	out := row{"id": t.id, "work": t.work, "job": job.ID, "slot": t.stationSlot, "task": job.Task, "state": job.State, "requests": job.Trace}
-	if !job.tableOutput(out, false) {
+	if !job.taskOutput(out, false) {
 		return nil, errRestore
 	}
 	if job.ReceiverProcess {
@@ -537,13 +539,17 @@ func (rec zoneRecord) validOutcome() bool {
 		if o.CancelLine && (rec.Revision < 18 || q.Op != "cancel") {
 			return false
 		}
-		if slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Table != nil }) {
+		if slices.ContainsFunc(o.Members, func(j labTask) bool { return j.Receipt != nil }) {
 			return false
 		}
-		if o.Job.Table != nil && (rec.Revision < 18 || o.Failed || q.Op != "act" && q.Op != "compute" && q.Op != "wait" || !o.Job.tableOutput(nil, q.Mode == "background")) {
+		if r := o.Job.Receipt; r != nil && rec.Revision < 40 && (!tableTask(o.Job.Task) && !archiveTask(o.Job.Task) ||
+			slices.ContainsFunc(r.Progress, func(p taskProgress) bool { return p.Repeat != 0 })) {
 			return false
 		}
-		if o.Job.Table != nil && o.Job.Table.TransferLimited && (o.Job.Status == nil || o.Job.Region == nil ||
+		if o.Job.Receipt != nil && (rec.Revision < 18 || o.Failed || q.Op != "act" && q.Op != "compute" && q.Op != "wait" || !o.Job.taskOutput(nil, q.Mode == "background")) {
+			return false
+		}
+		if o.Job.Receipt != nil && o.Job.Receipt.TransferLimited && (o.Job.Status == nil || o.Job.Region == nil ||
 			(q.Op == "wait") != (o.Job.Trace[0] == "wait")) {
 			return false
 		}

@@ -66,7 +66,7 @@ func TestPCVMConnectSelection(t *testing.T) {
 			args := append(tc.args, "vm", "connect")
 			err := runWithServices(args, f.dial, f.dial, func(string) *stationCatalog {
 				return parseStationCatalog([]byte(tc.catalog))
-			}, vmTargetServices(&f, &launches))
+			}, vmTargetServices(&f, &launches), nil)
 			calls := f.verify()
 			if pcExitCode(err) != tc.exit || !slices.Equal(f.paths, tc.paths) || !slices.Equal(launches, tc.launches) ||
 				selectedStation() != 2 || oneShotStation.Load() != 0 {

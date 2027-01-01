@@ -294,9 +294,9 @@ func parseGlobalJSON(args []string) ([]string, bool) {
 }
 
 func run(args []string) error {
-	return runWithInventory(args, connect, func(path string) (*client, error) {
+	return runWithServices(args, connect, func(path string) (*client, error) {
 		return connectWithin(path, 2*time.Second)
-	}, loadStationCatalog)
+	}, loadStationCatalog, currentVMConnectDeps, statusDirectoryPresent)
 }
 
 func runWithDial(args []string, dial func(string) (*client, error)) error {
@@ -304,10 +304,10 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 }
 
 func runWithInventory(args []string, dial, probe stationDial, load func(string) *stationCatalog) error {
-	return runWithServices(args, dial, probe, load, currentVMConnectDeps)
+	return runWithServices(args, dial, probe, load, currentVMConnectDeps, nil)
 }
 
-func runWithServices(args []string, dial, probe stationDial, load func(string) *stationCatalog, links vmConnectDeps) error {
+func runWithServices(args []string, dial, probe stationDial, load func(string) *stationCatalog, links vmConnectDeps, hasDirectory func(string) bool) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
 	args, jsonOut := parseGlobalJSON(args)
@@ -400,6 +400,11 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 		}
 	}
 	path := route.path(route.target)
+	// cmd_status checks its parent directory only after validating the
+	// command and station. Injected transports need no local socket tree.
+	if args[0] == "status" && hasDirectory != nil && !hasDirectory(path) {
+		return printStatusReason(noLocalCompute, jsonOut)
+	}
 	c, err := dial(path)
 	if err != nil {
 		var op *net.OpError

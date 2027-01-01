@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"time"
 	"wscompute/proto"
@@ -134,11 +135,29 @@ func (d *desktop) publishLocked(state string) error {
 	if state != "running" && state != "configuring" {
 		d.page.Reset()
 	}
+	// Use one visible snapshot so a queued job cannot also be counted as
+	// running if a worker becomes free while we publish. The fixture's
+	// background queue is independent of the jobs admitted in this session.
+	var running []proto.ActiveJob
+	if d.fixed != nil {
+		for _, job := range d.fixed.List(false) {
+			switch job.State {
+			case "queued":
+				// Stay within the native station's telemetry range on both
+				// 32-bit and 64-bit builds. Never turn an invalid base into zero.
+				if st.Queue >= 0 && st.Queue < math.MaxInt && int64(st.Queue) < 1<<53 {
+					st.Queue++
+				}
+			case "running", "cancelling":
+				running = append(running, job)
+			}
+		}
+	}
 	if st.Workload != nil {
 		load := *st.Workload
 		load.Running = append(d.jobs.List(true), load.Running...)
-		if d.fixed != nil {
-			load.Running = append(d.fixed.List(true), load.Running...)
+		if len(running) > 0 {
+			load.Running = append(running, load.Running...)
 		}
 		st.Workload = &load
 	}

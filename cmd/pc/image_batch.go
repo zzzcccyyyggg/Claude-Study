@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -117,8 +118,16 @@ func (plan fixedPlan) submitImages(c *client, jsonOut bool) error {
 		row := &rows[i]
 		source := safeScriptText(row.Source)
 		for {
+			var raw json.RawMessage
 			var job station.JobInfo
-			if err := c.fixedCall("run", q, &job); err != nil {
+			err := c.fixedCall("run", q, &raw)
+			if err == nil && !nativeObject(raw) {
+				err = errNativeReply
+			}
+			if err == nil && json.Unmarshal(raw, &job) != nil {
+				err = errors.New("算力站回复格式无效")
+			}
+			if err != nil {
 				kind, message := jobFailure(err)
 				if kind == "busy" && len(pending) > 0 && !plan.background {
 					if stop := waitFirst(true); stop != 0 {
@@ -139,7 +148,7 @@ func (plan fixedPlan) submitImages(c *client, jsonOut bool) error {
 				fmt.Fprintf(os.Stderr, "已停止提交，余下 %d 张未提交；可用 pc jobs 查看已交任务\n", len(rows)-i-1)
 				return finish(1)
 			}
-			err := validateFixedJobReceipt(job, q.Task)
+			err = checkFixedReply(raw, job, "", q.Task, false)
 			if err == nil && seen[job.ID] {
 				err = errors.New("任务回执编号重复")
 			}

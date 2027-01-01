@@ -570,11 +570,11 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 				files = nil
 			}
 			job, err = s.executeFixed(run, background, attempt, q.Task, files, q.Params...)
-			job.Table.limitPreview()
+			job.Receipt.limitPreview()
 			if err != nil {
-				job.Table = nil
-			} else if !job.tableOutput(nil, background) {
-				job.Table, job.File, job.Text, err = nil, nil, "", errSlotJob
+				job.Receipt = nil
+			} else if !job.taskOutput(nil, background) {
+				job.Receipt, job.File, job.Text, err = nil, nil, "", errSlotJob
 			}
 			snapshot := s.lastStatus()
 			job.Status = &snapshot
@@ -614,13 +614,13 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		if !z.legacyWorkflow {
 			z.remember(t, slot.Slot, job)
 		}
-		if err == nil && !job.tableOutput(out, background) {
+		if err == nil && !job.taskOutput(out, background) {
 			return nil, errRestore
 		}
 		if background && err == nil {
 			return z.startStationJob(t, job, viaBackend, out)
 		}
-		if err == nil && job.tableFailure() {
+		if err == nil && job.taskFailure() {
 			out["state"] = job.State
 			if job.State == "cancelled" {
 				out["action"], text = "cancelled", "算力任务已取消。"

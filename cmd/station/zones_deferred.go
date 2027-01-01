@@ -16,7 +16,7 @@ import (
 const deferredMode = "defer-get"
 
 func fixedFileTask(name string) bool {
-	return nativeFixedOutput[name] != "" || isPCImageTask(name) || name == "响度统一"
+	return nativeOutputFormat(name).Label != ""
 }
 
 func canDeferStation(t *zoneTurn) bool {
@@ -27,15 +27,15 @@ func canDeferStation(t *zoneTurn) bool {
 
 func validDeferredWait(j labTask, failed bool) bool {
 	if !fixedFileTask(j.Task) || !validSlotJob(j.ID, j.Task, j.State) || j.Status == nil || j.Region == nil ||
-		j.Table != nil && (failed || !j.tableFailure() && !j.Table.TransferLimited || !j.tableOutput(nil, false)) ||
-		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: j.Task, State: j.State, Trace: j.Trace, Status: j.Status, Region: j.Region, Text: j.Text, Deferred: j.Deferred, WaitInfo: j.WaitInfo, Table: j.Table}) ||
+		j.Receipt != nil && (failed || !j.taskFailure() && !j.Receipt.TransferLimited || !j.taskOutput(nil, false)) ||
+		!reflect.DeepEqual(j, labTask{ID: j.ID, Task: j.Task, State: j.State, Trace: j.Trace, Status: j.Status, Region: j.Region, Text: j.Text, Deferred: j.Deferred, WaitInfo: j.WaitInfo, Receipt: j.Receipt}) ||
 		slices.ContainsFunc(j.Trace, func(op string) bool { return op != "wait" }) {
 		return false
 	}
 	if failed || j.State != "done" {
 		return (j.State == "failed" || j.State == "cancelled" && !failed) && j.Deferred == nil && j.WaitInfo == nil && j.Text == ""
 	}
-	if j.Table != nil && j.Table.TransferLimited {
+	if j.Receipt != nil && j.Receipt.TransferLimited {
 		return true // validated terminal details, no pending download
 	}
 	return j.WaitInfo.validStates(j) && j.WaitInfo.valid(j) && j.Deferred != nil && j.Text == j.Deferred.Path && validDeferredOutput(j.ID, j.Task, *j.Deferred)
@@ -47,7 +47,8 @@ func (rec zoneRecord) validDeferred() bool {
 		return false
 	}
 	j := o.Job
-	if j.WaitInfo != nil && j.WaitInfo.Counts != nil && rec.Revision < 18 {
+	if j.WaitInfo != nil && (j.WaitInfo.Counts != nil && rec.Revision < 18 ||
+		(j.WaitInfo.Progress != nil) != (rec.Revision >= 40)) {
 		return false
 	}
 	switch q.Op {

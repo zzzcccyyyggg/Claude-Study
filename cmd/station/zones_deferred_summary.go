@@ -9,6 +9,9 @@ import (
 )
 
 type fixedWait struct {
+	// Revision 40 records visible progress text. Older rows retain their
+	// state-only transcript and the exact quoting of their original hash.
+	Progress []taskProgress          `json:"progress,omitempty"`
 	States   []string                `json:"states,omitempty"`
 	Frame    *station.VideoFrame     `json:"frame,omitempty"`
 	Query    *station.CSVQuery       `json:"query,omitempty"`
@@ -16,33 +19,7 @@ type fixedWait struct {
 	Loudness *station.LoudnessResult `json:"loudness,omitempty"`
 }
 
-func outputLabel(task string) string {
-	switch task {
-	case "ZIP打包":
-		return "ZIP"
-	case "PDF转图片":
-		return "图片包"
-	case "视频截取", "视频转码", "视频预览", "视频拼接", "按剪辑单渲染", "加字幕", "字幕直显":
-		return "视频"
-	case "OCR文字识别", "语音转文字":
-		return "文字"
-	case "视频缩略图", "图片改尺寸", "图片转格式", "图片裁剪", "图片放大", "视频抽帧":
-		return "图片"
-	case "文档转Word":
-		return "Word"
-	case "表格转Excel":
-		return "Excel"
-	case "表格查询":
-		return "结果"
-	case "PDF合并", "PDF拆分", "文档转PDF":
-		return "PDF"
-	case "提取音频":
-		return "音频"
-	case "响度统一", "音频切分":
-		return "成果"
-	}
-	return ""
-}
+func outputLabel(task string) string { return nativeOutputFormat(task).Label }
 
 func (w *fixedWait) valid(job labTask) bool {
 	if w == nil || job.Deferred == nil || (w.Frame != nil) != (job.Task == "视频抽帧") ||
@@ -72,7 +49,22 @@ func (w *fixedWait) valid(job labTask) bool {
 	return true
 }
 
+func (w *fixedWait) receipt(j labTask) *taskReceipt {
+	if w == nil || w.Progress == nil || w.States != nil || j.Deferred == nil {
+		return nil
+	}
+	r := &taskReceipt{Progress: w.Progress, Frame: w.Frame, Query: w.Query, Counts: w.Counts, Loudness: w.Loudness}
+	if j.Deferred.Bytes != -1 {
+		r.Output = j.Deferred
+	}
+	return r
+}
+
 func (w *fixedWait) validStates(j labTask) bool {
+	if w != nil && w.Progress != nil {
+		_, ok := w.receipt(j).stdout(j)
+		return ok && matchesProgress(w.Progress, len(j.Trace))
+	}
 	if w == nil || len(w.States) != len(j.Trace) || len(w.States) == 0 || w.States[len(w.States)-1] != "done" {
 		return false
 	}
@@ -85,6 +77,10 @@ func (w *fixedWait) validStates(j labTask) bool {
 }
 
 func (w *fixedWait) stdout(j labTask) string {
+	if w.Progress != nil {
+		text, _ := w.receipt(j).stdout(j)
+		return text
+	}
 	var lines []string
 	labels := map[string]string{"queued": "排队中", "running": "运行中", "cancelling": "正在取消", "done": "已完成"}
 	for i, state := range w.States {

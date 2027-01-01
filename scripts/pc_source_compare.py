@@ -37,6 +37,7 @@ image_params_ok seconds_millis frame_time_ok clip_length_ok query_sql_ok pdf_ima
 split_points_ok cmd_stations cmd_use unfinished_jobs read_stations quick_status
 on_slot across_stations other_online_slots job_action ask submit_fixed_task
 run_image_batch follow_job script_failed output_summary show script_summary program_output
+archive_summary csv_summary stats_summary query_summary printable video_summary frame_summary loudness_summary
 norm local_time cmd_ls cmd_du cmd_mv cmd_rm
 """
 CONSTANTS = """
@@ -94,7 +95,7 @@ def source_functions(*, vm=False, routing=False, toolchain=False):
 def reference(code, case):
     out, err = io.StringIO(), io.StringIO()
     result = {"path": ""}
-    path = SimpleNamespace(join=posixpath.join, dirname=posixpath.dirname, isdir=lambda _: True)
+    path = SimpleNamespace(join=posixpath.join, dirname=posixpath.dirname, isdir=lambda _: not case.get("missingDir", False))
     env = dict(
         __builtins__={n: getattr(builtins, n) for n in BUILTINS.split()},
         re=re, json=json, datetime=datetime, unicodedata=unicodedata,
@@ -182,7 +183,7 @@ def scenario_reference(env, case, out, err):
         reply = case["replies"][index]
         if reply["t"] == "disconnect":
             raise ConnectionError("synthetic connection closed")
-        if "needtool" in reply.get("body", {}):
+        if isinstance(reply.get("body"), dict) and "needtool" in reply["body"]:
             raise ValueError("tools are outside this fixture")
         return reply
 
@@ -344,6 +345,8 @@ def cases():
     yield entry("status", "--json", body={"online": False, "reason": "离线"})
     yield dict(entry("status", "--json"), unavailable=True)
     yield dict(entry("status"), unavailable=True)
+    for args in (("status",), ("status", "--json"), ("--站", "2", "status"), ("status", "extra")):
+        yield dict(entry(*args), missingDir=True, unavailable=True)
     yield entry("status", "--json", body={"online": True, "reason": "\x1b[2J\x7f\x85\u202e\u2068数据"})
     yield entry("status", "--json", kind="error", body={"code": "busy", "msg": "忙\n稍后"})
     yield entry("status", kind="error", body={"code": "busy"})
@@ -517,6 +520,72 @@ def scenarios():
                        truncated=True, written=4096, seconds=1.75)
         yield case(["wait", "j1"], job(1, "done", "受控程序", script=summary))
     yield case(["wait", "j1"], job(1, "done", "受控程序"))
+    for task, data in output_cases():
+        yield case(["wait", "j1"], job(1, "done", task, **data))
+    for value in ([], None, dict(id=1, task="自检", state="done"), dict(id="j1", task=False, state="done")):
+        yield case(["wait", "j1"], dict(t="reply", body=value))
+    for value in ([], {}):
+        yield case(["wait", "j1"], job(1, "done", "图片转格式", output=value))
+
+
+def output_cases():
+    # Only protocol receipts. There is no media, spreadsheet or task executor.
+    # Use every alternate extension in the exact archived OUTPUT_TASKS table.
+    source = SOURCE.read_bytes()
+    if SOURCE.is_symlink() or hashlib.sha256(source).hexdigest() != DIGEST:
+        raise ValueError("changed task catalog")
+    specs, = [ast.literal_eval(n.value) for n in ast.parse(source).body
+              if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "OUTPUT_TASKS" for t in n.targets)]
+    if len(specs) != 25:
+        raise ValueError("incomplete output task list")
+    levels = dict(input_lufs=-14.125, output_lufs=-16.0, input_dbtp=-0.5, output_dbtp=0.0)
+    query = dict(rows=2, columns=["编号", "注释"], preview=[["1", "甲,乙"], [None, ""]])
+    for task, (_, prefix, ext) in specs.items():
+        for suffix in ((ext,) if isinstance(ext, str) else ext):
+            data = dict(output=dict(path=f"成果/{prefix}-j1.{suffix}", bytes=1536))
+            if task == "表格查询":
+                data["query"] = query
+            if task == "响度统一":
+                data["loudness"] = levels
+            yield task, data
+    yield "表格概览", dict(csv=dict(rows=0, columns=["列,一", "列\t二", "合成\u202e"]))
+    yield "表格统计", dict(stats=dict(rows=2, columns=[dict(name="列", type="DECIMAL(10, 2)",
+                          distinct=2, nulls="0", min="1", max="2", avg="1.5")]))
+    yield "表格查询", dict(output=dict(path="成果/query-j1.csv", bytes=1023),
+                      query=dict(rows=21, columns=["编号"], preview=[[str(i)] for i in range(20)]))
+    yield "文件校验", dict(checksum=dict(sha256="a"*64, bytes=4 << 30))
+    yield "ZIP解包", dict(unpacked=dict(path="成果/unpacked-j1", files=0, bytes=0))
+    yield "视频信息", dict(video=dict(duration_ms=3723004, width=320, height=240, codec="H.264 (test)/8+"))
+    yield "视频信息", dict(video=dict(duration_ms=(1 << 63) - 1, width=1, height=65535, codec="V"))
+    yield "视频抽帧", dict(frame=dict(path="成果/frame-j1.png", width=8192, height=2048))
+    for output in (None, dict(path="成果/merged-j1.pdf", bytes=0), dict(path="成果/merged-x.pdf", bytes=1),
+                   dict(path="成果/merged-j1.pdf", bytes=4 << 30), dict(path="成果/merged-j1.pdf", bytes=True)):
+        yield "PDF合并", dict(output=output)
+    for video in (None, dict(duration_ms=-1, width=1, height=1, codec="x"),
+                  dict(duration_ms=30, width=1, height=1, codec="x\n")):
+        yield "视频信息", dict(video=video)
+    yield "视频抽帧", dict(frame=dict(path="成果/frame-j1.png", width=8192, height=2049))
+    yield "视频抽帧", dict(frame=dict(path="成果/frame-j10.png", width=1, height=2))
+    for loud in (None, {}, dict(levels, input_lufs=-201), dict(levels, output_dbtp=True)):
+        yield "响度统一", dict(output=dict(path="成果/loudness-j1.mp4", bytes=1), loudness=loud)
+    # Only read the constant as JSON. The recorded texts and error strings
+    # are not used as expected values here: the archived client computes them.
+    tests = ROOT / "cmd/pc/fixed_table_receipt_test.go"
+    raw = tests.read_text(encoding="utf-8").split("const tableSourceCases = `", 1)[1].split("`", 1)[0]
+    fixtures = json.loads(raw)
+    if len(fixtures) != 32 or len({(row["key"], row["name"]) for row in fixtures}) != len(fixtures):
+        raise ValueError("wrong table receipt fixture set")
+    for item in fixtures:
+        key = item["key"]
+        task = {"csv": "表格概览", "stats": "表格统计", "query": "表格查询"}[key]
+        data = {key: item["value"]}
+        if key == "query":
+            data["output"] = dict(path="成果/query-j1.csv", bytes=514)
+        yield task, data
+    yield "表格概览", dict(csv=dict(rows=-1, columns=["列"]))
+    yield "表格统计", dict(stats=dict(rows=2, columns=[dict(name="列", type="VARCHAR", distinct=False)]))
+    yield "表格查询", dict(output=dict(path="成果/query-j1.csv", bytes=1024),
+                      query=dict(rows=2, columns=["列"], preview=[["1"]]))
 
 
 def folder_scenarios(reply, refused):

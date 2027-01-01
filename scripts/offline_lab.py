@@ -48,7 +48,7 @@ PROGRAMS = {
     "sync": STACK,
     "transfer": STACK,
 }
-PACKAGES = {"pc", "gate", "pcagent", "station", "vmagent"}
+PACKAGES = {"pc", "gate", "pcagent", "station", "vmagent", "desktop"}
 
 
 def require(ok, reason):

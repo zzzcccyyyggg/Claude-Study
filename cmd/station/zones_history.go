@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 39
+const zoneRevision = 40
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -41,6 +41,7 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 40 preserves fixed-task observations and deferred progress text.
 	// Revision 36 restores native sending receipts on their saved offline pane.
 	// Revision 35 separates visual identity from copied text, handles a
 	// missing first copy and normalizes configured group nicknames.
@@ -254,6 +255,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV37 := h.SeedRevision >= 37
 	currentV38 := h.SeedRevision >= 38
 	currentV39 := h.SeedRevision >= 39
+	currentV40 := h.SeedRevision >= 40
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -294,7 +296,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV32 && rec.Revision < 32 || currentV33 && rec.Revision < 33 ||
 			currentV34 && rec.Revision < 34 || currentV35 && rec.Revision < 35 ||
 			currentV36 && rec.Revision < 36 || currentV37 && rec.Revision < 37 ||
-			currentV38 && rec.Revision < 38 || currentV39 && rec.Revision < 39 ||
+			currentV38 && rec.Revision < 38 || currentV39 && rec.Revision < 39 || currentV40 && rec.Revision < 40 ||
 			rec.Revision < 35 && rec.Request.retriesMissingCopy() || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
@@ -364,6 +366,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		currentV38 = rec.Revision >= 38
 		z.legacyV37 = !currentV38
 		currentV39 = rec.Revision >= 39
+		currentV40 = rec.Revision >= 40
 		z.legacyV38 = !currentV39
 		if currentV29 {
 			upgradeOrca()

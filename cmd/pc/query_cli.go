@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -36,6 +37,17 @@ func pcDisplay(text string, limit int) string {
 	return safeScriptText(text)
 }
 
+const noLocalCompute = "这一套没有本地算力站（服务器安装时没选，或这一套还没配对）"
+
+func statusDirectoryPresent(path string) bool {
+	// Preserve the existing diagnostic for malformed socket paths.
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return true
+	}
+	dir, err := os.Stat(filepath.Dir(path))
+	return err == nil && dir.IsDir()
+}
+
 func (r stationRoute) printUnavailableStatus(jsonOut bool) error {
 	message := "本地算力站不在线（电脑没开机、没联网，或还没配对）"
 	if s := r.row(r.target); s.Expired {
@@ -47,6 +59,10 @@ func (r stationRoute) printUnavailableStatus(jsonOut bool) error {
 	} else if r.paired > 1 {
 		message = r.name(r.target) + "不在线（电脑没开机、没联网，或主人断开了；pc 站 看别的台）"
 	}
+	return printStatusReason(message, jsonOut)
+}
+
+func printStatusReason(message string, jsonOut bool) error {
 	if jsonOut {
 		if err := printJSON(proto.PcStatus{Online: false, Reason: message}); err != nil {
 			return err

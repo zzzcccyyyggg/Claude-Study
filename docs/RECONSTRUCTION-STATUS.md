@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.68-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.69-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -42,11 +42,11 @@
 
 ## 本版验证范围
 
-本轮集中核对[资源与功能配置](WORKSPACE-INSTALLED-PROFILE.md)、[站点清单补发](WORKSPACE-REPUBLISH.md)、[群等待提示](WECHAT-GROUP-WAITING.md)和[续传记录](VM-UPLOAD-RESUME.md)。以下列出各区的主要证据。
+本轮集中核对[文件通道清单与跨区取件](WORKSPACE-FILES-DELIVERY.md)、[任务回执和取件检查](PC-TASK-OUTPUT.md)、[直连虚拟机的排队数](VM-AGENT-QUEUE.md)和[会话中断恢复](WECHAT-SESSION-INTERRUPT.md)。以下列出各区的主要证据。
 
 - [工作区副本](ISOLATION-PARITY.md)可独立刷新通信名单，也能调整组件、心跳、资源和站点备注。配置写入冲突会触发回滚验证。
 - [微信与助手](WECHAT-PARITY.md)覆盖 124 组明文输入，可恢复已经确认的请求、核查已撤销的收件人，并保留旧快照的回放规则。
-- [pc 直接命令](PC-SOURCE-PARITY.md)对照 241 组，其中 4 组为保留的 JSON 扩展。另有 [VM 命令 95 组](PC-VM-FILE.md)。已完成[跨客户端接续](PC-TRANSFER-LAB.md)、[8 GiB 实盘往返](PC-TRANSFER.md)和[项目同步](PC-SYNC.md)测试。
+- [pc 直接命令](PC-SOURCE-PARITY.md)对照 337 组，其中 4 组为保留的 JSON 扩展。另有 [VM 命令 95 组](PC-VM-FILE.md)。已完成[跨客户端接续](PC-TRANSFER-LAB.md)、[8 GiB 实盘往返](PC-TRANSFER.md)和[项目同步](PC-SYNC.md)测试。
 - [五进程单站](PC-AGENT-LAB.md)和[三站常驻](PC-AGENT-KEEP.md)覆盖普通用户、分站锁、独立重连和退出清理。
 - [工具文件](VM-TOOL-PROXIES.md)对照原 ELF 与复原程序。另有[工具归档](VM-TOOL-ARCHIVES.md)、[APT](VM-AGENT-APT.md)和[代理请求解析](VM-PROXY-TARGET.md)的本地测试。真实出网授权和撤权仍需实测。
 
@@ -56,7 +56,7 @@
 - `python -B -X utf8 scripts/three_zones.py --all --json`
 - `go test ./...`
 - `go vet ./...`
-- [逐项复测与预期输出](VALIDATION-0.1.68.md)
+- [逐项复测与预期输出](VALIDATION-0.1.69.md)
 - 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载报告
 
 完整报告在仓库外的 `outputs/EnvBuilder-算力站研究/原版复原/验收/` 和 `审计/` 目录。Windows 体验包和源码包位于 `dist/`，Windows 包未签名，只用于离线测试。

@@ -27,6 +27,7 @@ type sourceCase struct {
 	Catalog       json.RawMessage
 	Choice        int
 	Unavailable   bool
+	MissingDir    bool
 	Folder        bool
 	VM            bool
 	Tool          bool
@@ -223,7 +224,7 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 		currentPortClock = portClock{now: now, sleep: sleep}
 		defer func() { currentPortClock = old }()
 	}
-	code := reportPCResult(runWithServices(tc.Args, dial, dial, loader, links))
+	code := reportPCResult(runWithServices(tc.Args, dial, dial, loader, links, func(string) bool { return !tc.MissingDir }))
 	if oneShotStation.Load() != 0 {
 		t.Fatal("one-shot selector leaked into the next command")
 	}

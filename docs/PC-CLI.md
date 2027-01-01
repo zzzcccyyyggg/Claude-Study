@@ -81,6 +81,8 @@ pc toolchain apt --组 浏览器
 
 `tasks` 输出 34 项固定任务清单，不会启动算力站。`run 图片批量` 将 2 至 20 份输入依次拆成固定图片任务，支持前台和后台回执。使用默认本地站点且工单号明确时，`wait` 和 `cancel` 可在本站明确回复查无任务后尝试其他已配对的可用站。显式选站和连接中断均不会触发跨站查找。详见[图片批量与选站](PC-SOURCE-PARITY.md)。
 
+[回执和取件](PC-TASK-OUTPUT.md)列出前台、后台及延后取件的差异。`status` 会区分缺少配置目录和网关离线。`run`、`wait`、`cancel` 收到成功终态后校验成果，文件名须与任务编号和任务类型一致。
+
 ## 与原版 `pc` 的入口边界
 
 当前用户端刻意分成两层。可以直接从终端调用的命令只依赖本地工作区套接字和当前站点状态。需要通信区、联系人、入件清单或助手回合授权的命令，仍由三区助手入口提交，避免脱离会话后把任意文件或任务发到错误的站点。
@@ -96,7 +98,7 @@ pc toolchain apt --组 浏览器
 | `script` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 支持单程序、`--bg`、`--并行 N` 和 `:::` 批次，仍只提交固定任务并核对回执。助手入口额外核对本轮文件、联系人和站点授权 |
 | `vm connect` | 受控启动 `pc-agent` | `pc` 先核对已安装的 gate.sock 路由，再以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，轮询 `status.stream_connected` 最多约 70 秒。连接仍由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
-需要操作合成状态目录时使用 [`workspace-ctl --offline-root`](ISOLATION-PARITY.md)。仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
+需要操作合成状态目录时使用 [`workspace-ctl --offline-root`](ISOLATION-PARITY.md)。仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#p2-原版差异与兼容性)。
 
 ## 边界
 

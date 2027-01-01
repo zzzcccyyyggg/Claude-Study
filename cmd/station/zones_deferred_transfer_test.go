@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"strconv"
@@ -166,6 +167,20 @@ func TestPCTransferHistory(t *testing.T) {
 	// but no download status. Replay must leave the preceding upload alone.
 	for i := range events {
 		events[i].Revision = 20
+		if o := events[i].Outcome; o != nil && o.Job.WaitInfo != nil {
+			// v20 only recorded the sequence of states, with no step text.
+			// Convert the current wait and its visible row to the legacy shape.
+			w := o.Job.WaitInfo
+			for _, p := range w.Progress {
+				for range p.Repeat + 1 {
+					w.States = append(w.States, p.State)
+				}
+			}
+			w.Progress = nil
+			old := maps.Clone(d.wait)
+			old["stdout"] = w.stdout(o.Job)
+			events[i].Result = rowHash(old)
+		}
 	}
 	if get.validOutcome() {
 		t.Fatal("accepted a new field in a legacy outcome")

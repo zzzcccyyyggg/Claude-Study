@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -213,17 +214,49 @@ func validateFixedJobReceipt(info station.JobInfo, wantTask string) error {
 	if wantTask != "" && info.Task != wantTask {
 		return errors.New("算力站返回的任务名称不对")
 	}
-	if isImageTask(info.Task) && info.State == "done" {
-		if info.Output == nil {
-			return errors.New("算力站没有返回结果文件")
-		}
-		prefix := "成果/image-" + info.ID
-		if (info.Output.Path != prefix+".jpg" && info.Output.Path != prefix+".png") ||
-			info.Output.Bytes <= 0 || info.Output.Bytes >= 4<<30 {
-			return errors.New("算力站返回的文件路径或大小不正确")
-		}
-	}
 	return nil
+}
+
+// Check the envelope before choosing a task-specific result. encoding/json
+// otherwise accepts a later "Task" or "State" in place of the original key.
+// In a batch the caller still treats a decoding failure as a transport stop.
+func checkFixedReply(raw json.RawMessage, info station.JobInfo, id, task string, vmCancel bool) error {
+	if !nativeObject(raw) {
+		return errNativeReply
+	}
+	if _, clean := exactPCFields(raw, "id", "task", "state", "step", "message", "checksum", "unpacked",
+		"loudness", "csv", "stats", "query", "video", "frame", "output", "script"); !clean {
+		return errors.New("算力站回复格式无效")
+	}
+	if id != "" && info.ID != id {
+		return errors.New("算力站返回的任务编号或状态不对")
+	}
+	if vmCancel {
+		return nil
+	}
+	if err := validateFixedJobReceipt(info, task); err != nil {
+		return err
+	}
+	_, err := fixedResultSummary(raw, info, "")
+	return err
+}
+
+// Preserve the original JSON until fields whose zero values are valid have
+// been checked. The request and reply still use the same fixed-job deadline.
+func (c *client) fixedReceipt(kind string, req any, id, task string) (station.JobInfo, error) {
+	var raw json.RawMessage
+	if err := c.fixedCall(kind, req, &raw); err != nil {
+		return station.JobInfo{}, err
+	}
+	var info station.JobInfo
+	decodeErr := json.Unmarshal(raw, &info)
+	if err := checkFixedReply(raw, info, id, task, kind == "cancel" && strings.HasPrefix(id, "vm-")); err != nil {
+		return station.JobInfo{}, err
+	}
+	if decodeErr != nil {
+		return station.JobInfo{}, errors.New("算力站回复格式无效")
+	}
+	return info, nil
 }
 
 // waitFixedJob polls the station's non-blocking wait endpoint until it has a
@@ -238,14 +271,8 @@ func followFixedJob(c *client, id, task string, limit time.Duration, observe fun
 	}
 	deadline := time.Now().Add(limit)
 	for {
-		var info station.JobInfo
-		if err := c.fixedCall("wait", station.TaskAction{ID: id}, &info); err != nil {
-			return station.JobInfo{}, err
-		}
-		if info.ID != "" && info.ID != id {
-			return station.JobInfo{}, errors.New("算力站返回的任务编号或状态不对")
-		}
-		if err := validateFixedJobReceipt(info, task); err != nil {
+		info, err := c.fixedReceipt("wait", station.TaskAction{ID: id}, id, task)
+		if err != nil {
 			return station.JobInfo{}, err
 		}
 		task = info.Task
@@ -298,12 +325,20 @@ func waitedScriptSummary(s *station.ScriptResult) string {
 // Emit the first receipt and each changed line. A JSON caller gets a single
 // final value from the outer command, never a mixture of logs and JSON.
 func fixedProgress(source string, jsonOut bool) func(station.JobInfo) error {
+	return fixedProgressWithDigest(source, jsonOut, "")
+}
+
+func fixedProgressWithDigest(source string, jsonOut bool, expected string) func(station.JobInfo) error {
 	last := ""
 	return func(info station.JobInfo) error {
 		if info.Task == "受控程序" && info.State == "done" {
 			if err := scriptJobValid(info); err != nil {
 				return errors.New("算力站返回的受控程序结果不完整")
 			}
+		}
+		summary, err := fixedResultSummary(nil, info, expected)
+		if err != nil {
+			return err
 		}
 		if jsonOut {
 			return nil
@@ -315,8 +350,8 @@ func fixedProgress(source string, jsonOut bool) func(station.JobInfo) error {
 		if source != "" {
 			line = "「" + safeScriptText(source) + "」 → " + line
 		}
-		if info.State == "done" && isImageTask(info.Task) && info.Output != nil {
-			line += "\n图片：" + info.Output.Path + "\n大小：" + statusSize(float64(info.Output.Bytes))
+		if summary != "" {
+			line += "\n" + summary
 		}
 		if info.State == "done" && info.Task == "受控程序" {
 			line += "\n" + waitedScriptSummary(info.Script)
@@ -355,14 +390,15 @@ func (plan fixedPlan) submit(c *client, jsonOut bool) error {
 		return plan.submitImages(c, jsonOut)
 	}
 	q := plan.requests[0]
-	var info station.JobInfo
-	if err := c.fixedCall("run", q, &info); err != nil {
+	info, err := c.fixedReceipt("run", q, "", q.Task)
+	if err != nil {
 		return err
 	}
-	if err := validateFixedJobReceipt(info, q.Task); err != nil {
-		return err
+	var expected string
+	if q.Task == "文件校验" && len(q.Args) == 2 {
+		expected = q.Args[1]
 	}
-	progress := fixedProgress("", jsonOut)
+	progress := fixedProgressWithDigest("", jsonOut, expected)
 	if err := progress(info); err != nil {
 		return err
 	}
@@ -406,17 +442,9 @@ func cancelFixedJob(c *client, args []string, jsonOut bool) error {
 			return errors.New("exec 任务编号无效")
 		}
 	}
-	var info station.JobInfo
-	if err := c.fixedCall("cancel", station.TaskAction{ID: id}, &info); err != nil {
+	info, err := c.fixedReceipt("cancel", station.TaskAction{ID: id}, id, "")
+	if err != nil {
 		return err
-	}
-	if info.ID != "" && info.ID != id {
-		return errors.New("算力站返回的任务编号或状态不对")
-	}
-	if !strings.HasPrefix(id, "vm-") {
-		if err := validateFixedJobReceipt(info, ""); err != nil {
-			return err
-		}
 	}
 	if err := fixedProgress("", jsonOut)(info); err != nil {
 		return err

@@ -108,6 +108,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("wechat_failure_compare", "私聊和群聊连续发送失败，核对原文归档与一次提示", 104, 24, 1))
         cases.append(("assistant_hidden_output", "二号站生成明细，仅在过程行提到的复核副本经整机迁移后由原私聊确认", 43, 4, 1))
         cases.append(("group_waiting_transfer", "群等待提示经普通整机和通信区迁移，主控确认后原群收取二号站自检结果", 65, 9, 1))
+        cases.append(("workspace_files_delivery", "索引副本生成乙区通道清单，跨工作区重启后由原私聊领取一号站 ZIP", 72, 5, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -159,8 +159,8 @@ func TestPCCancelDirectJob(t *testing.T) {
 func TestPCCancelInvalidReceipt(t *testing.T) {
 	fixture := func() zoneRecord {
 		j := labTask{ID: "x", Task: "ZIP打包", State: "done", Trace: []string{"cancel"}}
-		j.Cancel = &cancelReceipt{tableReceipt: tableReceipt{Progress: []tableProgress{{State: "done"}},
-			Output: &station.OutputFile{Path: "成果/packed-x.zip", Bytes: 194}}}
+		j.Cancel = &taskReceipt{Progress: []taskProgress{{State: "done"}},
+			Output: &station.OutputFile{Path: "成果/packed-x.zip", Bytes: 194}}
 		return zoneRecord{Revision: 31, Request: zoneInput{Op: "cancel", ID: "x"}, Outcome: &recordedJob{Job: j, CancelLine: true}}
 	}
 	if !fixture().validOutcome() {
@@ -194,7 +194,7 @@ func TestPCCancelInvalidReceipt(t *testing.T) {
 	}
 	info := station.JobInfo{Task: "文件校验", State: "done", TaskResult: station.TaskResult{
 		Checksum: &station.ArchiveDigest{SHA256: digestFile([]byte("a")), Bytes: 1}}}
-	if cancelObservation(info, slotJobCheck{task: info.Task, digest: digestFile([]byte("b")), size: 1}) != nil {
+	if taskObservation(info, slotJobCheck{task: info.Task, digest: digestFile([]byte("b")), size: 1}) != nil {
 		t.Fatal("unrelated checksum accepted")
 	}
 }
@@ -214,17 +214,16 @@ func TestPCCancelTerminal(t *testing.T) {
 		{"图片改尺寸", "\n图片：成果/image-x.jpg\n大小：32 B", station.TaskResult{Output: &station.OutputFile{Path: "成果/image-x.jpg", Bytes: 32}}},
 		{"图片转格式", "\n图片：成果/image-x.png\n大小：32 B", station.TaskResult{Output: &station.OutputFile{Path: "成果/image-x.png", Bytes: 32}}},
 	}
-	for task, output := range nativeFixedOutput {
-		if archiveTask(task) || tableTask(task) || task == "视频抽帧" {
+	for task, format := range station.FixedOutputFormats() {
+		if archiveTask(task) || tableTask(task) || format.Alternative != "" {
 			continue
 		}
-		name, ext, _ := strings.Cut(output, ".")
-		filename := "成果/" + name + "-x." + ext
+		filename := "成果/" + format.Prefix + "-x." + format.Extension
 		cases = append(cases, example{task, fmt.Sprintf("\n%s：%s\n大小：32 B", outputLabel(task), filename), station.TaskResult{Output: &station.OutputFile{Path: filename, Bytes: 32}}})
 	}
 	for _, c := range cases {
 		j := labTask{ID: "x", Task: c.task, State: "done", Trace: []string{"cancel"}}
-		j.Cancel = cancelObservation(station.JobInfo{ID: j.ID, Task: j.Task, State: j.State, TaskResult: c.result}, slotJobCheck{task: j.Task})
+		j.Cancel = taskObservation(station.JobInfo{ID: j.ID, Task: j.Task, State: j.State, TaskResult: c.result}, slotJobCheck{task: j.Task})
 		out := row{}
 		if !j.cancelOutput(out) || out["stdout"] != "x  "+j.Task+"  已完成"+c.want || out["exit_code"] != 0 {
 			t.Fatal(j, out)
@@ -232,7 +231,7 @@ func TestPCCancelTerminal(t *testing.T) {
 	}
 	for _, state := range []string{"queued", "running", "cancelling", "cancelled", "failed"} {
 		info := station.JobInfo{ID: "x", Task: "ZIP打包", State: state, Step: "\n" + strings.Repeat("测", 120), Message: "\u202e" + strings.Repeat("值", 300)}
-		j := labTask{ID: "x", Task: info.Task, State: info.State, Trace: []string{"cancel"}, Cancel: cancelObservation(info, slotJobCheck{task: info.Task})}
+		j := labTask{ID: "x", Task: info.Task, State: info.State, Trace: []string{"cancel"}, Cancel: taskObservation(info, slotJobCheck{task: info.Task})}
 		out := row{}
 		if !j.cancelOutput(out) || out["stdout"] != "x  ZIP打包  "+pcExecState(state)+"  ?"+strings.Repeat("测", 119)+"  ?"+strings.Repeat("值", 299) || out["exit_code"] != 0 {
 			t.Fatal(out)

@@ -140,8 +140,17 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 			ref.expected = strings.ToLower(params[0])
 		}
 	}
-	if attempt.imageBatch && job.State == "done" {
+	// Validate even an immediately completed background reply before it
+	// creates a job binding. A batch stores only its per-image descriptor.
+	receipt := taskObservation(*job, ref)
+	if _, ok := receipt.stdout(labTask{ID: job.ID, Task: job.Task, State: job.State}); !ok {
+		return t, errSlotJob
+	}
+	if !attempt.imageBatch {
+		t.Receipt = receipt
+	} else if job.State == "done" {
 		ref.readyImage = job.Output
+		t.ReadyImage = job.Output
 	}
 	s.checks[job.ID] = ref
 	if staged != nil {
@@ -154,10 +163,6 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	}
 	s.recordFolder(job.ID, attempt, paths)
 	t.ID, t.State = job.ID, job.State
-	t.Table = tableObservation(*job)
-	if attempt.imageBatch && t.State == "done" {
-		t.ReadyImage = job.Output
-	}
 	return t, nil
 }
 
@@ -231,7 +236,14 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 	}
 	var err error
 	if isPCImageTask(ref.task) && action == "wait" {
-		err = s.nativeRequest(ctx, &t, action, station.TaskAction{ID: id}, &job)
+		// A rate refusal does not reach the worker. Count only the accepted
+		// wait, which has one matching progress observation.
+		err = s.nativeRequest(ctx, &labTask{}, action, station.TaskAction{ID: id}, &job)
+		if err == nil {
+			t.Trace = append(t.Trace, action)
+		} else if err == errPCRate {
+			return t, gate.ErrLocalBusy
+		}
 	} else {
 		err = s.call(&t, action, station.TaskAction{ID: id}, &job)
 	}
@@ -245,14 +257,17 @@ func (s *localSlot) jobAction(ctx context.Context, action, id string) (labTask, 
 	if action == "cancel" {
 		// The station returns a snapshot, including a result when the job
 		// won the race. Never collect, grant directory access or forget it.
-		t.Cancel = cancelObservation(job, ref)
+		t.Cancel = taskObservation(job, ref)
 		if !t.cancelOutput(nil) {
 			return labTask{}, errSlotJob
 		}
 		return t, nil
 	}
-	if action == "wait" && (!deferred || job.State != "done") {
-		t.Table = tableObservation(job)
+	if action == "wait" && !ref.imageBatch && (!deferred || job.State != "done") {
+		t.Receipt = taskObservation(job, ref)
+		if t.Receipt == nil {
+			return t, errSlotJob
+		}
 	}
 	if action == "wait" && t.State == "done" {
 		return s.collectFixed(ctx, t, job, ref)
@@ -291,8 +306,8 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 		case <-time.After(25 * time.Millisecond):
 		}
 		next, err := s.wait(ctx, t.ID)
-		if next.Table != nil && t.Table != nil {
-			next.Table.Progress = append(t.Table.Progress, next.Table.Progress...)
+		if next.Receipt != nil && t.Receipt != nil {
+			next.Receipt.Progress = mergeProgress(t.Receipt.Progress, next.Receipt.Progress)
 		}
 		next.Trace = append(t.Trace, next.Trace...)
 		next.Upload = t.Upload
@@ -307,7 +322,7 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 	}
 	// A reported terminal failure is still a valid observation. Transport
 	// failures above cannot produce a trusted terminal receipt.
-	if t.State != "done" && !t.tableFailure() {
+	if t.State != "done" && !t.taskFailure() {
 		return t, errors.New("算力任务没有正常完成")
 	}
 	return t, nil
@@ -316,19 +331,8 @@ func (s *localSlot) executeFixed(ctx context.Context, background bool, attempt *
 // A suffix alone is insufficient: two valid job ids can end in the same
 // "-id". Check the entire fixed filename, including the worker's prefix.
 func validFixedOutputPath(id, task, filename string) bool {
-	name := path.Base(filename)
-	if !validSlotJob(id, task, "done") || task == "ZIP解包" || filename != "成果/"+name ||
-		!station.ValidSharedName(name) || !validNativeOutputName(task, name) {
-		return false
-	}
-	prefix, _, _ := strings.Cut(nativeFixedOutput[task], ".")
-	switch {
-	case isPCImageTask(task):
-		prefix = "image"
-	case task == "响度统一":
-		prefix = "loudness"
-	}
-	return name == prefix+"-"+id+path.Ext(name)
+	return validSlotJob(id, task, "done") && station.ValidSharedName(path.Base(filename)) &&
+		nativeOutputFormat(task).Matches(id, filename)
 }
 
 func validDeferredOutput(id, task string, file station.OutputFile) bool {
@@ -351,11 +355,14 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 	if kind == "文件校验" && job.Checksum == nil {
 		return t, errors.New("算力任务缺少校验结果")
 	}
+	// Check the complete result before granting a directory, reserving a
+	// transfer or sending get. A valid suffix is not a job identity.
+	r := taskObservation(job, ref)
+	if _, ok := r.stdout(t); !ok {
+		return t, errSlotJob
+	}
 	switch {
 	case job.Checksum != nil:
-		if kind != "文件校验" || job.Checksum.SHA256 != ref.digest || job.Checksum.Bytes != ref.size || ref.expected != "" && job.Checksum.SHA256 != ref.expected {
-			return t, errors.New("校验结果与附件不符")
-		}
 		t.Text = fmt.Sprintf("%s 共 %d 字节，SHA-256 为 %s", ref.name, job.Checksum.Bytes, job.Checksum.SHA256)
 	case job.Output != nil || job.Frame != nil:
 		knownSize := job.Output != nil
@@ -363,34 +370,23 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 			job.Output = &station.OutputFile{Path: job.Frame.Path}
 		}
 		name := path.Base(job.Output.Path)
-		ext := path.Ext(name)
-		if job.Output.Bytes < 0 ||
-			job.Output.Path != "成果/"+name || !station.ValidSharedName(name) ||
-			ext == "" || !strings.HasSuffix(strings.TrimSuffix(name, ext), "-"+job.ID) ||
-			job.Frame != nil && job.Frame.Path != job.Output.Path {
-			return t, errors.New("成果超出演示下载范围")
-		}
 		if job.Output.Bytes > gate.LocalAttachmentLimit {
 			// A completed table can outgrow this bridge's download lane.
 			// Preserve the terminal observation, never a get or folder grant.
 			if !limitedTableSize(kind, job.Output.Bytes) || job.Frame != nil || ref.imageBatch {
 				return t, errors.New("成果超出演示下载范围")
 			}
-			t.Table = tableObservation(job)
-			t.Table.TransferLimited = true
-			t.Table.limitPreview()
+			t.Receipt = r
+			t.Receipt.TransferLimited = true
+			t.Receipt.limitPreview()
 			t.Text = fmt.Sprintf(limitedTableFormat(kind), job.Output.Bytes)
-			if !t.tableOutput(nil, false) {
+			if !t.taskOutput(nil, false) {
 				return labTask{}, errSlotJob
 			}
 			return t, nil
 		}
 		if deferred {
 			file := *job.Output
-			if frame := job.Frame; frame != nil && (kind != "视频抽帧" || frame.Width < 1 || frame.Width > 8192 ||
-				frame.Height < 1 || frame.Height > 8192 || frame.Width*frame.Height > 16777216) {
-				return t, errSlotJob
-			}
 			if !knownSize {
 				file.Bytes = -1
 			}
@@ -398,10 +394,7 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 				return t, errSlotJob
 			}
 			t.Deferred = &file
-			t.WaitInfo = &fixedWait{Frame: job.Frame, Query: job.Query, Loudness: job.Loudness}
-			if kind == "表格查询" {
-				t.WaitInfo.Query, t.WaitInfo.Counts = limitTablePreview(job.Query, job.Query)
-			}
+			t.WaitInfo = &fixedWait{Frame: r.Frame, Query: r.Query, Counts: r.Counts, Loudness: r.Loudness, Progress: r.Progress}
 			if !t.WaitInfo.valid(t) {
 				return labTask{}, errSlotJob
 			}
@@ -423,13 +416,8 @@ func (s *localSlot) collectFixed(ctx context.Context, t labTask, job station.Job
 	case job.Stats != nil:
 		t.Text = fmt.Sprintf("统计完成，共 %d 行，%d 列。", job.Stats.Rows, len(job.Stats.Columns))
 	case job.Unpacked != nil:
-		if kind != "ZIP解包" || job.Unpacked.Path != "成果/unpacked-"+job.ID || job.Unpacked.Files < 0 || job.Unpacked.Bytes < 0 {
-			return t, errSlotJob
-		}
 		s.folderResult(job.ID, job.Unpacked.Path, true)
 		t.Text = fmt.Sprintf("解包完成，共 %d 个文件，%d 字节。", job.Unpacked.Files, job.Unpacked.Bytes)
-	case job.Query != nil:
-		t.Text = fmt.Sprintf("查询完成，共 %d 行，%d 列。", job.Query.Rows, len(job.Query.Columns))
 	case job.Video != nil:
 		t.Text = fmt.Sprintf("视频 %d × %d，时长 %d 毫秒。", job.Video.Width, job.Video.Height, job.Video.DurationMS)
 	case kind == "工具自检":
@@ -473,13 +461,19 @@ func (s *localSlot) fetchOutput(ctx context.Context, t *labTask, file station.Ou
 		// Record one accepted get. Native retries only repeat requests
 		// refused by the gateway before reaching the station.
 		if err := s.nativeRequest(ctx, &labTask{}, "get", req, &get); err != nil {
+			if err == errPCRate {
+				return nil, gate.ErrLocalBusy
+			}
 			return nil, err
 		}
 		t.Trace = append(t.Trace, "get")
 	} else if err := s.call(t, "get", req, &get); err != nil {
 		return nil, err
 	}
-	if get.Xfer != "" || known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) {
+	// A VM copy or an archive member can legitimately have an explicit
+	// zero length. The only unknown-size fixed output is a nonempty frame.
+	if get.Xfer != "" || !known && get.Size <= 0 || get.Size > station.InlineBytes ||
+		known && get.Size != file.Bytes || get.Size != int64(len(get.Data)) {
 		return nil, errors.New("成果内容不完整")
 	}
 	if get.Sha256 != digestFile(get.Data) {

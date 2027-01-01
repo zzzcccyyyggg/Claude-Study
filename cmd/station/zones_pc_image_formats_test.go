@@ -72,8 +72,13 @@ func TestImageFormatsPCGateway(t *testing.T) {
 			t.Fatal("accepted WebP output")
 		}
 	}
-	if job, err := slot.run(t.Context(), "图片转格式", []labFile{{Name: "错图.bmp", Data: webp.Data}}, "png"); err == nil || job.File != nil {
-		t.Fatal("mislabelled attachment produced an output", job)
+	// Rejection by the worker is a terminal failure, distinct from losing the
+	// response. It must reach the CLI without a download or a success status.
+	job, err := slot.run(t.Context(), "图片转格式", []labFile{{Name: "错图.bmp", Data: webp.Data}}, "png")
+	out := row{}
+	if err != nil || job.State != "failed" || job.File != nil || slices.Contains(job.Trace, "get") ||
+		!job.taskOutput(out, false) || out["exit_code"] != 1 || out["stdout"] == "" {
+		t.Fatal("mislabelled attachment lost its failure receipt", job, err, out)
 	}
 }
 

@@ -169,3 +169,5 @@ v0.1.66 保留上述 57 次和 6 次调用，新增 15 次控制器调用及 3 �
 v0.1.67 在无网 Linux 客机完成 80 次 `workspace-ctl`、15 次 `station` 及 19 个工作区顶层测试，包含 8 个链接子例。新增的[任务上限刷新](WORKSPACE-COMPUTE-LIMITS.md)在未配对副本中先关闭，再重新启用，分别重复运行一次。四次改动计数为 `[1,0,1,0]`。两轮均检查初次导入、带索引的导出与复导入。没有新增配对或恢复旧授权。
 
 v0.1.68 增加[混合配置 23 组](WORKSPACE-INSTALLED-PROFILE.md)和[未发布清单恢复](WORKSPACE-REPUBLISH.md)。工作区客机检查另含资源配置、初次预留端口和过期保护，详见[本版复测](VALIDATION-0.1.68.md)。
+
+v0.1.69 可从普通和带索引的副本[只读列出静态通道](WORKSPACE-FILES-LIST.md)。[第 85 组](WORKSPACE-FILES-DELIVERY.md)把这份结果作为演示脚本的数据源，验证两区的收件人和成果归属。

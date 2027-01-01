@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qemu_lab import ROOT, build_environment, find_runtime, run_guest
 
 MARK = "PC_GUEST_TESTS "
-PROGRAMS = {"pc": "./cmd/pc", "station": "./station", "vmagent": "./vmagent", "gate": "./gate", "pcagent": "./pcagent"}
+PROGRAMS = {"pc": "./cmd/pc", "station": "./station", "vmagent": "./vmagent",
+            "desktop": "./cmd/vm-agent", "gate": "./gate", "pcagent": "./pcagent"}
 GUEST = r'''import ctypes, json, os, subprocess
 from pathlib import Path
 
@@ -37,8 +38,8 @@ if os.getuid()!=1000 or os.getgid()!=1000 or os.getgroups() or any(
 env = dict(HOME="/tmp",TMPDIR="/tmp",PATH="/usr/bin:/bin",GOMAXPROCS="2",
            LANG="C.UTF-8",GOMEMLIMIT="128MiB",PC_SYNC_RAM_TEST="1")
 tests = [
-    ("station","^Test(FolderSizeInListings|StationRelAndRanges|ProjectUploadVerifiedBytes|CheckBeforeDelivery|ExactFrameAndReceiverError)$",
-        {"TestFolderSizeInListings","TestStationRelAndRanges","TestProjectUploadVerifiedBytes",
+    ("station","^Test(FixedOutputFormats|FolderSizeInListings|StationRelAndRanges|ProjectUploadVerifiedBytes|CheckBeforeDelivery|ExactFrameAndReceiverError)$",
+        {"TestFixedOutputFormats","TestFolderSizeInListings","TestStationRelAndRanges","TestProjectUploadVerifiedBytes",
          "TestCheckBeforeDelivery","TestExactFrameAndReceiverError"}),
     ("gate","^Test",
         {"TestFolderCheckDeadlines","TestFolderProgressDoesNotConsumeFinalReply","TestLocalFolderExchangeConsumesProgress",
@@ -53,11 +54,18 @@ tests = [
          "TestBlockedHandshakeAndReplyCancellation","TestUnixGateStreamIntegration",
          "TestDeploymentIdentityRejectsInsecureFile","TestValidateGatePathRejectsSymlinkedAncestor",
          "TestValidateGateSocketRejectsWrongMode"}),
+    ("desktop","^TestDesktop(FixedQueueStatus|PowerPublication)$",
+        {"TestDesktopFixedQueueStatus", "TestDesktopPowerPublication"}),
     ("vmagent","^TestFolder",{"TestFolderRestartAndChecksum","TestFolderResumePrivateFiles",
                              "TestFolderUploadResumeRecord", "TestFolderUploadResumeSparse", "TestFolderUploadResumeParts",
                              "TestFolderRetryAfterLostAck", "TestFolderSameRechecksCurrentName",
                              "TestFolderCheckReportsActualReadCounts","TestFolderCheckDropPreventsPublication"}),
     ("pc","^Test",{"TestPCFolderRejectsBeforeDial","TestPCFolderReceipts","TestPCFolderDiskLifecycle",
+        "TestPCStatusDirectory","TestPCStatusCheckOrder",
+        "TestPCArchiveResults","TestPCArchiveExpectedDigest","TestPCArchiveRejectsInvalidResult",
+        "TestPCArchiveOtherStates","TestPCArchiveReceiptOrder","TestPCArchiveBadFinalPoll",
+        "TestFixedTableSource","TestFixedTableLimits","TestFixedTableWire","TestFixedTableScope",
+        "TestPCImageBatchFirstResult","TestPCOutputResultModes","TestPCOutputValidation","TestPCOutputPollAndBackground",
         "TestPCToolchainAdmission","TestPCToolchainBootAndStream","TestPCToolchainStationTypes",
         "TestPCToolchainNeverResubmit","TestPCToolchainInterruptStopsReadOnly","TestPCToolchainMalformedExit",
         "TestPCOutputCursorRestart","TestPCOutputCursorScopeAndStaleReader","TestPCOutputCursorRejectsInvalidFiles",

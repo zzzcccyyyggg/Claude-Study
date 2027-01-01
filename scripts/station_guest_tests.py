@@ -14,9 +14,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qemu_lab import ROOT, build_environment, find_runtime, run_guest
 from wechat_archive_collision import expected_failures
+from wechat_session_interrupt import write_overlay
 
 REQUIRED = set("""
 TestNativeArchiveCollision TestNativeArchiveShortWrite
+TestFixedOutputRepeatedProgress TestFixedOutputIdentity TestObservedCLIRateRetry TestObservedCLISingleImage TestObservedCLIQueryPreview TestObservedCLIV39Replay
+TestSessionInterruptIncomingBeforeRename TestSessionInterruptCommittedAck
 TestHostTaskPolicyFirstImport TestHostTaskPolicyDisabledBeforePairing
 TestHostTaskPolicyRefusesAmbiguousSeed TestHostTaskPolicyNeverRepairsHistory
 TestHostTaskPolicyResourceLimits TestHostTaskPolicyResourceLegacy TestHostTaskPolicyResourcePortGroup
@@ -46,7 +49,7 @@ if os.getuid() != 1000 or os.getgid() != 1000 or os.getgroups() or any(
     raise RuntimeError("unexpected test identity")
 env = dict(HOME="/tmp", TMPDIR="/tmp", PATH="/usr/bin:/bin", GOMAXPROCS="2", LANG="C.UTF-8", GOMEMLIMIT="128MiB")
 run = subprocess.run(["/lab/station.test", "-test.v", "-test.count=1",
-                      "-test.run=^Test(NativeArchive|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting)", "-test.timeout=180s"],
+                      "-test.run=^Test(NativeArchive|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting|SessionInterrupt|FixedOutput|ObservedCLI)", "-test.timeout=180s"],
                      env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
 text = run.stdout.decode("utf-8", "replace")
 if run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):
@@ -84,7 +87,8 @@ def main():
         return 2
     with tempfile.TemporaryDirectory(prefix="station-guest-") as temp:
         binary = Path(temp) / "station.test"
-        subprocess.run([args.go, "test", "-c", "-o", str(binary), "./cmd/station"], cwd=ROOT,
+        overlay = write_overlay(Path(temp))
+        subprocess.run([args.go, "test", "-c", "-overlay", str(overlay), "-o", str(binary), "./cmd/station"], cwd=ROOT,
                        check=True, env=build_environment(), stdin=subprocess.DEVNULL, timeout=240)
         payload = binary.read_bytes()
     result = run_guest(runtime, args.go, (), GUEST, MARK, executables={"station.test": payload}, timeout=250)

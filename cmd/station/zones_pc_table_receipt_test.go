@@ -31,7 +31,7 @@ func TestPCTableFailedReceiptReplay(t *testing.T) {
 				t.Fatal("terminal failure was treated as a transport error", got)
 			}
 			last := f.z.history.Events[len(f.z.history.Events)-1]
-			if !last.validOutcome() || last.Outcome.Failed || last.Outcome.Job.Table == nil || last.Outcome.Job.File != nil {
+			if !last.validOutcome() || last.Outcome.Failed || last.Outcome.Job.Receipt == nil || last.Outcome.Job.File != nil {
 				t.Fatal("invalid failed observation")
 			}
 			last.Outcome.Job.Text = "unexpected"
@@ -59,7 +59,7 @@ func TestPCTableLegacyFailedReplay(t *testing.T) {
 	// Before failure receipts, run stored the same station observation
 	// with Failed set, no table details and a generic reply only.
 	last := &f.z.history.Events[len(f.z.history.Events)-1]
-	last.Outcome.Job.Table = nil
+	last.Outcome.Job.Receipt = nil
 	last.Outcome.Failed = true
 	for _, k := range []string{"state", "exit_code", "stdout"} {
 		delete(got, k)
@@ -109,7 +109,7 @@ func TestPCTableWidePreviewReplay(t *testing.T) {
 					t.Fatal("new counters in historical revision")
 				}
 				f.send(pcObservation(sent, "get", path, pcOutDir+"wide.csv"), "pc-get")
-			} else if j.Table == nil || j.Table.Query != nil || j.Table.Counts == nil {
+			} else if j.Receipt == nil || j.Receipt.Query != nil || j.Receipt.Counts == nil {
 				t.Fatal("missing counts")
 			}
 			f.restart()
@@ -140,7 +140,7 @@ func TestPCTablePreviewLimits(t *testing.T) {
 		}
 		q.Preview = append(q.Preview, row)
 	}
-	original := &tableReceipt{Progress: []tableProgress{{State: "done"}}, Query: q, Output: &station.OutputFile{Path: "成果/query-j.csv", Bytes: 1024}}
+	original := &taskReceipt{Progress: []taskProgress{{State: "done"}}, Query: q, Output: &station.OutputFile{Path: "成果/query-j.csv", Bytes: 1024}}
 	job := labTask{ID: "j", Task: "表格查询", State: "done"}
 	if len(nativeJSON(original)) <= station.InlineBytes {
 		t.Fatal("fixture not large")

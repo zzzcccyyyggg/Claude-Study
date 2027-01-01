@@ -52,6 +52,28 @@ type FilesListResult struct {
 	Workspaces []FilesInfoResult `json:"workspaces"`
 }
 
+// Static file-channel fields are derived from a validated record. Only the
+// simulated manager attaches service observations and synthetic grants.
+type fileChannelMetadata struct {
+	Unit struct {
+		Name string `json:"name"`
+	} `json:"unit"`
+	Address       string `json:"address"`
+	Port          int    `json:"port"`
+	User          string `json:"user"`
+	WorkspaceUser string `json:"workspaceUser"`
+	SyncDir       string `json:"syncDir"`
+}
+
+func fileMetadata(rec Record) fileChannelMetadata {
+	meta := fileChannelMetadata{
+		Address: strings.TrimSuffix(rec.CIDR, ".0/24") + ".2", Port: 2222,
+		User: rec.ID + "f", WorkspaceUser: rec.User, SyncDir: "data",
+	}
+	meta.Unit.Name = rec.ID + "-files.service"
+	return meta
+}
+
 func fileObservation(u *unit) FileObservation {
 	if !u.Components["files"] || u.State == "allocating" || u.State == "provisioning" {
 		return FileObservation{}
@@ -70,11 +92,12 @@ func (m *Manager) fileSummary(u *unit, o FileObservation) FilesInfoResult {
 	if o.Sub == "" {
 		o.Sub = "unknown"
 	}
+	meta := fileMetadata(u.Record)
 	state := FileChannelStatus{
-		Unit:    FileUnit{Name: u.ID + "-files.service", Active: o.Active, Sub: o.Sub, Present: o.Present},
+		Unit:    FileUnit{Name: meta.Unit.Name, Active: o.Active, Sub: o.Sub, Present: o.Present},
 		OK:      o.Active == "active" && o.Sub == "running" && o.Listening,
-		Address: strings.TrimSuffix(u.CIDR, ".0/24") + ".2", Port: 2222,
-		User: u.ID + "f", WorkspaceUser: u.User, SyncDir: "data", Keys: []FileGrant{},
+		Address: meta.Address, Port: meta.Port,
+		User: meta.User, WorkspaceUser: meta.WorkspaceUser, SyncDir: meta.SyncDir, Keys: []FileGrant{},
 	}
 	for _, n := range u.operatorGrants {
 		state.Keys = append(state.Keys, FileGrant{Comment: "operator", Fixture: n})

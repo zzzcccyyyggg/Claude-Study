@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前版本是 **v0.1.68-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.68.md)。
+当前版本是 **v0.1.69-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.69.md)。
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -49,8 +49,8 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| 完整离线联调 | 84 组、6,493 次交互、348 个外层会话通过 |
-| 本轮新增 | [资源与功能配置](WORKSPACE-INSTALLED-PROFILE.md)、[站点清单补发](WORKSPACE-REPUBLISH.md)、[群等待提示](WECHAT-GROUP-WAITING.md)和[续传记录](VM-UPLOAD-RESUME.md) |
+| 完整离线联调 | 85 组、6,565 次交互、353 个外层会话通过 |
+| 本轮新增 | [文件通道清单与跨区取件](WORKSPACE-FILES-DELIVERY.md)、[任务回执和取件检查](PC-TASK-OUTPUT.md)、[直连虚拟机的排队数](VM-AGENT-QUEUE.md)和[会话中断恢复](WECHAT-SESSION-INTERRUPT.md) |
 | 主机目录安装验收 | 断网 Linux 客机通过安装、核验、权限探测和安全卸载 |
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |

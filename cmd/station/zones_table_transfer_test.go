@@ -52,8 +52,8 @@ func TestTableTransferLimit(t *testing.T) {
 				t.Fatal("wrong transfer-limit receipt", r)
 			}
 			last := f.z.history.Events[len(f.z.history.Events)-1]
-			if !last.validOutcome() || last.Outcome.Failed || last.Outcome.Job.File != nil || last.Outcome.Job.Table == nil ||
-				!last.Outcome.Job.Table.TransferLimited || len(nativeJSON(last)) > station.InlineBytes {
+			if !last.validOutcome() || last.Outcome.Failed || last.Outcome.Job.File != nil || last.Outcome.Job.Receipt == nil ||
+				!last.Outcome.Job.Receipt.TransferLimited || len(nativeJSON(last)) > station.InlineBytes {
 				t.Fatal("oversized or malformed history")
 			}
 			status := collectStatus(f, sent)
@@ -95,7 +95,7 @@ func TestTableTransferLimit(t *testing.T) {
 			// recorded as a generic failure. Old journals stay unchanged.
 			if mode == "run" {
 				prev := &f.z.history.Events[len(f.z.history.Events)-1]
-				prev.Outcome.Job.Table = nil
+				prev.Outcome.Job.Receipt = nil
 				prev.Outcome.Job.Text = ""
 				prev.Outcome.Failed = true
 				for _, key := range []string{"state", "exit_code", "stdout", "reason", "size", "path"} {
@@ -131,7 +131,7 @@ func TestTableTransferGuard(t *testing.T) {
 				s := &localSlot{}
 				// A metadata-only observation must never call a transfer.
 				j, err := s.collectFixed(context.WithValue(t.Context(), deferFixedGet{}, true), initial, info, ref)
-				if err != nil || !j.tableOutput(nil, false) || j.File != nil || j.Deferred != nil || j.WaitInfo != nil || j.tableOutput(nil, true) {
+				if err != nil || !j.taskOutput(nil, false) || j.File != nil || j.Deferred != nil || j.WaitInfo != nil || j.taskOutput(nil, true) {
 					t.Fatal(err, j)
 				}
 				summary := nativeResult{Answer: j.Text, Task: task, Slot: 1}
@@ -142,7 +142,7 @@ func TestTableTransferGuard(t *testing.T) {
 					file.Bytes = n
 					j.Text = fmt.Sprintf(limitedTableFormat(task), n)
 					summary.Answer = j.Text
-					if j.tableOutput(nil, false) || summary.validSummary() {
+					if j.taskOutput(nil, false) || summary.validSummary() {
 						t.Fatal("invalid size", n)
 					}
 				}
@@ -160,12 +160,12 @@ func TestTableTransferGuard(t *testing.T) {
 				} {
 					cp := j
 					change(&cp)
-					if cp.tableOutput(nil, false) {
+					if cp.taskOutput(nil, false) {
 						t.Fatal("invalid limited receipt", cp)
 					}
 				}
-				j.Table.TransferLimited = false
-				if j.tableOutput(nil, false) {
+				j.Receipt.TransferLimited = false
+				if j.taskOutput(nil, false) {
 					t.Fatal("missing marker")
 				}
 				file.Bytes = (32 << 20) + 1

@@ -45,7 +45,7 @@ from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(OfflineRoot(RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(OfflineRoot(FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile)"]
 
 def check(condition, reason):
     if not condition:
@@ -706,6 +706,9 @@ def run_record_tests():
     names.append("TestOfflineRootTaskResourceLimits")
     names.extend("TestInstalledProfile" + case for case in
                  ("CanonicalForms", "InvalidValues", "Admission", "PortGroup", "ZeroValues", "Reload", "PortHistory"))
+    names.extend("TestOfflineRootFilesList" + case for case in
+                 ("StaticOnly", "Membership", "RejectsAndRecovers", "RejectsLinks"))
+    links.extend(names[-1] + "/" + kind for kind in ("hard-link", "linked-state"))
     check(p.returncode == 0 and not skipped and text.rstrip().endswith("PASS")
           and set(names + links).issubset(passed), ("record Go tests", p.returncode, text[-1600:]))
     return dict(passed=sum("/" not in name for name in passed), links=links, skipped=skipped)
@@ -761,8 +764,8 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 31 and not result["record_tests"]["skipped"]
-                 and len(result["record_tests"]["links"]) == 8
+                 and result["record_tests"]["passed"] >= 35 and not result["record_tests"]["skipped"]
+                 and len(result["record_tests"]["links"]) == 10
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
                  and result["compute_limits"]["counts"] == [1, 0, 1, 0]
                  and not result["compute_limits"]["restored_grant"]

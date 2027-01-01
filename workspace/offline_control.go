@@ -40,7 +40,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, err
 	}
 	readCompute := cmd.Name == "compute" && cmd.Option == "status"
-	readOnly := readCompute || cmd.Name == "status" || cmd.Name == "wxbridge-status"
+	readOnly := readCompute || cmd.Name == "status" || cmd.Name == "wxbridge-status" || cmd.Name == "files-list"
 	recordComponent := cmd.Name == "set-component" && cmd.Option == "on" &&
 		oneOfCommandWords(cmd.Component, "desktop", "rdp", "files")
 	var limit int
@@ -87,6 +87,9 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	m, err := LoadNativeState(state.data)
 	if err != nil {
 		return nil, offlineStateFailure()
+	}
+	if cmd.Name == "files-list" {
+		return offlineFilesList(m.List()), nil
 	}
 	var rec Record
 	if cmd.Name != "fw-compat" {

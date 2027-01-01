@@ -16,11 +16,11 @@ func limitedTableFormat(task string) string {
 	return task + "已完成，生成 %d 字节的文件。成果超过 20 MiB 传输上限，未下载。"
 }
 
-// tableOutput already checked the precise filename, task, preview and
+// taskOutput already checked the precise filename, task, preview and
 // progress. A summary can only replace a file for a finished result,
 // before any download. Never recover an interrupted or partial get here.
 func (j labTask) validLimitedTable() bool {
-	f := j.Table.Output
+	f := j.Receipt.Output
 	if f == nil || j.State != "done" || !limitedTableSize(j.Task, f.Bytes) ||
 		j.Text != fmt.Sprintf(limitedTableFormat(j.Task), f.Bytes) || j.File != nil ||
 		j.ReceiverProcess || j.Reused != 0 || j.Saved != 0 || j.SavedBytes != 0 || j.ResultTooLarge ||

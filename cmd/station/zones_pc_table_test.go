@@ -46,7 +46,7 @@ func TestPCTableReceipt(t *testing.T) {
 					t.Fatal(out)
 				}
 				last := f.z.history.Events[len(f.z.history.Events)-1]
-				if last.Outcome == nil || last.Outcome.Job.Table == nil || !last.validOutcome() {
+				if last.Outcome == nil || last.Outcome.Job.Receipt == nil || !last.validOutcome() {
 					t.Fatal("missing receipt")
 				}
 				f.restart()
@@ -69,29 +69,29 @@ func TestPCTableValidation(t *testing.T) {
 	if _, ok := tableOverview(&station.CSVOverview{Rows: 32<<20 + 1, Columns: []string{"a"}}); ok {
 		t.Fatal("row range")
 	}
-	r := &tableReceipt{Progress: []tableProgress{{State: "queued"}, {State: "queued"}, {State: "done"}}, Stats: &station.CSVStats{Rows: 3, Columns: []station.CSVColumnStats{{Name: "price", Type: "DECIMAL(10, 2)", Distinct: 2}}}}
-	j := labTask{ID: "a", Task: "表格统计", State: "done", Table: r, Text: "统计完成，共 3 行，1 列。", Trace: []string{"run", "wait", "wait"}}
+	r := &taskReceipt{Progress: []taskProgress{{State: "queued"}, {State: "queued"}, {State: "done"}}, Stats: &station.CSVStats{Rows: 3, Columns: []station.CSVColumnStats{{Name: "price", Type: "DECIMAL(10, 2)", Distinct: 2}}}}
+	j := labTask{ID: "a", Task: "表格统计", State: "done", Receipt: r, Text: "统计完成，共 3 行，1 列。", Trace: []string{"run", "wait", "wait"}}
 	got := row{}
-	if !j.tableOutput(got, false) || strings.Count(got["stdout"].(string), "排队中") != 1 {
+	if !j.taskOutput(got, false) || strings.Count(got["stdout"].(string), "排队中") != 1 {
 		t.Fatal(got)
 	}
 	j.Text = "统计完成，共 1 行，1 列。"
-	if j.tableOutput(got, false) {
+	if j.taskOutput(got, false) {
 		t.Fatal("row count changed")
 	}
 	j.Text = "统计完成，共 3 行，1 列。"
 	r.Stats.Columns[0].Type = "decimal"
-	if j.tableOutput(got, false) {
+	if j.taskOutput(got, false) {
 		t.Fatal("invalid type")
 	}
 	r.Stats.Columns[0].Type = "DOUBLE"
 	r.Progress[0].State = "done"
-	if j.tableOutput(got, false) {
+	if j.taskOutput(got, false) {
 		t.Fatal("terminal observation before wait")
 	}
 	r.Progress[0].State = "queued"
 	j.Trace = j.Trace[1:]
-	if j.tableOutput(got, false) {
+	if j.taskOutput(got, false) {
 		t.Fatal("extra observation")
 	}
 }
@@ -167,7 +167,7 @@ func TestPCArchiveReceipts(t *testing.T) {
 					f.reject(pcObservation(sent, args...))
 				}
 				last := f.z.history.Events[len(f.z.history.Events)-1]
-				if last.Outcome == nil || last.Outcome.Job.Table == nil || !last.validOutcome() {
+				if last.Outcome == nil || last.Outcome.Job.Receipt == nil || !last.validOutcome() {
 					t.Fatal("missing receipt")
 				}
 				switch kind {
@@ -237,13 +237,13 @@ func TestPCArchiveFailedChecksum(t *testing.T) {
 func TestPCArchiveValidation(t *testing.T) {
 	j := labTask{ID: "x", Task: "ZIP解包", State: "done", Trace: []string{"wait"}, Text: "解包完成，共 1 个文件，3 字节。"}
 	u := &station.UnpackedArchive{Path: "成果/unpacked-x", Files: 1, Bytes: 3}
-	r := &tableReceipt{Progress: []tableProgress{{State: "done"}}, Unpacked: u}
-	j.Table = r
-	if !j.tableOutput(nil, false) {
+	r := &taskReceipt{Progress: []taskProgress{{State: "done"}}, Unpacked: u}
+	j.Receipt = r
+	if !j.taskOutput(nil, false) {
 		t.Fatal("valid extraction")
 	}
 	u.Bytes = 4
-	if j.tableOutput(nil, false) {
+	if j.taskOutput(nil, false) {
 		t.Fatal("summary disagreement")
 	}
 	for _, bad := range []station.UnpackedArchive{{Path: "成果/unpacked-y"}, {Path: u.Path, Files: 2049}, {Path: u.Path, Bytes: 1<<30 + 1}, {Path: u.Path, Files: -1}} {
@@ -257,11 +257,11 @@ func TestPCArchiveValidation(t *testing.T) {
 	sum := strings.Repeat("a", 64)
 	r.Checksum = &station.ArchiveDigest{SHA256: sum, Bytes: 3}
 	j.Text = "文件.txt 共 3 字节，SHA-256 为 " + sum
-	if !j.tableOutput(nil, false) {
+	if !j.taskOutput(nil, false) {
 		t.Fatal("valid digest")
 	}
 	r.Checksum.SHA256 = strings.Repeat("b", 64)
-	if j.tableOutput(nil, false) {
+	if j.taskOutput(nil, false) {
 		t.Fatal("summary digest disagreement")
 	}
 	r.Checksum.SHA256 = strings.ToUpper(sum)

@@ -17,6 +17,7 @@ import (
 // Keep the default station on slot 1. Waiting follows the submitted job
 // to slot 2, but subsequent file operations must name its actual station.
 type deferredReceipt struct {
+	wait            row
 	sent            row
 	id, job, source string
 	size            int64
@@ -68,7 +69,7 @@ func deferredZIP(f *collectionFlow, agent, name, body string) deferredReceipt {
 	if _, err := f.z.nativeSnapshot(); err == nil {
 		f.t.Fatal("ordinary directory accepted undownloaded station output")
 	}
-	return deferredReceipt{sent, id, job, source, v.deferred.Bytes}
+	return deferredReceipt{wait: out, sent: sent, id: id, job: job, source: source, size: v.deferred.Bytes}
 }
 
 func (d deferredReceipt) get(dest string) zoneInput {
