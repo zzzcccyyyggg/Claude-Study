@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"wscompute/workspace"
 )
@@ -36,6 +37,23 @@ func (r *recordingStepRunner) Apply(_ context.Context, _ HostExecutionPlan, step
 type recordingOutputStepRunner struct {
 	recordingStepRunner
 	output map[string][]byte
+}
+
+type cancelingStepRunner struct {
+	cancel        context.CancelFunc
+	rollbackErr   error
+	rollbackState error
+}
+
+func (r *cancelingStepRunner) Apply(_ context.Context, _ HostExecutionPlan, step string) (StepRollback, error) {
+	if step == "reload-systemd" {
+		r.cancel()
+		return nil, context.Canceled
+	}
+	return func(ctx context.Context) error {
+		r.rollbackState = ctx.Err()
+		return r.rollbackErr
+	}, nil
 }
 
 func (r *recordingOutputStepRunner) ApplyWithOutput(ctx context.Context, plan HostExecutionPlan, step string) (StepRollback, []byte, error) {
@@ -73,6 +91,24 @@ func TestExecutorRunsFixedStepsAndRollsBackInReverse(t *testing.T) {
 	}
 	if !reflect.DeepEqual(report.RolledBack, []string{"write-port-config", "validate-workspace", "read-host-status"}) {
 		t.Fatalf("report rollback=%v", report.RolledBack)
+	}
+}
+
+func TestExecutorRollbackSurvivesRequestCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	runner := &cancelingStepRunner{cancel: cancel}
+	options := testExecutorOptions()
+	options.RollbackTimeout = 250 * time.Millisecond
+	plan := testExecutorPlan(t, "set-port")
+	report, err := (Executor{Runner: runner, Options: options}).Execute(ctx, plan)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if runner.rollbackState != nil {
+		t.Fatalf("rollback context already canceled: %v", runner.rollbackState)
+	}
+	if !reflect.DeepEqual(report.RolledBack, []string{"write-port-config", "validate-workspace", "read-host-status"}) {
+		t.Fatalf("rollback report = %v", report.RolledBack)
 	}
 }
 

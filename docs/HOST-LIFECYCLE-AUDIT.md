@@ -25,6 +25,8 @@
 
 `internal/hostinstall.Executor` 是固定 `HostExecutionPlan` 与平台执行器之间的接线层。它要求调用方显式注入 `StepRunner`，在执行前再次核对目标根、步骤顺序、`MutatesHost` 和 root 标记。默认构造的 `NewExecutor` 要求 Linux、root 和显式 `allowMutation=true`。零值或关闭选项不会改变主机。
 
+如果后续步骤在主机变更已经完成后观察到调用方取消，Executor 会使用独立的、默认 30 秒上限的清理 context 逆序执行已返回的回滚函数。这样取消不会让部分安装停留在中间状态，平台 runner 仍可以通过 `ExecutorOptions.RollbackTimeout` 缩短该上限。回滚超时或失败会保留原始错误并标记 `rollbackError`。
+
 `StepRunner` 只接收计划中的固定步骤名，不接收 shell 字符串。平台实现应把步骤绑定到代码或受信安装清单中的参数数组，并通过返回的回滚函数恢复已经执行的变更。执行失败时，`Executor` 按逆序调用已有回滚，报告只保留固定步骤名和经过校验的只读相对条目，不把原始命令输出、绝对路径或密钥写入 JSON。当前仓库提供记录式 fake runner 和单测，尚未把它接到真实账号、挂载、systemd、配额或网络命令，因此不能把 executor 测试视为 H1/H2 实机完成。
 
 内置 `LinuxStepRunner` 已接到 `workspace-ctl` 的显式 `--apply-target` / `--target-root ... --apply` 入口。它使用固定绝对 argv，仅覆盖目标根存在性、一级清单、`host-clean scan` 和状态读取的只读步骤。`files-list` 与 `host-clean` 的 `find` 输出会先限制为目标根内的相对路径再进入报告，非法或越界输出会中止该次执行。计划中的写入、删除、systemd、网络、挂载及配额步骤当前明确返回不支持，不能通过 shell 或任意命令参数绕过。入口继续要求 Linux、root、已存在且无符号链接的目标根，并沿用 `Executor` 的固定步骤校验和逆序回滚边界。Windows 上无法验证真实执行，相关 H1/H2/H3/H4 仍未完成。

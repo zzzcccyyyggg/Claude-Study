@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -52,10 +53,13 @@ type OutputStepRunner interface {
 // read-only and therefore refuses plans that mutate the host.  RequireLinux
 // and RequireRoot default to true in NewExecutor.
 type ExecutorOptions struct {
-	AllowMutation bool
-	RequireLinux  bool
-	RequireRoot   bool
+	AllowMutation   bool
+	RequireLinux    bool
+	RequireRoot     bool
+	RollbackTimeout time.Duration
 }
+
+const defaultRollbackTimeout = 30 * time.Second
 
 // ExecutionReport contains only fixed step names and status. ReadOnlyEntries
 // is populated only for the fixed find-based listing steps, and contains
@@ -81,9 +85,10 @@ func NewExecutor(runner StepRunner, allowMutation bool) Executor {
 	return Executor{
 		Runner: runner,
 		Options: ExecutorOptions{
-			AllowMutation: allowMutation,
-			RequireLinux:  true,
-			RequireRoot:   true,
+			AllowMutation:   allowMutation,
+			RequireLinux:    true,
+			RequireRoot:     true,
+			RollbackTimeout: defaultRollbackTimeout,
 		},
 	}
 }
@@ -169,15 +174,17 @@ func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (Executio
 			}
 		}
 		if applyErr != nil {
+			rollbackCtx, cancel := e.rollbackContext(ctx)
 			for i := len(applied) - 1; i >= 0; i-- {
 				if applied[i].rollback == nil {
 					continue
 				}
-				if rollbackErr := applied[i].rollback(ctx); rollbackErr != nil {
+				if rollbackErr := applied[i].rollback(rollbackCtx); rollbackErr != nil {
 					report.RollbackError = true
 				}
 				report.RolledBack = append(report.RolledBack, applied[i].name)
 			}
+			cancel()
 			if report.RollbackError {
 				return report, errors.Join(applyErr, errors.New("hostinstall: rollback failed"))
 			}
@@ -187,6 +194,19 @@ func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (Executio
 		report.Applied = append(report.Applied, step)
 	}
 	return report, nil
+}
+
+// rollbackContext deliberately detaches cleanup from a canceled request. A
+// host change may have completed immediately before a later step observes
+// cancellation. Reusing the canceled request context would skip the inverse
+// steps and leave a partially-applied installation behind. The cleanup still
+// has a hard bound so a broken platform adapter cannot hang the controller.
+func (e Executor) rollbackContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := e.Options.RollbackTimeout
+	if timeout <= 0 {
+		timeout = defaultRollbackTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
 
 func applyStep(ctx context.Context, runner StepRunner, plan HostExecutionPlan, step string) (StepRollback, []byte, error) {
