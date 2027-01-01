@@ -79,9 +79,12 @@ Agent.streamTCP
 Maven 和 Java 参数内容，并新增 `WriteToolProxyFiles` 作为显式 guest-root 写入边界。
 `MergeGradleProxyProperties` 复原了 `gradleKey`/`mergeGradle` 的关键行为，会识别
 Java properties 的分隔符、反斜杠转义和续行，只替换代理键并保留其他配置。
-写入使用根目录约束、临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，
-因此默认复现仍不会修改环境或产生网络连接。Maven 原文件的注释、顺序和已有代理合并策略
-还没有从完整运行样本中逐字恢复，当前生成器只覆盖样本中已确认的单代理结果。
+`MavenProxyXML` 和 `MergeMavenProxySettings` 也已加入，使用 XML token 扫描定位
+`settings`、`proxies` 和 `proxy`，只替换 `vm-agent` 条目或在缺失时插入，保留其他
+Maven 设置和原始字节布局。样本没有暴露代理 ID 的配置来源，复原实现使用固定 ID
+`vm-agent`，这是当前唯一仍需运行样本确认的 Maven 选择细节。写入使用根目录约束、
+临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，因此默认复现仍
+不会修改环境或产生网络连接。
 
 这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
 

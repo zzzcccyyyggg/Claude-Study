@@ -120,3 +120,37 @@ func TestGradlePropertyKeyDecodesJavaEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeMavenProxySettingsPreservesDocument(t *testing.T) {
+	existing := "<?xml version=\"1.0\"?>\n<settings>\n  <localRepository>/cache</localRepository>\n  <proxies>\n    <proxy>\n      <id>other</id>\n      <active>true</active>\n    </proxy>\n  </proxies>\n</settings>\n"
+	got, err := MergeMavenProxySettings(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "<localRepository>/cache</localRepository>") || !strings.Contains(got, "<id>other</id>") {
+		t.Fatalf("unrelated Maven settings were lost: %q", got)
+	}
+	if !strings.Contains(got, "<id>vm-agent</id>") || !strings.Contains(got, "<port>3128</port>") {
+		t.Fatalf("proxy was not inserted: %q", got)
+	}
+	if strings.Count(got, "<id>vm-agent</id>") != 1 {
+		t.Fatalf("proxy was duplicated: %q", got)
+	}
+}
+
+func TestMergeMavenProxySettingsReplacesStaleProxy(t *testing.T) {
+	existing := "<settings><proxies><proxy><id>vm-agent</id><active>false</active><host>old</host><port>8080</port></proxy></proxies></settings>"
+	got, err := MergeMavenProxySettings(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "8080") || strings.Contains(got, "<active>false</active>") || !strings.Contains(got, "127.0.0.1") {
+		t.Fatalf("stale proxy survived: %q", got)
+	}
+}
+
+func TestMergeMavenProxySettingsRejectsMalformedXML(t *testing.T) {
+	if _, err := MergeMavenProxySettings("<settings><proxies>"); err == nil {
+		t.Fatal("malformed Maven XML accepted")
+	}
+}
