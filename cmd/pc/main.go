@@ -20,6 +20,12 @@ import (
 
 const maxRead = vmproto.MaxRead
 
+// maxToolReadBytes follows the station-side collector bound. Keeping the
+// direct CLI bounded avoids an untrusted job growing the client without
+// truncating ordinary multi-segment receipts at an arbitrary 40 pages.
+const maxToolReadBytes = 32 << 20
+const maxToolReadSegments = maxToolReadBytes / maxRead
+
 // oneShotStation is set only while run is dispatching a single command. It
 // models the original `pc --站 N` and PC_STATION selectors without writing the
 // persistent station chosen by `pc 用 N`.
@@ -290,7 +296,7 @@ func toolRequest(args []string) (vmproto.ToolchainRequest, error) {
 func readTool(c *client, job proto.ActiveJob) (string, int, error) {
 	var text strings.Builder
 	var off int64
-	for i := 0; i < 40; i++ {
+	for i := 0; i < maxToolReadSegments; i++ {
 		var out vmproto.ExecOutput
 		err := c.call("exec.read", vmproto.ExecRead{ID: job.ID, Offset: off, Max: maxRead, WaitMs: 10000}, &out)
 		if err != nil {

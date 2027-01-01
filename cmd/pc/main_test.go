@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -101,6 +102,34 @@ func TestReadToolOutput(t *testing.T) {
 	text, code, err := readTool(c, proto.ActiveJob{ID: "vm-job", Task: "虚拟机工具链", State: "done"})
 	if err != nil || text != "hello" || code != 0 || calls != 1 {
 		t.Fatal(text, code, err, calls)
+	}
+}
+
+func TestReadToolAllowsMoreThanFortySegments(t *testing.T) {
+	a, b := net.Pipe()
+	go func() {
+		defer b.Close()
+		for i := int64(0); i < 41; i++ {
+			m, err := proto.ReadMsg(b)
+			if err != nil {
+				return
+			}
+			body := vmproto.ExecOutput{Offset: i, Next: i + 1, Data: []byte{'x'}}
+			if i == 40 {
+				body.Done = true
+				body.Exit = &vmproto.ExecExit{ID: "vm-job", Code: 0}
+			}
+			r, _ := proto.NewMsg("reply", m.ID, body)
+			if proto.WriteMsg(b, r) != nil {
+				return
+			}
+		}
+	}()
+	c := &client{conn: a}
+	defer c.close()
+	text, code, err := readTool(c, proto.ActiveJob{ID: "vm-job"})
+	if err != nil || text != strings.Repeat("x", 41) || code != 0 {
+		t.Fatal(text, code, err)
 	}
 }
 
