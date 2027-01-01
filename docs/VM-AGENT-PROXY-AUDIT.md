@@ -93,8 +93,9 @@ ID 拼接已经确认。环境和 APT 文件的绝对落点仍由周围的 guest
 `Agent.environ` 还会在 live guest 的 exec 环境中固定注入 `HTTP_PROXY`、`http_proxy`、
 `HTTPS_PROXY`、`https_proxy`、`NO_PROXY`、`no_proxy` 和完整的 `JAVA_TOOL_OPTIONS`。
 这些值现在由 `vmagent.BuildRecoveredEnvironment` 显式构造，调用方必须提供 guest 级的
-home、path、locale 和时区。默认离线 worker 不调用该适配器，因此不会因复原代码而向本机
-进程或网络注入代理。
+home、path、locale 和时区。`ToolProxyFiles.EnvironmentWithAPTConfig` 允许 guest setup
+把动态生成的 `APT_CONFIG` 绝对路径加入同一份环境，不猜测原版临时目录名称。默认离线
+worker 不调用这些适配器，因此不会因复原代码而向本机进程或网络注入代理。
 
 这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
 

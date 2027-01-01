@@ -50,6 +50,22 @@ func TestBuildToolProxyFilesMatchesRecoveredValues(t *testing.T) {
 	}
 }
 
+func TestEnvironmentWithAPTConfigUsesExplicitAbsolutePath(t *testing.T) {
+	f := BuildToolProxyFiles()
+	got, err := f.EnvironmentWithAPTConfig("/home/dev/.wscompute-setup-123/apt.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(got, "APT_CONFIG=/home/dev/.wscompute-setup-123/apt.conf\n") {
+		t.Fatalf("environment=%q", got)
+	}
+	for _, bad := range []string{"apt.conf", "/home/dev/../apt.conf", "/home/dev/apt\nconf", "/home/dev/apt\x00conf"} {
+		if _, err := f.EnvironmentWithAPTConfig(bad); err == nil {
+			t.Fatalf("accepted invalid APT_CONFIG path %q", bad)
+		}
+	}
+}
+
 func TestWriteToolProxyFilesIsRootBoundAndAtomic(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)

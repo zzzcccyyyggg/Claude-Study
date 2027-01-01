@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"wscompute/vmproto"
 )
@@ -47,6 +48,7 @@ func TestBuildRecoveredEnvironmentMatchesLiveFixedAssignments(t *testing.T) {
 		"HTTP_PROXY=http://127.0.0.1:3128",
 		"JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1] -Djava.net.useSystemProxies=false",
 		"LANG=zh_CN.UTF-8",
+		"LANGUAGE=zh_CN:zh",
 		"LOGNAME=dev",
 		"NO_PROXY=localhost,127.0.0.1,::1",
 		"PATH=/bin",
@@ -78,5 +80,26 @@ func TestBuildRecoveredEnvironmentDefaultsAndRejectsInvalidOptions(t *testing.T)
 	}
 	if _, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{Lang: "bad\x00lang"}); err == nil {
 		t.Fatal("accepted NUL in recovered environment options")
+	}
+}
+
+func TestBuildRecoveredEnvironmentDerivesLanguageFallback(t *testing.T) {
+	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{
+		ID: "env", Argv: []string{"true"}, Env: []string{"LC_MESSAGES=fr_CA.UTF-8", "LANG=zh_CN.UTF-8"},
+	}, RecoveredEnvironmentOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got, "LANGUAGE=fr_CA:fr") {
+		t.Fatalf("missing derived LANGUAGE in %v", got)
+	}
+	got, err = BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{Lang: "C.UTF-8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range got {
+		if strings.HasPrefix(item, "LANGUAGE=") {
+			t.Fatalf("C locale unexpectedly produced LANGUAGE: %v", got)
+		}
 	}
 }

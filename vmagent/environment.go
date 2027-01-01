@@ -101,6 +101,19 @@ func BuildRecoveredEnvironment(q vmproto.ExecStart, options RecoveredEnvironment
 	values["NO_PROXY"] = ToolProxyNoProxy
 	values["no_proxy"] = ToolProxyNoProxy
 	values["JAVA_TOOL_OPTIONS"] = recoveredJavaOptions
+	if _, present := values["LANGUAGE"]; !present {
+		// Agent.environ checks these locale variables in this order and calls
+		// languagePreference on the first non-empty value. C/POSIX locales
+		// intentionally produce no LANGUAGE entry.
+		for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+			if language, ok := values[key]; ok {
+				if preference := languagePreference(language); preference != "" {
+					values["LANGUAGE"] = preference
+					break
+				}
+			}
+		}
+	}
 	return sortedEnvironment(values), nil
 }
 

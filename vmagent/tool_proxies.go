@@ -97,6 +97,20 @@ func BuildToolProxyFiles() ToolProxyFiles {
 	}
 }
 
+// EnvironmentWithAPTConfig adds the live agent's APT_CONFIG entry to the
+// proxy environment. The path is supplied by the guest setup because the
+// original agent creates its private setup directory dynamically. No path is
+// guessed here, and this method has no filesystem or process effect.
+func (f ToolProxyFiles) EnvironmentWithAPTConfig(aptConfigPath string) (string, error) {
+	if aptConfigPath == "" {
+		return f.Environment, nil
+	}
+	if !path.IsAbs(aptConfigPath) || path.Clean(aptConfigPath) != aptConfigPath || strings.ContainsAny(aptConfigPath, "\x00\r\n") {
+		return "", fmt.Errorf("vmagent: invalid APT_CONFIG path %q", aptConfigPath)
+	}
+	return f.Environment + "APT_CONFIG=" + aptConfigPath + "\n", nil
+}
+
 var gradleProxyKeys = map[string]struct{}{
 	"systemProp.http.proxyHost":      {},
 	"systemProp.http.proxyPort":      {},
