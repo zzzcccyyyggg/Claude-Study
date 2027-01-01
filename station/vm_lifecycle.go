@@ -28,6 +28,21 @@ type VMLifecycleWaiter interface {
 
 const vmStopPollInterval = 250 * time.Millisecond
 
+// A caller without a deadline still needs a bounded shutdown. The value is
+// long enough for an orderly libvirt guest shutdown while preventing the
+// legacy Stop and ExpireIdle wrappers from waiting forever on a dead guest.
+const vmStopTimeout = 90 * time.Second
+
+func vmStopContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, vmStopTimeout)
+}
+
 // SetVMLifecycle explicitly attaches or clears the host lifecycle adapter.
 func (p *Power) SetVMLifecycle(r VMLifecycle, target VMTarget) error {
 	if p == nil {
@@ -70,14 +85,13 @@ func (p *Power) lifecycleStop(ctx context.Context) error {
 	if p.lifecycle == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := p.lifecycle.Stop(ctx, p.target, false); err != nil {
+	stopCtx, cancel := vmStopContext(ctx)
+	defer cancel()
+	if err := p.lifecycle.Stop(stopCtx, p.target, false); err != nil {
 		return err
 	}
 	if waiter, ok := p.lifecycle.(VMLifecycleWaiter); ok {
-		return waiter.WaitStopped(ctx, p.target, vmStopPollInterval)
+		return waiter.WaitStopped(stopCtx, p.target, vmStopPollInterval)
 	}
 	return nil
 }

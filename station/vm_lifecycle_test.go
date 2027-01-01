@@ -21,10 +21,12 @@ type waitingVMLifecycle struct {
 	recordingVMLifecycle
 	waits   int
 	waitErr error
+	waitCtx context.Context
 }
 
 func (r *waitingVMLifecycle) WaitStopped(ctx context.Context, target VMTarget, interval time.Duration) error {
 	r.waits++
+	r.waitCtx = ctx
 	if target.Name != "workspace-vm" || interval != vmStopPollInterval {
 		return errors.New("invalid wait arguments")
 	}
@@ -143,6 +145,48 @@ func TestPowerLifecycleWaitsForAsynchronousStop(t *testing.T) {
 	}
 	if r.stops != 1 || r.waits != 1 || p.State() != "off" {
 		t.Fatalf("stops=%d waits=%d state=%s", r.stops, r.waits, p.State())
+	}
+}
+
+func TestPowerLifecycleBoundsBackgroundShutdown(t *testing.T) {
+	profile, status := testProfile()
+	p := NewPower(profile, status, time.Unix(42, 0))
+	r := &waitingVMLifecycle{}
+	if err := p.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), time.Unix(42, 0)); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if _, err := p.StopContext(context.Background(), GuestActivity{}); err != nil {
+		t.Fatal(err)
+	}
+	deadline, ok := r.waitCtx.Deadline()
+	if !ok || deadline.Before(started.Add(89*time.Second)) || deadline.After(started.Add(91*time.Second)) {
+		t.Fatalf("background wait deadline=%v started=%v", deadline, started)
+	}
+}
+
+func TestPowerLifecyclePreservesCallerShutdownDeadline(t *testing.T) {
+	profile, status := testProfile()
+	p := NewPower(profile, status, time.Unix(42, 0))
+	r := &waitingVMLifecycle{}
+	if err := p.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), time.Unix(42, 0)); err != nil {
+		t.Fatal(err)
+	}
+	caller, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	want, _ := caller.Deadline()
+	if _, err := p.StopContext(caller, GuestActivity{}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := r.waitCtx.Deadline()
+	if !ok || !got.Equal(want) {
+		t.Fatalf("caller deadline=%v got=%v ok=%v", want, got, ok)
 	}
 }
 
