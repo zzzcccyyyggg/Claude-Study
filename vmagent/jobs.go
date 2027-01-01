@@ -166,7 +166,12 @@ func (j *LocalJobs) execStart(q vmproto.ExecStart) (proto.ActiveJob, error) {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
 	cmd := exec.CommandContext(ctx, executable, "-offline-worker", input.mode)
-	cmd.Env = []string{"LANG=C.UTF-8", "GOMAXPROCS=1"}
+	cmd.Env, err = BuildOfflineEnvironment(q)
+	if err != nil {
+		cancel()
+		j.history.discard(q.ID)
+		return empty, &vmproto.Error{Code: "bad_request", Msg: err.Error()}
+	}
 	cmd.Stdin = input.input
 	cmd.Stdout = jobWriter{j.history, q.ID}
 	cmd.Stderr = cmd.Stdout
