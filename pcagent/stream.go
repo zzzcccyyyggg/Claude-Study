@@ -70,6 +70,18 @@ func streamHandshake(c net.Conn) error {
 
 type dialLocal func(context.Context, string, uint32) (net.Conn, error)
 
+// RunWithDial runs the same stream lifecycle as Run with an explicitly
+// supplied local transport. It is intended for integration adapters and
+// disposable test fixtures that already performed their own route and peer
+// checks. The normal pc-agent command always uses Run, which performs the
+// deployment-path and Unix peer-credential checks before dialing.
+func RunWithDial(ctx context.Context, name string, uid uint32, dial func(context.Context, string, uint32) (net.Conn, error)) error {
+	if dial == nil {
+		return ErrRefused
+	}
+	return run(ctx, name, uid, IdleTimeout, dial)
+}
+
 func run(parent context.Context, name string, uid uint32, idle time.Duration, dial dialLocal) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
