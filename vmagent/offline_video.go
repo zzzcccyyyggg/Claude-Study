@@ -1,16 +1,18 @@
 package vmagent
 
 // This file contains the small, read-only media probe used when the station
-// has no MediaInfo installation. It intentionally handles the ISO Base Media
-// File Format only. Encoding, decoding and frame extraction continue to use
-// the pinned station tools when those tools are available.
+// has no MediaInfo installation. It reads only bounded ISO Base Media or EBML
+// metadata. Encoding, decoding and frame extraction continue to use the
+// pinned station tools when those tools are available.
 
 import (
 	"context"
 	"encoding/binary"
 	"io"
+	"math"
 	"path"
 	"strings"
+	"unicode/utf8"
 	"wscompute/station"
 )
 
@@ -273,6 +275,282 @@ func parseOfflineMP4(raw []byte, ext string) (station.VideoInfo, error) {
 	return station.VideoInfo{DurationMS: int64(ms), Width: video.width, Height: video.height, Codec: video.codec}, nil
 }
 
+// EBML uses a leading marker bit to encode the width of both element IDs and
+// element sizes. The small reader below is deliberately limited to the
+// metadata needed for a read-only WebM/MKV video probe. It never interprets
+// Cluster payloads, and it rejects truncated or overflowing elements before
+// handing their contents to a caller.
+const (
+	ebmlHeaderID   = 0x1a45dfa3
+	ebmlSegmentID  = 0x18538067
+	ebmlClusterID  = 0x1f43b675
+	ebmlInfoID     = 0x1549a966
+	ebmlTracksID   = 0x1654ae6b
+	ebmlTrackID    = 0xae
+	ebmlScaleID    = 0x2ad7b1
+	ebmlDurationID = 0x4489
+	ebmlTypeID     = 0x83
+	ebmlCodecID    = 0x86
+	ebmlVideoID    = 0xe0
+	ebmlWidthID    = 0xb0
+	ebmlHeightID   = 0xba
+)
+
+func ebmlVINTWidth(first byte) int {
+	for i := 1; i <= 8; i++ {
+		if first&(0x80>>uint(i-1)) != 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+func ebmlElementID(raw []byte) (uint32, int, bool) {
+	if len(raw) == 0 {
+		return 0, 0, false
+	}
+	w := ebmlVINTWidth(raw[0])
+	if w < 1 || w > 4 || len(raw) < w {
+		return 0, 0, false
+	}
+	var id uint32
+	for _, b := range raw[:w] {
+		id = id<<8 | uint32(b)
+	}
+	return id, w, true
+}
+
+func ebmlElementSize(raw []byte) (size uint64, width int, unknown, ok bool) {
+	if len(raw) == 0 {
+		return 0, 0, false, false
+	}
+	w := ebmlVINTWidth(raw[0])
+	if w < 1 || w > 8 || len(raw) < w {
+		return 0, 0, false, false
+	}
+	mask := byte(0xff >> uint(w))
+	size = uint64(raw[0] & mask)
+	for _, b := range raw[1:w] {
+		size = size<<8 | uint64(b)
+	}
+	unknown = size == (uint64(1)<<(7*uint(w)))-1
+	return size, w, unknown, true
+}
+
+func forEachEBMLElement(raw []byte, allowUnknownSegment bool, fn func(uint32, []byte) error) error {
+	for len(raw) > 0 {
+		id, idWidth, ok := ebmlElementID(raw)
+		if !ok {
+			return errMedia
+		}
+		size, sizeWidth, unknown, ok := ebmlElementSize(raw[idWidth:])
+		if !ok {
+			return errMedia
+		}
+		header := idWidth + sizeWidth
+		if unknown {
+			if !allowUnknownSegment || id != ebmlSegmentID && id != ebmlClusterID {
+				return errMedia
+			}
+			if err := fn(id, raw[header:]); err != nil {
+				return err
+			}
+			return nil
+		}
+		if size > uint64(len(raw)-header) {
+			return errMedia
+		}
+		if err := fn(id, raw[header:header+int(size)]); err != nil {
+			return err
+		}
+		raw = raw[header+int(size):]
+	}
+	return nil
+}
+
+func ebmlUnsigned(raw []byte) (uint64, bool) {
+	if len(raw) < 1 || len(raw) > 8 {
+		return 0, false
+	}
+	var n uint64
+	for _, b := range raw {
+		n = n<<8 | uint64(b)
+	}
+	return n, true
+}
+
+type webmTrack struct {
+	typ       uint64
+	codec     string
+	width     uint64
+	height    uint64
+	widthSet  bool
+	heightSet bool
+}
+
+type webmMovie struct {
+	timecodeScale uint64
+	duration      float64
+	durationSet   bool
+	video         *webmTrack
+}
+
+func parseWebMInfo(raw []byte, movie *webmMovie) error {
+	return forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
+		switch id {
+		case ebmlScaleID:
+			n, ok := ebmlUnsigned(payload)
+			if !ok || n == 0 {
+				return errMedia
+			}
+			movie.timecodeScale = n
+		case ebmlDurationID:
+			var duration float64
+			switch len(payload) {
+			case 4:
+				duration = float64(math.Float32frombits(binary.BigEndian.Uint32(payload)))
+			case 8:
+				duration = math.Float64frombits(binary.BigEndian.Uint64(payload))
+			default:
+				return errMedia
+			}
+			if math.IsNaN(duration) || math.IsInf(duration, 0) || duration <= 0 {
+				return errMedia
+			}
+			movie.duration, movie.durationSet = duration, true
+		}
+		return nil
+	})
+}
+
+func parseWebMVideo(raw []byte, track *webmTrack) error {
+	return forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
+		switch id {
+		case ebmlWidthID:
+			n, ok := ebmlUnsigned(payload)
+			if !ok {
+				return errMedia
+			}
+			track.width, track.widthSet = n, true
+		case ebmlHeightID:
+			n, ok := ebmlUnsigned(payload)
+			if !ok {
+				return errMedia
+			}
+			track.height, track.heightSet = n, true
+		}
+		return nil
+	})
+}
+
+func parseWebMTrack(raw []byte) (webmTrack, error) {
+	var track webmTrack
+	err := forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
+		switch id {
+		case ebmlTypeID:
+			n, ok := ebmlUnsigned(payload)
+			if !ok {
+				return errMedia
+			}
+			track.typ = n
+		case ebmlCodecID:
+			if len(payload) == 0 || !utf8.Valid(payload) {
+				return errMedia
+			}
+			track.codec = string(payload)
+		case ebmlVideoID:
+			return parseWebMVideo(payload, &track)
+		}
+		return nil
+	})
+	return track, err
+}
+
+func parseWebMTracks(raw []byte, movie *webmMovie) error {
+	return forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
+		if id != ebmlTrackID {
+			return nil
+		}
+		track, err := parseWebMTrack(payload)
+		if err != nil {
+			return err
+		}
+		if track.typ == 1 && movie.video == nil {
+			movie.video = &track
+		}
+		return nil
+	})
+}
+
+func normalizeWebMCodec(codec string) string {
+	switch strings.ToUpper(codec) {
+	case "V_AV1":
+		return "AV1"
+	case "V_VP8":
+		return "VP8"
+	case "V_VP9":
+		return "VP9"
+	case "V_MPEG4/ISO/AVC":
+		return "AVC"
+	case "V_MPEG4/ISO/ASP":
+		return "MPEG-4 Visual"
+	default:
+		return codec
+	}
+}
+
+func parseOfflineWebM(raw []byte, ext string) (station.VideoInfo, error) {
+	if ext != ".webm" && ext != ".mkv" || len(raw) > offlineProbeLimit {
+		return station.VideoInfo{}, errMedia
+	}
+	movie := webmMovie{timecodeScale: 1000000}
+	foundHeader, foundSegment := false, false
+	err := forEachEBMLElement(raw, true, func(id uint32, payload []byte) error {
+		switch id {
+		case ebmlHeaderID:
+			foundHeader = true
+		case ebmlSegmentID:
+			if foundSegment {
+				return errMedia
+			}
+			foundSegment = true
+			return forEachEBMLElement(payload, true, func(child uint32, data []byte) error {
+				switch child {
+				case ebmlInfoID:
+					return parseWebMInfo(data, &movie)
+				case ebmlTracksID:
+					return parseWebMTracks(data, &movie)
+				}
+				return nil
+			})
+		}
+		return nil
+	})
+	if err != nil || !foundHeader || !foundSegment || !movie.durationSet || movie.video == nil {
+		return station.VideoInfo{}, errMedia
+	}
+	video := movie.video
+	if video.codec == "" || !video.widthSet || !video.heightSet || video.width < 1 || video.height < 1 || video.width > 65535 || video.height > 65535 {
+		return station.VideoInfo{}, errMedia
+	}
+	ms := movie.duration * float64(movie.timecodeScale) / 1e6
+	if math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 1 || ms > float64(^uint64(0)>>1) {
+		return station.VideoInfo{}, errMedia
+	}
+	return station.VideoInfo{DurationMS: int64(ms), Width: int(video.width), Height: int(video.height), Codec: normalizeWebMCodec(video.codec)}, nil
+}
+
+func parseOfflineVideo(raw []byte, ext string) (station.VideoInfo, error) {
+	switch ext {
+	case ".mp4", ".mov":
+		return parseOfflineMP4(raw, ext)
+	case ".mkv", ".webm":
+		return parseOfflineWebM(raw, ext)
+	default:
+		return station.VideoInfo{}, errMedia
+	}
+}
+
 func (f *FolderService) offlineVideoInfo(ctx context.Context, q station.TaskRequest) (station.TaskResult, error) {
 	var out station.TaskResult
 	if err := ctx.Err(); err != nil {
@@ -290,7 +568,7 @@ func (f *FolderService) offlineVideoInfo(ctx context.Context, q station.TaskRequ
 	if closeErr != nil {
 		return out, closeErr
 	}
-	info, err := parseOfflineMP4(data, strings.ToLower(path.Ext(q.Args[0])))
+	info, err := parseOfflineVideo(data, strings.ToLower(path.Ext(q.Args[0])))
 	if err != nil {
 		return out, err
 	}
