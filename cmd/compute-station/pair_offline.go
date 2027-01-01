@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -97,6 +99,22 @@ func validateOfflinePairFile(doc offlinePairFile) error {
 	}
 	if err := pcagent.ValidatePairAuthorizedKeyLine(doc.AuthorizedKey, doc.PairID, time.Now()); err != nil {
 		return errors.New("invalid offline authorized key")
+	}
+	entry, err := pcagent.ParseComputeAuthorizedKey(doc.AuthorizedKey)
+	if err != nil {
+		return errors.New("invalid offline authorized key")
+	}
+	publicFields := strings.Fields(doc.PublicKey)
+	if len(publicFields) != 2 || publicFields[0] != pcagent.SSHEd25519 || publicFields[1] != entry.Blob {
+		return errors.New("offline public key does not match authorized key")
+	}
+	publicBlob, err := base64.StdEncoding.DecodeString(publicFields[1])
+	if err != nil || len(publicBlob) < 4 {
+		return errors.New("invalid offline public key")
+	}
+	sum := sha256.Sum256(publicBlob)
+	if got := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]); got != doc.Fingerprint {
+		return errors.New("offline public key fingerprint mismatch")
 	}
 	if err := doc.Identity.ValidateForSocket(doc.Socket, time.Now()); err != nil || doc.Identity.PairID != doc.PairID {
 		return errors.New("invalid offline deployment identity")
