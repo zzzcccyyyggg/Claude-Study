@@ -62,6 +62,22 @@ func TestGuestSetupAndDisk(t *testing.T) {
 	guestCall(t, g, "shutdown", nil, "")
 	guestCall(t, g, "setup", vmproto.Setup{}, "busy")
 }
+
+func TestGuestHandleNormalizesNilContext(t *testing.T) {
+	j := testJobs(t)
+	g := j.AttachGuest()
+	defer g.Close()
+	q := vmproto.Setup{UnixMs: 1710000000000, TZ: "Asia/Shanghai", Lang: "zh_CN.UTF-8", CPUs: 2, MemMB: 1024, Boot: 1}
+	m, err := vmproto.NewMsg("setup", 48, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := g.Handle(nil, m)
+	if err != nil || value != (vmproto.SetupResult{TZ: q.TZ, Lang: q.Lang}) {
+		t.Fatalf("nil context handle value=%#v err=%v", value, err)
+	}
+}
+
 func TestGuestToolPagingAndPending(t *testing.T) {
 	j := testJobs(t)
 	g := j.AttachGuest()

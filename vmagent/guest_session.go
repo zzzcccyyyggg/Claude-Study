@@ -73,6 +73,13 @@ func (g *GuestSession) Close() {
 var _ vmproto.Handler = (*GuestSession)(nil).Handle
 
 func (g *GuestSession) Handle(ctx context.Context, m vmproto.Msg) (any, error) {
+	// Handler callers normally pass a live context, but a nil context should
+	// not turn an otherwise valid guest request into a panic at ctx.Err().
+	// Normalize it at this public boundary before dispatch builds lifecycle
+	// children for reads and toolchain operations.
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	value, err := g.dispatch(ctx, m)
 	// Agent.handle returns an empty acknowledgement for these requests.
 	// Only the public station adapter consumes the synthetic ActiveJob.
