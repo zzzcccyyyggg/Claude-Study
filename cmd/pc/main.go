@@ -335,21 +335,27 @@ func requestVMPower(c *client, op string) (map[string]any, error) {
 	return out, nil
 }
 
+func parseGlobalJSON(args []string) ([]string, bool) {
+	jsonOut := false
+	filtered := make([]string, 0, len(args))
+	separator := false
+	for _, arg := range args {
+		if !separator && arg == "--json" {
+			jsonOut = true
+			continue
+		}
+		filtered = append(filtered, arg)
+		if arg == "--" {
+			separator = true
+		}
+	}
+	return filtered, jsonOut
+}
+
 func run(args []string) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
-	jsonOut := false
-	if len(args) > 0 {
-		filtered := make([]string, 0, len(args))
-		for _, arg := range args {
-			if arg == "--json" {
-				jsonOut = true
-				continue
-			}
-			filtered = append(filtered, arg)
-		}
-		args = filtered
-	}
+	args, jsonOut := parseGlobalJSON(args)
 	var station int
 	var err error
 	if args, station, err = parseStationSelector(args); err != nil {

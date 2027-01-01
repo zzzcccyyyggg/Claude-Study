@@ -784,3 +784,26 @@ func digestBytes(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestParseGlobalJSONPreservesExplicitCommandPayload(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+		json bool
+	}{
+		{"before station", []string{"--json", "--站", "2", "tasks"}, []string{"--站", "2", "tasks"}, true},
+		{"after station", []string{"--站", "2", "--json", "status"}, []string{"--站", "2", "status"}, true},
+		{"after command", []string{"status", "--json"}, []string{"status"}, true},
+		{"literal command arg", []string{"exec", "--", "echo", "--json"}, []string{"exec", "--", "echo", "--json"}, false},
+		{"global plus literal command arg", []string{"--json", "exec", "--", "echo", "--json"}, []string{"exec", "--", "echo", "--json"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, jsonOut := parseGlobalJSON(tc.in)
+			if jsonOut != tc.json || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got=%#v json=%v, want=%#v json=%v", got, jsonOut, tc.want, tc.json)
+			}
+		})
+	}
+}
