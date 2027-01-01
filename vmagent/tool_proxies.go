@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode/utf16"
 )
 
 // ToolProxyFiles is the guest-local tool configuration recovered from the
@@ -93,6 +94,143 @@ func BuildToolProxyFiles() ToolProxyFiles {
 			" -Dhttps.proxyPort=" + ToolProxyPort +
 			" -Dhttp.nonProxyHosts=" + ToolProxyNoProxyJVM +
 			" -Djava.net.useSystemProxies=false",
+	}
+}
+
+var gradleProxyKeys = map[string]struct{}{
+	"systemProp.http.proxyHost":      {},
+	"systemProp.http.proxyPort":      {},
+	"systemProp.https.proxyHost":     {},
+	"systemProp.https.proxyPort":     {},
+	"systemProp.http.nonProxyHosts":  {},
+	"systemProp.https.nonProxyHosts": {},
+	"systemProp.http.proxyUser":      {},
+	"systemProp.http.proxyPassword":  {},
+	"systemProp.https.proxyUser":     {},
+	"systemProp.https.proxyPassword": {},
+}
+
+// MergeGradleProxyProperties applies the recovered Gradle proxy keys while
+// preserving unrelated properties and comments. Java-properties line
+// continuations and the standard backslash escapes used by gradleKey are
+// recognized so an escaped key cannot accidentally survive as a duplicate.
+func MergeGradleProxyProperties(existing string) string {
+	lines := splitToolProxyLines(existing)
+	kept := make([]string, 0, len(lines)+6)
+	skipContinuation := false
+	for _, line := range lines {
+		if skipContinuation {
+			skipContinuation = propertyLineContinues(line)
+			continue
+		}
+		key, ok := gradlePropertyKey(line)
+		if ok {
+			if _, remove := gradleProxyKeys[key]; remove {
+				skipContinuation = propertyLineContinues(line)
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	result := strings.Join(kept, "")
+	if result != "" && !strings.HasSuffix(result, "\n") {
+		result += "\n"
+	}
+	return result + BuildToolProxyFiles().GradleProperties
+}
+
+func splitToolProxyLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var lines []string
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			lines = append(lines, s)
+			break
+		}
+		lines = append(lines, s[:i+1])
+		s = s[i+1:]
+	}
+	return lines
+}
+
+func propertyLineContinues(line string) bool {
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	n := 0
+	for i := len(line) - 1; i >= 0 && line[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// gradlePropertyKey mirrors the key scanner used by the original Gradle
+// merger. It returns the decoded key before the first unescaped separator.
+func gradlePropertyKey(line string) (string, bool) {
+	line = strings.TrimLeft(line, " \t\f")
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	if line == "" || line[0] == '#' || line[0] == '!' {
+		return "", false
+	}
+	var out strings.Builder
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '=' || c == ':' || c == ' ' || c == '\t' || c == '\f' {
+			break
+		}
+		if c != '\\' {
+			out.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(line) {
+			break
+		}
+		i++
+		switch line[i] {
+		case 't':
+			out.WriteByte('\t')
+		case 'n':
+			out.WriteByte('\n')
+		case 'r':
+			out.WriteByte('\r')
+		case 'f':
+			out.WriteByte('\f')
+		case 'u':
+			if i+4 >= len(line) {
+				return "", false
+			}
+			var value uint16
+			for j := 1; j <= 4; j++ {
+				digit, ok := hexDigit(line[i+j])
+				if !ok {
+					return "", false
+				}
+				value = value<<4 | uint16(digit)
+			}
+			i += 4
+			r := rune(value)
+			if utf16.IsSurrogate(r) {
+				return "", false
+			}
+			out.WriteRune(r)
+		default:
+			out.WriteByte(line[i])
+		}
+	}
+	return out.String(), out.Len() != 0
+}
+
+func hexDigit(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
 	}
 }
 

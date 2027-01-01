@@ -77,6 +77,8 @@ Agent.streamTCP
 
 仓库新增 `vmagent.BuildToolProxyFiles`，按这些静态证据生成环境、APT、Gradle、
 Maven 和 Java 参数内容，并新增 `WriteToolProxyFiles` 作为显式 guest-root 写入边界。
+`MergeGradleProxyProperties` 复原了 `gradleKey`/`mergeGradle` 的关键行为，会识别
+Java properties 的分隔符、反斜杠转义和续行，只替换代理键并保留其他配置。
 写入使用根目录约束、临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，
 因此默认复现仍不会修改环境或产生网络连接。Maven 原文件的注释、顺序和已有代理合并策略
 还没有从完整运行样本中逐字恢复，当前生成器只覆盖样本中已确认的单代理结果。

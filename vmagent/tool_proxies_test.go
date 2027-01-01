@@ -76,3 +76,47 @@ func TestWriteToolProxyFilesIsRootBoundAndAtomic(t *testing.T) {
 		t.Fatal("absolute path accepted")
 	}
 }
+
+func TestMergeGradleProxyPropertiesPreservesUnrelatedValues(t *testing.T) {
+	existing := "# keep this comment\norg.gradle.jvmargs=-Xmx1g\n" +
+		"systemProp.http.proxyHost=old\n" +
+		"systemProp.http.proxyPort=8080\n" +
+		"escaped\\u002eproxy=keep\n" +
+		"systemProp.https.proxyHost=old\\\n" + "  continued\n"
+	got := MergeGradleProxyProperties(existing)
+	if !strings.Contains(got, "# keep this comment\norg.gradle.jvmargs=-Xmx1g\n") {
+		t.Fatalf("unrelated Gradle properties were not preserved: %q", got)
+	}
+	if !strings.Contains(got, "escaped\\u002eproxy=keep\n") {
+		t.Fatalf("escaped unrelated key was lost: %q", got)
+	}
+	if strings.Contains(got, "proxyHost=old") || strings.Contains(got, "proxyPort=8080") || strings.Contains(got, "continued") {
+		t.Fatalf("old proxy value survived: %q", got)
+	}
+	if strings.Count(got, "systemProp.http.proxyHost=") != 1 || strings.Count(got, "systemProp.https.proxyHost=") != 1 {
+		t.Fatalf("proxy keys were duplicated: %q", got)
+	}
+}
+
+func TestGradlePropertyKeyDecodesJavaEscapes(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want string
+	}{
+		{`systemProp.http.proxyHost = old`, "systemProp.http.proxyHost"},
+		{`systemProp.http.\u0070roxyPort: old`, "systemProp.http.proxyPort"},
+		{`! comment`, ""},
+		{`other\ key=value`, "other key"},
+	} {
+		got, ok := gradlePropertyKey(tc.line)
+		if tc.want == "" {
+			if ok {
+				t.Fatalf("gradlePropertyKey(%q) unexpectedly accepted %q", tc.line, got)
+			}
+			continue
+		}
+		if !ok || got != tc.want {
+			t.Fatalf("gradlePropertyKey(%q) = %q, %v, want %q", tc.line, got, ok, tc.want)
+		}
+	}
+}
