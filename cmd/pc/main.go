@@ -368,7 +368,7 @@ func run(args []string) error {
 		oneShotStation.Store(int32(station))
 	}
 	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|run|exec|wait|cancel|ls|du|mv|rm|put|get|sync|port|toolchain|vm|tasks")
+		return errors.New("用法：pc [--json] status|站|用|jobs|run|script|exec|wait|cancel|ls|du|mv|rm|put|get|sync|port|toolchain|vm|tasks")
 	}
 	if args[0] == "用" {
 		if len(args) != 2 {
@@ -440,6 +440,8 @@ func run(args []string) error {
 		}
 	case "run":
 		err = runFixedJob(c, args[1:], jsonOut)
+	case "script":
+		err = runScript(c, args[1:], jsonOut)
 	case "exec":
 		err = runSafeExec(c, args[1:], jsonOut)
 	case "wait":
