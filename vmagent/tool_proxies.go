@@ -84,17 +84,10 @@ func BuildToolProxyFiles() ToolProxyFiles {
 		MavenSettings: strings.Join([]string{
 			"<settings>",
 			"  <proxies>",
-			"    <proxy>",
-			"      <id>vm-agent</id>",
-			"      <active>true</active>",
-			"      <protocol>http</protocol>",
-			"      <host>" + ToolProxyHost + "</host>",
-			"      <port>" + ToolProxyPort + "</port>",
-			"      <nonProxyHosts>" + ToolProxyNoProxyJVM + "</nonProxyHosts>",
-			"    </proxy>",
+			MavenProxyXML("    "),
 			"  </proxies>",
 			"</settings>",
-		}, "\n") + "\n",
+		}, "\n"),
 		JavaOptions: "-Dhttp.proxyHost=" + ToolProxyHost +
 			" -Dhttp.proxyPort=" + ToolProxyPort +
 			" -Dhttps.proxyHost=" + ToolProxyHost +

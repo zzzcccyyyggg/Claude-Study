@@ -83,10 +83,10 @@ Maven 和 Java 参数内容，并新增 `WriteToolProxyFiles` 作为显式 guest
 `MergeGradleProxyProperties` 复原了 `gradleKey`/`mergeGradle` 的关键行为，会识别
 Java properties 的分隔符、反斜杠转义和续行，只替换代理键并保留其他配置。
 `MavenProxyXML` 和 `MergeMavenProxySettings` 也已加入，使用 XML token 扫描定位
-`settings`、`proxies` 和 `proxy`，只替换 `vm-agent` 条目或在缺失时插入，保留其他
-Maven 设置和原始字节布局。样本没有暴露代理 ID 的配置来源，复原实现使用固定 ID
-`vm-agent`，这是当前仍需运行样本确认的 Maven 选择细节。环境和 APT 文件的绝对落点仍由
-周围的 guest setup 选择。写入使用根目录约束、
+`settings`、`proxies` 和 `proxy`，按原调用顺序生成 `wscompute-http` 与
+`wscompute-https` 两个代理条目，替换已存在的同 ID 条目或在缺失时插入，保留其他
+Maven 设置和原始字节布局。二进制中的 `wscompute-` 前缀、`http`/`https` 协议参数和
+ID 拼接已经确认。环境和 APT 文件的绝对落点仍由周围的 guest setup 选择。写入使用根目录约束、
 临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，因此默认复现仍
 不会修改环境或产生网络连接。
 

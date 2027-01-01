@@ -39,6 +39,12 @@ func TestBuildToolProxyFilesMatchesRecoveredValues(t *testing.T) {
 	if !strings.Contains(f.MavenSettings, "<settings>") || !strings.Contains(f.MavenSettings, "<active>true</active>") {
 		t.Fatalf("maven settings missing proxy structure: %q", f.MavenSettings)
 	}
+	if strings.Count(f.MavenSettings, "<id>wscompute-http</id>") != 1 ||
+		strings.Count(f.MavenSettings, "<id>wscompute-https</id>") != 1 ||
+		strings.Count(f.MavenSettings, "<protocol>http</protocol>") != 1 ||
+		strings.Count(f.MavenSettings, "<protocol>https</protocol>") != 1 {
+		t.Fatalf("maven settings missing recovered http/https proxy pair: %q", f.MavenSettings)
+	}
 	if f.JavaOptions != "-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1] -Djava.net.useSystemProxies=false" {
 		t.Fatalf("unexpected java options: %q", f.JavaOptions)
 	}
@@ -149,13 +155,13 @@ func TestMergeMavenProxySettingsPreservesDocument(t *testing.T) {
 	if !strings.Contains(got, "<localRepository>/cache</localRepository>") || !strings.Contains(got, "<id>other</id>") {
 		t.Fatalf("unrelated Maven settings were lost: %q", got)
 	}
-	if !strings.Contains(got, "<id>vm-agent</id>") || !strings.Contains(got, "<port>3128</port>") {
+	if !strings.Contains(got, "<id>wscompute-http</id>") || !strings.Contains(got, "<id>wscompute-https</id>") || !strings.Contains(got, "<port>3128</port>") {
 		t.Fatalf("proxy was not inserted: %q", got)
 	}
 	if !strings.Contains(got, "\n  </proxies>\n</settings>") {
 		t.Fatalf("Maven closing indentation was not preserved: %q", got)
 	}
-	if strings.Count(got, "<id>vm-agent</id>") != 1 {
+	if strings.Count(got, "<id>wscompute-http</id>") != 1 || strings.Count(got, "<id>wscompute-https</id>") != 1 {
 		t.Fatalf("proxy was duplicated: %q", got)
 	}
 }
@@ -166,7 +172,9 @@ func TestMergeMavenProxySettingsReplacesStaleProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got, "8080") || strings.Contains(got, "<active>false</active>") || !strings.Contains(got, "127.0.0.1") {
+	if strings.Contains(got, "8080") || strings.Contains(got, "<active>false</active>") ||
+		!strings.Contains(got, "<id>wscompute-http</id>") || !strings.Contains(got, "<id>wscompute-https</id>") ||
+		!strings.Contains(got, "127.0.0.1") {
 		t.Fatalf("stale proxy survived: %q", got)
 	}
 }
