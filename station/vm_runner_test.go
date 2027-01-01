@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
 
 type vmCommandCall struct{ args []string }
@@ -65,6 +66,19 @@ func TestVirshVMRunnerEnsureRefusesPausedAndWaitStoppedCancellation(t *testing.T
 	cancel()
 	if err := r.WaitStopped(ctx, VMTarget{Name: "ws01"}, 10); !errors.Is(err, context.Canceled) {
 		t.Fatalf("wait error=%v", err)
+	}
+}
+
+func TestVirshVMRunnerWaitStoppedRejectsFaultedStates(t *testing.T) {
+	for _, state := range []string{"paused\n", "crashed\n"} {
+		e := &recordingVMExecutor{output: []byte(state)}
+		r := &VirshVMRunner{Exec: e}
+		if err := r.WaitStopped(context.Background(), VMTarget{Name: "ws01"}, 10*time.Millisecond); err == nil {
+			t.Fatalf("state %q was treated as stopped", state)
+		}
+		if len(e.calls) != 1 {
+			t.Fatalf("state %q polled %d times", state, len(e.calls))
+		}
 	}
 }
 

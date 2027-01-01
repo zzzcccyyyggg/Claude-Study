@@ -188,13 +188,22 @@ func (r *VirshVMRunner) WaitStopped(ctx context.Context, target VMTarget, interv
 	if interval <= 0 || interval > time.Minute {
 		return ErrVMTarget
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for {
 		state, err := r.State(ctx, target)
 		if err != nil {
 			return err
 		}
-		if state == VMStateOff {
+		switch state {
+		case VMStateOff:
 			return nil
+		case VMStatePaused, VMStateCrashed:
+			// These states cannot become stopped as a consequence of an
+			// orderly shutdown poll. Return immediately so callers can surface
+			// the guest fault instead of waiting for their whole timeout.
+			return fmt.Errorf("cannot wait for VM from state %s", state)
 		}
 		t := time.NewTimer(interval)
 		select {
