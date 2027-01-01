@@ -18,6 +18,7 @@
 | `go test -count=1 ./...` | 通过 |
 | `python -I -B -X utf8 scripts/check.py --quick` | 通过，含 13 项 Orca 测试、全量 Go 单测和 `go vet` |
 | `python -B -X utf8 scripts/three_zones.py --all --json` | 通过，79 组、5,990 次交互、279 个会话 |
+| `python scripts/package_windows.py` | 通过，源码包 SHA-256 为 `ad2af2bf8ecf39b5109a6a7b13cb464fd47433472dcce96b733fa6bf3870de21`，Windows x64 包 SHA-256 为 `119c55d9dffdf023481aa472cb3d863782ff09b4a01976ee16e47f7f6ee5be9f` |
 | `python scripts/four_process_smoke.py` | Windows 按设计跳过 POSIX Unix socket 实跑 |
 
 ## 仍不能宣称完成
