@@ -16,10 +16,10 @@
 | 检查 | 结果 |
 | --- | --- |
 | `go test -count=1 ./station ./gate ./cmd/compute-gate ./internal/hostinstall ./cmd/workspace-ctl` | 通过 |
-| `go test -count=1 ./...` | 待本版最终复核 |
-| `python -I -B -X utf8 scripts/check.py --quick` | 待本版最终复核 |
-| `python -B -X utf8 scripts/three_zones.py --all --json` | 待本版最终复核 |
-| `python -B -X utf8 scripts/package_windows.py` | 待本版最终复核 |
+| `go test -count=1 ./...` | 通过，含 `cmd/station` 183 秒生命周期回归 |
+| `python -I -B -X utf8 scripts/check.py --quick` | 通过，含 Orca 测试、全量 Go 单测和 `go vet` |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 通过，79 组、5,990 次交互、279 个会话 |
+| `python -B -X utf8 scripts/package_windows.py` | 通过，源码包 SHA-256 为 `6e307e19de82d9d526b1674a8070d6552d92727451169718248f1c99914181c3`，Windows x64 包 SHA-256 为 `27c02f521e232e1eb74d86b254d318c13b338e75a9df9cd0e838d97ad253ea64` |
 | `python -B -X utf8 scripts/four_process_smoke.py` | Windows 按设计跳过 POSIX Unix socket 实跑 |
 
 ## 仍不能宣称完成
