@@ -1,6 +1,6 @@
 # 验证记录与复测步骤
 
-[返回首页](../README.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
+[返回首页](../README.md) · [v0.1.62 复测结果](VALIDATION-2027-01-01.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
 
 ## 仓库内可复测
 
@@ -13,6 +13,8 @@
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
 | `python scripts/three_zones.py --all` | [完整 79 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表五十八组流程 | 5990 | 279 |
 | `python scripts/four_process_smoke.py` | POSIX 临时目录中的 compute-gate、station、vm-agent 接线，若提供 `cmd/pc` 则再启动一个 PC 客户端子进程 | — | — |
+| [单站五进程](PC-AGENT-LAB.md)与[三站常驻](PC-AGENT-KEEP.md) | 需要已有的无网 QEMU 运行时，在客机内实测独立 UID、晚加入、重连与锁释放 | — | — |
+| [源码与 VM 样本逐项对照](VALIDATION-2027-01-01.md) | 部署清单、微信与助手、pc、Windows 控制面、VM 配置文件和安装事务 | — | — |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
@@ -160,7 +162,7 @@ python scripts/package_source.py
 
 | 检查 | 预期 |
 | --- | --- |
-| [check.py](../scripts/check.py) | `gofmt -l` 没有待格式化的文件，`go test` 与 `go vet` 成功，并在临时目录构建 11 个目标，最后显示 `Checks passed.` |
+| [check.py](../scripts/check.py) | 格式检查、Orca 测试、微信与 pc 明文对照、`go test`、`go vet` 以及三个目标平台的构建，最后显示 `Checks passed.` |
 | [zones.py](../scripts/zones.py) | 103 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 94 次交互 |
 | [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
@@ -237,7 +239,7 @@ python scripts/package_source.py
 | [demo.py](../scripts/demo.py) | 上传 44 字节样本，SHA-256 为 `9f9c3c4f7c20f217677d725b71b74e88acea8c9ee6677f10da42fa5b7837a657`，核对下载包内唯一文件 `demo.txt` 的每个字节 |
 | [package_source.py](../scripts/package_source.py) | 在 `dist/` 中生成 `Claude-Study-source.zip` 和同名 `.sha256` 文件。按路径排序并固定时间戳。只接受源文件、文档、指定脚本和目录清单 |
 
-Windows amd64 构建网关、站端和 VM 代理。Linux amd64 与 arm64 各构建这三个程序及 PC 代理。`pc-agent` 依赖 Linux 本地身份与文件锁。交叉编译只验证构建。只想在当前平台检查时可用 `python scripts/check.py --quick`。
+Windows amd64 构建 10 个入口，Linux amd64 与 arm64 各构建 11 个入口。清单见 [check.py](../scripts/check.py) 的 `TARGETS`。`pc-agent` 依赖 Linux 本地身份与文件锁。交叉编译只验证构建。只想在当前平台检查时可用 `python scripts/check.py --quick`。
 
 打包脚本会拒绝符号链接、Windows 重解析点和未列出的文件。遇到编辑器缓存或自有文件引起的错误，可在全新克隆中打包。校验压缩包可使用 PowerShell 的 `Get-FileHash dist/Claude-Study-source.zip` 或 Linux 的 `sha256sum dist/Claude-Study-source.zip`，与旁边的摘要文件比对。
 

@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.61-offline**。本版已能用合成消息跑通三区，能在断网 Linux 客机生成、核验、升级、回退并安全卸载独立文件系统目录，也加入了 Linux `pc` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、固定任务生命周期、项目同步、受控无项目 `exec`、虚拟机电源入口、无 MediaInfo 的 MP4/MOV/WebM/MKV 视频信息探测、较完整的 WAV 音频切分后备、协议握手边界校验、`pc-agent` 路径安全检查、运行时生命周期审计、微信桌面边界审计、可注入 X11 窗口、剪贴板、鼠标和键盘命令适配、审计操作白名单脱敏、`pc-agent` 套接字身份守卫、可选的本地部署身份清单预检、固定任务回执边界校验、站端状态回执边界校验、微信看守代际与事件编号校验，以及卸载取消时保留隔离目录、隔离目录复核续删、`pc-agent` 复用流取消保护、Unix 外部助手进程组取消、微信桌面进程租约边界、真实平台可调用的 OS 单实例锁、受控 Orca `/停` 中断、受控 `pc vm connect` 启动器、显式 `workspace-ctl --plan-target` 与 `--target-root --plan` 计划入口、显式根目录的 `workspace-ctl --observe` 只读主机摘要、主机执行器固定步骤和逆序回滚、Linux 固定主机只读清单检查、固定 `virsh` VM 生命周期边界、故障 VM 停止轮询快速失败、固定只读扫描结果的相对路径回执、连接内审计序列、pc 全局 JSON 与一次性站点选择组合、受控 exec 保留字面 --json 参数、带 guest 生命周期取消、调用方取消和固定取消回执的工具链安装、异步 VM 停止等待和 90 秒背景停止上限、带上下文的区域变更与 guest 控制、host-clean 只读扫描、配对记录原子消费、父目录符号链接拒绝、`BuildPairingBundle` 本地身份绑定、VM 空闲关机上下文和主机观察文件竞态保护，以及 guest-root 工具链安装的清单校验、`tar.gz`/`zip`/`tar.xz` 安全解包、staging 原子替换和失败回滚。视频后备会跳过没有显示尺寸的音频轨，只要求有效视频轨。项目 `exec` 仍保留在助手授权入口，直接 `pc script` 已恢复受控脚本批次。`pc` 工具链输出读取有界为 32 MiB。固定任务的表格、图片、脚本、视频和离线查询输入读取现在在每个 64 KiB 边界检查取消，QEMU 命令构造器、`QEMUCommand.Run` 和 `BuildStationLabBundle` 固定了无网络客机参数、受限 initramfs 叠加、超时和回执校验，但仍没有创建真实镜像或接入真实 VM 管理。Windows 体验包还包含离线 `compute-station.exe` 控制面。`pc vm connect` 只启动固定 `pc-agent`，不建立第二条直连流，身份清单和 SSH 配对材料库也不实现真实 SSH 配对、跨机流或撤权。所有 `workspace-ctl` 计划和观察入口都不执行 root、systemd、账号、网络或挂载操作。公开代码、运行方式和已知边界集中在[项目总览](docs/PROJECT-STATUS.md)。
+当前基线为 **v0.1.62-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.62.md)和[复测记录](docs/VALIDATION-2027-01-01.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 
@@ -15,7 +15,7 @@
 | H1/H2/H3/H4 | 主机安装、维护、网络和文件权限 | 离线计划、目录安装、fake 回滚以及原始 `workspace-proxy`/`workspace-egress` 明文复原已覆盖 | 真实账号、挂载、配额、systemd、网络和文件服务 |
 | W1/W2/W3 | 微信登录、桌面看守、收发和附件回执 | 合成事件、状态机、X11 参数边界和租约已覆盖 | 真实客户端、窗口识别、送达回执和长时间运行 |
 | A1 | 外部助手 | 本地受控 CLI、取消和队列边界已覆盖 | 真实助手会话、工具执行、重连和并发 |
-| S1/S6/S7 | 电脑安装、SSH 配对、算力站现场和命令入口 | 协议、身份预检、配对材料和显式接线已覆盖 | 真实 SSH、root 登记、非 root 常驻、撤权和跨机流 |
+| S1/S6/S7 | 电脑安装、SSH 配对、算力站现场和命令入口 | Linux 非 root 常驻流、身份预检、重连、命令对照已覆盖 | 真实 SSH、系统登记、跨机撤权和 Windows 安装生命周期 |
 | S2/S4/S5 | VM、工具链和固定任务 | 协议回执、固定 `virsh`/工具链边界和离线任务已覆盖 | 真实镜像、桌面、下载、任务依赖和失败回退 |
 | S3/E1/E2/E3/E4 | 跨区交付、续传、兼容性和平台 | 合成三区及边界拒绝已覆盖 | 真实 8 GiB 往返、断电恢复、arm64 真机和 Windows 安装生命周期 |
 | O1 | 运行观测与安全运营 | 审计字段脱敏和基础失败边界已覆盖 | 日志汇聚、告警、轮换、备份恢复和长期指标 |
@@ -25,15 +25,16 @@
 
 ## 代理生命周期补充
 
-`vmagent.StartProxyHTTP` 已恢复固定 loopback listener、HTTP 超时、请求头上限和
-优雅停止生命周期。它要求调用方显式提供 handler，未接入真实授权、撤权或默认
-guest 流程。IDA 还确认原版目标解析区分 CONNECT 与普通 `http` URL，普通 URL
-拒绝用户信息、查询串和片段。`ProxyStream` 与 `proxyClient` 仍保持注入式边界，
-`ParseHTTPProxyTarget` 已把这段无副作用的目标规范化复原为可测试函数，目标授权、
-CONNECT 劫持和撤权关闭顺序继续留在实机缺口中。`proxyListener.Accept` 也已恢复
-槽令牌消费、连接包装、idle 回收和关闭后归还，槽容量及撤权取消来源仍需实机记录。
+已验证 `StartProxyHTTP` 的本地监听、超时、请求头限制与关闭，`proxyListener` 的槽位归还和空闲回收，以及 `ProxyStream` 的注入式转发。原始 `CONNECT` 从 `RequestURI` 读取目标，普通 HTTP 允许查询串并拒绝用户信息、不透明 URL 和片段。仍需验证真实授权、撤权后活动连接关闭次序、槽位容量及上游取消来源。见[目标解析](docs/VM-PROXY-TARGET.md)和[代理审计](docs/VM-AGENT-PROXY-AUDIT.md)。
 
 ## 已完成的离线基线
+
+- [x] [原始部署归档](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md)按 129 个文件核对，并单独检查 84 份 Python 语法。
+- [x] [隔离区副本管理](docs/ISOLATION-PARITY.md)读写指定目录中的清单和组件状态，异常写入可回退。[微信与助手](docs/WECHAT-PARITY.md)完成 107 组明文对照，含旧快照回放和问题回显。
+- [x] [pc 命令](docs/PC-SOURCE-PARITY.md)通过 93 组直接对照及 4 组全局 JSON 扩展检查。电脑端[控制面](docs/COMPUTE-STATION-CLI.md)对比两份程序的状态与退出结果。
+- [x] [断网五进程联调](docs/PC-AGENT-LAB.md)验证非 root 的实际常驻连接、网关重启后重连、任务与环境转发、端口清空及 PID 锁释放。[三站常驻](docs/PC-AGENT-KEEP.md)补测晚加入和单站独立重连。
+- [x] [VM 工具配置](docs/VM-TOOL-PROXIES.md)对照原版和复原程序的文件字节、返回位及重复执行，另有 [APT](docs/VM-AGENT-APT.md)、[归档](docs/VM-TOOL-ARCHIVES.md)和[链接](docs/VM-ARCHIVE-LINKS.md)的合成验证。
+- [x] [发布包核对](scripts/verify_release.py)包含清单、摘要、干净目录重建及 Windows 四个程序的本地调用。
 
 - [x] 三区合成联调，包含消息归属、工作区排队、助手回执、算力站任务、文件取回、确认、重试和恢复。
 - [x] `compute-gate`、`pc-agent`、`station`、`vm-agent` 的控制协议、权限边界、分块传输和固定任务离线实现。
@@ -118,14 +119,14 @@ CONNECT 劫持和撤权关闭顺序继续留在实机缺口中。`proxyListener.
 - [ ] **W3　附件与待发回执**　核对[收发保护](docs/FILEGUARD.md)、不完整下载、重名、复杂文档及压缩包的内容检查范围。覆盖分段回复、桌面发送失败和送达未知，恢复后不会向错误会话发送或重复发送。离线已覆盖保护、`pending`、`unsure`、一次性领取和未知状态保留，真实下载、客户端回执和复杂文档仍缺，详见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)。
 - [ ] **S2　内置虚拟机与桌面**　将[设置页的 18 条路径](docs/COVERAGE.md#18-条设置页路径)逐一标记为实测、回放或缺失。`station.VirshVMRunner` 现在提供显式注入的 Linux `virsh` 状态、启动、关机、强制停止和可取消轮询边界，`station.BuildQEMUCommand` 还把一次性无网络 QEMU 客机的固件、kernel、initramfs、串口回执和资源参数固定化，`WaitStopped` 遇到 paused/crashed guest 会立即失败，`station.Power` 提供可选 `SetVMLifecycle`、`EnsureContext`、`StopContext`、`ExpireIdleContext`、`SetRegionContext`、`ManualContext` 和 `SyncVMContext` 接线，`VMUI.HandleContext` 会把桌面开关机和连接变更的停机操作传给该接线，只接受固定虚拟机名称和参数，不会由默认面板调用。仍需实测镜像导入、校验、开关机、调内存、查看桌面、忙碌取消、重置和更新失败回退，详见[VM 生命周期接线](docs/VM-LIFECYCLE-RUNNER.md)。
 - [ ] **S3　大文件与跨会话续传**　执行一次实际 8 GiB 文件往返，分别在上传、计算、取件和确认时中断进程或断电。恢复[分块记录](docs/STATION-CHUNKS.md)后校验字节和摘要，确认不会重复计算或交付。
-- [ ] **S6　算力站现场接线**　[`scripts/pc_agent_qemu_smoke.py`](scripts/pc_agent_qemu_smoke.py) 已在留存 QEMU 无网客机中通过非 root、PID 锁、握手、错误路径和取消清理复测，见 [`docs/PC-AGENT-LAB.md`](docs/PC-AGENT-LAB.md)。[`scripts/four_process_smoke.py`](scripts/four_process_smoke.py) 已整理出 `compute-gate`、`station` 和 `vm-agent` 的临时 POSIX 接线，当前 Windows 环境只会跳过。当前脚本对 `pc-agent` 只做临时路径拒绝探测，还没有在真实部署目录、非 root UID 和身份清单下完成跨包 `stream.pc` 长连接实跑。当前离线代码已核对套接字类型、0660 模式、单链接、目录同属主属组和 `station.status` 回执边界。`gate.PairFrameHandler` 可在注入回调后核对 hello/pair/reply、指纹和一次性消费，`BuildPairingBundle` 可生成待安装的内存事务，`pc-agent --identity-file` 现在可选地核对本地清单的精确 gate 路由、pairId、公钥指纹、token 摘要和过期时间，`pcagent` 配对材料库还会校验一次性/长期 `authorized_keys` 行的命令、槽位、指纹和过期时间，默认不联网且不绕过 Unix socket。它们只是本地预检和格式边界，不能代替原版 SSH 一次性 key、root 登记单元或跨机撤权。仍需在一次性 Linux 主机实跑，并用真实安装目录启动 `pc-agent`，核对非 root 约束、PID 锁、重连、进程退出清理、跨包长连接和实际配对材料。原版出站链已补入独立的 `policy` 解析、5 秒 TCP 拨号、双向 `mux.Relay` 和 10 分钟空闲边界，但仍未接入默认离线流程，也未完成真实网关授权、DNS 策略、VM 端口监听和撤权实机验证。IDA 复核已确认原版 guest 代理监听 `127.0.0.1:3128`，但仍未确认目标授权、错误码、撤权时序和活动连接关闭策略。`vmagent.ProxyStream` 已提供显式注入拨号器的单流适配器并覆盖策略拒绝、拨号失败、确认和双向 relay，但仍未接入原版 `StartProxy`/`proxyListener` 生命周期。 `vmagent.proxyClient` 已补齐注入套接字的活动时间、幂等关闭、槽位释放和显式 idle 回收测试，但没有接入真实 listener。
+- [ ] **S6　算力站现场接线**　[五进程客机](docs/PC-AGENT-LAB.md)已实际跑过分离 UID、身份清单、`stream.pc`、锁与重连。仍需在独立安装的主机核对 systemd 生命周期、单次 SSH 配对、长期登记、跨机撤权、真实 DNS、出口授权和端口监听。客机用本地 Unix 套接字及合成身份，不能证明真实站点已配对。
 - [ ] **E2　旧档与升级恢复**　用[普通目录和含历史备份](docs/HOST-FILES.md)分别检查停机积压、已发一部分、未取件和结果未知。验证旧档可读、混档被拒、回退保留原内容。当前送达不确定时先保留含历史备份。
 - [ ] **O1　运行观测与安全运营**　补齐真实运行所需的日志汇聚、健康检查、告警、密钥轮换、备份恢复、升级窗口和长期运行指标。当前已有[审计边界说明](docs/OBSERVABILITY-AUDIT.md)，普通请求和文件传输事件统一经过固定值脱敏，并由网关分配连接内单调事件序列，单测证明路径和密钥不会进入 JSON 事件，但真实日志汇聚、告警、轮换、恢复和持续指标仍未验收。
 
 ## P2 原版差异与兼容性
 
-- [ ] **S4　命令和工具链**　Linux 用户端 [`pc`](docs/PC-CLI.md) 已补上 `status`、站点选择、作业、固定任务 `run/wait/cancel`、受控无项目 `exec`、项目同步、文件夹管理、`put/get` 文件传输、虚拟机 `open`、单文件 `put/get`、端口、工具链、固定任务清单和虚拟机电源入口，并有协议单测。共享目录与项目传输已覆盖 8 GiB 上限内的小文件内联和大文件 `xfer.pc` 分块传输，项目同步还覆盖 2 GiB 单文件上限、私有目录过滤、冲突备份和提交回执，直接 `pc` 输出读取已按 256 KiB 分块并将有界窗口从 10 MiB 修正为 32 MiB，`--json` 可与一次性站点选择组合，受控 `pc exec -- 命令参数` 中的字面 `--json` 会保留，仍需在真实客机核对断点续传、磁盘故障、VM 运行状态、桌面连接和长时间运行边界。按 [20 个一级命令](docs/COVERAGE.md#20-个一级命令)逐项补充实测边界，项目 `exec` 仍只在助手回合按文件来源、联系人和站点授权执行固定校验操作，直接 `pc script` 只提交受控脚本任务并核对回执。`vmagent` 默认保持离线回执模式，新增了显式注入的 `ToolchainRunner` 和 Linux 固定 argv 安装器，下载会核对嵌入清单 SHA-256，归档先解包到 staging 再原子替换旧安装，只接受固定根目录下的普通文件，apt 不经过 shell，runner 还要求绝对且非世界可写的私有 guest root；工具链安装现在沿 guest 生命周期传递取消上下文，关闭或取消不会继续持有 guest 锁或写入新的成功回执，runner 返回取消错误时也统一为固定取消回执；`tar.gz`、`zip` 和 `tar.xz` 均有路径、类型和展开大小防护，`tar.xz` 使用固定 `/usr/bin/xz -dc -- <archive>` 流式解压。当前入口未默认启用安装器，真实客机下载、长时间运行和桌面接线仍待验证。对每项记录支持范围、拒绝条件和退出码。
-- [ ] **S4-proxy　工具链代理文件**　已从原 `vm-agent` 字符串和函数名恢复 guest 内 `127.0.0.1:3128` 的环境、APT、Gradle、Maven 和 Java 配置生成器，写入边界使用显式 `os.Root` 和原子替换，Gradle 代理键合并已保留非代理属性和 Java properties 续行，Maven 已按 XML 结构替换或插入 `wscompute-http` 与 `wscompute-https` 两个代理条目。IDA 已确认 `configureToolFiles` 使用 `.m2/settings.xml` 与 `.gradle/gradle.properties`，`ToolProxyFiles.HomeFileSet` 已覆盖这两个相对路径，`BuildRecoveredEnvironment` 已恢复 `Agent.environ` 的固定 live 变量、`LANGUAGE` 回退，以及 `/opt/tools/*/bin` 排序后追加 `/usr/local/bin:/usr/bin:/bin` 的 PATH 规则，`EnvironmentWithAPTConfig` 接受 guest setup 提供的动态绝对配置路径，默认仍不调用。仍需在专用 guest 记录原版临时目录的生成规则、原版已有内容的精确合并顺序，以及撤权后配置是否删除或只停用。详见[VM 代理审计](docs/VM-AGENT-PROXY-AUDIT.md)。
+- [ ] **S4　命令和工具链**　按[命令清单](docs/COVERAGE.md#20-个一级命令)继续核对批量图片、多站选择和项目授权。`pc exec` 已支持固定的[客机环境查询](docs/VM-AGENT-ENVIRONMENT.md)。默认仍只管理离线记录。显式安装器已验证归档路径、大小、摘要、压缩格式、替换、取消和 APT 部分失败重试。待核对真实下载、原始状态目录兼容、冷启动恢复、[工具移除遗留事务](docs/VM-ARCHIVE-REMOVE.md)的断电自动恢复及共享磁盘故障。见[归档](docs/VM-TOOL-ARCHIVES.md)和 [APT](docs/VM-AGENT-APT.md)。
+- [ ] **S4-proxy　工具链代理文件**　[Gradle 与 Maven](docs/VM-TOOL-PROXIES.md)已按独立 helper 和客机初始化路径复测。继续核对授权变化后的文件保留或清理、非样例配置的合并差异、真实 Java 工具及出口代理联用。保留离线客机固定目录和身份校验。
 - [ ] **S5　固定任务结果**　按 [34 项任务](docs/COVERAGE.md#34-项固定任务)记录外部依赖与支持格式。`视频信息` 已在无 `MediaInfo.exe` 时补上受限 MP4/MOV/WebM/MKV 元数据探测，能处理含音频或其他非视频轨的正常文件，在仅有表格工具的配置中也保留该只读后备，`音频切分` 的 WAV 后备已扩展到经典或 `WAVE_FORMAT_EXTENSIBLE` PCM、8–192 kHz、16 位、单声道或双声道并保留源采样率，其他视频编码、转码、文档、媒体、OCR、语音识别与图片放大仍需扩大对照样本，列出准确差异和可接受误差。
 - [ ] **S7　原版命令边界与主机控制入口**　补齐 [原版 `pc` 入口表](docs/PC-CLI.md#与原版-pc-的入口边界) 的直接调用审计。`run`、受控无项目 `exec`、`wait`、`cancel`、`sync` 和 `vm connect` 已形成直接 CLI。`vm connect` 只接受安装命名空间内的 gate.sock，以固定 `/usr/local/bin/pc-agent --socket <path>`、净化环境和普通账号启动后台代理，并轮询 `status.stream_connected`，离线单测覆盖启动参数、状态条件、锁占用退出码和 70 秒超时。`pc-agent --identity-file` 只做可选的本地清单预检，不是 SSH 配对、远端身份挑战或跨机撤权。`gate.PairFrameHandler`、`BuildPairingBundle` 与 `pcagent` 的配对材料生成、`authorized_keys` 校验只证明帧格式、命令白名单、指纹、一次性消费、路由绑定和过期边界。主机侧 `Executor` 只允许固定步骤经过显式 `StepRunner`，默认不执行，fake runner 的回滚测试不等于真实 host runner。客户端会拒绝空编号、控制字符、未知状态、任务类型不一致和 VM 范围编号，但仍需在真实客机核对任务编号、终态、退出码、项目授权、断线恢复和大文件续传。项目 `exec` 仍保留助手授权入口，`script` 已有直接 CLI，但仍只允许受控任务协议。真实 `pc-agent` 部署身份、配对令牌、跨机流和撤权回收仍待实机。`pc-agent` 取消会关闭握手或活动流，离线单测已覆盖。受控 `pc exec` 会保留 `--` 后的字面参数。`workspace-ctl --offline` 已提供仅解析的计划回执，`workspace-ctl --observe` 已能对显式根目录做只读摘要，真实入口仍依赖 root、系统账号、挂载、配额和 systemd。实机完成后要补上命令帮助、错误码、授权失败、断线恢复和升级兼容记录。
 - [ ] **E3　兼容性差异**　复核[协议帧的 19 项类型边界](docs/COMPUTE-PROTO.md)和[配属巡检的 18 项额外拒绝](docs/PAIRING-LOOP.md)。每项保留复现输入及处理理由，避免为追求一致率移除保护。

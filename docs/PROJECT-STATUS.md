@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.61-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前版本是 **v0.1.62-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.62.md)。
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -14,10 +14,10 @@
 
 | 结论 | 当前状态 |
 | --- | --- |
-| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装、目标根计划与显式回滚执行器、已取消请求在首个主机步骤前的早退保护、X11 窗口/剪贴板/鼠标/键盘命令边界、工具链三种归档格式的安全安装边界、本地部署身份预检、SSH 配对材料格式校验和固定 virsh VM 生命周期边界、已准备 QEMU 客机的有界运行/回执核验和 Station Lab initramfs 叠加构造、`gate.ServeLocal` 与 `pc-agent` 在临时 Unix socket 上的跨包 `stream.pc` 集成测试 |
+| 可以复测的内容 | 本地三区任务流、回执、文件和项目传输、临时主机目录、离线管理副本、微信与助手源码对照、单站及三站常驻、VM 工具配置和 Windows 体验包 |
 | 已接入直接 CLI | `pc run`、受控 `pc exec`、`pc wait`、`pc cancel` 只接受固定任务、固定本地检查和任务编号。`pc sync` 只读取本地项目目录并通过当前工作区套接字提交清单和文件。助手入口会继续叠加联系人、工作区、入件清单和站点授权 |
-| 已有代码但只在助手上下文使用 | `pc script` 和带项目文件的 `pc exec`。这些入口需要本轮文件来源和站点授权 |
-| 尚未形成直接入口 | `pc vm connect` 的真实跨机配对流。CLI 已按原版方式启动 `pc-agent` 并等待 `stream_connected`，实际长连接由常驻流承担（见 [VM 连接审计](VM-CONNECT-AUDIT.md)）。仍缺依赖 root、systemd、账号和挂载的真实 `workspace-ctl` 执行，仓库提供 `workspace-ctl --offline`、`--plan-target` 和 `--target-root --plan` 作为计划入口 |
+| 在助手上下文中追加的核对 | 带项目文件的 `pc exec` 需要本轮来源和站点授权。`pc script` 可从终端提交固定任务，助手入口还会核对联系人和入件 |
+| 仍需上下文 | `pc vm connect` 的[真实跨机配对](VM-CONNECT-AUDIT.md)，以及真实系统账号、挂载、配额和服务安装。`workspace-ctl --offline` 只输出计划，`--offline-root` 操作[指定的隔离区副本](ISOLATION-PARITY.md) |
 | 交付前必须实机证明 | 真实微信收发、真实外部助手、另一台电脑配对、真实 VM 桌面和 8 GiB 跨机往返。Unix 外部助手整组取消、桌面 OS 锁、Orca `/停` 和 `workspace-ctl --offline` 只证明了离线边界，仍不等于真实服务接入。完整清单见 [TODO.md](../TODO.md) |
 
 ## 一句话结论
@@ -54,17 +54,18 @@
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |
 | 私有复验资料 | 见 `outputs/EnvBuilder-算力站研究/原版复原/验收/` 和 `审计/`，不纳入公开仓库 |
-| 算力站接线脚本 | `scripts/four_process_smoke.py` 已完成静态检查和 `pc-agent` 临时路径拒绝探测。当前 Windows 环境只会跳过，POSIX 实跑仍待专用测试机 |
+| 算力站常驻与重连 | [单站五进程](PC-AGENT-LAB.md)、[三站独立重连](PC-AGENT-KEEP.md)均在断网 Linux 客机验证 |
+| 明文和程序对照 | [微信及助手](WECHAT-PARITY.md)、[pc 命令](PC-SOURCE-PARITY.md)、[Windows 控制面](COMPUTE-STATION-CLI.md)和 [VM 工具文件](VM-TOOL-PROXIES.md) |
 
 ## 明确的边界
 
 - 测试中的微信事件、助手答复和桌面截图是合成输入，不能证明真实微信已经收发成功。
 - 主机安装目前操作独立目录，不创建真实系统账号、systemd 服务、挂载或生产网络规则。权限修复只处理已核验且内容未变的目录。
-- `pc toolchain` 只验证请求、回执、分段和拒绝条件，真实工具安装仍未在客机验收。
+- `pc toolchain` 默认使用回执模式。显式注入执行器后，已用合成文件核对[归档安装和替换](VM-TOOL-ARCHIVES.md)、[移除事务](VM-ARCHIVE-REMOVE.md)及 [APT 流程](VM-AGENT-APT.md)。真实软件仓库和系统包变更未验收。
 - `视频信息` 已有受限 MP4/MOV/WebM/MKV 后备探测，其他视频编码、转码和抽帧任务仍依赖固定工具。后备会跳过没有显示尺寸的音频或其他非视频轨，只要求首个有效视频轨的时长、尺寸和编码。主机只读扫描回执只保留目标根内的相对路径，原始命令输出不会进入报告。
 - `音频切分` 的无工具 WAV 后备接受经典或 `WAVE_FORMAT_EXTENSIBLE` PCM 子格式，限制为 8–192 kHz、16 位、单声道或双声道，并按整数毫秒保留源采样率。其他音频编码仍依赖外部工具。
 - 协议握手现在拒绝空角色、非法版本范围和异常对端帧。该保护已由单测覆盖，不能替代真实跨机链路验收。
-- `scripts/four_process_smoke.py` 只验证临时目录中的 `compute-gate`、`station` 和 `vm-agent` 接线，并对 `pc-agent` 做临时部署路径拒绝探测。它没有绕过 `pc-agent` 的部署路径、属主和非 root 约束，也没有替代真实部署目录中的跨包 `stream.pc` 长连接验收。
+- `scripts/four_process_smoke.py` 在 Windows 会跳过 POSIX 入口。Linux 客机另有 `pc_agent_qemu_smoke.py` 和 `pc_keep_qemu_smoke.py`。两个脚本直接运行独立进程，未接入 systemd、SSH 或真实电脑。
 - Windows 包没有签名。Linux arm64 当前是交叉构建，尚未在 arm64 真机运行。
 - 大文件测试验证了 8 GiB 边界、取消和分块逻辑，尚未完成真实 8 GiB 跨机往返。
 - VM 适配器和桌面状态已经有协议与离线回放，尚未证明真实内置虚拟机镜像可以启动、更新和回滚。

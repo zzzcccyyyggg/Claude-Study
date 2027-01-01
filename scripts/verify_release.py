@@ -66,11 +66,34 @@ def check_members(z, names):
              f"unexpected archive entry metadata for {m.filename}")
 
 
-def check_source(names, dest):
+def git_blobs(names):
+    # Compare the raw bytes, including line endings. Git diff may hide CRLF
+    # changes due to text attributes even though ZIP payloads would differ.
+    records = subprocess.check_output(["git", "ls-files", "--stage", "-z", "--"], cwd=ROOT)
+    index = {}
+    for rec in records.rstrip(b"\0").split(b"\0"):
+        header, path = rec.split(b"\t", 1)
+        mode, oid, stage = header.decode("ascii").split()
+        name = path.decode("utf-8")
+        need(stage == "0" and name not in index, f"unresolved Git index entry for {name}")
+        need(mode == "100644" and len(oid) in (40, 64), f"unexpected Git entry for {name}")
+        index[name] = oid
+    need(names == sorted(index), "source archive membership differs from Git index")
+    return index
+
+
+def check_source(names, dest, index=None):
     with zipfile.ZipFile(DIST / ARCHIVE) as z:
         check_members(z, names)
         for name in names:
             data = (ROOT / name).read_bytes()
+            if index is not None:
+                object_id = index[name]
+                kind = "sha1" if len(object_id) == 40 else "sha256"
+                h = hashlib.new(kind, usedforsecurity=False)
+                h.update(f"blob {len(data)}\0".encode("ascii"))
+                h.update(data)
+                need(h.hexdigest() == object_id, f"source bytes differ from Git index for {name}")
             member = "Claude-Study/" + name
             need(z.getinfo(member).file_size == len(data) and z.read(member) == data,
                  f"source differs from checkout for {name}")
@@ -139,18 +162,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rebuild", action="store_true",
                    help="Build both packages in a temporary source tree. Also smoke-test rebuilt programs on Windows.")
-    p.add_argument("--git", action="store_true", help="Require exact membership of the local Git index.")
+    p.add_argument("--git", action="store_true", help="Require the exact paths and bytes staged in the local Git index.")
     args = p.parse_args()
     names = sorted(sources(ROOT))
     need(REQUIRED.issubset(names), "required source files missing")
-    if args.git:
-        tracked = subprocess.check_output(["git", "ls-files", "-z", "--"], cwd=ROOT).decode("utf-8")
-        need(names == sorted(tracked.rstrip("\0").split("\0")), "source archive membership differs from Git index")
+    index = git_blobs(names) if args.git else None
     digests = {name: checked_package(name) for name in (ARCHIVE, NAME)}
     summary = dict(sha256=digests, source_files=len(names), git=args.git, rebuilt=False, windows_smoke=False)
     with tempfile.TemporaryDirectory(prefix="verify-study-") as tmp:
         root = Path(tmp).resolve() / "Claude-Study"
-        check_source(names, root if args.rebuild else None)
+        check_source(names, root if args.rebuild else None, index)
         summary["windows_files"] = check_windows(digests[ARCHIVE])
         if args.rebuild:
             subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/package_windows.py"], cwd=root,

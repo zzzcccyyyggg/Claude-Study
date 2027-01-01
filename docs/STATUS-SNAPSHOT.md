@@ -1,6 +1,6 @@
 # 当前状态快照
 
-当前公开版本是 **v0.1.61-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
+当前版本是 **v0.1.62-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
 
 ## 项目边界
 
@@ -8,7 +8,7 @@
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
 ```
 
-这是基于留存部署、开源对照和反汇证据整理出的独立重写版。原始部署、凭据、真实微信账号、外部助手服务和生产主机不在公开仓库中。
+仓库包含[按字节保留的 129 个明文文件](ORIGINAL-DEPLOYMENT-ARCHIVE.md)、[站端移植](COMPUTE-STATION-LIVE.md)和按样本行为复原的实现。私有二进制、运行镜像、反汇编工程、凭据和真实账号均留在仓库外。详见[本轮版本记录](RELEASE-0.1.62.md)。
 
 ## 三层状态
 
@@ -27,7 +27,7 @@
 - `internal/hostinstall.Executor` 只能通过显式注入的 `StepRunner` 运行固定主机步骤，并提供逆序回滚。`workspace.ObserveHostStatus` 读取显式根目录时会复核打开文件的 inode，拒绝符号链接竞态。默认不执行系统命令。
 - `station.VirshVMRunner` 只能通过显式注入的命令执行器调用固定 `virsh` 参数，`station.Power` 只有在显式设置 `VMLifecycle` 后才会调用它。`QEMUCommand.Run` 只能运行调用方已准备的无网络 guest，并强制超时和回执校验。默认面板不会启动或修改虚拟机。
 - `compute-gate --pair` 可以在显式离线入口处理一次性配对记录，使用原子消费标记并拒绝重复、并发复用和符号链接父目录。`pcagent` 可以生成和校验原版一次性、长期 `authorized_keys` 材料以及 OpenSSH ed25519 指纹，并用 `BuildPairingBundle` 绑定本地部署身份。它不会写 `authorized_keys`，也不会启动 sshd 或执行 SSH。
-- `pc-agent --identity-file` 只做本地部署身份预检。`pc vm connect` 只做受控启动和 `stream_connected` 轮询。
+- `pc-agent --identity-file` 负责本地部署身份预检。`pc vm connect` 负责受控启动和 `stream_connected` 轮询。单站和三站流已在无网 Linux 客机用独立 UID 验证，真实跨机配对仍待实测。
 - X11、桌面租约、OS 单实例锁、外部助手进程组取消、Orca `/停`、`VMUI.HandleContext`、`compute-station` 离线控制面、`vm-agent` 读取取消和三区临时 guest 的生命周期传递都是可注入边界，不代表真实桌面、真实助手或真实 VM 已经接入。
 
 ### 3. 尚未完成实机证明的能力
@@ -43,11 +43,12 @@
 
 | 检查 | 当前结果 |
 | --- | --- |
-| `python -I -B -X utf8 scripts/check.py --quick` | 通过的离线基线 |
+| `python -I -B -X utf8 scripts/check.py` | 包含 Python 纯函数对照、Go 单元测试、静态检查和 3 组跨平台构建 |
 | `python -B -X utf8 scripts/three_zones.py --all --json` | 79 组、5,990 次交互、279 个会话 |
 | 断网 Linux 独立目录安装 | 已有私有验收报告，包含安装、核验、升级回退、权限探测和安全卸载 |
-| `python scripts/four_process_smoke.py` | Windows 按设计跳过 Unix socket 实跑，POSIX 现场仍待验收 |
-| Windows 体验包 | 已生成，未签名，只适合离线测试 |
+| 合成输入对照 | [微信及助手 107 组](WECHAT-PARITY.md)、[pc 93 组原版与 4 组扩展](PC-SOURCE-PARITY.md)、[电脑端每份程序 21 步](COMPUTE-STATION-CLI.md) |
+| 无网 Linux 客机 | [隔离区](ISOLATION-PARITY.md)、[单站五进程](PC-AGENT-LAB.md)、[三站常驻](PC-AGENT-KEEP.md)、[工具代理文件双程序对照](VM-TOOL-PROXIES.md) |
+| Windows 体验包 | 四个离线入口，解压后使用。可在同一套工具链下逐字节复建，未签名 |
 
 ## 推荐工作顺序
 

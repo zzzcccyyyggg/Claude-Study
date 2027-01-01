@@ -1,16 +1,20 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.61-offline**　[状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [2027-01-01 验证记录](docs/VALIDATION-2027-01-01.md) · [v0.1.61 版本记录](docs/RELEASE-0.1.61.md) · [项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [隔离区 workspace-mgr 复原](docs/WORKSPACE-MGR-RECOVERY.md) · [原始部署明文归档](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [原始二进制清单](docs/ORIGINAL-BINARY-MANIFEST.md) · [电脑端控制 CLI](docs/COMPUTE-STATION-CLI.md) · [微信桥 CLI](docs/WXBRIDGE-CLI.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
+**v0.1.62-offline**　[本轮变化](docs/RELEASE-0.1.62.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-2027-01-01.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
-## 这版的结论
+## 哪些来自原版
 
-当前仓库已经形成一套可复测的三区离线复原版。微信通信区、隔离区与助手队列、算力站协议和文件传输可以用合成输入连续跑通，源码、Windows 体验包、Linux 主机目录安装演练和验收脚本都在仓库中。主机命令有显式目标根计划和可注入回滚执行器，VM 有固定 `virsh` 生命周期适配器，工具链有私有根、`tar.gz`/`zip`/`tar.xz` 安全解包和原子替换边界，微信桌面有可注入的 X11 鼠标、键盘和剪贴板命令适配层，`pc-agent` 还有本地部署身份及 SSH 配对材料预检。 固定任务的大文件读取会在每个 64 KiB 边界检查取消，避免取消后继续扫描整份输入。站端还提供固定无网络 QEMU 命令构造器和带超时的已准备客机运行入口，仍不负责生成镜像或接入真实 VM 管理。 电脑端控制面已加入 `compute-station.exe`，可离线维护暂停、停止和 MCP 工具授权状态。
+| 依据 | 如何使用 | 去哪里核对 |
+| --- | --- | --- |
+| 服务器保留的明文 | 归档的 129 个文件按原始字节保留，另写离线适配器和合成测试，可直接比对 Python 与 Go 输出 | [明文树](recovered/original-deployment/) · [隔离区](docs/ISOLATION-PARITY.md) · [微信与助手](docs/WECHAT-PARITY.md) |
+| 开源站端 | 保留可对应的源码和移植差异，单独核验电脑端控制命令与 `pc` 入口 | [电脑端](docs/COMPUTE-STATION-LIVE.md) · [网关](docs/COMPUTE-GATE-LIVE.md) · [pc 对照](docs/PC-SOURCE-PARITY.md) |
+| 仅有二进制的路径 | 用函数位置、常量、请求与回执复原可观察行为，能在隔离环境重放的部分再做双程序对照 | [样本索引](docs/ORIGINAL-BINARY-MANIFEST.md) · [VM 工具文件](docs/VM-TOOL-PROXIES.md) · [安装和更新](docs/VM-TOOL-ARCHIVES.md) |
 
-这仍然不是可以直接交付给真实用户的安装包。真实微信桌面、外部助手、跨机配对、系统账号与服务、真实内置虚拟机、外部工具链和 Windows 安装生命周期都列在 [TODO.md](TODO.md) 中，未用离线回放代替实机证据。`pc script`、`compute-station pair --dry-run` 和 `InspectAgentTree` 都是离线接线，分别不开放通用 Shell、不发起 SSH、也不执行安装或命令。完整原始 Windows 端另有显式的 [`compute-station-live`](docs/COMPUTE-STATION-LIVE.md) 端口，默认不会被体验包启动。
+明文归档与复原代码分目录存放。新写的实现保留了离线限制，不能据此断言已经取得供应方完整源码。`-live` 入口只在显式构建和运行时启用，未装入体验包。
 
 ## 打开本机面板
 
@@ -51,7 +55,8 @@ flowchart LR
 | 跑完整的离线联调 | `python scripts/three_zones.py --all` | 79 组，5,990 次交互，279 个外层会话 |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 检查源码和跨平台构建 | `python scripts/check.py` | 单元测试、静态检查、Windows x64 与 Linux amd64 / arm64 构建 |
-| 检查算力站跨进程接线 | `python scripts/four_process_smoke.py` | POSIX 上临时启动 `compute-gate`、`station`、`vm-agent` 并核对状态与查单。Windows 会明确跳过 |
+| 核对服务器明文 | `python -I -B -X utf8 scripts/verify_original_deployment.py --syntax` | 验证 129 个文件的清单及 84 份 Python 语法 |
+| 检查断网 Linux 客机 | [五进程联调](docs/PC-AGENT-LAB.md) · [三站常驻](docs/PC-AGENT-KEEP.md) · [VM 配置对照](docs/VM-TOOL-PROXIES.md) | 自备 QEMU 运行时，检查非 root 代理、重新连接及临时工作树 |
 
 [79 组场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
 
@@ -59,10 +64,10 @@ flowchart LR
 
 [隔离区与通信区](docs/ZONE-COVERAGE.md#按原模块盘点)共 82 个模块，34 个已对照主要离线规则，48 个部分覆盖。[算力站](docs/COVERAGE.md)另列 20 个一级命令、34 项固定任务、18 条设置路径。部分只验证了参数、状态或模拟回执，不能由此计算整套产品的完成率。
 
-本版新增独立 Linux 目录的安装与核验，能检查账号文件、属主、共享权限和内容漂移。Windows 支持预览。安装演练单独计数。升级、卸载、真实桌面和跨机运行的验收条件见 [TODO](TODO.md)。
+[当前状态](docs/STATUS-SNAPSHOT.md)把已做过的实测和仍依赖外部环境的步骤分开列出。主机目录的安装、核验和回退只在独立文件系统中演练，Windows 支持预览。
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python scripts/package_windows.py`，在 `dist/` 取得源码包、Windows x64 体验包和两份 SHA-256 校验文件。体验包只需解压，无需安装 Go 或 Python。程序未签名，仅供本机离线测试。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
+运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。Windows 还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
 
-本仓库在 `main` 维护独立重写的代码与合成样例。原始部署、反汇编文件、原版安装包、模型、聊天记录和凭据保留在仓库外。
+`main` 分支维护复原源码、明文归档、合成样例和验证脚本。原版程序、安装包、完整反汇编、私有运行时、模型、真实聊天记录及凭据均不随包分发。
