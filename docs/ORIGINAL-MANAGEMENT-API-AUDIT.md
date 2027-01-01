@@ -27,11 +27,11 @@ Fastify HTTP 监听器。
 | `GET /api/workspaces/:id` | 已有 `PlanPanel` | 生成 `status` 计划 |
 | `GET /api/workspaces/:id/link` | 已有 `PlanPanel` | 生成状态和链接查询计划，绝不返回真实凭据 |
 | `GET /api/workspaces/:id/compute` | 已有 `PlanPanel` | 生成算力状态查询计划 |
-| `GET /api/workspaces/:id/tunnel` | 缺少 HTTP 接线 | 原版返回桌面隧道信息，当前不生成连接命令或地址 |
-| `GET /api/workspaces/:id/rdp-tunnel` | 缺少 HTTP 接线 | 需要实机端口和凭据检查，当前保持拒绝边界 |
-| `GET /api/workspaces/:id/novnc-tunnel` | 缺少 HTTP 接线 | 需要实机 noVNC 服务和端口，当前保持拒绝边界 |
-| `GET /api/client-script` | 缺少 HTTP 接线 | 原版根据端口组返回安装脚本，仓库只保留脚本审计和离线预览 |
-| `GET /api/server-address` | 缺少 HTTP 接线 | 不应从离线合成目录推导真实主机地址 |
+| `GET /api/workspaces/:id/tunnel` | `cmd/station` 合成入口 | 通过 `workspace.Manager.PreviewClient` 返回脱敏端口预览，不生成连接命令或地址 |
+| `GET /api/workspaces/:id/rdp-tunnel` | `cmd/station` 合成入口 | 已有 setup 状态、固定端口和拒绝条件，当前不读取实机服务或凭据 |
+| `GET /api/workspaces/:id/novnc-tunnel` | `cmd/station` 合成入口 | 已有 setup 状态、固定端口和拒绝条件，当前不读取实机服务或凭据 |
+| `GET /api/client-script` | `cmd/station` 合成入口 | 校验 `kind` 并返回脱敏脚本预览元数据，不返回脚本内容或下载响应 |
+| `GET /api/server-address` | `cmd/station` 合成入口 | 返回 `preview`/`redacted` 标记，不从离线合成目录推导真实主机地址 |
 | `POST /api/workspaces/:id/start`、`stop`、`provision`、`setup` | 已有 `PlanPanel` | 只生成固定管理命令，不调用 systemd 或网络 |
 | `POST /api/workspaces/:id/repair-agents` | 已有 `PlanPanel` | 智能体树检查和修复仍需真实主机验证 |
 | `POST /api/workspaces/:id/destroy` | 已有 `PlanPanel` | 删除策略只在离线目录和 fake runner 中验证 |
@@ -48,11 +48,12 @@ Fastify HTTP 监听器。
 
 ## 结论和待办
 
-当前仓库已经覆盖原版管理 API 的参数解析、命令计划、合成回放和固定拒绝条件。
-尚未还原成可替代原版服务的是五类 HTTP 入口：桌面隧道、RDP 隧道、noVNC 隧道、
-客户端安装脚本和服务器地址。它们会暴露端口、地址或凭据，不能用离线数据伪造。
+当前仓库已经覆盖原版管理 API 的参数解析、命令计划、合成回放、固定拒绝条件和五类
+只读预览入口。桌面隧道、RDP 隧道、noVNC 隧道、客户端安装脚本和服务器地址都已在
+`cmd/station` 的本地合成 HTTP 面板中接线，但响应明确带有 `preview`/`redacted` 标记，
+不会返回连接命令、真实地址、脚本内容或密码。
 
-下一步应在一次性 Linux 测试主机上先实现只读的状态 HTTP 层，再为上述五类入口
-接入显式的端口、身份和服务观察回调。每个回调都必须拒绝合成目录外的路径、未配对
-工作区和过期凭据。没有真实主机观测前，默认体验包继续不启动 HTTP 监听器。
+下一步应在一次性 Linux 测试主机上把这些预览入口接到显式的端口、身份和服务观察
+回调。每个回调都必须拒绝合成目录外的路径、未配对工作区和过期凭据。当前默认体验包
+仍不启动真实管理服务监听器，也不执行隧道转发或脚本下载。
 
