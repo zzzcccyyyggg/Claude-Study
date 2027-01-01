@@ -63,6 +63,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	z.legacyV37 = revision < 38
 	z.legacyV38 = revision < 39
 	z.legacyV41 = revision < 42
+	z.legacyV42 = revision < 43
 	z.observedProfile = revision >= 34
 	z.legacyClock = legacyClock
 	z.now = epoch.UTC()

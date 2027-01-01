@@ -43,6 +43,7 @@ type upload struct {
 	created time.Time
 	joined  uint8
 	batch   *station.ProjectUpload
+	meter   folderMeter
 }
 type transfers struct {
 	mu    sync.Mutex
@@ -118,6 +119,9 @@ func (t *transfers) attach(id string, index int, now time.Time) (*upload, string
 			return nil, "storage"
 		}
 		u.batch = batch
+	}
+	if u.folder != "" && u.joined == 0 {
+		u.meter.started = now
 	}
 	u.joined |= 1 << index
 	return u, ""
@@ -271,11 +275,21 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 	}
 	defer func() {
 		if r.transfers.endXfer(attach.Xfer, attach.N) && q.folder != "" {
+			// Report traffic only once, even if commit finished on a
+			// different lane. An idle attachment leaves the prior stat intact.
+			if n := q.meter.bytes.Load(); n > 0 {
+				r.recordFolderTransfer(q.folder, n, q.meter.started)
+			}
 			r.releaseFolder(attach.Xfer)
 		}
 	}()
 	c.emitTraffic(Traffic{Request: "xfer.pc", Response: "attached", Lane: &attach.N, Op: q.folder})
 	if q.folder != "" {
+		// send closes over conn, so replies and data use the same meter.
+		// Local assistant transfers publish verified file sizes separately.
+		if ctx.Value(localUpload{}) == nil && ctx.Value(localDownload{}) == nil {
+			conn = &folderLaneMeter{Conn: conn, meter: &q.meter, download: q.folder == "get"}
+		}
 		c.serveFolderTransfer(ctx, conn, q, attach.Xfer, send)
 		return
 	}

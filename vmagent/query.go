@@ -2,7 +2,6 @@ package vmagent
 
 import (
 	"context"
-	"encoding/csv"
 	"io"
 	"math"
 	"math/big"
@@ -100,9 +99,8 @@ type subtotal struct {
 }
 
 func (a *subtotal) add(v string, op string) error {
-	if v == "" {
-		return nil
-	}
+	// project omits NULL. An explicit empty string counts, but cannot
+	// enter a numeric aggregate.
 	a.n++
 	if op == "count" {
 		return nil
@@ -182,40 +180,40 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 	for _, c := range cols {
 		out.columns = append(out.columns, c.name)
 	}
-	if !out.headerOK() {
+	if !queryResultNamesOK(out.columns) {
 		return out, errQuery
 	}
 	if limit == 0 {
 		return out, nil
 	}
+	row := make([]queryCell, len(cols))
 	if !agg {
-		for _, row := range r.rows[:min(limit, len(r.rows))] {
+		for n := range min(limit, len(r.rows)) {
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			next := make([]string, len(cols))
 			for i, c := range cols {
-				next[i] = row[c.field]
+				row[i] = r.cell(n, c.field)
 			}
-			if e = out.add(next); e != nil {
+			if e = out.addCells(row); e != nil {
 				return out, e
 			}
 		}
 		return out, nil
 	}
-	totals := map[string][]subtotal{}
-	order := []string{}
+	totals := map[queryCell][]subtotal{}
+	order := []queryCell{}
 	if key < 0 {
-		totals[""] = make([]subtotal, len(cols))
-		order = append(order, "")
+		totals[queryCell{}] = make([]subtotal, len(cols))
+		order = append(order, queryCell{})
 	}
-	for _, row := range r.rows {
+	for n := range r.rows {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		k := ""
+		var k queryCell
 		if key >= 0 {
-			k = row[key]
+			k = r.cell(n, key)
 		}
 		sums, found := totals[k]
 		if !found {
@@ -235,7 +233,11 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 			}
 			v := "1"
 			if c.field >= 0 {
-				v = row[c.field]
+				cell := r.cell(n, c.field)
+				if !cell.valid {
+					continue
+				}
+				v = cell.text
 			}
 			if e = sums[i].add(v, c.op); e != nil {
 				return out, e
@@ -243,15 +245,15 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 		}
 	}
 	for _, k := range order {
-		row := make([]string, len(cols))
 		for i, c := range cols {
 			if c.op == "" {
 				row[i] = k
 			} else {
-				row[i] = totals[k][i].value(c.op)
+				v := totals[k][i].value(c.op)
+				row[i] = queryCell{v, v != ""}
 			}
 		}
-		if e = out.add(row); e != nil {
+		if e = out.addCells(row); e != nil {
 			return out, e
 		}
 	}
@@ -304,22 +306,18 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 	if e != nil {
 		return out, e
 	}
-	preview := &station.CSVQuery{Rows: int64(len(result.rows)), Columns: result.columns, Preview: [][]*string{}}
-	for _, row := range result.rows[:min(20, len(result.rows))] {
-		values := make([]*string, len(row))
-		for i, s := range row {
-			if s != "" {
-				values[i] = smallValue(s)
+	preview := &station.CSVQuery{Rows: int64(len(result.rows)), Columns: queryPreviewNames(result.columns), Preview: [][]*string{}}
+	for n := range min(20, len(result.rows)) {
+		values := make([]*string, len(result.columns))
+		for i := range result.columns {
+			if c := result.cell(n, i); c.valid {
+				values[i] = smallValue(c.text)
 			}
 		}
 		preview.Preview = append(preview.Preview, values)
 	}
 	out, e = f.stageResult(ctx, "成果/query-"+id+".csv", queryOutputBytes, func(w io.Writer) error {
-		z := csv.NewWriter(w)
-		if err := z.Write(result.columns); err != nil {
-			return err
-		}
-		return z.WriteAll(result.rows)
+		return result.writeQueryCSV(ctx, w)
 	})
 	if e == nil {
 		out.Query = preview

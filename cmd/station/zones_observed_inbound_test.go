@@ -174,7 +174,7 @@ func TestObservedIncomingDropOldHistory(t *testing.T) {
 				}
 				f.restart()
 				history := f.z.history
-				if !bytes.Equal(prefix, nativeJSON(history.Events[:n])) || history.Events[n].Revision != 42 {
+				if !bytes.Equal(prefix, nativeJSON(history.Events[:n])) || history.Events[n].Revision != zoneRevision {
 					t.Fatal("rewrote history or failed to upgrade")
 				}
 				if mode == "missing" {

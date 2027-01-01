@@ -18,6 +18,7 @@ type bridgeArchive struct {
 	serial  uint64
 }
 type archiveRecord struct {
+	groupHint               *nativeGroupHint
 	reply                   *replyRoute
 	to                      string
 	item                    wxbridge.ArchiveItem
@@ -41,7 +42,7 @@ func (a *bridgeArchive) close() {
 }
 func (a *bridgeArchive) withdraw(withdrawn func(dispatchNote) bool) {
 	a.records = slices.DeleteFunc(a.records, func(r archiveRecord) bool {
-		if !withdrawn(dispatchNote{reply: r.reply, peer: r.peer, to: r.recipient(), member: r.member, agent: r.agent}) {
+		if !withdrawn(dispatchNote{groupHint: r.groupHint, reply: r.reply, peer: r.peer, to: r.recipient(), member: r.member, agent: r.agent}) {
 			return false
 		}
 		_ = a.disk.Remove(r.item.Store, r.item.Folder, r.item.Name)
@@ -122,6 +123,9 @@ func (z *zoneSession) archiveFileHold(peer, member, agent, id string, d wxbridge
 }
 
 func (z *zoneSession) archiveAllowed(r archiveRecord) bool {
+	if r.groupHint != nil && !z.groupHintCurrent(r.groupHint) {
+		return false
+	}
 	if r.recipient() != r.peer && (r.recipient() != z.wechat.PrimaryContact() || !z.authorized(&zoneTurn{work: z.work, peer: r.recipient()})) {
 		return false
 	}
@@ -193,7 +197,7 @@ func (z *zoneSession) saveFailedPart(p drainPart, q zoneInput) string {
 	if restrictedContent([]byte(p.text)) {
 		return ""
 	}
-	return z.archiveText("unsent", archiveRecord{reply: p.reply, to: p.to, id: q.ID, index: q.Index, peer: p.peer, member: p.member, agent: p.agent, needsFiles: p.needsFiles}, p.text)
+	return z.archiveText("unsent", archiveRecord{groupHint: p.groupHint, reply: p.reply, to: p.to, id: q.ID, index: q.Index, peer: p.peer, member: p.member, agent: p.agent, needsFiles: p.needsFiles}, p.text)
 }
 
 func archiveNotice(text, name string) string {

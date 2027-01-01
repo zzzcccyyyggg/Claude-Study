@@ -53,6 +53,7 @@ func (z *zoneSession) deliveryDelay() int64 {
 
 // Resolve a previously presented part without opening a new delivery.
 type drainPart struct {
+	groupHint                                         *nativeGroupHint
 	reply                                             *replyRoute
 	needsFiles                                        bool
 	cursor                                            *deliveryCursor
@@ -88,7 +89,7 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		if !n.presented || n.id != id {
 			return part, errNoTurn
 		}
-		part = drainPart{reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
+		part = drainPart{groupHint: n.groupHint, reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
 		} else if !z.legacyV41 && n.missingOutput() {
@@ -143,14 +144,15 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 }
 
 // These dispatcher messages use Outbox.put without an explicit kind.
-// A group's waiting message goes to the primary contact and remains
+// Group waiting and model guidance go to the primary contact and remain
 // subject to both authorizations. Other progress and notices are unchanged.
 func (z *zoneSession) plainDispatchText(n *dispatchNote) bool {
 	if n.agent == "" || n.attachment != nil || n.needsFiles || n.file != nil || n.reply != nil || n.partial != nil {
 		return false
 	}
 	if n.member != "" {
-		return n.kind == "waiting" && n.to != n.peer && n.to == z.wechat.PrimaryContact()
+		return (n.kind == "waiting" || !z.legacyV42 && n.kind == "model-hint" && n.groupHint != nil) &&
+			n.to != n.peer && n.to == z.wechat.PrimaryContact()
 	}
 	return n.to == n.peer && (n.kind == "queued" || n.kind == "waiting" || n.kind == "model-hint")
 }
@@ -298,7 +300,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 				text = "群「" + p.peer + "」" + text
 			}
 		}
-		z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file")
+		if issue := z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file"); issue != nil {
+			issue.groupHint = p.groupHint
+		}
 	}
 }
 

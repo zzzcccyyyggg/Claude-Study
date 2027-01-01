@@ -121,6 +121,15 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if !ok || t == nil || !z.chatRoutes().StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || t.deferred != nil || (!includeFiles || backup) && (t.stationAnswer != "" || t.output != nil) || !backup && t.guest != nil || state.Failures != 0 || !state.Next.IsZero() {
 			return errNative
 		}
+		if !backup && !z.legacyV42 && t.member != "" {
+			// A pending request is reconstructed from the installed roster.
+			// Don't recreate a withdrawn admin or model binding on import.
+			current, ok := z.wechat.ModelFor(t.peer, t.agent)
+			if !ok || (t.choice.Model != "" || current.Model != "") &&
+				(t.groupHint == nil || !z.groupHintCurrent(t.groupHint)) {
+				return errNative
+			}
+		}
 		marks := t.dispatch.marks
 		item := nativeRequest{ID: t.nativeID, Text: r.Text, At: wxbridge.NativeStamp(marks.Queued), Seen: wxbridge.NativeStamp(marks.Seen), Sender: t.member, Acked: t.dispatch.early, State: state.Phase}
 		if item.ID == "" {
@@ -221,6 +230,14 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		}
 		if n.cursor.started {
 			return errNative
+		}
+		if !backup && !z.legacyV42 && n.kind == "model-hint" && n.to != n.peer {
+			item, err := z.nativeHint(meta, peers, n, allocate)
+			if err != nil {
+				return err
+			}
+			pending = append(pending, envelope{n.serial, item})
+			continue
 		}
 		if !backup && !z.legacyV38 && n.kind == "waiting" && n.to != n.peer {
 			item, err := z.nativeWaiting(meta, peers, n, submitted[n.request], allocate)
@@ -405,6 +422,11 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		replies[i] = v.reply
 	}
 	for i, item := range replies {
+		if !backup && !z.legacyV42 && groupHintID(item.ID) {
+			if _, ok := meta.GroupHints[item.ID]; !ok {
+				return errNative
+			}
+		}
 		if !backup && !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
 			return errNative
 		}
@@ -676,7 +698,8 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		return err
 	}
 	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil || z.legacyV24 && meta.Replies != nil ||
-		z.legacyV37 && meta.ModelHints != nil || z.legacyV38 && meta.GroupWaiting != nil {
+		z.legacyV37 && meta.ModelHints != nil || z.legacyV38 && meta.GroupWaiting != nil ||
+		z.legacyV42 && meta.GroupHints != nil {
 		return errNative
 	}
 	slots := map[string]wxbridge.PeerSlot{}
@@ -697,6 +720,24 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		}
 		q, full := meta.QueueFull[item.ID]
 		hint, modelHint := meta.ModelHints[item.ID]
+		if !z.legacyV42 {
+			h, groupHint := meta.GroupHints[item.ID]
+			if groupHint != groupHintID(item.ID) {
+				return errNative
+			}
+			if groupHint {
+				_, final := meta.Finals[item.ID]
+				_, confirm := meta.Confirmations[item.ID]
+				_, reply := meta.Replies[item.ID]
+				_, waiting := meta.GroupWaiting[item.ID]
+				if full || final || confirm || reply || waiting || modelHint || i < end || linked[item.ID] != nil ||
+					owners[item.ID] != "" || z.restoreGroupHint(h, item, slots) != nil {
+					return errNative
+				}
+				delete(meta.GroupHints, item.ID)
+				continue
+			}
+		}
 		if !z.legacyV38 {
 			w, waiting := meta.GroupWaiting[item.ID]
 			if waiting != groupWaitingID(item.ID) {
@@ -888,7 +929,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			n.unverifiedGroupSender = head.unverifiedGroupSender
 		}
 	}
-	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 || len(meta.Replies) != 0 || len(meta.ModelHints) != 0 || len(meta.GroupWaiting) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 || len(meta.Replies) != 0 || len(meta.ModelHints) != 0 || len(meta.GroupWaiting) != 0 || len(meta.GroupHints) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

@@ -31,6 +31,7 @@ type nativeIndex struct {
 	Confirmations map[string]nativeConfirmation `json:"confirmations,omitempty"`
 	ModelHints    map[string]nativeModelHint    `json:"model_hints,omitempty"`
 	GroupWaiting  map[string]nativeGroupWaiting `json:"group_waiting,omitempty"`
+	GroupHints    map[string]nativeGroupHint    `json:"group_model_hints,omitempty"`
 	Claims        []nativeClaim                 `json:"claims,omitempty"`
 }
 

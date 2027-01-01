@@ -267,3 +267,21 @@ dialog:has(.wx-roster){width:min(730px,96vw)}
   .storage-list>div{gap:2px;grid-template-columns:minmax(0,1fr)}
   .storage-list dd{text-align:left}
 }
+
+/* Host capacity from the local snapshot. */
+#summary .metric{min-width:0;overflow-wrap:anywhere}
+#summary .metric>small:last-child{display:block;margin-top:4px;font-size:13px}
+#summary .capacity-slots{display:flex;gap:4px;margin:6px 0;max-width:150px}
+#summary .capacity-slots i{background:#dbe4f2;border-radius:3px;width:16px;height:5px}
+#summary .capacity-slots i.on{background:var(--blue)}
+.resource-host{display:grid;gap:10px;min-width:0}
+.resource-host p{margin:0}
+.resource-host .line button{font-size:13px;min-height:30px;padding:4px 12px}
+.resource-host .resource-notice,article .resource-start{color:#874a02;font-size:13px}
+.resource-host .resource-notice.invalid{color:#ad2929}
+article .resource-start{display:block;margin-top:6px}
+@media(max-width:560px){
+  #summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0;padding:12px 0}
+  #summary .metric:first-child{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:10px}
+  #summary .metric:nth-child(2){border-left:0}
+}

@@ -25,7 +25,14 @@ API_LINES = (
     (43090, 43123, "record state failedStep derivedState identity"),
     (43870, 43880, "configured screen machineIdSet"),
 )
+# WEB_RANGES is indexed by Unicode code point after UTF-8 decoding.
 WEB_RANGES = (
+    (95050, 95288, "1024 GB MB"),
+    (105238, 106018, "cpuCores memAllocatableMB memCommittedMB remainingMB memAvailableMB defaultCpus defaultMemoryMB"),
+    (106021, 106350, "memAvailableMB minMemoryMB 512 Math.floor Math.min"),
+    (108581, 110126, "defaultCpus defaultMemoryMB remainingMB Math.min Math.max"),
+    (141252, 143184, "sharedRunning maxShared maxRunning memAvailableMB 可用内存 可分配"),
+    (287233, 288593, "remainingMB 默认 用满整机"),
     (106604, 108735, "members split trim 群名 小号"),
     (122287, 124035, "timezone locale screen"),
     (150215, 155999, "server station effective running cancelling maxJobs"),

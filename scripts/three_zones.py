@@ -116,6 +116,8 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("wechat_notice_clock", "私聊无法读取文字时核对提醒间隔和人工模式恢复", 30, 5, 1))
         cases.append(("assistant_archive_budget", "二号站拒绝超长成员，缩短后打包、重开领取并解包", 57, 5, 1))
         cases.append(("wechat_missing_output", "私聊缺件消息发送失败、重开后查看原文和撤销授权", 33, 5, 1))
+        cases.append(("assistant_query_cells", "二号站区分 JSON 空串与空值，完整 CSV 保留长表头", 47, 2, 1))
+        cases.append(("wechat_hint_transfer", "原群与主控分开收件，连续迁移、失败存档与模型切换后的答复时间", 54, 8, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

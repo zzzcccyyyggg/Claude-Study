@@ -311,7 +311,9 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 					return
 				}
 			}
-			if m.T != "sum" || ctx.Value(localDownload{}) == nil {
+			// Only the assistant's local upload reports the full file on
+			// commit. Ordinary PC traffic is recorded at last-lane exit.
+			if m.T == "commit" && ctx.Value(localUpload{}) != nil {
 				r.recordFolderTransfer(u.folder, u.Size, u.created)
 			}
 			_ = send(m, "ok", body)

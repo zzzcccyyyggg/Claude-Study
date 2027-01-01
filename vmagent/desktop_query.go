@@ -238,7 +238,7 @@ func duckPlan(ctx context.Context, tables []relation, m []string) (string, []str
 		items[i] = value + " AS " + alias
 		sizes[i] = duckCSVSize(i)
 	}
-	if !(relation{columns: names}).headerOK() {
+	if !queryResultNamesOK(names) {
 		return "", nil, errQuery
 	}
 	header, err := queryHeader(names)
@@ -280,7 +280,7 @@ func duckPreview(raw []byte, names []string) (*station.CSVQuery, error) {
 	if dec.Decode(&sizes) != nil || len(sizes) != 1 || sizes[0].N < 0 || sizes[0].N > queryRows || sizes[0].N*int64(len(names)) > queryFields {
 		return nil, errTable
 	}
-	q := &station.CSVQuery{Rows: sizes[0].N, Columns: names, Preview: [][]*string{}}
+	q := &station.CSVQuery{Rows: sizes[0].N, Columns: queryPreviewNames(names), Preview: [][]*string{}}
 	var preview []struct {
 		Values []*string `json:"v"`
 	}

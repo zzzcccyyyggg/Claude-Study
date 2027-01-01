@@ -18,16 +18,22 @@ func groupWaitingID(id string) bool {
 	return len(id) >= 24 && strings.HasPrefix(id[24:], groupWaitingMarker)
 }
 
+// Admin messages carry neither the sender nor the original group on the
+// wire. Both the group route and the private primary slot must still match.
+type nativeGroupRoute struct {
+	Comm   string `json:"comm"`
+	Work   string `json:"work"`
+	To     string `json:"to"`
+	ToSlot string `json:"to_slot"`
+	Peer   string `json:"peer"`
+	Slot   string `json:"slot"`
+	Self   string `json:"self"`
+	Member string `json:"member"`
+	Agent  string `json:"agent"`
+}
+
 type nativeGroupWaiting struct {
-	Comm    string `json:"comm"`
-	Work    string `json:"work"`
-	To      string `json:"to"`
-	ToSlot  string `json:"to_slot"`
-	Peer    string `json:"peer"`
-	Slot    string `json:"slot"`
-	Self    string `json:"self"`
-	Member  string `json:"member"`
-	Agent   string `json:"agent"`
+	nativeGroupRoute
 	Minutes int    `json:"minutes"`
 	Request string `json:"request,omitempty"`
 	Binding string `json:"binding"`
@@ -61,16 +67,21 @@ func (z *zoneSession) waitingSelf(peer, agent, member string) string {
 	return ""
 }
 
-func (z *zoneSession) waitingThread(w nativeGroupWaiting, item nativeReply, slots map[string]wxbridge.PeerSlot) string {
+func (z *zoneSession) groupRoute(peer, member, agent, to string, slots map[string]wxbridge.PeerSlot) nativeGroupRoute {
+	return nativeGroupRoute{
+		Comm: z.comm, Work: z.work, To: to, ToSlot: slots[to].Slot,
+		Peer: peer, Slot: slots[peer].Slot, Self: z.waitingSelf(peer, agent, member),
+		Member: member, Agent: agent,
+	}
+}
+
+func (z *zoneSession) groupAdminThread(w nativeGroupRoute, slots map[string]wxbridge.PeerSlot) string {
 	to, peer := slots[w.To], slots[w.Peer]
-	if !groupWaitingID(item.ID) || !strings.HasPrefix(item.ID[24:], w.idBinding()) || w.Binding != w.checksum(item) ||
-		item.To != w.To || item.Kind != "" || item.Target != "" || item.Times != nil || item.Path != "" || item.Media != "" ||
-		w.Comm != z.comm || w.Work != z.work || w.To == "" || w.Peer == "" || w.Peer == w.To ||
+	if w.Comm != z.comm || w.Work != z.work || w.To == "" || w.Peer == "" || w.Peer == w.To ||
 		!to.Primary || to.Group || to.Slot != w.ToSlot || !peer.Group || peer.Slot != w.Slot ||
 		!z.wechat.UniquePeerSlot(w.To) || !z.wechat.UniquePeerSlot(w.Peer) ||
 		w.To != z.wechat.PrimaryContact() || w.Self == "" || w.Self != z.waitingSelf(w.Peer, w.Agent, w.Member) ||
-		!z.manager.StoredPeer(z.comm, z.work, w.To, "") || !z.chatRoutes().StoredPeer(z.comm, z.work, w.Peer, w.Member) ||
-		w.Minutes < 3 || item.Text != fmt.Sprintf("[群「%s」的 %s] 还在处理（已 %d 分钟）", w.Peer, w.Agent, w.Minutes) {
+		!z.manager.StoredPeer(z.comm, z.work, w.To, "") || !z.chatRoutes().StoredPeer(z.comm, z.work, w.Peer, w.Member) {
 		return ""
 	}
 	for _, target := range z.wechat.DispatchTargets(w.Peer) {
@@ -81,15 +92,23 @@ func (z *zoneSession) waitingThread(w nativeGroupWaiting, item nativeReply, slot
 	return ""
 }
 
+func (z *zoneSession) waitingThread(w nativeGroupWaiting, item nativeReply, slots map[string]wxbridge.PeerSlot) string {
+	if !groupWaitingID(item.ID) || !strings.HasPrefix(item.ID[24:], w.idBinding()) || w.Binding != w.checksum(item) ||
+		item.To != w.To || item.Kind != "" || item.Target != "" || item.Times != nil || item.Path != "" || item.Media != "" ||
+		w.Minutes < 3 || item.Text != fmt.Sprintf("[群「%s」的 %s] 还在处理（已 %d 分钟）", w.Peer, w.Agent, w.Minutes) {
+		return ""
+	}
+	return z.groupAdminThread(w.nativeGroupRoute, slots)
+}
+
 func (z *zoneSession) nativeWaiting(meta *nativeIndex, slots map[string]wxbridge.PeerSlot, n dispatchNote, request string, allocate func(string) string) (nativeReply, error) {
 	if n.attachment != nil || n.file != nil || n.reply != nil || n.partial != nil || n.needsFiles ||
 		n.unverifiedGroupSender || n.unaddressed || n.nativePlainText || n.marks != (wxbridge.TimingMarks{}) {
 		return nativeReply{}, errNative
 	}
 	w := nativeGroupWaiting{
-		Comm: z.comm, Work: z.work, To: n.to, ToSlot: slots[n.to].Slot,
-		Peer: n.peer, Slot: slots[n.peer].Slot, Self: z.waitingSelf(n.peer, n.agent, n.member),
-		Member: n.member, Agent: n.agent, Minutes: n.waitingMinutes, Request: request,
+		nativeGroupRoute: z.groupRoute(n.peer, n.member, n.agent, n.to, slots),
+		Minutes:          n.waitingMinutes, Request: request,
 	}
 	id := n.nativeID
 	if id == "" {

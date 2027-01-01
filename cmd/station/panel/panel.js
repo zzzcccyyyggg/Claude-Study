@@ -126,12 +126,84 @@ function form(label,save,...fields){
   return f;
 }
 const resourceFields = rec => {
-  const cpu=field("CPU 核数","number",rec?.cpus||2);
-  const mem=field("内存 (MiB)","number",rec?.memoryMB||3072);
-  Object.assign(cpu.el,{min:1,max:8,required:true});
-  Object.assign(mem.el,{min:1024,max:15616,required:true});
-  return {box:node("div","pair",cpu.box,mem.box),read:()=>({cpus:+cpu.el.value,memoryMB:+mem.el.value})};
+  const c=hostCapacity,b=resourceBudget(c);
+  if(!b){
+    const reason="无法读取主机资源，请刷新后再调整。";
+    return {box:hint(rec?reason:"无法读取主机资源，创建时由本地服务应用默认值。"),
+      setRole(){},read(){if(rec)throw Error(reason);return {}}};
+  }
+  // Keep exact MiB in the controls. The rounded summary is display-only.
+  const cpu=field("CPU 核数","number",rec?.cpus??"");
+  const mem=field("内存 (MiB)","number",rec?.memoryMB??"");
+  const maxCPU=Math.min(b.cores,1024), maxMB=Math.min(b.allocatable,16*1024*1024);
+  const minMB=Math.max(1024,b.minimum);
+  Object.assign(cpu.el,{min:1,max:maxCPU,step:1,required:true});
+  Object.assign(mem.el,{min:minMB,max:maxMB,step:1,required:true});
+  const info=hint(""), notice=node("p","resource-notice");
+  notice.id="resource-notice";
+  notice.setAttribute("aria-live","polite");
+  for(const el of [cpu.el,mem.el])el.setAttribute("aria-describedby",notice.id);
+  let comm=rec?.role==="comm";
+  function check(){
+    const cpus=Number(cpu.el.value), mb=Number(mem.el.value);
+    let error="",advice="";
+    if(maxMB<minMB)error="可分配内存低于最低要求 "+minMB+" MiB。";
+    else if(!Number.isInteger(cpus)||cpus<1||cpus>maxCPU)error="核数要填 1 到 "+maxCPU+" 之间的整数。";
+    else if(!Number.isInteger(mb)||mb<minMB||mb>maxMB)error="内存要填 "+minMB+" 到 "+maxMB+" 之间的整数，单位为 MiB。";
+    else if(comm&&!rec){
+      const need=Math.floor(mb*5/6)+512;
+      if(limitReached(c.sharedRunning,c.maxShared))error="已达到通讯区同时运行上限。";
+      else if(knownCapacity(c.memAvailableMB)&&c.memAvailableMB<need)
+        error="启动通讯区需要 "+need+" MiB，现在可用 "+c.memAvailableMB+" MiB。请调低内存上限或先停止其他分区。";
+    }else if(!comm){
+      if(mb>b.remaining)advice="工作区内存只剩 "+b.remaining+" MiB。";
+      else if(!rec&&limitReached(c.running,c.maxRunning))advice="已达到工作区同时运行上限。";
+      if(advice)advice+=rec?"启动前请先停止其他工作区。":"仍可创建，建好后先不启动。";
+    }
+    notice.textContent=error||advice;
+    notice.className="resource-notice"+(error?" invalid":"");
+    notice.hidden=!notice.textContent;
+    return error;
+  }
+  function preset(cpus,memoryMB){
+    cpu.el.value=String(Math.min(cpus,maxCPU));
+    mem.el.value=String(Math.min(memoryMB,maxMB));
+    check();
+  }
+  const reset=button("默认",()=>preset(b.defaultCpus,b.defaultMB));
+  const whole=button("用满整机",()=>preset(maxCPU,maxMB));
+  function setRole(role){
+    comm=role==="comm";
+    whole.hidden=comm;
+    info.textContent=comm?
+      "通讯区的内存上限不占工作区额度。工作区还可分配 "+b.remaining+" MiB。":
+      "整机 "+b.cores+" 核，可分配 "+b.allocatable+" MiB，工作区已占 "+b.committed+" MiB，剩余 "+b.remaining+" MiB。";
+    if(rec)check();
+    else if(comm)preset(1,3072);
+    else preset(b.defaultCpus,b.defaultMB);
+  }
+  cpu.el.oninput=mem.el.oninput=check;
+  if(rec)setRole(rec.role);
+  return {box:node("div","resource-host",info,node("div","pair",cpu.box,mem.box),
+    node("div","line",reset,whole),notice),setRole,read(){
+      const error=check();
+      if(error)throw Object.assign(Error(error),{feedback:notice});
+      return {cpus:Number(cpu.el.value),memoryMB:Number(mem.el.value)};
+    }};
 };
+
+let hostCapacity;
+const knownCapacity=n=>Number.isFinite(n)&&n>=0;
+const limitReached=(running,max)=>knownCapacity(running)&&knownCapacity(max)&&running>=max;
+function resourceBudget(c){
+  if(!Number.isInteger(c?.cpuCores)||c.cpuCores<1||!knownCapacity(c.memAllocatableMB)||!knownCapacity(c.memCommittedMB))
+    return null;
+  return {cores:c.cpuCores,allocatable:c.memAllocatableMB,committed:c.memCommittedMB,
+    remaining:Math.max(0,c.memAllocatableMB-c.memCommittedMB),
+    defaultCpus:knownCapacity(c.defaultCpus)?c.defaultCpus:2,
+    defaultMB:knownCapacity(c.defaultMemoryMB)?c.defaultMemoryMB:3072,
+    minimum:knownCapacity(c.minMemoryMB)?c.minMemoryMB:1024};
+}
 
 function create(role){
   const targets=items.filter(x=>x.role==="work"&&x.state!=="destroyed").map(x=>[x.id,x.name+" · "+x.id]);
@@ -160,6 +232,7 @@ function create(role){
   },type.box,name.box,comm,resources.box,settings,hint("在本进程内分配编号和资源。不会安装真实软件。"));
   type.el.onchange=()=>{
     const on=type.el.value==="comm";
+    resources.setRole(type.el.value);
     comm.hidden=!on;
     target.el.required=contact.el.required=on;
     $("dlgtitle").textContent="创建"+roles[type.el.value];
@@ -1279,7 +1352,37 @@ function details(rec){
   readWorkspaceDetail(controls);
 }
 function metric(name,value,unit){
-  return node("div","metric",small(name),node("strong","",String(value)," ",small(unit)));
+  const main=node("strong","",String(value));
+  if(unit)main.append(" ",small(unit));
+  return node("div","metric",small(name),main);
+}
+function displayMemory(mb){
+  if(!knownCapacity(mb))return "未知";
+  return mb>=1024?(mb/1024).toFixed(1)+" GB":Math.round(mb)+" MB";
+}
+function showCapacity(c){
+  hostCapacity=c;
+  const b=resourceBudget(c);
+  const counts=knownCapacity(c?.running)&&knownCapacity(c.maxRunning);
+  const work=counts?metric("运行中工作区",c.running,"/ "+c.maxRunning+" 套"):metric("运行中工作区","无法读取");
+  if(counts){
+    const count=Math.min(8,Math.floor(c.maxRunning));
+    if(count){
+      const slots=node("span","capacity-slots");
+      slots.setAttribute("aria-hidden","true");
+      for(let i=0;i<count;i++)slots.append(node("i",i<c.running?"on":""));
+      work.append(slots);
+    }
+    if(knownCapacity(c.sharedRunning)&&c.sharedRunning>0&&knownCapacity(c.maxShared))
+      work.append(small("另有通讯区 "+c.sharedRunning+" / "+c.maxShared));
+  }
+  const available=metric("可用内存",displayMemory(c?.memAvailableMB));
+  const remaining=metric("工作区剩余内存",displayMemory(b?.remaining));
+  if(b){
+    available.append(small("可分配 "+displayMemory(b.allocatable)));
+    remaining.append(small("工作区已占 "+displayMemory(b.committed)));
+  }
+  $("summary").replaceChildren(work,available,remaining);
 }
 function card(rec){
   const comm=rec.role==="comm", active=rec.state==="running";
@@ -1313,6 +1416,11 @@ function card(rec){
     drawBadge(status,rec);
     summary.append(status);
     if(!comm&&active)summary.append(memoryBox(rec));
+    if(!comm&&["stopped","failed"].includes(rec.state)){
+      const b=resourceBudget(hostCapacity);
+      if(b&&knownCapacity(rec.memoryMB)&&rec.memoryMB>b.remaining)
+        summary.append(node("span","resource-start","启动需要 "+rec.memoryMB+" MiB，当前余量 "+b.remaining+" MiB。请先停止其他工作区。"));
+    }
   }
   return node("article","",head,stats,summary,actions);
 }
@@ -1455,11 +1563,7 @@ async function refresh(){
   }
   items=list;
   selected=status;
-  $("summary").replaceChildren(
-    metric("运行中工作区",c.running,"/ "+(c.maxRunning??"—")),
-    metric("运行中通讯区",c.sharedRunning,"/ "+(c.maxShared??"—")),
-    metric("工作区内存",c.memCommittedMB/1024,"GiB")
-  );
+  showCapacity(c);
   render();
   const detail=dialog.open&&content.querySelector("[data-workspace-for]");
   if(detail)await readWorkspaceDetail(detail);

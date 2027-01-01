@@ -144,3 +144,5 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 [第 90 组](WECHAT-CONFIRMATION-CLOCK.md)复测私聊无法识别文字时的提醒，稳定读屏后检查是否已经满一分钟，同一画面不重复处理。
 
 [第 92 组](WECHAT-UNSENT-NOTICES.md)核对私聊缺件消息两次无法发送时的原文存档与授权变化。另有五组独立对照，包括一次缺件失败和四种收件计时。它们单列，不并入 124 组汇总。
+
+[第 94 组](WECHAT-MODEL-HINTS.md)分别核对群答复和主控提示的归属、普通迁移、失败存档与模型切换时间。另有 `scripts/wechat_model_hints.py` 的 5 组明文对照，其中一组为群提示，其余四组为切换模型前后的状态。这 5 组也单列。

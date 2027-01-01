@@ -68,6 +68,37 @@ func querySources(inputs []string, m []string) ([]string, error) {
 type relation struct {
 	columns []string
 	rows    [][]string
+	// Blank CSV fields and JSON null keep their existing zero value.
+	// Only JSON text equal to "" needs an extra flag, in row-major order.
+	emptyText []bool
+}
+
+type queryCell struct {
+	text  string
+	valid bool
+}
+
+func (r relation) cell(i, j int) queryCell {
+	text := r.rows[i][j]
+	at := i*len(r.columns) + j
+	return queryCell{text, text != "" || at < len(r.emptyText) && r.emptyText[at]}
+}
+
+// The same queryFields bound covers both the data and the optional flags.
+func (r *relation) addCells(cells []queryCell) error {
+	row := make([]string, len(cells))
+	if err := r.add(row); err != nil {
+		return err
+	}
+	for j, c := range cells {
+		row[j] = c.text
+		if c.valid && c.text == "" {
+			at := (len(r.rows)-1)*len(row) + j
+			r.emptyText = append(r.emptyText, make([]bool, at+1-len(r.emptyText))...)
+			r.emptyText[at] = true
+		}
+	}
+	return nil
 }
 
 func (r relation) field(name string) (int, error) {
@@ -96,13 +127,27 @@ func (r *relation) add(row []string) error {
 	return nil
 }
 func (r relation) headerOK() bool {
-	if len(r.columns) < 1 || len(r.columns) > 64 {
+	if len(r.columns) > 64 {
+		return false
+	}
+	for _, name := range r.columns {
+		if utf8.RuneCountInString(name) > 128 {
+			return false
+		}
+	}
+	return queryResultNamesOK(r.columns)
+}
+
+// The validated query limits aliases to the SQL byte budget. Distinctness
+// applies to full names, before clipping the receipt to 128 characters.
+func queryResultNamesOK(names []string) bool {
+	if len(names) < 1 || len(names) > 64 {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, s := range r.columns {
+	for _, s := range names {
 		k := strings.ToUpper(s)
-		if s == "" || utf8.RuneCountInString(s) > 128 || seen[k] || strings.ContainsRune(s, 0) {
+		if s == "" || seen[k] || strings.ContainsRune(s, 0) {
 			return false
 		}
 		seen[k] = true
@@ -129,7 +174,7 @@ func (r *relation) readJSON(ctx context.Context, data []byte, array bool) error 
 		if e != nil || t != json.Delim('{') {
 			return errTable
 		}
-		vals := map[string]string{}
+		vals := map[string]queryCell{}
 		for d.More() {
 			k, e := d.Token()
 			if e != nil {
@@ -151,17 +196,13 @@ func (r *relation) readJSON(ctx context.Context, data []byte, array bool) error 
 			}
 			switch x := v.(type) {
 			case nil:
-				vals[name] = ""
+				vals[name] = queryCell{}
 			case string:
-				vals[name] = x
+				vals[name] = queryCell{x, true}
 			case bool:
-				if x {
-					vals[name] = "true"
-				} else {
-					vals[name] = "false"
-				}
+				vals[name] = queryCell{strconv.FormatBool(x), true}
 			case json.Number:
-				vals[name] = x.String()
+				vals[name] = queryCell{x.String(), true}
 			default:
 				return errTable
 			}
@@ -170,7 +211,7 @@ func (r *relation) readJSON(ctx context.Context, data []byte, array bool) error 
 		if e != nil || t != json.Delim('}') || len(r.columns) != len(vals) || len(r.rows) == 0 && !r.headerOK() {
 			return errTable
 		}
-		row := make([]string, len(r.columns))
+		row := make([]queryCell, len(r.columns))
 		for i, key := range r.columns {
 			v, ok := vals[key]
 			if !ok {
@@ -178,7 +219,7 @@ func (r *relation) readJSON(ctx context.Context, data []byte, array bool) error 
 			}
 			row[i] = v
 		}
-		if e = r.add(row); e != nil {
+		if e = r.addCells(row); e != nil {
 			return e
 		}
 	}
@@ -283,22 +324,33 @@ func (r relation) join(ctx context.Context, b relation, key string) (out relatio
 	// the intermediate row may be wider than the 64-column result.
 	// Validate names at lookup and final projection, and keep charging
 	// the complete intermediate width against queryFields in add.
-	index := map[string][][]string{}
-	for _, v := range b.rows {
-		if v[right] != "" {
-			index[v[right]] = append(index[v[right]], v)
+	index := map[string][]int{}
+	for i := range b.rows {
+		if v := b.cell(i, right); v.valid {
+			index[v.text] = append(index[v.text], i)
 		}
 	}
-	for _, v := range r.rows {
+	row := make([]queryCell, len(out.columns))
+	for i := range r.rows {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		for _, match := range index[v[left]] {
-			row := make([]string, 0, len(out.columns))
-			row = append(row, v...)
-			row = append(row, match[:right]...)
-			row = append(row, match[right+1:]...)
-			if e = out.add(row); e != nil {
+		v := r.cell(i, left)
+		if !v.valid {
+			continue
+		}
+		for _, match := range index[v.text] {
+			for j := range r.columns {
+				row[j] = r.cell(i, j)
+			}
+			pos := len(r.columns)
+			for j := range b.columns {
+				if j != right {
+					row[pos] = b.cell(match, j)
+					pos++
+				}
+			}
+			if e = out.addCells(row); e != nil {
 				return out, e
 			}
 		}

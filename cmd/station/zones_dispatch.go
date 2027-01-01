@@ -13,6 +13,7 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	groupHint                   *nativeGroupHint
 	reply                       *replyRoute
 	nativeID, nativeFolder      string
 	partial                     *nativePartial
@@ -336,6 +337,10 @@ func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
 		if !z.legacyV35 && n.unverifiedGroupSender {
 			return false
 		}
+		if !z.legacyV42 && (n.groupHint != nil && !z.groupHintCurrent(n.groupHint) ||
+			n.kind == "model-hint" && n.member != "" && n.groupHint == nil) {
+			return false
+		}
 		return n.kind != "output" && !n.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil
 	})
 	if index >= 0 {
@@ -416,6 +421,9 @@ func (z *zoneSession) dispatchDelivery(q zoneInput) (row, error) {
 func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 	d := &z.dispatch
 	withdrawn := func(n dispatchNote) bool {
+		if !z.legacyV42 && n.groupHint != nil && !z.hintModelMatches(n.groupHint) {
+			return true
+		}
 		if n.reply != nil && !n.reply.allowed(next, n.to) {
 			return true
 		}
@@ -464,6 +472,12 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 		}
 	}
 	d.notes = slices.DeleteFunc(d.notes, withdrawn)
+	for _, t := range z.turns {
+		if h := t.groupHint; h != nil && !z.legacyV42 && withdrawn(dispatchNote{groupHint: h,
+			to: h.To, peer: h.Peer, member: h.Member, agent: h.Agent}) {
+			t.groupHint = nil
+		}
+	}
 	z.archive.withdraw(withdrawn)
 	z.delivery.unsent = slices.DeleteFunc(z.delivery.unsent, func(f failedText) bool {
 		return withdrawn(dispatchNote{peer: f.peer, agent: f.agent, member: f.member, to: f.to})

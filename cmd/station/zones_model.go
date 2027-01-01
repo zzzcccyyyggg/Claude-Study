@@ -15,7 +15,11 @@ func (z *zoneSession) changeModel(r wxbridge.Result, closed bool) wxbridge.Resul
 		return r
 	}
 	z.modelsChanged = true
-	delete(z.dispatch.lastReply, r.Thread)
+	// Dispatcher.relaunch replaces the terminal but keeps the target's
+	// lastReply clock. Preserve the old reset only while replaying it.
+	if z.legacyV42 {
+		delete(z.dispatch.lastReply, r.Thread)
+	}
 	if z.cli != nil {
 		closed = z.closeOrca(session, r)
 	}
@@ -50,5 +54,10 @@ func (z *zoneSession) hintModel(t *zoneTurn) {
 	if hint == "" {
 		return
 	}
-	z.progress(t, "model-hint", strings.TrimPrefix(hint, "["+t.agent+"] "), true)
+	if t.member != "" && !z.legacyV42 && (t.groupHint == nil || !z.groupHintCurrent(t.groupHint)) {
+		return
+	}
+	if z.progress(t, "model-hint", strings.TrimPrefix(hint, "["+t.agent+"] "), true) && t.member != "" {
+		z.dispatch.notes[len(z.dispatch.notes)-1].groupHint = t.groupHint
+	}
 }

@@ -94,7 +94,16 @@ func modelExample(agent string) string {
 // Hint follows a short model error only when a model was explicitly
 // selected. The error text itself is never repeated in the notice.
 func (m ModelChoice) Hint(target, text string) string {
-	if !targetName.MatchString(target) || !ModelTrouble(text) {
+	if !ModelTrouble(text) {
+		return ""
+	}
+	return m.HintText(target)
+}
+
+// HintText formats the fixed guidance for a selected model. This lets a
+// queue reader verify the notice without storing the original error.
+func (m ModelChoice) HintText(target string) string {
+	if !targetName.MatchString(target) {
 		return ""
 	}
 	cmd := m.Command()

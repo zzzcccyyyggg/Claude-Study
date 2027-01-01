@@ -74,6 +74,7 @@ type zoneTurn struct {
 	stationSlot                           int
 	manualBackend, synthetic, viaCLI      bool
 	choice                                wxbridge.ModelChoice
+	groupHint                             *nativeGroupHint
 	chat                                  *terminalTree
 	stationAnswer, stationReceipt         string
 	finalIDs                              []string
@@ -128,6 +129,7 @@ type zoneSession struct {
 	legacyV38                    bool
 	legacyV40                    bool
 	legacyV41                    bool
+	legacyV42                    bool
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
@@ -410,6 +412,7 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 	t.id, t.session = receipt.ID, receipt.Session
 	t.chat = z.pinChat(t)
 	t.choice = wxbridge.ModelChoice{Agent: z.chatEngine(t.agent, t.thread), Model: r.Model, Effort: r.Effort}
+	t.groupHint = z.pinGroupHint(t)
 	z.turns[t.id] = t
 	if !z.legacyCommands {
 		seen := r.SeenAt

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -21,7 +22,13 @@ TARGETS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick", action="store_true", help="Skip cross-builds.")
+    parser.add_argument("--require-panel", action="store_true",
+                        help="Require Node.js for the embedded panel JavaScript tests.")
     args = parser.parse_args()
+    if not shutil.which("node"):
+        if args.require_panel:
+            raise SystemExit("Node.js is required for the panel tests. Add node to PATH.")
+        print("Node.js unavailable: embedded JavaScript tests will be skipped.", file=sys.stderr, flush=True)
     env = dict(os.environ)
     for key in ("GOOS", "GOARCH", "WSCOMPUTE_PDF_TEST_TOOLS", "WSCOMPUTE_DOC_TOOLS"):
         env.pop(key, None)
@@ -63,6 +70,9 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_unsent_notices.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_archive_budget.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_missing_output.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_query_cells.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_model_hints.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_hint_transfer.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_compute_status_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_record_status_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_files_list_compare.py", "--roundtrip", "--json")
