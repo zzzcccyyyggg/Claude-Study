@@ -136,6 +136,31 @@ var linuxStepArgv = map[string]func(string) []string{
 	"read-pair-offer": func(root string) []string {
 		return []string{"/usr/bin/test", "-d", root}
 	},
+	// These checks deliberately verify only the fixed, documented artifact
+	// locations. They do not parse package metadata, firewall rules or network
+	// state, and they never fall back to a shell. A later platform adapter can
+	// add a richer parser without changing the command vocabulary.
+	"verify-host-packages": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "var/lib/workspace-ctl/packages.txt")}
+	},
+	"verify-communication-packages": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "etc/workspace-mgr/comm-packages.txt")}
+	},
+	"verify-firewall": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "etc/nftables.conf")}
+	},
+	"verify-port-group": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "etc/workspace-mgr/limits.conf")}
+	},
+	"list-open-ports": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "proc/net/tcp")}
+	},
+	"read-files-status": func(root string) []string {
+		return []string{"/usr/bin/test", "-d", filepath.Join(root, "home")}
+	},
+	"run-egress-health-check": func(root string) []string {
+		return []string{"/usr/bin/test", "-r", filepath.Join(root, "etc/resolv.conf")}
+	},
 }
 
 func (r LinuxStepRunner) Apply(ctx context.Context, plan HostExecutionPlan, step string) (StepRollback, error) {

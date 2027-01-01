@@ -3,6 +3,7 @@ package hostinstall
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
@@ -64,6 +65,38 @@ func TestLinuxStepArgvRejectsStepOutsidePlan(t *testing.T) {
 	}
 	if _, err := LinuxStepArgv(plan, "read-workspace-status"); !errors.Is(err, ErrExecutorStep) {
 		t.Fatalf("error = %v, want ErrExecutorStep", err)
+	}
+}
+
+func TestLinuxStepArgvBindsReadOnlyHostArtifacts(t *testing.T) {
+	target := t.TempDir()
+	checks := []struct {
+		command string
+		step    string
+		rel     string
+		mode    string
+	}{
+		{"host-packages", "verify-host-packages", "var/lib/workspace-ctl/packages.txt", "-r"},
+		{"comm-packages", "verify-communication-packages", "etc/workspace-mgr/comm-packages.txt", "-r"},
+		{"fw-compat", "verify-firewall", "etc/nftables.conf", "-r"},
+		{"port-group", "verify-port-group", "etc/workspace-mgr/limits.conf", "-r"},
+		{"open-ports-list", "list-open-ports", "proc/net/tcp", "-r"},
+		{"files-info", "read-files-status", "home", "-d"},
+		{"test-egress", "run-egress-health-check", "etc/resolv.conf", "-r"},
+	}
+	for _, check := range checks {
+		plan, err := BuildExecutionPlan(target, workspace.Command{Name: check.command, ID: "ws02"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := LinuxStepArgv(plan, check.step)
+		if err != nil {
+			t.Fatalf("%s: %v", check.step, err)
+		}
+		want := []string{"/usr/bin/test", check.mode, filepath.Join(plan.Target, filepath.FromSlash(check.rel))}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s argv=%#v want %#v", check.step, got, want)
+		}
 	}
 }
 

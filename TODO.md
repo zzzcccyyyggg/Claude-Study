@@ -72,7 +72,7 @@
 
 建议先做 H1，随后并行验证 W1、A1 和 S1。前三个区域都能独立运行后做 E1。
 
-- [ ] **H1　干净主机安装与隔离**　从[独立目录安装](docs/HOST-INSTALL.md)推进到测试机上的账号、挂载、配额和服务。`internal/hostinstall.Executor` 已提供显式 Linux/root/变更开关、固定步骤和逆序回滚的可注入接线，fake runner 已覆盖失败回滚，尚未接入真实账号、挂载、配额和服务。创建两对分区，重启后两组均能工作，甲区无法读写乙区。安装中断可回滚，重试不覆盖已有用户和目录。
+- [ ] **H1　干净主机安装与隔离**　从[独立目录安装](docs/HOST-INSTALL.md)推进到测试机上的账号、挂载、配额和服务。`internal/hostinstall.Executor` 已提供显式 Linux/root/变更开关、固定步骤和逆序回滚的可注入接线，`LinuxStepRunner` 另有固定的包清单、通信清单、防火墙、端口组、文件服务目录和 DNS 文件存在性检查，fake runner 已覆盖失败回滚，尚未接入真实账号、挂载、配额和服务。创建两对分区，重启后两组均能工作，甲区无法读写乙区。安装中断可回滚，重试不覆盖已有用户和目录。
 - [ ] **W1　微信桌面实收实发**　接入[窗口定位和消息识别](docs/WECHAT-LAYOUT.md)，以及已经整理好的[X11 命令适配边界](docs/WECHAT-X11-ADAPTER.md)，用测试账号各完成一次私聊、群内提及和附件收发。`Move`、`Click`、`Key` 和 `MousePosition` 现已具备注入式、参数校验和无 shell 的低层边界，但调用方仍需在实机接上目标窗口归属检查，不能把它们当作自动发消息或送达确认。窗口遮挡、联系人切换、断线重登后不串聊。以接收端实际收到为准，发送结果未知时保留待核记录。当前离线窗口、选聊和未知送达边界见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)，不能代替实机收发。
 - [ ] **A1　真实助手会话**　把[会话队列](docs/ORCA.md)接到已配置的外部助手。Unix 受控 CLI 的进程组取消、输出边界和原版 `/停` 固定 ESC 中断已有离线测试，用两名联系人并发提交同名文件，检查各自工作目录、会话句柄、工具结果和答复。助手断线后接回原请求，未确认前不重复派单。真实 Orca 服务、持久会话和断线重连仍未验收。
 - [ ] **S1　电脑安装与跨机配站**　在另一台测试电脑安装站端，从[登记流程](docs/ASSISTANT-REGISTER.md)完成首次配对、续期、重连和换机。`pcagent` 已能离线生成并校验原版一次性 `compute-gate --pair <pairId>` 和长期 `compute-gate` 的 `authorized_keys` 行及 OpenSSH ed25519 材料，`BuildPairingBundle` 可把公钥指纹、一次性行、gate 路由和 token 摘要绑定成待安装事务，`gate.PairFrameHandler` 还原了 hello/pair/reply 的帧顺序和一次性消费边界，但这还没有执行真实 SSH 登录、root 登记单元或跨机流。网关与 PC 代理能查到正确站号，撤权后旧机不能继续接单，新机完成一次打包。
