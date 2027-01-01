@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"wscompute/internal/recoveredstation/proto"
+	"wscompute/pcagent"
 )
 
 var computeUser = regexp.MustCompile(`^ws0[1-8]c$`)
@@ -115,6 +116,12 @@ func authenticatedMode(node *string, authPath, keysPath string) (string, error) 
 	}
 	if key == "" {
 		return "", errors.New("expected SSH ed25519 authentication")
+	}
+	// sshd normally supplies a canonical key here, but keep the live gateway
+	// boundary explicit before comparing it with the root-owned key file. This
+	// also prevents a malformed token from matching a permissive text fixture.
+	if _, err := pcagent.Ed25519PublicKeyFingerprint("ssh-ed25519 " + key); err != nil {
+		return "", errors.New("invalid SSH ed25519 authentication")
 	}
 
 	keys, err := os.Open(keysPath)
