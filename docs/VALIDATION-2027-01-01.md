@@ -7,7 +7,7 @@
 
 - 仓库：`C:\Users\张涔\Desktop\赚钱\Claude-Study`
 - 分支：`main`
-- 功能代码基线：`2dcde09`
+- 功能代码基线：`83afb85`
 - 本记录随功能代码提交后的说明提交同步更新
 
 ## 已通过的检查
@@ -63,9 +63,16 @@ python -B scripts/three_zones.py --all --json
 
 ### 打包产物
 
-使用同一份 Go 1.26.11 工具链重新生成了 1,646 文件的源码包和 19 文件的
-Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
+使用同一份 Go 1.26.11 工具链重新生成了 1,649 文件的源码包和 19 文件的
+Windows x64 体验包。当前归档摘要为源码包
+`05a9531e2e3e55c7cf8bfe6fe445a06f49f292b96cefad01e27e2994cc7881aa`，Windows 包
+`088f79ae9982a6fb6ba5ef82faa39a75a61bca1be5a848429138f2a025494111`。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
 避免把归档自身的摘要写回归档造成自引用。
+
+本轮静态复核还确认原 `configureToolFiles` 的两个用户目录相对路径是
+`.m2/settings.xml` 与 `.gradle/gradle.properties`。仓库的
+`vmagent.ToolProxyFiles.HomeFileSet` 已覆盖这两个路径。环境文件和 APT 配置的
+绝对落点仍由原始 guest setup 选择，复原代码不会在默认启动中写入它们。
 
 ### pc-agent QEMU 现场边界
 
