@@ -80,6 +80,21 @@ func TestLiteralScriptTierQueue(t *testing.T) {
 	}
 }
 
+func TestFixedJobsRejectZeroID(t *testing.T) {
+	f := newTestFolder(t, -1)
+	j := NewFixedJobs(f, 1)
+	defer j.Close()
+	m, err := proto.NewMsg("run", 0, station.TaskRequest{Task: "自检"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := j.Handle(t.Context(), m)
+	var body proto.ErrorBody
+	if err != nil || out.T != "error" || out.ID != 0 || out.Decode(&body) != nil || body.Code != "badrequest" {
+		t.Fatalf("zero-ID job request accepted: out=%#v err=%v body=%#v", out, err, body)
+	}
+}
+
 func TestLiteralScriptResults(t *testing.T) {
 	f := newTestFolder(t, -1)
 	j := NewFixedJobs(f, 1)

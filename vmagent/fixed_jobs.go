@@ -130,6 +130,12 @@ func (j *FixedJobs) action(id string, cancel bool) (station.JobInfo, error) {
 	return station.JobInfo{}, fileFailure("notfound", "找不到这个任务")
 }
 func (j *FixedJobs) Handle(ctx context.Context, m proto.Msg) (proto.Msg, error) {
+	// Job requests share the station session with ID-zero policy and telemetry
+	// frames. Keep a zero ID out of the task queue so a reply cannot be mistaken
+	// for one of those control frames.
+	if m.ID == 0 {
+		return folderReply(m.ID, nil, errFolderRequest)
+	}
 	if m.T == "script" {
 		return j.scriptRequest(m)
 	}

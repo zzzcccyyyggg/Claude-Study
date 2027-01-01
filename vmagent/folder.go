@@ -75,6 +75,15 @@ func folderReply(id uint64, result any, err error) (proto.Msg, error) {
 
 // Share a lane with vm.files to avoid racing a guest copy or quota update.
 func (f *FolderService) Handle(ctx context.Context, m proto.Msg) (proto.Msg, error) {
+	// ID zero is reserved for the internal fixture.folder lane. Ordinary PC
+	// requests need a positive request ID so their replies cannot collide with
+	// policy or station.status frames on the shared session.
+	if m.ID == 0 && m.T != "fixture.folder" {
+		return folderReply(m.ID, nil, errFolderRequest)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	select {
 	case f.lane <- struct{}{}:
 		defer func() { <-f.lane }()

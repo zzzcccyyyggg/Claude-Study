@@ -73,6 +73,20 @@ func TestFolderQuotaConflictAndPath(t *testing.T) {
 		t.Fatal(e, b)
 	}
 }
+
+func TestFolderRejectsZeroIDOutsideInternalTransfer(t *testing.T) {
+	f := newTestFolder(t, -1)
+	m, err := proto.NewMsg("ls", 0, station.PathReq{Path: "素材"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.Handle(t.Context(), m)
+	var body proto.ErrorBody
+	if err != nil || out.T != "error" || out.ID != 0 || out.Decode(&body) != nil || body.Code != "badrequest" {
+		t.Fatalf("zero-ID folder request accepted: out=%#v err=%v body=%#v", out, err, body)
+	}
+}
+
 func TestFolderRestartAndChecksum(t *testing.T) {
 	ctx := context.Background()
 	f := newTestFolder(t, -1)
