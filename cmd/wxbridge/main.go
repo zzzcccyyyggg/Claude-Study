@@ -242,7 +242,7 @@ func (c *cli) calibrate(dir string, args []string) int {
 	if len(args) != 2 || args[0] != "--input" {
 		return c.usage("用法：wxbridge calibrate --input <校准 JSON>")
 	}
-	raw, err := os.ReadFile(args[1])
+	raw, err := readCalibrationInput(args[1])
 	if err != nil {
 		fmt.Fprintln(c.err, "无法读取校准输入：", err)
 		return 1
@@ -268,6 +268,27 @@ func (c *cli) calibrate(dir string, args []string) int {
 	}
 	_ = json.NewEncoder(c.out).Encode(map[string]any{"elapsed_ms": elapsed, "layout": cal, "offline": true})
 	return 0
+}
+
+func readCalibrationInput(path string) ([]byte, error) {
+	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, errors.New("校准输入路径必须是规范绝对路径")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("校准输入必须是普通文件")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || filepath.Clean(resolved) != filepath.Clean(path) {
+		return nil, errors.New("校准输入不能是符号链接")
+	}
+	if info.Size() > 1<<20 {
+		return nil, errors.New("校准输入过大")
+	}
+	return os.ReadFile(path)
 }
 
 func (c *cli) worktree(dir string, args []string) int {
