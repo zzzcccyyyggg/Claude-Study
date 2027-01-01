@@ -42,6 +42,18 @@ python -B scripts/three_zones.py --all --json
 覆盖微信通信区、隔离区与助手、算力站之间的消息归属、排队、任务、分块传输、
 恢复、撤权、重复领取和回执确认。
 
+### 打包产物
+
+使用同一份 Go 1.26.11 工具链重新生成：
+
+```text
+dist/Claude-Study-source.zip       1640 files
+SHA-256 8832961f0399065fd4644ab190632be38a225b4cc2a0b7bda7d9e0e6398e5c07
+
+dist/Claude-Study-Windows-x64.zip  19 files
+SHA-256 97c8b6454836c3afc42294e3fc978d11c96ba5e176d74ded3fe8a68b8a970486
+```
+
 ## 运行条件和限制
 
 - 本机系统 `PATH` 没有可用的 Go 1.26。复测时显式使用仓库外的 Go 1.26.11
