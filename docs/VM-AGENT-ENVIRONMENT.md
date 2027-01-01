@@ -17,7 +17,7 @@ IDA 阅读记录中，原始 `vm-agent-linux-amd64` 的 `Agent.execStart` 调用
 
 `vmagent.BuildOfflineEnvironment` 以固定的 `HOME=/home/dev`、`LANG=C.UTF-8`、`GOMAXPROCS=1` 和系统工具 `PATH` 为基线，再合并经过 `vmproto.ExecStart.Validate` 检查的请求环境。结果按变量名排序，方便回执和测试复核。
 
-根据 `Agent.environ` 的静态调用证据，源码还提供了显式的 `vmagent.BuildRecoveredEnvironment` 适配器。它恢复了 live guest 中确认过的 `USER=dev`、`LOGNAME=dev`、`SHELL=/bin/bash`、`TERM=dumb`、`TZ`、四种 HTTP 代理变量、两种 `NO_PROXY` 变量和完整的 `JAVA_TOOL_OPTIONS`。当 `LANGUAGE` 没有显式提供时，它按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序调用原版语言回退逻辑。`RecoveredEnvironmentOptions` 允许调用方传入每个 guest 的 `HOME`、`PATH`、`LANG` 和时区，空值沿用部署模板的默认值。这个适配器只构造环境切片，不读取主机环境，也不启动进程。默认离线入口仍然使用 `BuildOfflineEnvironment`。
+根据 `Agent.environ` 的静态调用证据，源码还提供了显式的 `vmagent.BuildRecoveredEnvironment` 适配器。它恢复了 live guest 中确认过的 `USER=dev`、`LOGNAME=dev`、`SHELL=/bin/bash`、`TERM=dumb`、`TZ`、四种 HTTP 代理变量、两种 `NO_PROXY` 变量和完整的 `JAVA_TOOL_OPTIONS`。当 `LANGUAGE` 没有显式提供时，它按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序调用原版语言回退逻辑。原版还会对 `/opt/tools/*/bin` 做 glob 并排序，然后追加 `/usr/local/bin`、`/usr/bin`、`/bin`。`vmagent.RecoveredToolPath` 和 `RecoveredEnvironmentOptions.ToolGlob` 已恢复这一规则，调用方仍可用 `Path` 显式覆盖。这个适配器不继承宿主环境，也不启动进程。默认离线入口仍然使用 `BuildOfflineEnvironment`。
 
 以下变量仍被固定拒绝。
 

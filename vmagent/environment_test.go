@@ -1,6 +1,8 @@
 package vmagent
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -69,17 +71,48 @@ func TestBuildRecoveredEnvironmentMatchesLiveFixedAssignments(t *testing.T) {
 }
 
 func TestBuildRecoveredEnvironmentDefaultsAndRejectsInvalidOptions(t *testing.T) {
-	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{})
+	toolGlob := filepath.Join(t.TempDir(), "*", "bin")
+	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{ToolGlob: toolGlob})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"HOME=/home/dev", "LANG=C.UTF-8", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TZ=America/Los_Angeles"} {
+	for _, want := range []string{"HOME=/home/dev", "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin", "TZ=America/Los_Angeles"} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("default environment missing %q in %v", want, got)
 		}
 	}
 	if _, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{Lang: "bad\x00lang"}); err == nil {
 		t.Fatal("accepted NUL in recovered environment options")
+	}
+}
+
+func TestRecoveredToolPathSortsToolBinsAndAppendsSystemBins(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"zulu", "alpha", "middle"} {
+		if err := os.MkdirAll(filepath.Join(root, name, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := RecoveredToolPath(filepath.Join(root, "*", "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.ToSlash(filepath.Join(root, "alpha", "bin")) + ":" +
+		filepath.ToSlash(filepath.Join(root, "middle", "bin")) + ":" +
+		filepath.ToSlash(filepath.Join(root, "zulu", "bin")) + ":/usr/local/bin:/usr/bin:/bin"
+	if got != want {
+		t.Fatalf("tool path=%q want=%q", got, want)
+	}
+}
+
+func TestRecoveredToolPathRejectsInvalidGlob(t *testing.T) {
+	for _, glob := range []string{"relative/*/bin", "", "/tmp/\x00/bin", "/tmp/["} {
+		if glob == "" {
+			continue
+		}
+		if _, err := RecoveredToolPath(glob); err == nil {
+			t.Fatalf("accepted invalid tool glob %q", glob)
+		}
 	}
 }
 

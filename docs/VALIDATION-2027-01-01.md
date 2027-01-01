@@ -74,7 +74,8 @@ Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对�
 绝对落点仍由原始 guest setup 选择，复原代码不会在默认启动中写入它们。Maven
 配置按二进制证据生成 `wscompute-http` 与 `wscompute-https` 两个代理条目。
 `vmagent.BuildRecoveredEnvironment` 还恢复了 live guest 的固定用户、shell、终端、
-时区、HTTP/HTTPS 代理、`NO_PROXY`、`LANGUAGE` 回退和 `JAVA_TOOL_OPTIONS`。
+时区、HTTP/HTTPS 代理、`NO_PROXY`、`LANGUAGE` 回退、`JAVA_TOOL_OPTIONS`，以及
+`/opt/tools/*/bin` 排序后追加系统目录的 `PATH` 生成规则。
 `ToolProxyFiles.EnvironmentWithAPTConfig` 接受 guest setup 提供的动态 APT 配置路径。
 这些都是显式适配器，默认离线 worker 仍使用不注入代理的 `BuildOfflineEnvironment`。
 
