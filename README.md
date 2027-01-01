@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.47-offline**　[状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [v0.1.47 版本记录](docs/RELEASE-0.1.47.md) · [项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [电脑端控制 CLI](docs/COMPUTE-STATION-CLI.md) · [微信桥 CLI](docs/WXBRIDGE-CLI.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
+**v0.1.48-offline**　[状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [v0.1.48 版本记录](docs/RELEASE-0.1.48.md) · [项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [电脑端控制 CLI](docs/COMPUTE-STATION-CLI.md) · [微信桥 CLI](docs/WXBRIDGE-CLI.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
