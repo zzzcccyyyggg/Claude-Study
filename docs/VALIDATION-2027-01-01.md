@@ -24,6 +24,13 @@ go test -count=1 ./...
 全仓库通过。`cmd/station` 运行约 199 秒，其余包均通过，未出现失败、竞态或
 未处理的测试进程。
 
+```text
+python -I -B -X utf8 scripts/check.py --quick
+```
+
+快速检查也通过，包含 `gofmt`、13 个 Orca 脚本测试、全仓库测试和
+`go vet ./... ./scripts/testdata/orca`。
+
 ### 三分区离线联调
 
 ```text
