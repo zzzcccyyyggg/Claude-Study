@@ -2,8 +2,11 @@ package vmagent
 
 import (
 	"errors"
+	"net"
 	"time"
 )
+
+var errNilProxyClient = errors.New("vmagent: nil proxy client")
 
 // newProxyClient wraps one accepted TCP connection without changing the
 // generated layout of proxyClient. The listener supplies release to return a
@@ -28,7 +31,7 @@ func (c *proxyClient) touch() {
 
 func (c *proxyClient) Read(p []byte) (int, error) {
 	if c == nil || c.proxySocket == nil {
-		return 0, errors.New("vmagent: nil proxy client")
+		return 0, errNilProxyClient
 	}
 	n, err := c.proxySocket.Read(p)
 	if n > 0 {
@@ -39,13 +42,55 @@ func (c *proxyClient) Read(p []byte) (int, error) {
 
 func (c *proxyClient) Write(p []byte) (int, error) {
 	if c == nil || c.proxySocket == nil {
-		return 0, errors.New("vmagent: nil proxy client")
+		return 0, errNilProxyClient
 	}
 	n, err := c.proxySocket.Write(p)
 	if n > 0 {
 		c.touch()
 	}
 	return n, err
+}
+
+func (c *proxyClient) CloseWrite() error {
+	if c == nil || c.proxySocket == nil {
+		return errNilProxyClient
+	}
+	return c.proxySocket.CloseWrite()
+}
+
+func (c *proxyClient) LocalAddr() net.Addr {
+	if c == nil || c.proxySocket == nil {
+		return nil
+	}
+	return c.proxySocket.LocalAddr()
+}
+
+func (c *proxyClient) RemoteAddr() net.Addr {
+	if c == nil || c.proxySocket == nil {
+		return nil
+	}
+	return c.proxySocket.RemoteAddr()
+}
+
+func (c *proxyClient) SetDeadline(t time.Time) error {
+	if c == nil || c.proxySocket == nil {
+		return errNilProxyClient
+	}
+	return c.proxySocket.SetDeadline(t)
+}
+
+func (c *proxyClient) SetReadDeadline(t time.Time) error {
+	if c == nil || c.proxySocket == nil {
+		return errNilProxyClient
+	}
+	return c.proxySocket.SetReadDeadline(t)
+}
+
+func (c *proxyClient) SetWriteDeadline(t time.Time) error {
+	if c == nil || c.proxySocket == nil {
+		return errNilProxyClient
+	}
+	return c.proxySocket.SetWriteDeadline(t)
 }
 
 // Close is idempotent. The release callback runs once, after the underlying

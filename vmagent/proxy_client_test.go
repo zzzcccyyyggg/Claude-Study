@@ -1,6 +1,7 @@
 package vmagent
 
 import (
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -48,6 +49,39 @@ func TestProxyClientTouchesReadAndWrite(t *testing.T) {
 	<-readDone
 	if !c.last.After(before) {
 		t.Fatal("write did not touch idle timestamp")
+	}
+}
+
+func TestProxyClientDelegatesSocketSurface(t *testing.T) {
+	c, peer := newProxyHalfPair(t)
+	if c.LocalAddr() == nil || c.RemoteAddr() == nil {
+		t.Fatal("missing socket addresses")
+	}
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.Close()
+}
+
+func TestProxyClientNilSocketSurface(t *testing.T) {
+	var c *proxyClient
+	if err := c.CloseWrite(); !errors.Is(err, errNilProxyClient) {
+		t.Fatalf("CloseWrite = %v", err)
+	}
+	if c.LocalAddr() != nil || c.RemoteAddr() != nil {
+		t.Fatal("nil client returned an address")
+	}
+	if err := c.SetDeadline(time.Time{}); !errors.Is(err, errNilProxyClient) {
+		t.Fatalf("SetDeadline = %v", err)
 	}
 }
 
