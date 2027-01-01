@@ -10,7 +10,7 @@ ROOT = Path(__file__).absolute().parents[1]
 DIST = ROOT / "dist"
 ARCHIVE = "Claude-Study-source.zip"
 CHECKSUM = ARCHIVE + ".sha256"
-GO_DIRS = set("cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split())
+GO_DIRS = set("cmd gate internal mux pcagent policy proto station vmagent vmproto workspace wxbridge orca xfer".split())
 CATALOG = {"vmproto/catalog/amd64.json", "vmproto/catalog/arm64.json"}
 XIMAGE = {
     "third_party/ximage/LICENSE",
@@ -387,6 +387,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "cmd/compute-gate/main.go", "cmd/pc-agent/main_linux.go",
     "cmd/station/main.go", "cmd/vm-agent/main.go",
     "scripts/four_process_smoke.py", "docs/FOUR-PROCESS-SMOKE.md",
+    "scripts/pc_agent_qemu_smoke.py", "docs/PC-AGENT-LAB.md",
 }
 ALLOWED = REQUIRED | {".gitignore", ".gitattributes", "scripts/demo.py"}
 
