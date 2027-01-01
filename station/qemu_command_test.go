@@ -2,8 +2,13 @@ package station
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +93,59 @@ func TestQEMUCommandUsesCleanEnvironmentAndContext(t *testing.T) {
 	}
 	if cmd.Dir != cfg.WorkDir || cmd.Stdin != nil || !reflect.DeepEqual(cmd.Env, []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}) {
 		t.Fatalf("cmd dir=%q stdin=%v env=%#v", cmd.Dir, cmd.Stdin, cmd.Env)
+	}
+}
+
+func TestReadQEMUReplyValidatesHeaderAndPayload(t *testing.T) {
+	root := t.TempDir()
+	reply := filepath.Join(root, "reply.bin")
+	data := []byte("guest result")
+	hash := sha256.Sum256(data)
+	header := `{"guest":{"os":"Linux","kernel":"6.1","machine":"x86_64","python":"3.12","pid":1},"summary":"ok","sha":"` + hex.EncodeToString(hash[:]) + `","size":12}`
+	if err := os.WriteFile(reply, append(append([]byte(header), '\n'), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readQEMUReply(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Data) != string(data) || got.Summary != "ok" || got.Guest.OS != "Linux" || got.Guest.PID != 1 {
+		t.Fatalf("reply = %#v", got)
+	}
+}
+
+func TestReadQEMUReplyRejectsMismatchAndGuestError(t *testing.T) {
+	root := t.TempDir()
+	write := func(t *testing.T, header string, data []byte) error {
+		t.Helper()
+		return os.WriteFile(filepath.Join(root, "reply.bin"), append(append([]byte(header), '\n'), data...), 0o600)
+	}
+	data := []byte("payload")
+	hash := sha256.Sum256(data)
+	valid := `{"guest":{"os":"Linux","pid":1},"summary":"ok","sha":"` + hex.EncodeToString(hash[:]) + `","size":7}`
+	if err := write(t, valid, []byte("changed")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readQEMUReply(filepath.Join(root, "reply.bin")); !errors.Is(err, errQEMUReplyHash) {
+		t.Fatalf("hash error = %v", err)
+	}
+	errorHeader := `{"guest":{"os":"Linux","pid":1},"error":"tool failed"}`
+	if err := write(t, errorHeader, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readQEMUReply(filepath.Join(root, "reply.bin")); !errors.Is(err, errQEMUGuest) || !strings.Contains(err.Error(), "tool failed") {
+		t.Fatalf("guest error = %v", err)
+	}
+}
+
+func TestReadQEMUReplyRejectsOversizedHeader(t *testing.T) {
+	root := t.TempDir()
+	line := strings.Repeat("x", qemuHeaderLimit+1) + "\n"
+	name := filepath.Join(root, "reply.bin")
+	if err := os.WriteFile(name, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readQEMUReply(name); !errors.Is(err, errQEMUReply) {
+		t.Fatalf("oversized header error = %v", err)
 	}
 }

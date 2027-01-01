@@ -4,7 +4,7 @@
 
 `station.VirshVMRunner` 是一个显式注入的 Linux 主机适配器。它把已安装的虚拟机名称接到固定的 `virsh` 命令，不创建镜像，不修改 libvirt XML，不处理 SSH 配对，也不提供桌面登录。
 
-本地 Station Lab 的一次性 Linux 客机使用 QEMU。仓库现提供 `station.BuildQEMUCommand`，把 `qemu-system-x86_64`、固件目录、kernel、initramfs、串口回执和资源数绑定为固定参数，强制 `-display none`、`-monitor none`、`-nic none`、TCG 和 virtio-serial 回执通道，并由 `QEMUCommand.Command` 净化环境。它只构造待执行命令，不创建 initramfs、不启动进程，也不把该测试接线当成真实 VM 已完成。
+本地 Station Lab 的一次性 Linux 客机使用 QEMU。仓库现提供 `station.BuildQEMUCommand`，把 `qemu-system-x86_64`、固件目录、kernel、initramfs、串口回执和资源数绑定为固定参数，强制 `-display none`、`-monitor none`、`-nic none`、TCG 和 virtio-serial 回执通道，并由 `QEMUCommand.Command` 净化环境。显式调用 `QEMUCommand.Run(ctx, timeout)` 后才会启动这个已经准备好的客机，等待有限时长的进程退出，再按 `guest`、`size`、`sha`、Linux PID 1 和 28 MiB 上限核验 `reply.bin`。取消或超时会终止进程，任务错误、长度不符和摘要不符都会拒绝结果。它仍不创建 initramfs、不导入镜像，也不把该测试接线当成真实 VM 已完成。
 
 ## 支持的操作
 
