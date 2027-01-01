@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
 	"path"
 	"slices"
@@ -203,8 +204,17 @@ func (f *FolderService) loadTable(ctx context.Context, name string) (r relation,
 	if e != nil {
 		return r, e
 	}
-	b, e := io.ReadAll(io.LimitReader(in, st.Size()+1))
-	if check := checkedClose(in, st); check != nil {
+	// Keep the offline fallback responsive while reading a large table. The
+	// helper retains the limit+1 growth check and checks cancellation at each
+	// bounded read boundary.
+	b, e := readContextLimited(ctx, in, queryInputBytes)
+	check := checkedClose(in, st)
+	// Cancellation is an intentional control result. Preserve it even if the
+	// post-read file identity check reports a concurrent change while closing.
+	if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+		return r, e
+	}
+	if check != nil {
 		return r, check
 	}
 	if e != nil || int64(len(b)) != st.Size() {

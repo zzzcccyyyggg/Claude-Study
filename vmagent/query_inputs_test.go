@@ -15,6 +15,19 @@ func TestQueryInputProbe(t *testing.T) {
 	testQueryInputProbe(t, newTestFolder(t, -1))
 }
 
+func TestLoadTableStopsWhenCanceled(t *testing.T) {
+	f := newTestFolder(t, -1)
+	const name = "素材/取消.csv"
+	if err := f.desktop.WriteFile(name, []byte("id\n1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.loadTable(ctx, name); !errors.Is(err, context.Canceled) {
+		t.Fatalf("loadTable error = %v, want context.Canceled", err)
+	}
+}
+
 func testQueryInputProbe(t *testing.T, f *FolderService) {
 	t.Helper()
 	ctx := t.Context()
