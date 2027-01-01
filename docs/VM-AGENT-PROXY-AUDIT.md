@@ -90,6 +90,12 @@ ID 拼接已经确认。环境和 APT 文件的绝对落点仍由周围的 guest
 临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，因此默认复现仍
 不会修改环境或产生网络连接。
 
+`Agent.environ` 还会在 live guest 的 exec 环境中固定注入 `HTTP_PROXY`、`http_proxy`、
+`HTTPS_PROXY`、`https_proxy`、`NO_PROXY`、`no_proxy` 和完整的 `JAVA_TOOL_OPTIONS`。
+这些值现在由 `vmagent.BuildRecoveredEnvironment` 显式构造，调用方必须提供 guest 级的
+home、path、locale 和时区。默认离线 worker 不调用该适配器，因此不会因复原代码而向本机
+进程或网络注入代理。
+
 这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
 
 ## 当前仓库的边界
@@ -99,7 +105,7 @@ ID 拼接已经确认。环境和 APT 文件的绝对落点仍由周围的 guest
   `127.0.0.1:3128`、10 秒请求头超时、30 秒空闲超时、32 KiB 请求头上限和约
   600 秒优雅停止上限。它要求调用方提供 handler，不提供授权、目标解析、拨号或
   撤权逻辑，因此默认 guest session 仍不设置主机代理。
-- `vmagent.BuildOfflineEnvironment` 只恢复固定 `HOME`、`LANG`、`GOMAXPROCS`、`PATH` 与已校验请求变量的合并。`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY` 及小写变体继续拒绝。
+- `vmagent.BuildOfflineEnvironment` 只恢复固定 `HOME`、`LANG`、`GOMAXPROCS`、`PATH` 与已校验请求变量的合并。需要 live guest 语义时由显式的 `BuildRecoveredEnvironment` 提供固定代理和 shell 环境。默认入口仍拒绝 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY` 及小写变体。
 - `vmagent` 的类型元数据仍保留 `proxyCtx`、`proxyOff`、`proxyClient`、`proxyListener` 等布局证据，但这些类型不是可运行的授权或转发实现。
 - `proxyListener.Accept` 已按上述证据实现为注入式 TCP 包装器，并覆盖令牌消费、关闭槽拒收、
   idle 回收和关闭后的令牌归还。它不创建默认 listener，也不知道原版槽容量或撤权来源。

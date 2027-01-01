@@ -2,6 +2,8 @@ package vmagent
 
 import (
 	"reflect"
+	"slices"
+	"sort"
 	"testing"
 	"wscompute/vmproto"
 )
@@ -29,5 +31,52 @@ func TestBuildOfflineEnvironmentRejectsProxyOverride(t *testing.T) {
 		if err == nil {
 			t.Fatalf("accepted unsafe environment %q", item)
 		}
+	}
+}
+
+func TestBuildRecoveredEnvironmentMatchesLiveFixedAssignments(t *testing.T) {
+	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{
+		ID: "env", Argv: []string{"true"}, Env: []string{"APP_MODE=qa", "LANG=ignored"},
+	}, RecoveredEnvironmentOptions{Home: "/home/dev_lab", Path: "/bin", Lang: "zh_CN.UTF-8", Timezone: "Asia/Shanghai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"APP_MODE=qa",
+		"HOME=/home/dev_lab",
+		"HTTP_PROXY=http://127.0.0.1:3128",
+		"JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1] -Djava.net.useSystemProxies=false",
+		"LANG=zh_CN.UTF-8",
+		"LOGNAME=dev",
+		"NO_PROXY=localhost,127.0.0.1,::1",
+		"PATH=/bin",
+		"SHELL=/bin/bash",
+		"TERM=dumb",
+		"TZ=Asia/Shanghai",
+		"USER=dev",
+		"HTTPS_PROXY=http://127.0.0.1:3128",
+		"http_proxy=http://127.0.0.1:3128",
+		"https_proxy=http://127.0.0.1:3128",
+		"no_proxy=localhost,127.0.0.1,::1",
+	}
+	// The helper sorts keys for deterministic process construction.
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment=%v want=%v", got, want)
+	}
+}
+
+func TestBuildRecoveredEnvironmentDefaultsAndRejectsInvalidOptions(t *testing.T) {
+	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"HOME=/home/dev", "LANG=C.UTF-8", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TZ=America/Los_Angeles"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("default environment missing %q in %v", want, got)
+		}
+	}
+	if _, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "env", Argv: []string{"true"}}, RecoveredEnvironmentOptions{Lang: "bad\x00lang"}); err == nil {
+		t.Fatal("accepted NUL in recovered environment options")
 	}
 }
