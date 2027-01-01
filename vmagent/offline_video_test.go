@@ -98,7 +98,8 @@ func offlineWebMFixture() []byte {
 	// Real WebM files commonly use an unknown-sized final Cluster. Metadata
 	// probing must consume it without attempting to decode media blocks.
 	segment = append(segment, []byte{0x1f, 0x43, 0xb6, 0x75, 0xff, 0x00}...)
-	return append(offlineEBMLElement([]byte{0x1a, 0x45, 0xdf, 0xa3}, nil), offlineEBMLElement([]byte{0x18, 0x53, 0x80, 0x67}, segment)...)
+	header := offlineEBMLElement([]byte{0x42, 0x82}, []byte("webm"))
+	return append(offlineEBMLElement([]byte{0x1a, 0x45, 0xdf, 0xa3}, header), offlineEBMLElement([]byte{0x18, 0x53, 0x80, 0x67}, segment)...)
 }
 
 func TestOfflineMP4VideoInfo(t *testing.T) {

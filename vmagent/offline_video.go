@@ -284,6 +284,7 @@ const (
 	ebmlHeaderID   = 0x1a45dfa3
 	ebmlSegmentID  = 0x18538067
 	ebmlClusterID  = 0x1f43b675
+	ebmlDocTypeID  = 0x4282
 	ebmlInfoID     = 0x1549a966
 	ebmlTracksID   = 0x1654ae6b
 	ebmlTrackID    = 0xae
@@ -423,6 +424,24 @@ func parseWebMInfo(raw []byte, movie *webmMovie) error {
 	})
 }
 
+func parseEBMLHeader(raw []byte) error {
+	docType := ""
+	err := forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
+		if id != ebmlDocTypeID {
+			return nil
+		}
+		if len(payload) == 0 || !utf8.Valid(payload) {
+			return errMedia
+		}
+		docType = strings.ToLower(string(payload))
+		return nil
+	})
+	if err != nil || docType != "webm" && docType != "matroska" {
+		return errMedia
+	}
+	return nil
+}
+
 func parseWebMVideo(raw []byte, track *webmTrack) error {
 	return forEachEBMLElement(raw, false, func(id uint32, payload []byte) error {
 		switch id {
@@ -508,9 +527,12 @@ func parseOfflineWebM(raw []byte, ext string) (station.VideoInfo, error) {
 	err := forEachEBMLElement(raw, true, func(id uint32, payload []byte) error {
 		switch id {
 		case ebmlHeaderID:
+			if foundHeader || len(payload) == 0 || parseEBMLHeader(payload) != nil {
+				return errMedia
+			}
 			foundHeader = true
 		case ebmlSegmentID:
-			if foundSegment {
+			if !foundHeader || foundSegment {
 				return errMedia
 			}
 			foundSegment = true
