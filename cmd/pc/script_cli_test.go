@@ -52,3 +52,10 @@ func TestScriptJobValid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSafeScriptTextReplacesTerminalControls(t *testing.T) {
+	got := safeScriptText("a\t\n\x1b\u202e秘密")
+	if got != "a????秘密" {
+		t.Fatalf("safe text = %q", got)
+	}
+}

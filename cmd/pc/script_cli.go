@@ -165,15 +165,17 @@ func scriptSummary(info station.JobInfo) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s\t%s\t%s\n", info.ID, info.State, info.Task)
 	if info.Script != nil {
-		if info.Script.Stdout != "" {
-			out.WriteString(info.Script.Stdout)
-			if !strings.HasSuffix(info.Script.Stdout, "\n") {
+		stdout := safeScriptText(info.Script.Stdout)
+		stderr := safeScriptText(info.Script.Stderr)
+		if stdout != "" {
+			out.WriteString(stdout)
+			if !strings.HasSuffix(stdout, "\n") {
 				out.WriteByte('\n')
 			}
 		}
-		if info.Script.Stderr != "" {
-			out.WriteString(info.Script.Stderr)
-			if !strings.HasSuffix(info.Script.Stderr, "\n") {
+		if stderr != "" {
+			out.WriteString(stderr)
+			if !strings.HasSuffix(stderr, "\n") {
 				out.WriteByte('\n')
 			}
 		}
@@ -186,7 +188,32 @@ func scriptSummary(info station.JobInfo) string {
 	return out.String()
 }
 
+func safeScriptText(value string) string {
+	var out strings.Builder
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+			out.WriteByte('?')
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+func sanitizedScriptJob(info station.JobInfo) station.JobInfo {
+	if info.Script != nil {
+		copy := *info.Script
+		copy.Stdout = safeScriptText(copy.Stdout)
+		copy.Stderr = safeScriptText(copy.Stderr)
+		copy.Error = safeScriptText(copy.Error)
+		info.Script = &copy
+	}
+	info.Message = safeScriptText(info.Message)
+	return info
+}
+
 func printScriptJob(info station.JobInfo, jsonOut bool) error {
+	info = sanitizedScriptJob(info)
 	if jsonOut {
 		return printJSON(info)
 	}
@@ -235,7 +262,11 @@ func runScript(c *client, args []string, jsonOut bool) error {
 			}
 		}
 		if jsonOut {
-			return printJSON(out.Jobs)
+			jobs := make([]station.JobInfo, len(out.Jobs))
+			for i, info := range out.Jobs {
+				jobs[i] = sanitizedScriptJob(info)
+			}
+			return printJSON(jobs)
 		}
 		for _, info := range out.Jobs {
 			if _, err := fmt.Fprint(os.Stdout, scriptSummary(info)); err != nil {
