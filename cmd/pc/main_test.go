@@ -65,6 +65,18 @@ func TestClientCallError(t *testing.T) {
 	}
 }
 
+func TestClientCallRejectsMismatchedReplyID(t *testing.T) {
+	c := serveOne(t, func(m proto.Msg) proto.Msg {
+		r, _ := proto.NewMsg("reply", m.ID+1, proto.PcStatus{Online: true})
+		return r
+	})
+	defer c.close()
+	var out proto.PcStatus
+	if err := c.call("status", struct{}{}, &out); err == nil || err.Error() != "算力站回复编号不一致" {
+		t.Fatalf("mismatched reply accepted: %v", err)
+	}
+}
+
 func TestToolRequestGroupsAndPins(t *testing.T) {
 	q, err := toolRequest([]string{"apt", "--组", "基础"})
 	if err != nil || q.Op != "apt" || len(q.Packages) != 12 || q.Packages[0] != "jq" {

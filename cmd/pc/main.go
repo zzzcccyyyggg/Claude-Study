@@ -66,6 +66,9 @@ func (c *client) call(kind string, body any, out any) error {
 	if err != nil {
 		return err
 	}
+	if r.ID != m.ID {
+		return errors.New("算力站回复编号不一致")
+	}
 	if r.T == "error" {
 		var e proto.ErrorBody
 		if r.Decode(&e) == nil {
