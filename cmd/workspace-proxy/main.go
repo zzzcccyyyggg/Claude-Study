@@ -104,8 +104,36 @@ func closeWriteProxy(conn net.Conn) {
 }
 
 func pipeProxy(left, right net.Conn) {
-	_, _ = io.Copy(right, left)
+	buffer := make([]byte, 65536)
+	for {
+		quickAckProxy(left)
+		n, err := left.Read(buffer)
+		if n > 0 {
+			if writeProxyFull(right, buffer[:n]) != nil {
+				break
+			}
+		}
+		if err != nil || n == 0 {
+			break
+		}
+	}
 	closeWriteProxy(right)
+}
+
+func writeProxyFull(dst net.Conn, data []byte) error {
+	for len(data) > 0 {
+		n, err := dst.Write(data)
+		if n > 0 {
+			data = data[n:]
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }
 
 func handleProxy(client *net.TCPConn, target proxyEndpoint) {
