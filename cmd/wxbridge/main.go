@@ -201,15 +201,12 @@ func (c *cli) watch(dir string, args []string) int {
 		fmt.Fprintln(c.out, "微信桥已被管理员关闭")
 		return 0
 	}
+	// The command is a single offline observation. The Store lock prevents
+	// two live invocations from acting on the same state directory. Watch's
+	// unexported runtime fields intentionally are not reconstructed from the
+	// JSON observation written by a previous invocation.
 	var w wxbridge.Watch
-	if err := s.Load("watch.json", &w); err != nil && !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(c.err, "看守状态无效：", err)
-		return 1
-	}
-	if !w.Start(once) {
-		fmt.Fprintln(c.out, "微信桥看守已经在运行")
-		return 0
-	}
+	w.Start(once)
 	step := w.Poll(c.now(), false, false)
 	if err := s.Save("watch.json", step); err != nil {
 		fmt.Fprintln(c.err, "保存看守状态失败：", err)
