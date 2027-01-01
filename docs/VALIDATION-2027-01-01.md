@@ -24,6 +24,10 @@ go test -count=1 ./...
 全仓库通过。`cmd/station` 运行约 199 秒，其余包均通过，未出现失败、竞态或
 未处理的测试进程。
 
+其中 `vmagent` 的 `StartProxyHTTP` 测试覆盖默认 `127.0.0.1:3128` 配置、
+loopback 地址拒绝、注入 handler、请求响应、取消关闭和幂等关闭。该适配器不提供
+出网授权或目标拨号。
+
 ```text
 python -I -B -X utf8 scripts/check.py --quick
 ```

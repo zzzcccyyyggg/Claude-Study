@@ -56,10 +56,14 @@ Agent.streamTCP
 
 ## 当前仓库的边界
 
-- `vmagent` 不启动 live proxy、TCP listener 或 `net.Dial` 转发。默认 guest session 也明确不设置主机代理。
+- `vmagent` 默认不启动 live proxy、TCP listener 或 `net.Dial` 转发。新增的
+  `StartProxyHTTP` 只是显式调用方接入的 HTTP Server 生命周期适配器，固定
+  `127.0.0.1:3128`、10 秒请求头超时、30 秒空闲超时、32 KiB 请求头上限和约
+  600 秒优雅停止上限。它要求调用方提供 handler，不提供授权、目标解析、拨号或
+  撤权逻辑，因此默认 guest session 仍不设置主机代理。
 - `vmagent.BuildOfflineEnvironment` 只恢复固定 `HOME`、`LANG`、`GOMAXPROCS`、`PATH` 与已校验请求变量的合并。`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY` 及小写变体继续拒绝。
 - `vmagent` 的类型元数据仍保留 `proxyCtx`、`proxyOff`、`proxyClient`、`proxyListener` 等布局证据，但这些类型不是可运行的授权或转发实现。
-- 在没有目标策略、端口范围和撤权回执的证据前，不应把任意 `host:port` 解析器接到 `mux.Session.Open`。否则会把离线复原误变成未审计的内网代理。
+- 在没有目标策略、端口范围和撤权回执的证据前，不应把任意 `host:port` 解析器接到 `mux.Session.Open`。否则会把离线复原误变成未审计的内网代理。`StartProxyHTTP` 只恢复 listener 生命周期，不改变这条边界。
 
 ## 为什么暂不接入显式 HTTP handler
 
@@ -70,7 +74,11 @@ Agent.streamTCP
 - CONNECT hijack 后的半关闭顺序、读写错误处理和活动连接关闭由 `tunnel` 与 server 共同决定，现有函数索引不能证明一个独立 handler 的等价顺序。
 - `proxyListener` 的 slot 数量、并发拒绝时机和 `proxyOff` 对活动 stream 的撤销时序仍未确认。将这些字段猜成普通 semaphore 会改变撤权行为。
 
-因此当前仓库只保留纯策略解析、已接收 mux stream 的注入式 relay 和 `proxyClient` 生命周期测试。后续可以在专用 guest 中先记录一次完整的 `session.Open`、CONNECT、撤权和取消回放，再补一个默认关闭、所有授权均由调用方注入的 HTTP adapter。未获得这些记录前，不新增真实 listener 或默认 proxy 环境变量。
+因此当前仓库保留纯策略解析、已接收 mux stream 的注入式 relay、`proxyClient`
+生命周期测试和一个默认关闭的 `StartProxyHTTP` listener 生命周期适配器。后续可以
+在专用 guest 中先记录一次完整的 `session.Open`、CONNECT、撤权和取消回放，再由
+调用方实现并注入等价 handler。未获得这些记录前，不新增默认 proxy 环境变量，也不
+把该适配器接入 guest 启动流程。
 
 ## 后续实机验收条件
 
