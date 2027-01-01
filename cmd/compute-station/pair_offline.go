@@ -22,18 +22,20 @@ import (
 // workspace.BuildPairFile.  The dry-run path validates the material without
 // writing a key, changing station state, or opening SSH.
 type offlinePairFile struct {
-	V             int                        `json:"v"`
-	User          string                     `json:"user"`
-	Host          string                     `json:"host"`
-	Port          int                        `json:"port"`
-	Socket        string                     `json:"socket"`
-	PairID        string                     `json:"pairId"`
-	Expires       string                     `json:"expires"`
-	Key           string                     `json:"key"`
-	PublicKey     string                     `json:"publicKey"`
-	Fingerprint   string                     `json:"fingerprint"`
-	AuthorizedKey string                     `json:"authorizedKey"`
-	Identity      pcagent.DeploymentIdentity `json:"identity"`
+	V               int                        `json:"v"`
+	User            string                     `json:"user"`
+	Host            string                     `json:"host"`
+	Port            int                        `json:"port"`
+	Socket          string                     `json:"socket"`
+	PairID          string                     `json:"pairId"`
+	Expires         string                     `json:"expires"`
+	Key             string                     `json:"key"`
+	PublicKey       string                     `json:"publicKey"`
+	Fingerprint     string                     `json:"fingerprint"`
+	AuthorizedKey   string                     `json:"authorizedKey"`
+	Identity        pcagent.DeploymentIdentity `json:"identity"`
+	HostKey         string                     `json:"hostKey"`
+	HostFingerprint string                     `json:"hostFingerprint"`
 }
 
 var (
@@ -124,6 +126,15 @@ func validateOfflinePairFile(doc offlinePairFile) error {
 	}
 	if _, err := time.Parse(time.RFC3339, doc.Expires); err != nil {
 		return errors.New("invalid offline expiry")
+	}
+	if (doc.HostKey == "") != (doc.HostFingerprint == "") {
+		return errors.New("invalid offline host key pin")
+	}
+	if doc.HostKey != "" {
+		fp, err := pcagent.Ed25519PublicKeyFingerprint(doc.HostKey)
+		if err != nil || fp != doc.HostFingerprint {
+			return errors.New("invalid offline host key pin")
+		}
 	}
 	return nil
 }

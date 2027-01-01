@@ -91,6 +91,25 @@ func BuildDeploymentIdentity(material PairingMaterial, socket string, token []by
 	return out, nil
 }
 
+// Ed25519PublicKeyFingerprint validates one canonical OpenSSH ed25519 public
+// key line and returns its OpenSSH SHA-256 fingerprint. Host keys in a
+// pair-file use this same representation. Comments and additional fields are
+// rejected so a pinned value can be compared byte-for-byte by an installer.
+func Ed25519PublicKeyFingerprint(publicKey string) (string, error) {
+	if strings.ContainsAny(publicKey, "\r\n\x00") {
+		return "", errPairing
+	}
+	fields := strings.Fields(publicKey)
+	if len(fields) != 2 || fields[0] != SSHEd25519 {
+		return "", errPairing
+	}
+	kind, blob, err := parsePublicKey(publicKey)
+	if err != nil || kind != SSHEd25519 {
+		return "", errPairing
+	}
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sha256Bytes(blob)), nil
+}
+
 // BuildPairingBundle creates all local pairing artifacts as one validated
 // unit. It remains an offline material library. The authorized_keys line and
 // identity are returned for an explicit installer transaction to consume.

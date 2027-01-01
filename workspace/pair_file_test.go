@@ -98,3 +98,32 @@ func TestBuildPairFileRejectsUnsafeMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPairFileBindsOptionalHostKey(t *testing.T) {
+	// This is a valid ed25519 host public line with a deterministic blob.
+	hostKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	fp, err := pcagent.Ed25519PublicKeyFingerprint(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := BuildPairFile(PairFileRequest{
+		PairID: "0123456789abcdef", User: "ws01c", Host: "station.example",
+		Socket: "/run/workspace-compute/ws01/gate.sock", Token: []byte("token"),
+		HostKey: hostKey, HostFingerprint: fp,
+		Random: bytes.NewReader(bytes.Repeat([]byte{0x42}, 64)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HostKey != hostKey || got.HostFingerprint != fp {
+		t.Fatalf("host pin lost: %+v", got)
+	}
+	bad := PairFileRequest{
+		PairID: "0123456789abcdef", User: "ws01c", Host: "station.example",
+		Socket: "/run/workspace-compute/ws01/gate.sock", Token: []byte("token"),
+		HostKey: hostKey, HostFingerprint: "SHA256:tampered",
+	}
+	if _, err := BuildPairFile(bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("tampered host pin accepted: %v", err)
+	}
+}

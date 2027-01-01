@@ -18,7 +18,7 @@ compute-station pair --dry-run --pair-file <absolute-pair-file>
 
 `mcp-init` 创建权限为 0700 的 `mcp-auth` 目录。`mcp-check` 读取同一状态目录下的 `mcp-policy.json`，仅允许列出的服务器和工具，并拒绝 token、credential、secret 的导出或读取类工具。它不会读取或输出任何 token。
 
-`pair --dry-run --pair-file` 只读取已经生成的离线 pair-file，核对 `ws01c` 至 `ws08c` 用户、主机和端口、安装命名空间内的 `gate.sock`、pairId、Ed25519 公钥与指纹、一次性 `authorized_keys` 行和部署身份。它只输出公开元数据，不创建状态目录、不写入私钥、不消费登记记录，也不连接 SSH。相对路径、符号链接祖先、未知字段和篡改后的材料都会拒绝。
+`pair --dry-run --pair-file` 只读取已经生成的离线 pair-file，核对 `ws01c` 至 `ws08c` 用户、主机和端口、安装命名空间内的 `gate.sock`、pairId、Ed25519 公钥与指纹、一次性 `authorized_keys` 行和部署身份。若 pair-file 带有 `hostKey` 与 `hostFingerprint`，还会核对规范的 Ed25519 主机公钥及其指纹。它只输出公开元数据，不创建状态目录、不写入私钥、不消费登记记录，也不连接 SSH。相对路径、符号链接祖先、未知字段和篡改后的材料都会拒绝。
 
 ## 尚未接入的命令
 
