@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.39-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.40-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -43,7 +43,7 @@
 ## 本版新增的可复测边界
 
 - 接线脚本在 POSIX 环境会把 `compute-gate`、`station` 和 `vm-agent` 的子进程退出码、网关套接字删除和 relay 线程停止作为成功条件，并对 `pc-agent` 做部署路径拒绝探测。另有跨包 Go 集成测试在临时 Unix socket 上联跑 `gate.ServeLocal` 和 `stream.pc`，覆盖连接状态和取消清理。Windows 环境明确跳过脚本的 Unix socket 实跑。真实部署目录中的 `pc-agent` 身份、`SO_PEERCRED`、SSH 配对和跨机长连接仍属于 S6 实机验收。
-- `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`，`workspace-ctl` 暴露 `--plan-target` 与 `--target-root --plan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
+- `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`，`workspace-ctl` 暴露 `--plan-target` 与 `--target-root --plan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，执行器在首个步骤前检查取消，避免已取消请求调用 runner，但不会执行 root、systemd、账号、网络或挂载操作。
 - `wxbridge` 增加可注入的 X11 命令适配器，固定 `xdotool`、`xwininfo`、`xclip` 白名单和 argv，并覆盖经过范围校验的鼠标、键盘和剪贴板动作。VM 工具链安装采用显式 guest-root、清单 pin、SHA-256、`tar.gz`/`zip`/`tar.xz` 安全解包和 staging 原子替换。`pc-agent --identity-file` 与 `pcagent` 配对材料库只做本地预检和格式校验，不执行 SSH 配对。`hostinstall.Executor` 和 `station.VirshVMRunner` 也只有显式注入路径才可能接触平台命令。它们都不会自动登录微信、联网安装或启动真实 VM。
 - 这些内容已经写入 [TODO.md](../TODO.md) 的已完成离线基线，真实主机执行仍属于 H1/H2/H3/H4/S6。
 ## 已有证据

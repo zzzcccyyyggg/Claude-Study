@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.39-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前公开版本是 **v0.1.40-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -14,7 +14,7 @@
 
 | 结论 | 当前状态 |
 | --- | --- |
-| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装、目标根计划与显式回滚执行器、X11 窗口/剪贴板/鼠标/键盘命令边界、工具链三种归档格式的安全安装边界、本地部署身份预检、SSH 配对材料格式校验和固定 virsh VM 生命周期边界、已准备 QEMU 客机的有界运行/回执核验和 Station Lab initramfs 叠加构造、`gate.ServeLocal` 与 `pc-agent` 在临时 Unix socket 上的跨包 `stream.pc` 集成测试 |
+| 可以复测的内容 | 三区离线主流程、权限与队列、算力站协议、文件和项目传输、固定任务回执、Windows 体验包、断网 Linux 独立目录安装、目标根计划与显式回滚执行器、已取消请求在首个主机步骤前的早退保护、X11 窗口/剪贴板/鼠标/键盘命令边界、工具链三种归档格式的安全安装边界、本地部署身份预检、SSH 配对材料格式校验和固定 virsh VM 生命周期边界、已准备 QEMU 客机的有界运行/回执核验和 Station Lab initramfs 叠加构造、`gate.ServeLocal` 与 `pc-agent` 在临时 Unix socket 上的跨包 `stream.pc` 集成测试 |
 | 已接入直接 CLI | `pc run`、受控 `pc exec`、`pc wait`、`pc cancel` 只接受固定任务、固定本地检查和任务编号。`pc sync` 只读取本地项目目录并通过当前工作区套接字提交清单和文件。助手入口会继续叠加联系人、工作区、入件清单和站点授权 |
 | 已有代码但只在助手上下文使用 | `pc script` 和带项目文件的 `pc exec`。这些入口需要本轮文件来源和站点授权 |
 | 尚未形成直接入口 | `pc vm connect` 的真实跨机配对流。CLI 已按原版方式启动 `pc-agent` 并等待 `stream_connected`，实际长连接由常驻流承担（见 [VM 连接审计](VM-CONNECT-AUDIT.md)）。仍缺依赖 root、systemd、账号和挂载的真实 `workspace-ctl` 执行，仓库提供 `workspace-ctl --offline`、`--plan-target` 和 `--target-root --plan` 作为计划入口 |
