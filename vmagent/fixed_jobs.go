@@ -130,6 +130,9 @@ func (j *FixedJobs) action(id string, cancel bool) (station.JobInfo, error) {
 	return station.JobInfo{}, fileFailure("notfound", "找不到这个任务")
 }
 func (j *FixedJobs) Handle(ctx context.Context, m proto.Msg) (proto.Msg, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Job requests share the station session with ID-zero policy and telemetry
 	// frames. Keep a zero ID out of the task queue so a reply cannot be mistaken
 	// for one of those control frames.

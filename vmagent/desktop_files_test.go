@@ -63,6 +63,18 @@ func TestIsolatedFileCopies(t *testing.T) {
 	}
 }
 
+func TestFileCopyNormalizesNilContext(t *testing.T) {
+	f, _ := testArea(t, -1)
+	q := station.VMFileRequest{Path: "素材/示例.txt", Guest: "/home/dev/工作/文件.txt"}
+	if err := f.desktop.WriteFile(q.Path, []byte("nil-context"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Copy(nil, true, q)
+	if err != nil || got.Path != q.Guest || got.Bytes != int64(len("nil-context")) {
+		t.Fatalf("nil context copy=%+v err=%v", got, err)
+	}
+}
+
 type cancelReader struct {
 	r    *bytes.Reader
 	stop context.CancelFunc

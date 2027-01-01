@@ -108,6 +108,22 @@ func TestStationFileRoundTrip(t *testing.T) {
 		t.Fatal(e, len(got))
 	}
 }
+
+func TestStationFileCopyStreamNormalizesNilContext(t *testing.T) {
+	p := newFilePipe(t, -1)
+	remote, _ := testArea(t, -1)
+	q := station.VMFileRequest{Path: "素材/test", Guest: "/home/dev/test"}
+	if e := p.desktop.WriteFile(q.Path, []byte("nil-context"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	done := p.serve(func(s *mux.Stream) error {
+		return remote.ServeGuestFile(p.Context, s.Target(), s)
+	})
+	got, e := p.CopyStream(nil, p.local, true, q)
+	if se := p.wait(t, done); e != nil || se != nil || got.Path != q.Guest || got.Bytes != int64(len("nil-context")) {
+		t.Fatalf("nil context stream=%+v err=%v serve=%v", got, e, se)
+	}
+}
 func TestStationFileInvalidDownloads(t *testing.T) {
 	p := newFilePipe(t, -1)
 	q := station.VMFileRequest{Guest: "/home/dev/CON.txt"}

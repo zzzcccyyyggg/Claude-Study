@@ -95,6 +95,21 @@ func TestFixedJobsRejectZeroID(t *testing.T) {
 	}
 }
 
+func TestFixedJobsNormalizesNilContext(t *testing.T) {
+	f := newTestFolder(t, -1)
+	j := NewFixedJobs(f, 1)
+	defer j.Close()
+	m, err := proto.NewMsg("run", 1, station.TaskRequest{Task: "自检"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := j.Handle(nil, m)
+	var info station.JobInfo
+	if err != nil || out.ID != m.ID || out.Decode(&info) != nil || info.ID == "" {
+		t.Fatalf("nil context job reply=%#v err=%v info=%#v", out, err, info)
+	}
+}
+
 func TestLiteralScriptResults(t *testing.T) {
 	f := newTestFolder(t, -1)
 	j := NewFixedJobs(f, 1)

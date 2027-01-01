@@ -17,6 +17,9 @@ import (
 // CopyStream only sees the local station's private tree. Guest paths are
 // opaque OPEN targets, never paths in the station process.
 func (f *FolderService) CopyStream(ctx context.Context, ms *mux.Session, put bool, q station.VMFileRequest) (result station.VMFileResult, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	rel, ok := station.GuestFilePath(q.Guest, put)
 	if ms == nil || !ok || !put && q.Path != "" || put && !station.ValidSharedPath(q.Path) {
 		return result, os.ErrInvalid

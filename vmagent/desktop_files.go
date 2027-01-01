@@ -154,6 +154,9 @@ func stageCopy(ctx context.Context, dst *os.Root, src io.Reader, n int64) (strin
 
 func (f *FileArea) Copy(ctx context.Context, put bool, q station.VMFileRequest) (station.VMFileResult, error) {
 	var result station.VMFileResult
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	rel, ok := station.GuestFilePath(q.Guest, put)
 	if !ok || put && !station.ValidSharedPath(q.Path) || !put && q.Path != "" {
 		return result, os.ErrInvalid
