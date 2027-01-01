@@ -158,6 +158,13 @@ func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (Executio
 	if err := root.Validate(); err != nil {
 		return report, fmt.Errorf("%w: target root", ErrExecutorPlan)
 	}
+	// Do not let a runner that does not independently observe context
+	// cancellation start the first host step after the request has already
+	// been canceled. In particular this keeps an explicit --apply request
+	// side-effect free when its caller times out before dispatch.
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 
 	type appliedStep struct {
 		name     string

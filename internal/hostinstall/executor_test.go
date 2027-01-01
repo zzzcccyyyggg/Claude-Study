@@ -137,6 +137,20 @@ func TestExecutorAllowsReadOnlyPlanWithInjectedRunner(t *testing.T) {
 	}
 }
 
+func TestExecutorDoesNotStartAfterRequestCancellation(t *testing.T) {
+	runner := &recordingStepRunner{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	plan := testExecutorPlan(t, "set-port")
+	options := testExecutorOptions()
+	if _, err := (Executor{Runner: runner, Options: options}).Execute(ctx, plan); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if len(runner.apply) != 0 {
+		t.Fatalf("canceled request started host steps: %v", runner.apply)
+	}
+}
+
 func TestExecutorReportsFixedReadOnlyEntriesRelativeToTarget(t *testing.T) {
 	plan := testExecutorPlan(t, "host-clean")
 	runner := &recordingOutputStepRunner{output: map[string][]byte{
