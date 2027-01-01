@@ -37,6 +37,11 @@ Agent.streamTCP
 `187ec6eb33b6f85371c5b75d4effefee4e0ea1a1beda59c2091c8b84f25485f0`）按 `names.json`
 中的虚拟地址重新反汇编后，`Agent.StartProxy` 直接构造了 IPv4 loopback 地址和端口字段。
 
+本次复核使用的函数范围是 `StartProxy` `0x71b780/549`、`StartProxy.func1`
+`0x71b9c0/302`、`proxyListener.Accept` `0x71bb00/623`、`proxyTarget`
+`0x71c400/382`、`proxyRequest` `0x71c580/2374` 和 `tunnel`
+`0x71d160/741`，格式为 `PC/size`。
+
 - 地址字段写入 `0x0100007f`，对应 `127.0.0.1`。
 - 端口字段写入 `0x0c38`，对应 `3128`。
 - 随后调用网络监听路径，并把返回的 TCP listener 交给 `proxyListener`。
