@@ -7,7 +7,7 @@
 
 - 仓库：`C:\Users\张涔\Desktop\赚钱\Claude-Study`
 - 分支：`main`
-- 提交：`55c9693`
+- 提交：`7c610d8`
 - 远端 `main` 已核对到同一提交
 
 ## 已通过的检查
@@ -48,6 +48,8 @@ python -B scripts/three_zones.py --all --json
 5990 次交互
 279 个会话进程
 临时目录已清理
+
+这次复测包含 `StartProxyHTTP` 新增后的完整三区链路。
 ```
 
 覆盖微信通信区、隔离区与助手、算力站之间的消息归属、排队、任务、分块传输、
@@ -86,9 +88,9 @@ python -B scripts/verify_original_deployment.py --syntax \
 - 对已提供的远端 SSH 地址进行只读连接检查时，TCP 连接可以建立，但服务端在
   SSH banner/key-exchange 之前主动关闭连接。没有完成认证，也没有对远端写入或
   修改任何内容。
-- `vm-agent` 的 `StartProxy`/`proxyListener` 仍只保留 IDA 证据、目标解析和注入式
-  relay。真实 `session.Open` 授权来源、普通 HTTP 改写、CONNECT 半关闭顺序、并发
-  slot 和撤权时序仍缺少可复核证据，因此没有接入默认 live listener。
+- `vm-agent` 的 `StartProxyHTTP` 已恢复显式 loopback listener 生命周期，但真实
+  `session.Open` 授权来源、普通 HTTP 改写、CONNECT 半关闭顺序、并发 slot 和撤权
+  时序仍缺少可复核证据，因此没有接入默认 live listener 或 proxy 环境变量。
 
 ## 结论
 
