@@ -11,13 +11,14 @@
 - 请求和响应类型只接受固定格式。异常值会变成 `unknown`。
 - `sync.project`、端口、工具链、文件传输和压缩方式只保留固定操作名。路径、命令参数、凭据和文件内容不会写入 `Traffic`。
 - 负数的数量、字节数和偏移会被清零或丢弃，避免异常输入污染统计结果。
+- 每个到达审计回调的事件都会由网关分配从 1 开始的单调 `seq`。它与可能重复或为零的请求 `id` 分开，便于离线回放按连接内顺序关联事件。该编号只在一次本地 gate listener 生命周期内有效，进程重启后不会延续，也不替代外部日志的时间戳、持久化和全局排序。
 
 主要代码在 [`gate/control.go`](../gate/control.go) 和 [`gate/transfer.go`](../gate/transfer.go)。回归测试在 [`gate/control_audit_test.go`](../gate/control_audit_test.go) 与 [`gate/control_audit_boundary_test.go`](../gate/control_audit_boundary_test.go)。
 
 复测命令如下
 
 ```sh
-go test -count=1 ./gate -run 'TestSanitizeTraffic|TestSummarize'
+go test -count=1 ./gate -run 'TestEmitTrafficAssignsMonotonicSequence|TestSanitizeTraffic|TestSummarize'
 ```
 
 ## 仍未完成的 O1 项目

@@ -2,6 +2,31 @@ package gate
 
 import "testing"
 
+func TestEmitTrafficAssignsMonotonicSequence(t *testing.T) {
+	c := &control{}
+	var got []Traffic
+	c.emit = func(event Traffic) { got = append(got, event) }
+
+	c.emitTraffic(Traffic{Request: "sync.project", Response: "reply", Op: "manifest", ID: 7, Seq: 99})
+	c.emitTraffic(Traffic{Request: "sync.project", Response: "reply", Op: "manifest", ID: 7})
+	c.emitTraffic(Traffic{Request: "/private/path", Response: "reply?token=secret", Op: "/private/key", ID: 7})
+
+	if len(got) != 3 {
+		t.Fatalf("got %d events, want 3", len(got))
+	}
+	for i, event := range got {
+		if event.Seq != uint64(i+1) {
+			t.Fatalf("event %d has sequence %d, want %d", i, event.Seq, i+1)
+		}
+		if event.ID != 7 {
+			t.Fatalf("event %d changed request id: %#v", i, event)
+		}
+	}
+	if got[2].Request != "unknown" || got[2].Response != "unknown" || got[2].Op != "unknown" {
+		t.Fatalf("unsafe event was retained: %#v", got[2])
+	}
+}
+
 func TestSanitizeTrafficCoversManualEvents(t *testing.T) {
 	off := int64(-4)
 	got := sanitizeTraffic(Traffic{

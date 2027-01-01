@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"wscompute/proto"
 )
@@ -102,6 +103,10 @@ type Traffic struct {
 	Bytes    int    `json:"bytes,omitempty"`
 	Final    bool   `json:"final,omitempty"`
 	ID       uint64 `json:"id,omitempty"`
+	// Seq is assigned by the gate immediately before an event reaches the
+	// audit callback. It is monotonic for one local gate listener and is
+	// intentionally separate from the request ID, which may repeat.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 func summarize(m, reply proto.Msg) Traffic {
@@ -190,11 +195,14 @@ type control struct {
 	attached bool
 	ports    *portEpoch
 	delivery *policyDelivery
+	auditSeq atomic.Uint64
 }
 
 func (c *control) emitTraffic(t Traffic) {
 	if c.emit != nil {
-		c.emit(sanitizeTraffic(t))
+		t = sanitizeTraffic(t)
+		t.Seq = c.auditSeq.Add(1)
+		c.emit(t)
 	}
 }
 
