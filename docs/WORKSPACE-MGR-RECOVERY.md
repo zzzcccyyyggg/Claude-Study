@@ -28,7 +28,7 @@
 
 ## 原始部署源码树
 
-服务器快照中还保留了一整套明文目录，已按原相对路径归档到 [`recovered/original-deployment/`](../recovered/original-deployment/)。本次包含 `/usr/local/bin/pc`、`/usr/local/sbin/workspace-ctl`、`workspace_ctl`、`wxbridge`、`setup`、`orca`、`comm`、`novnc` 和 `templates`，共 128 个文件，涵盖 Python 模块、systemd 单元、网络配置和脚本。逐文件 SHA-256 见 [`ORIGINAL-DEPLOYMENT-ARCHIVE.md`](ORIGINAL-DEPLOYMENT-ARCHIVE.md)。
+服务器快照中还保留了一整套明文目录，已按原相对路径归档到 [`recovered/original-deployment/`](../recovered/original-deployment/)。本次包含 `/usr/local/bin/pc`、`/usr/local/sbin/workspace-ctl`、`workspace_ctl`、`wxbridge`、`setup`、`orca`、`comm`、`novnc` 和 `templates`，共 129 个文件，涵盖 Python 模块、systemd 单元、网络配置、启动脚本和 `workspace-compute-selftest`。逐文件 SHA-256 见 [`ORIGINAL-DEPLOYMENT-ARCHIVE.md`](ORIGINAL-DEPLOYMENT-ARCHIVE.md)。
 
 这部分是原始逻辑的证据归档，与仓库现有的 Go/Python 独立重写分开保存。`pc-agent` 仍是 ELF 二进制，没有把反汇结果冒充成源码。
 

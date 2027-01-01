@@ -4,7 +4,7 @@
 
 可用 `python -B scripts/verify_original_deployment.py --syntax` 验证归档大小、SHA-256 和全部 Python 语法。若手头有原始部署根目录，可再传入 `--compare-root <部署根目录>` 做逐文件字节对照。
 
-文件数：128
+文件数：129
 
 | 归档路径 | 字节数 | SHA-256 |
 | --- | ---: | --- |
@@ -135,4 +135,5 @@
 | `recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/x11.py` | 9627 | `360cb88229b2056ed91a6ef60c380d3016ef19fd134245c23e3ddb93fb4538c3` |
 | `recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/xfer_client.py` | 6708 | `f831f4450afc4c56c374a5431b19d378230b5e906df5eb036e9449bd101b3295` |
 | `recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/yieldlock.py` | 6102 | `1769cd40b4eca56b803d9c8b17108da8051d234afc3f39dcd1dd4d57805b7014` |
+| `recovered/original-deployment/usr/local/sbin/workspace-compute-selftest` | 14902 | `73b4e90d6db1c12f52440b6921af994c8772f322532e6cac062009eccc24bbe6` |
 | `recovered/original-deployment/usr/local/sbin/workspace-ctl` | 359 | `244b2319d183524932c0964cee1fa13b554740f3f40c7bfc5218a6ea37ab0622` |

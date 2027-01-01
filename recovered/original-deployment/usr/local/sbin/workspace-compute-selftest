@@ -1,0 +1,211 @@
+#!/bin/bash
+# managed-by: workspace-mgr
+# 本地算力站在服务器这一头的自检（设计 29，在服务器上用 root 运行）：   workspace-compute-selftest ws01 [--force]
+# 对一套工作区做真实检查：sshd 对 ws0?c 的有效配置；用一次性钥匙真的配对一次（登录进来跑的是网关，不是客户端要的命令；
+# root 的配对登记单元登记长期钥匙、撤掉一次性钥匙）；用长期钥匙连上后 compute status 显示在线；不给终端和端口转发、
+# 错误的钥匙进不来、sshd 不留登录记录、别的账号没被改。查完断开（compute remove）。
+# 电脑那一头用的是这里面一段 Python 假装的算力站，不需要电脑上的程序。不改任何系统配置；失败时把原因打印出来。
+# 这一套已经配对着电脑时默认不测（会把它换掉再断开），要测加 --force。
+set -u
+WS="${1:-}"
+FORCE="${2:-}"
+if ! [[ "$WS" =~ ^ws0[1-8]$ ]] || { [ -n "$FORCE" ] && [ "$FORCE" != --force ]; }; then echo "用法：workspace-compute-selftest ws01..ws08 [--force]"; exit 2; fi
+if [ "$(id -u)" != 0 ]; then echo "需要 root"; exit 2; fi
+if [ "$FORCE" != --force ] && grep -qs ' compute-station$' "/etc/workspace-compute/keys/${WS}c"; then
+    echo "$WS 已经配对着一台电脑。自检要用假的算力站重新配对再断开，那台电脑之后要重新发安装包。"
+    echo "换一套没配对的测，或者确定要测这一套就加 --force：workspace-compute-selftest $WS --force"
+    exit 2
+fi
+CTL=/usr/local/sbin/workspace-ctl
+GATE=/usr/local/sbin/compute-gate
+ACCT="${WS}c"
+TMP=$(mktemp -d /tmp/compute-selftest.XXXXXX)
+PAIRED=0
+fail=0
+pass() { echo "  通过  $1"; }
+bad()  { echo "  失败  $1"; fail=1; }
+cleanup() {
+    [ "$PAIRED" = 1 ] && "$CTL" compute remove "$WS" >/dev/null 2>&1
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+echo "== 本地算力站自检：$WS（账号 $ACCT）"
+
+# 1. 服务器装了没有
+FEAT=$("$CTL" host-status | python3 -c 'import json,sys; c=json.load(sys.stdin)["data"]["features"]["compute"]; print(("on " + ",".join(c["tiers"])) if c["enabled"] else "off")' 2>/dev/null)
+case "$FEAT" in
+    "on "*) pass "服务器装了本地算力站（${FEAT#on }）" ;;
+    *) bad "服务器没有装本地算力站（host-status 的 features.compute：${FEAT:-读不到}）。用安装面板装的时候勾上「本地算力站」"; exit 1 ;;
+esac
+[ -x "$GATE" ] && pass "网关程序在 $GATE" || { bad "没有 $GATE"; exit 1; }
+[ -x /usr/local/bin/pc-agent ] && pass "隔离区虚拟机连接后台已安装" || bad "没有 /usr/local/bin/pc-agent"
+[ -x /usr/local/bin/pc ] && pass "pc 命令在 /usr/local/bin/pc" || bad "没有 /usr/local/bin/pc"
+
+# 2. sshd 对 ws0?c 的有效配置，和别的账号对比
+EFF=$(sshd -T -C "user=$ACCT,host=localhost,addr=127.0.0.1" 2>/dev/null | tr 'A-Z' 'a-z')
+OTHER=$(sshd -T -C "user=$WS,host=localhost,addr=127.0.0.1" 2>/dev/null | tr 'A-Z' 'a-z')
+has() { printf '%s\n' "$EFF" | grep -qxF "$1"; }
+has "forcecommand $GATE" && pass "sshd：$ACCT 强制只跑网关" || bad "sshd：$ACCT 的强制命令不是网关（$(printf '%s\n' "$EFF" | grep '^forcecommand'))"
+has "authorizedkeysfile /etc/workspace-compute/keys/%u" && pass "sshd：只认 root 的钥匙目录" || bad "sshd：钥匙文件位置不对"
+for kv in "permittty no" "allowtcpforwarding no" "allowagentforwarding no" "x11forwarding no" "passwordauthentication no" "permituserrc no" "exposeauthinfo yes"; do
+    has "$kv" && pass "sshd：$kv" || bad "sshd：缺 $kv"
+done
+printf '%s\n' "$OTHER" | grep -qxF "forcecommand $GATE" && bad "sshd：别的账号（$WS）也被改成跑网关了" || pass "sshd：别的账号（$WS）没被改"
+
+# 3. 生成配对文件，用里面的一次性钥匙真的配对一次（假的算力站：下面这段 Python 按协议说话）
+SSHPORT=$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')
+OUT=$(printf '{"host":"127.0.0.1","port":%s,"days":1}' "${SSHPORT:-22}" | "$CTL" compute pair-file "$WS") || { bad "compute pair-file 失败：$OUT"; exit 1; }
+PAIRED=1
+printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)["data"]["pairFile"]
+open(sys.argv[1] + "/key", "w").write(d["key"]); open(sys.argv[1] + "/hostkey", "w").write(d["hostKey"]); open(sys.argv[1] + "/fp", "w").write(d["hostFingerprint"])
+' "$TMP" || { bad "读不懂 pair-file 的输出"; exit 1; }
+chmod 600 "$TMP/key"
+pass "配对文件生成了（一次性钥匙，24 小时有效）"
+[ "$(systemctl is-enabled "workspace-compute-register@$WS.path" 2>/dev/null)" = enabled ] \
+    && pass "配对登记单元 workspace-compute-register@$WS.path 开着" || bad "配对登记单元没有开：$(systemctl is-enabled "workspace-compute-register@$WS.path" 2>&1)"
+# 端口是 22 时 ssh 按不带端口的写法查已知主机，写成 [127.0.0.1]:22 查不到
+KNOWN="[127.0.0.1]:${SSHPORT:-22}"; [ "${SSHPORT:-22}" = 22 ] && KNOWN=127.0.0.1
+echo "$KNOWN $(cat "$TMP/hostkey")" > "$TMP/known_hosts"
+SSHO=(-p "${SSHPORT:-22}" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$TMP/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+SSH=(ssh "${SSHO[@]}" -i "$TMP/key")
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/station" -C ''
+STATION_FP=$(ssh-keygen -lf "$TMP/station.pub" | awk '{print $2}')
+SSH2=(ssh "${SSHO[@]}" -i "$TMP/station")
+
+# 假的算力站：经 ssh 的标准输入输出说协议（帧 = 4 字节长度 + JSON）。客户端要跑的命令是 id：如果它真的执行了，
+# 第一帧就读不出来（输出里是 uid=...）。pair 模式交上长期公钥；station 模式报一次状态，连着的时候问 compute status
+station() {
+    python3 -I - "$@" <<'PY'
+import json, struct, subprocess, sys, tempfile, time
+mode, ws, ctl, pub = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+ssh = sys.argv[5:]
+err = tempfile.TemporaryFile()
+p = subprocess.Popen(ssh + ["id; cat /etc/passwd"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
+def errtail():
+    try:
+        p.wait(5)
+    except Exception:
+        p.kill()
+    err.seek(0)
+    return " ".join(err.read().decode("utf-8", "replace").split())[-200:]
+def send(m):
+    b = json.dumps(m).encode(); p.stdin.write(struct.pack(">I", len(b)) + b); p.stdin.flush()
+def recv():
+    h = p.stdout.read(4)
+    if len(h) < 4: raise EOFError(h)
+    n = struct.unpack(">I", h)[0]
+    if n > 1 << 20: raise EOFError(h)
+    return json.loads(p.stdout.read(n))
+def done(line, code):
+    print(line)
+    try:
+        p.stdin.close()  # 正常断开：网关读到结束就退出、删套接字
+        p.wait(5)
+    except Exception:
+        p.kill()
+    sys.exit(code)
+try:
+    send({"t": "hello", "body": {"role": "station", "min": 1, "max": 1, "agent": "selftest/1"}})
+    h = recv()
+    if h.get("t") != "hello" or h.get("body", {}).get("role") != "gate":
+        done("BADHELLO " + json.dumps(h)[:120], 4)
+    if mode == "pair":
+        send({"t": "pair", "id": 1, "body": {"pub": " ".join(open(pub).read().split()[:2])}})
+        r = recv()
+        if r.get("t") == "reply":
+            done("OK " + r["body"]["fingerprint"], 0)
+        done("ERR " + json.dumps(r.get("body"), ensure_ascii=False), 1)
+    send({"t": "station.status", "body": {"version": "selftest", "tiers": ["task"]}})
+    time.sleep(1.5)
+    st = json.loads(subprocess.run([ctl, "compute", "status", ws], capture_output=True, text=True).stdout or "{}")
+    d = st.get("data", {})
+    done(("ONLINE " if d.get("online") else "OFFLINE ") + json.dumps(d, ensure_ascii=False)[:200], 0 if d.get("online") else 1)
+except EOFError as e:
+    if e.args[0]:  # 读到的不是一帧（比如 uid=...）：客户端要的命令被执行了
+        done("EXECUTED " + repr(e.args[0])[:120], 3)
+    tail = errtail()
+    if "Permission denied" in tail:
+        done("REFUSED " + tail, 5)
+    done("CLOSED " + tail, 6)
+PY
+}
+
+STAMP=$(date '+%Y-%m-%d %H:%M:%S')  # 第 6 步查 journalctl 从这里开始
+RES=$(station pair "$WS" "$CTL" "$TMP/station.pub" "${SSH[@]}" "$ACCT@127.0.0.1" 2>&1); RC=$?
+case "$RES" in
+    # 主机钥匙对不上时根本没走到登录，下面几项「被拒绝」都不算数，直接停
+    *"Host key verification failed"*) bad "主机钥匙核对没通过，后面的没法测：$RES"; exit 1 ;;
+esac
+case "$RC:$RES" in
+    "0:OK $STATION_FP") pass "一次性钥匙登录后进的是网关（客户端要的命令没有被执行），配对成功，登记的就是这台「电脑」新生成的长期钥匙" ;;
+    3:*) bad "一次性钥匙登录后客户端要的命令被执行了（强制命令没有压住钥匙里的 command=）：$RES" ;;
+    5:*) bad "sshd 不接受一次性钥匙：$RES。钥匙文件这一行：$(head -c 160 "/etc/workspace-compute/keys/$ACCT" 2>/dev/null)" ;;
+    *) bad "配对失败：$RES（退出码 $RC，期望指纹 $STATION_FP）" ;;
+esac
+KEYS=/etc/workspace-compute/keys/$ACCT
+grep -q ' compute-pair-' "$KEYS" 2>/dev/null && bad "配对后一次性钥匙还在钥匙文件里" || pass "配对后一次性钥匙已从钥匙文件里撤掉"
+[ ! -e "/var/lib/workspace-compute/$WS/pair.json" ] && pass "配对记录已删除（配对文件只能用一次）" || bad "配对记录还在"
+RES=$("${SSH[@]}" "$ACCT@127.0.0.1" true 2>&1 </dev/null); RC=$?
+[ "$RC" = 255 ] && pass "一次性钥匙用过以后进不来了" || bad "一次性钥匙用过以后还能登录（退出码 $RC）"
+
+# 3b. 用长期钥匙连上：网关进正常模式，建套接字；compute status 看到在线；断开后套接字没了
+RES=$(station station "$WS" "$CTL" - "${SSH2[@]}" "$ACCT@127.0.0.1" 2>&1); RC=$?
+[ "$RC" = 0 ] && pass "长期钥匙连上了，compute status 显示在线" || bad "长期钥匙连上后 compute status 不是在线：$RES（退出码 $RC）"
+for _ in 1 2 3 4 5 6; do [ -e "/run/workspace-compute/$WS/gate.sock" ] || break; sleep 0.5; done
+[ ! -e "/run/workspace-compute/$WS/gate.sock" ] && pass "算力站断开后网关退出、套接字删除" || bad "算力站断开后套接字还在"
+
+# 4. 不给终端、不给端口转发（用长期钥匙试；登录不进去的话这几项等于没测，算失败）
+one_line() { printf '%s' "$1" | tr -d '\r' | tr '\n' ' ' | head -c 160; }
+RES=$(timeout 30 "${SSH2[@]}" -tt "$ACCT@127.0.0.1" 'true' 2>&1 </dev/null); RC=$?
+if printf '%s' "$RES" | grep -q 'uid='; then bad "要终端：给了 shell"
+elif printf '%s' "$RES" | grep -q 'Permission denied'; then bad "要终端：长期钥匙登录不进去，这一项没测到"
+elif printf '%s' "$RES" | grep -q 'PTY allocation request failed'; then pass "要终端：被拒绝"
+else bad "要终端：没看到拒绝的提示（$(one_line "$RES")）"; fi
+RES=$(timeout 30 "${SSH2[@]}" -W "127.0.0.1:${SSHPORT:-22}" "$ACCT@127.0.0.1" 2>&1 </dev/null); RC=$?
+if printf '%s' "$RES" | grep -q 'Permission denied'; then bad "端口转发（-W）：长期钥匙登录不进去，这一项没测到"
+elif [ "$RC" != 0 ] && ! printf '%s' "$RES" | grep -q 'SSH-2.0'; then pass "端口转发（-W）：被拒绝"
+else bad "端口转发（-W）：没有被拒绝（退出码 $RC：$(one_line "$RES")）"; fi
+RES=$(timeout 30 "${SSH2[@]}" -N -o ExitOnForwardFailure=yes -R 127.0.0.1:0:127.0.0.1:22 "$ACCT@127.0.0.1" 2>&1 </dev/null); RC=$?
+if printf '%s' "$RES" | grep -q 'Permission denied'; then bad "反向转发（-R）：长期钥匙登录不进去，这一项没测到"
+elif [ "$RC" != 0 ] && [ "$RC" != 124 ]; then pass "反向转发（-R）：被拒绝"
+else bad "反向转发（-R）：没有被拒绝（退出码 $RC）"; fi
+
+# 5. 错误的钥匙进不来；密码登录进不来
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/wrong" -C wrong
+RES=$(ssh -p "${SSHPORT:-22}" -i "$TMP/wrong" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$TMP/known_hosts" -o ConnectTimeout=15 "$ACCT@127.0.0.1" true 2>&1 </dev/null); RC=$?
+[ "$RC" = 255 ] && pass "错误的钥匙：进不来" || bad "错误的钥匙：竟然进去了（退出码 $RC）"
+RES=$(ssh -p "${SSHPORT:-22}" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o BatchMode=yes -o UserKnownHostsFile="$TMP/known_hosts" -o ConnectTimeout=15 "$ACCT@127.0.0.1" true 2>&1 </dev/null); RC=$?
+[ "$RC" = 255 ] && pass "密码登录：进不来" || bad "密码登录：竟然进去了（退出码 $RC）"
+
+# 6. 日志里没有登录来源（设计 29 底线：隔离区里看不到电脑的地址）。sshd 自己的登录记录（Accepted/Failed/Connection from，
+# 都带地址和端口）被 LogLevel QUIET 关掉了；PAM 的「session opened/closed for user」还在，但来源地址已被 pam_clear_rhost 清空——
+# 这台服务器上所有 SSH 登录（包括 root）都是这样，这里只查它们不带地址
+sleep 1
+# OpenSSH 9.8 起记日志的是 sshd-session（10.0 起还有 sshd-auth），只搜 sshd[ 会什么都查不到就算通过
+LOGS=$(journalctl --since "$STAMP" --no-pager 2>/dev/null | grep -E 'sshd(-session|-auth)?\[')
+LEFT=$(printf '%s\n' "$LOGS" | grep -E '127\.0\.0\.1|rhost=[^ ]|Accepted |Failed |Invalid user|Connection from|Disconnected from|port [0-9]+' | head -3)
+if [ -n "$LEFT" ]; then bad "sshd 的日志里有登录来源（地址或端口）：$LEFT"
+else pass "日志里没有登录来源地址（PAM 记了 $(printf '%s\n' "$LOGS" | grep -c "user $ACCT") 行会话开始/结束，不含地址；这台服务器上所有 SSH 登录都一样）"; fi
+
+# 7. 钥匙文件：只剩长期钥匙一行，带 restrict、只能跑网关；root 的、别人不能写
+[ "$(grep -c . "$KEYS" 2>/dev/null)" = 1 ] && grep -q '^restrict,command="/usr/local/sbin/compute-gate" ssh-ed25519 [A-Za-z0-9+/=]* compute-station$' "$KEYS" \
+    && pass "钥匙文件里只有长期钥匙：restrict、只能跑网关" || bad "钥匙文件的内容不对：$(head -c 200 "$KEYS" 2>/dev/null)"
+[ "$(stat -c '%U %a' "$KEYS" 2>/dev/null)" = "root 644" ] && pass "钥匙文件是 root 的、644" || bad "钥匙文件的属主或权限不对：$(stat -c '%U %a' "$KEYS" 2>/dev/null)"
+
+# 8. 套接字目录：属主 wsNNc、0750
+D=/run/workspace-compute/$WS
+[ "$(stat -c '%U:%G %a' "$D" 2>/dev/null)" = "$ACCT:$WS 750" ] && pass "套接字目录 $D：$ACCT:$WS 750" || bad "套接字目录不对：$(stat -c '%U:%G %a' "$D" 2>/dev/null)"
+
+# 9. 撤掉
+"$CTL" compute remove "$WS" >/dev/null 2>&1 && PAIRED=0
+[ ! -e "$KEYS" ] && pass "断开后钥匙文件已删除" || bad "断开后钥匙文件还在"
+RES=$("${SSH2[@]}" "$ACCT@127.0.0.1" true 2>&1 </dev/null); RC=$?
+[ "$RC" = 255 ] && pass "断开后长期钥匙进不来" || bad "断开后长期钥匙还能进（退出码 $RC）"
+[ "$(systemctl is-enabled "workspace-compute-register@$WS.path" 2>/dev/null)" != enabled ] && pass "断开后配对登记单元关了" || bad "断开后配对登记单元还开着"
+
+echo
+if [ "$fail" = 0 ]; then echo "== 全部通过"; else echo "== 有失败项，见上面「失败」的几行"; fi
+exit "$fail"
