@@ -47,6 +47,7 @@
 - [x] `cmd/workspace-ctl --observe ABSOLUTE_ROOT` 只读采集显式根目录的主机准备字段，逐级拒绝 symlink，不读取当前电脑默认根目录，不执行命令或服务管理。
 - [x] `internal/hostinstall` 提供显式 `TargetRoot` 和 `BuildExecutionPlan` 边界，固定映射主机命令步骤并拒绝隐式当前根目录；`workspace-ctl --plan-target ABSOLUTE_ROOT -- COMMAND ...` 已提供同一计划的 JSON 入口。它只生成计划，真实账号、服务、网络和挂载执行仍未接入。`TargetRoot.Validate` 逐级拒绝符号链接、非目录和路径穿越。`BuildExecutionPlan` 不执行任何主机动作。`scripts/four_process_smoke.py` 已补充子进程退出码、套接字清理和 relay 线程停止的成功条件。
 - [x] 主机执行器在调用方取消后使用默认 30 秒上限的独立清理 context 逆序回滚已完成步骤，避免取消留下部分变更。`ExecutorOptions.RollbackTimeout` 可缩短上限，回滚失败会保留原始错误并标记 `rollbackError`。
+- [x] 新增 `cmd/compute-station` 的离线控制面入口，复原 `--version`、`pause`、`resume`、`stop`、`mcp-init` 和受限 `mcp-check`。`control.json` 采用原子替换并写固定审计，状态路径拒绝符号链接祖先。`pair`、`run` 明确拒绝真实 SSH 和常驻 worker，真实电脑安装仍属于 S1/S6/S7。
 - [x] 一次性配对文件使用同目录 rename/tombstone 事务，成功后删除、拒绝后恢复、崩溃保留 tombstone，并拒绝符号链接祖先。`gate.FilePairConsumer` 只负责持久化消费边界，不执行 SSH 或写入 `authorized_keys`。
 - [x] 已准备的 Station Lab QEMU 客机可通过 `QEMUCommand.Run(ctx, timeout)` 有界启动并读取 `reply.bin`，校验 Linux PID 1、结果大小、SHA-256 和 guest 错误。它仍需要调用方准备 kernel、initramfs 与固件。
 
