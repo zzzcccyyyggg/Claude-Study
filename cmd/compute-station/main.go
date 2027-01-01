@@ -190,7 +190,7 @@ func atomicJSON(name string, value any) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, name)
+	return replaceAtomic(tmp, name)
 }
 
 func appendAudit(dir, action string) error {
