@@ -52,7 +52,7 @@ func (c *cli) run(argv []string) int {
 	case "watch", "start":
 		return c.watch(home, args[1:])
 	case "diag":
-		return c.diag(args[1:])
+		return c.diag(home, args[1:])
 	case "calibrate":
 		return c.calibrate(home, args[1:])
 	case "worktree":
@@ -220,7 +220,7 @@ func (c *cli) watch(dir string, args []string) int {
 	return 0
 }
 
-func (c *cli) diag(args []string) int {
+func (c *cli) diag(dir string, args []string) int {
 	if len(args) != 1 {
 		return c.usage("用法：wxbridge diag <步骤编号，例如 1,3,5>")
 	}
@@ -228,6 +228,15 @@ func (c *cli) diag(args []string) int {
 	if err != nil {
 		fmt.Fprintln(c.err, "诊断步骤无效：", err)
 		return 2
+	}
+	s, code := c.open(dir)
+	if s == nil {
+		return code
+	}
+	defer s.Close()
+	if err := s.Save("diag.json", map[string]any{"steps": steps, "offline": true}); err != nil {
+		fmt.Fprintln(c.err, "保存诊断选择失败：", err)
+		return 1
 	}
 	_ = json.NewEncoder(c.out).Encode(map[string]any{"steps": steps, "offline": true})
 	return 0

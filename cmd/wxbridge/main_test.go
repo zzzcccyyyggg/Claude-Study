@@ -56,7 +56,8 @@ func TestStatusReadsOfflineSnapshot(t *testing.T) {
 }
 
 func TestDiagnosticAndWorktreeCommands(t *testing.T) {
-	code, out, err := runCLI(t, "diag", "1,3,5")
+	diagDir := t.TempDir() + "-wxbridge"
+	code, out, err := runCLI(t, "--home", diagDir, "diag", "1,3,5")
 	if code != 0 || err != "" {
 		t.Fatalf("diag code=%d out=%q err=%q", code, out, err)
 	}
@@ -67,6 +68,15 @@ func TestDiagnosticAndWorktreeCommands(t *testing.T) {
 	if json.Unmarshal([]byte(out), &got) != nil || strings.Join(got.Steps, ",") != "env,state,probe" || !got.Offline {
 		t.Fatalf("diag result=%q", out)
 	}
+	store, openErr := wxbridge.OpenStore(diagDir)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	var saved map[string]any
+	if err := store.Load("diag.json", &saved); err != nil || saved["offline"] != true {
+		t.Fatalf("saved diag=%v err=%v", saved, err)
+	}
+	_ = store.Close()
 	dir := t.TempDir() + "-wxbridge"
 	if code, out, err := runCLI(t, "--home", dir, "worktree", "path:/home/ws01"); code != 0 || !strings.Contains(out, "已设置") || err != "" {
 		t.Fatalf("worktree set code=%d out=%q err=%q", code, out, err)
