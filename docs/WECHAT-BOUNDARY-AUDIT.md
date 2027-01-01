@@ -15,7 +15,7 @@
 | W3 入件 | 入件只接受字节快照，检查类型、扩展名、大小、图片解码和重名。不会打开传入名称对应的主机路径。 | [`wxbridge/files.go`](../wxbridge/files.go)、[`wxbridge/fileguard.go`](../wxbridge/fileguard.go)、[`wxbridge/files_test.go`](../wxbridge/files_test.go) |
 | W3 出件保护 | 出件检查保留名、格式、大小、敏感文本、接收人、确认和内容摘要。只有明确排队后才有一次性领取 ID，错误接收人不能取走副本。 | [`wxbridge/outbound.go`](../wxbridge/outbound.go)、[`wxbridge/outbound_policy.go`](../wxbridge/outbound_policy.go)、[`wxbridge/outbound_test.go`](../wxbridge/outbound_test.go) |
 | W3 未知送达 | `CheckDelivery` 的 `pending` 表示证据不足，`unsure` 表示输入被清空或画面改变但没有足够的气泡证据。站端会把 `unsure` 记为 `unconfirmed`，只推进到下一段，不重放已经不确定的段落。 | [`wxbridge/chat_delivery.go`](../wxbridge/chat_delivery.go)、[`cmd/station/zones_delivery.go`](../cmd/station/zones_delivery.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
-| W3 重复发送 | 带事件 ID 的入件保留最近 50 个 ID，重复 ID 直接丢弃。ID 为空时按原设计不按正文去重。非空 ID 与中断恢复记录共用标签、控制字符和敏感文本检查，避免把不可安全持久化的值加入去重窗口。待发段落、确认编号、文件领取和失败归档分别有一次性消费规则。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`wxbridge/inflight.go`](../wxbridge/inflight.go)、[`wxbridge/seen.go`](../wxbridge/seen.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
+| W3 重复发送 | 带事件 ID 的入件保留最近 50 个 ID，重复 ID 直接丢弃。ID 为空时按原设计不按正文去重。非空 ID 与中断恢复记录共用标签、控制字符和敏感文本检查，避免把不可安全持久化的值加入去重窗口。中断恢复的旧 JSON 只接受唯一的 `t` 和可选 `text` 字段，拒绝未知、重复和尾随数据。待发段落、确认编号、文件领取和失败归档分别有一次性消费规则。 | [`wxbridge/bridge.go`](../wxbridge/bridge.go)、[`wxbridge/inflight.go`](../wxbridge/inflight.go)、[`wxbridge/seen.go`](../wxbridge/seen.go)、[`cmd/station/zones_delivery_test.go`](../cmd/station/zones_delivery_test.go) |
 
 ### 代际回调门卫
 
