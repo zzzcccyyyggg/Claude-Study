@@ -276,6 +276,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		status := result["status"].(int)
 		if result["ok"] == true {
+			if r.Method == http.MethodGet {
+				result["data"] = p.projectWorkspaceRead(apiPath, result["data"])
+			}
 			p.projectCompute(r.Method, apiPath, result)
 			p.projectHeartbeats(r.Method, apiPath, result["data"])
 			if result["heartbeat_error"] != nil {

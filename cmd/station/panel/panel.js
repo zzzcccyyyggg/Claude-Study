@@ -86,7 +86,16 @@ async function run(work){
   try{await work()}
   catch(e){
     const msg=e instanceof TypeError?"连接中断，请检查本机程序。":e.message;
-    if(dialog.open)content.prepend(node("p","warning",msg));else notify(msg);
+    if(dialog.open){
+      if(e.feedback?.isConnected){
+        e.feedback.scrollIntoView({block:"nearest"});
+        return;
+      }
+      const warning=node("p","warning",msg);
+      warning.setAttribute("role","alert");
+      content.prepend(warning);
+      warning.scrollIntoView({block:"nearest"});
+    }else notify(msg);
   }finally{busy=false}
 }
 async function update(work,after){
@@ -137,14 +146,18 @@ function create(role){
   auto.el.checked=true;
   auto.box.className="line";
   const resources=resourceFields();
+  const region=regionControls();
+  const settings=node("details","region-choice",node("summary","","区域与桌面设置（可选）"),region.box);
   const comm=node("div","stack",target.box,contact.box,auto.box,hint("配对后可传递消息。文件通道需在详情里单独开启。"));
   const f=form("确认创建",async()=>{
     const q={role:type.el.value,name:name.el.value,...resources.read()};
     if(q.role==="comm")Object.assign(q,{target:target.el.value,contact:contact.el.value,orcalink:auto.el.checked});
+    const identity=region.read(true);
+    if(Object.keys(identity).length)q.identity=identity;
     const item=await request("/api/workspaces",q);
     kind="all";
     $("events").replaceChildren(node("li","",item.id+" 已完成准备，"+states[item.state]));
-  },type.box,name.box,comm,resources.box,hint("在本进程内分配编号和资源。不会安装真实软件。"));
+  },type.box,name.box,comm,resources.box,settings,hint("在本进程内分配编号和资源。不会安装真实软件。"));
   type.el.onchange=()=>{
     const on=type.el.value==="comm";
     comm.hidden=!on;
@@ -168,38 +181,238 @@ function remove(rec){
   },hint("即将拆除测试记录「"+rec.name+"」。现有配对和待处理消息将被清除。保留目录会占用原编号。"),typed.box,del.box));
 }
 function contacts(rec){
-  const people=field("私聊联系人，每行一个","textarea",(rec.contacts||[]).map(c=>[c.name,c.agent,c.model||"",c.effort||""].join("|")).join("\n"));
-  const groups=field("微信群，每行一个","textarea",rec.groups.map(g=>[g.name,g.self,g.members.join(","),g.agent,g.model||"",g.effort||""].join("|")).join("\n"));
-  const unusual=(rec.contacts||[]).some(c=>Object.values(c).some(v=>/[|\n]/.test(v)))||
-    rec.groups.some(g=>Object.values(g).some(v=>/[|\n]/.test(v))||g.members.some(m=>/[,，]/.test(m)));
-  if(unusual){
-    people.el.value=JSON.stringify(rec.contacts,null,2);
-    groups.el.value=JSON.stringify(rec.groups,null,2);
-    people.el.rows=groups.el.rows=6;
-    show("微信号与群",form("保存名单",()=>change(rec,"contacts",{
-      contacts:JSON.parse(people.el.value),groups:JSON.parse(groups.el.value)
-    }),hint("名称含分隔符，请按 JSON 数组编辑。"),node("label","","私聊联系人",people.el),node("label","","微信群",groups.el)));
-    return;
+  const efforts={
+    claude:["low","medium","high","xhigh","max"],
+    codex:["minimal","low","medium","high","xhigh","max","ultra"]
+  };
+  const editor=node("form","wx-roster");
+  editor.noValidate=true;
+  editor.autocomplete="off";
+  const state=small("保存会替换这份名单。移除联系人或成员会取消对应的待交付记录。");
+  const error=node("p","wx-roster-error");
+  error.id="wx-roster-error";
+  error.setAttribute("role","alert");
+  let invalid=null,serial=0;
+  function clearError(){
+    if(invalid)invalid.removeAttribute("aria-invalid");
+    invalid=null;
+    error.textContent="";
   }
-  people.el.rows=groups.el.rows=3;
-  const parse=(v,group)=>v.trim().split("\n").filter(s=>s.trim()).map(s=>{
-    const cols=s.split("|").map(x=>x.trim());
-    if(cols.length>(group?6:4))throw Error("字段过多，请核对分隔符。");
-    const name=cols.shift();
-    const item={name};
-    if(group){
-      item.self=cols.shift();
-      item.members=(cols.shift()||"").split(/[,，]/).map(c=>c.trim());
+  function changed(){
+    clearError();
+    state.textContent="修改未保存。移除联系人或成员会取消对应的待交付记录。";
+  }
+  function fail(el,message){
+    invalid=el;
+    error.textContent=message;
+    el.setAttribute("aria-invalid","true");
+    el.setAttribute("aria-errormessage",error.id);
+    el.focus();
+    return false;
+  }
+  function checkName(text,el,what,unique){
+    if(!text||text.trim()!==text||[...text].length>32||/[\x00-\x1F\x7F/\\()（）\[\]【】]/u.test(text))
+      return fail(el,what+"需填 1 至 32 个字，首尾不能有空格，也不能包含括号、斜杠或控制字符。");
+    if(unique){
+      const key=text.toLowerCase();
+      if(unique.has(key))return fail(el,what+"与已有名称重复。");
+      unique.add(key);
     }
-    item.agent=cols.shift()||"claude";
-    if(cols[0])item.model=cols[0];
-    if(cols[1])item.effort=cols[1];
-    return item;
-  });
-  show("微信号与群",form("保存名单",()=>change(rec,"contacts",{contacts:parse(people.el.value,false),groups:parse(groups.el.value,true)}),
-    people.box,hint("备注名 | claude 或 codex | 模型 | 推理强度。后两项可留空。"),
-    groups.box,hint("群名 | 自己的群昵称 | 成员甲,成员乙 | 智能体 | 模型 | 推理强度"),
-    hint("整份替换名单。移除联系人或群成员将取消相应的待交付记录。")));
+    return true;
+  }
+  function memberEditor(initial){
+    // Existing names may contain punctuation that also separates new names.
+    // Keep each original entry on its own line and show the resulting array.
+    const original=initial.join("\n"),protectedNames=initial.some(name=>/[,，、;；]/u.test(name));
+    const names=field("可向助手提问的群成员","textarea",original);
+    names.el.required=true;
+    names.el.rows=Math.min(5,Math.max(2,initial.length));
+    names.el.placeholder="填写群里显示的昵称";
+    const literal=field("每行一个，保留昵称中的标点","checkbox","");
+    literal.el.checked=protectedNames;
+    literal.box.className="line wx-literal";
+    const note=hint("可用逗号、顿号、分号或换行分隔，最多 10 人。");
+    const preview=node("div","wx-member-preview");
+    const warning=node("p","wx-member-warning");
+    note.id="wx-members-hint-"+(++serial);
+    preview.id="wx-members-preview-"+serial;
+    warning.id="wx-members-warning-"+serial;
+    names.el.setAttribute("aria-describedby",[note.id,preview.id,warning.id].join(" "));
+    preview.setAttribute("role","status");
+    function values(){
+      if(names.el.value===original&&literal.el.checked===protectedNames)return initial.slice();
+      return names.el.value.split(literal.el.checked?/\r?\n/:/[,，、;；\r\n]/u)
+        .map(name=>name.trim()).filter(Boolean);
+    }
+    function draw(){
+      const list=values(),shown=list.slice(0,10);
+      note.textContent=literal.el.checked
+        ?(protectedNames?"原名单有含标点的昵称，已按行保留。取消勾选会重新拆分，请核对下方名单。":"按行区分昵称，逗号、顿号和分号会作为名字的一部分。")
+        :"可用中英文逗号、顿号、分号或换行分隔，最多 10 人。";
+      preview.replaceChildren(small(list.length+" / 10 人"),...shown.map(name=>node("span","",name)));
+      const emoji=shown.filter(name=>/\p{Extended_Pictographic}/u.test(name));
+      warning.textContent=list.length>10?"超过 10 人，请减少成员后再保存。":
+        emoji.length?"「"+emoji.join("」「")+"」含表情。识别昵称时可能漏掉表情，导致消息无法转交。":"";
+    }
+    names.el.oninput=literal.el.onchange=()=>{draw();changed()};
+    draw();
+    return {box:node("div","wx-members",names.box,literal.box,note,preview,warning),el:names.el,values};
+  }
+
+  function section(group,initial){
+    const rows=[],container=node("div","wx-entries");
+    const title=group?"微信群":"私聊联系人";
+    const count=small("");
+    const add=button(group?"添加群":"添加联系人",()=>append({},true));
+    const intro=group?"只添加可信成员。成员在群里点名小号后，助手会在群里回复。群内不收发附件，也不能使用管理命令。":
+      "第一位是主控，负责确认群内识别结果。请填写对话标题里的备注名。";
+    function order(){
+      count.textContent=rows.length+" / 5";
+      add.disabled=rows.length>=5;
+      rows.forEach((row,i)=>{
+        row.legend.textContent=title+" "+(i+1)+(!group&&!i?" · 主控":"");
+        row.remove.disabled=!group&&rows.length===1;
+        row.remove.setAttribute("aria-label","移除"+title+" "+(i+1));
+      });
+    }
+    function append(item,fresh=false){
+      if(fresh&&rows.length>=5)return;
+      const legend=node("legend","");
+      const name=field(group?"群名（不带人数）":"联系人备注名","text",item.name||"");
+      const self=group&&field("小号在群里的昵称","text",item.self||"");
+      name.el.required=true;
+      if(group)self.el.required=true;
+      const members=group&&memberEditor(item.members||[]);
+      const agent=field("助手","select",item.agent||"claude",[["claude","Claude"],["codex","Codex"]]);
+      const model=field("模型（可选）","text",item.model||"");
+      model.el.placeholder="默认模型";
+      model.el.spellcheck=false;
+      const effort=field("推理强度","select","");
+      function choices(value){
+        effort.el.replaceChildren(new Option("默认强度",""));
+        for(const level of efforts[agent.el.value])effort.el.add(new Option(level,level));
+        effort.el.value=value;
+      }
+      choices(item.effort||"");
+      const reset=small("");
+      reset.setAttribute("role","status");
+      let selectedAgent=agent.el.value;
+      agent.el.onchange=()=>{
+        if(agent.el.value===selectedAgent)return;
+        selectedAgent=agent.el.value;
+        model.el.value="";
+        choices("");
+        reset.textContent="已切换助手，本行的模型与强度已恢复默认。";
+        changed();
+      };
+      name.el.oninput=changed;
+      if(group)self.el.oninput=changed;
+      effort.el.onchange=model.el.oninput=()=>{reset.textContent="";changed()};
+      const remove=button("移除",()=>{
+        const i=rows.indexOf(row);
+        if(i<0||remove.disabled)return;
+        rows.splice(i,1);
+        box.remove();
+        order();
+        changed();
+        (rows[i]?.name||rows[i-1]?.name||add).focus();
+      },"danger");
+      const box=node("fieldset","wx-entry",legend,
+        node("div","wx-entry-head",name.box,...(group?[self.box]:[]),remove));
+      if(group)box.append(members.box);
+      box.append(node("div","wx-engine",agent.box,model.box,effort.box),reset);
+      function read(taken){
+        const prefix=legend.textContent+"的";
+        const data={name:name.el.value,agent:agent.el.value};
+        if(!checkName(data.name,name.el,prefix+(group?"群名":"备注名"),taken))return null;
+        if(group){
+          data.self=self.el.value;
+          if(!checkName(data.self,self.el,prefix+"小号昵称"))return null;
+          if(/^[@＠]/u.test(data.self)&&data.self!==item.self)
+            return fail(self.el,prefix+"小号昵称请去掉开头的 @。");
+          data.members=members.values();
+          if(!data.members.length||data.members.length>10)
+            return fail(members.el,prefix+"成员需要 1 至 10 人。");
+          const unique=new Set();
+          for(const [index,member] of data.members.entries()){
+            const what=prefix+"第 "+(index+1)+" 位成员";
+            // Historical control files can contain a leading mention sign.
+            // Keep its spelling, but don't add another copy of that identity.
+            if(/^[@＠]/u.test(member)&&!item.members?.includes(member))
+              return fail(members.el,what+"请去掉开头的 @。");
+            const nickname=member.replace(/^[@＠]+/u,"").trim();
+            if(!checkName(nickname,members.el,what,unique))return null;
+          }
+        }
+        const value=model.el.value;
+        if(value&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(value))
+          return fail(model.el,prefix+"模型名需以字母或数字开头，最多 64 位，只能使用字母、数字、点、下划线和短横线。");
+        if(value)data.model=value===item.model&&data.agent===(item.agent||"claude")?value:value.toLowerCase();
+        if(effort.el.value)data.effort=effort.el.value;
+        return data;
+      }
+      const row={legend,remove,name:name.el,read};
+      rows.push(row);
+      container.append(box);
+      order();
+      if(fresh){changed();name.el.focus()}
+    }
+    for(const item of initial)append(item);
+    return {
+      box:node("section","wx-section",line(node("h3","",title),count,spacer(),add),hint(intro),container),
+      read(taken){
+        if(rows.length>5)return fail(rows[5].name,title+"最多 5 个。");
+        const list=[];
+        for(const row of rows){
+          const item=row.read(taken);
+          if(!item)return null;
+          list.push(item);
+        }
+        return list;
+      }
+    };
+  }
+
+  const people=section(false,rec.contacts?.length?rec.contacts:[{name:rec.contact||""}]);
+  const groups=section(true,rec.groups||[]);
+  const submit=node("button","primary","保存名单");
+  submit.type="submit";
+  const bar=node("div","wx-save",error,state,line(spacer(),button("取消",()=>dialog.close()),submit));
+  editor.append(hint("模型和推理强度留空时使用默认设置。切换助手会清空同一行的模型和强度。"),
+    people.box,groups.box,bar);
+  editor.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy||submit.disabled)return;
+    clearError();
+    const taken=new Set();
+    const contacts=people.read(taken);
+    if(!contacts)return;
+    const rooms=groups.read(taken);
+    if(!rooms)return;
+    const payload={contacts,groups:rooms};
+    if(new TextEncoder().encode(JSON.stringify(payload)).length>4096){
+      error.textContent="名单超过 4096 字节，请缩短名称或减少条目。";
+      return;
+    }
+    await run(async()=>{
+      submit.disabled=editor.inert=true;
+      editor.setAttribute("aria-busy","true");
+      try{
+        await change(rec,"contacts",payload);
+      }catch(err){
+        error.textContent=(err instanceof TypeError?"连接中断，请检查本机程序。":err.message)+" 草稿已保留，请核对后重新保存。";
+        return;
+      }finally{
+        submit.disabled=editor.inert=false;
+        editor.removeAttribute("aria-busy");
+        if(error.textContent)submit.focus();
+      }
+      if(editor.isConnected)dialog.close();
+      await refresh();
+      notify("已保存微信名单");
+    });
+  };
+  show("微信号与群",editor);
 }
 function resources(rec){
   const r=resourceFields(rec);
@@ -247,21 +460,70 @@ const inventory=rec=>rec?.stationInventory??(Array.isArray(rec?.compute?.station
 let stationDetails=null;
 async function stationReport(rec){
   const view=await request("/api/workspaces/"+rec.id+"/compute");
-  const box=node("div","stack");
+  const box=node("div","stack station-report");
   stationDetails={rec,box};
   renderStationReport(box,view);
   show("站点状态 · "+rec.id,hint("此页每 5 秒读取站点状态。派发目标与一号站的观测分开显示。"),
     box,line(spacer(),button("返回站点",()=>stations(rec))));
 }
+const reportTiers=[["task","①","固定任务"],["script","②","受控程序"],["native","③","原生运行"]];
+function stationSlotBadge(s){
+  if(s.paired&&s.expired)return node("span","pill failed","已到期");
+  if(!s.online){
+    if(s.paired)return node("span","pill failed","离线");
+    return node("span","pill",s.waiting?"待确认":"空位");
+  }
+  if(s.paused)return node("span","pill failed","暂停");
+  if(!Array.isArray(s.effective))return node("span","pill running","在线");
+  const tiers=reportTiers.filter(([key])=>s.effective.includes(key)).map(([,number])=>number).join("");
+  return node("span",tiers?"pill running":"pill failed","在线，生效 "+(tiers||"无"));
+}
+function stationTierTable(view,first){
+  if(!Array.isArray(view.server)||!Array.isArray(view.set))return null;
+  const fields=["服务器上限","这一套","电脑主人","生效"];
+  const present=view.online===true;
+  const head=node("tr","",...["档",...fields].map(label=>node("th","",label)));
+  const body=reportTiers.map(([key,number,name])=>{
+    const enabled=view.server.includes(key);
+    const owner=present&&Array.isArray(view.station)?(view.station.includes(key)?"同意":"没同意"):"—";
+    const effective=present&&!first?.expired&&!view.paused&&Array.isArray(view.effective)&&view.effective.includes(key);
+    const values=[enabled?"允许":"没开",enabled?(view.set.includes(key)?"开":"关"):"—",owner,effective?"✓":"—"];
+    const cells=values.map((value,i)=>{
+      const cell=node("td",value==="✓"?"tier-active":"",value);
+      cell.dataset.label=fields[i];
+      if(i===1&&!enabled)cell.title="这台服务器安装时没开";
+      return cell;
+    });
+    return node("tr","",node("th","",number+" "+name),...cells);
+  });
+  return node("table","station-tiers",node("caption","","一号站档位"),node("thead","",head),node("tbody","",...body));
+}
+function stationWorkload(w){
+  const within=(n,lo,hi)=>Number.isSafeInteger(n)&&n>=lo&&n<=hi;
+  if(!w||!within(w.maxJobs,1,16)||!within(w.cpuPercent,10,100)||!within(w.memoryMB,512,1048576)||
+    !Array.isArray(w.running)||w.running.length>24)return null;
+  const jobs=[];
+  for(const job of w.running){
+    if(typeof job?.id!=="string"||!/^[a-z2-7]{26}$/.test(job.id)||
+      typeof job.task!=="string"||!/^[A-Za-z\u4e00-\u9fff]{1,24}$/u.test(job.task)||
+      !["running","cancelling"].includes(job.state))continue;
+    const cancelling=job.state==="cancelling";
+    jobs.push(node("li","",node("strong","",job.task),
+      node("span",cancelling?"pill failed":"pill running",cancelling?"正在取消":"运行中"),node("code","",job.id)));
+  }
+  return node("section","station-workload",node("strong","","运行中任务（"+jobs.length+"）"),
+    hint("资源上限：同时 "+w.maxJobs+" 个任务，CPU "+w.cpuPercent+"%，内存 "+w.memoryMB+" MiB"),
+    jobs.length?node("ul","",...jobs):hint("当前没有运行中的任务。"));
+}
 function renderStationReport(box,view){
   const stamp=value=>value?value.replace("T"," ").replace("Z"," UTC"):"暂无记录";
   const now=Date.now();
   const lines=[];
-  for(const s of view.stations){
-    const state=s.paired&&s.expired?"已到期":s.online?(s.paused?"暂停":"在线"):s.paired?"离线":s.waiting?"待确认":"空位";
-    const tone=state==="在线"?"running":s.paired?"failed":"";
+  const stations=Array.isArray(view.stations)?view.stations.slice(0,3).filter(s=>[1,2,3].includes(s?.slot)):[];
+  if([1,2,3].includes(view.maxStations))lines.push(line(node("h3","","算力站"),spacer(),small("最多 "+view.maxStations+" 台")));
+  for(const s of stations){
     const detail=node("div","item",node("strong","",s.slot+" 号站 · "+(s.label||"未命名")),
-      small(s.version||"未报告版本"),node("span","pill "+tone,state));
+      small(s.version||"未报告版本"),stationSlotBadge(s));
     lines.push(detail);
     if(s.lastOnline){
       const age=stationElapsed(s.lastOnline,now);
@@ -272,13 +534,15 @@ function renderStationReport(box,view){
     if(s.expires)lines.push(small("到期 "+stamp(s.expires)));
   }
   const summary=[node("h3","","一号站观测")];
-  if(view.online){
+  const first=stations.find(s=>s.slot===1);
+  if(view.online===true){
+    if(!first?.expired&&!view.paused&&Array.isArray(view.set)&&!view.set.length)summary.push(hint("在线，但这一套一档都没开"));
     if(view.updateVersion)summary.push(line(small("有新版本"),node("strong","",view.updateVersion)));
     const age=stationElapsed(view.since,now);
     if(age!==null)summary.push(line(small("本次连接"),age<60?"刚连上":stationAge(age),small(stamp(view.since))));
     if(view.rttMs)summary.push(line(small("往返延迟"),view.rttMs+" ms"));
-    const w=view.workload;
-    if(w)summary.push(line(small("作业"),w.running.length+" / "+w.maxJobs,small("CPU 上限"),w.cpuPercent+"%",small("内存"),w.memoryMB+" MiB"));
+    const workload=stationWorkload(view.workload);
+    if(workload)summary.push(workload);
     if(typeof view.vmDesktopConnected==="boolean")summary.push(line(small("虚拟机桌面"),view.vmDesktopConnected?"已连接桌面":"无桌面连接"));
     if(typeof view.vmWebSharing==="boolean")summary.push(line(small("经 VPS 访问虚拟机网页服务"),view.vmWebSharing?"电脑主人已允许":"电脑主人已关闭"));
   }
@@ -291,7 +555,9 @@ function renderStationReport(box,view){
       line(small(x.kind==="get"?"最近取回":"最近上传"),node("strong","",stationBytes(x.bytes)),rate),
       line(small(x.bytes+" 字节"),small(x.ms+" ms"),small(when),small(stamp(x.at)))));
   }
-  if(summary.length===1)summary.push(hint("还没有一号站的观测。可在三区联调中运行自检或打包。"));
+  if(summary.length===1)summary.push(hint("暂无一号站的运行数据。"));
+  const tiers=stationTierTable(view,first);
+  if(tiers)summary.push(tiers,hint("三层都允许的档位才能生效。文件收发至少需要一档生效。"));
   box.replaceChildren(...lines,...summary);
 }
 
@@ -394,20 +660,122 @@ function stations(rec){
 }
 
 const defaultRegion={timezone:"America/Los_Angeles",locale:"C.UTF-8",screen:"1600x900"};
+// This inventory is the offline LocaleObservation fixture, plus a saved selection.
+const panelZones=[
+  ["America/Los_Angeles","洛杉矶","美国 美洲 西海岸 太平洋"],
+  ["America/New_York","纽约","美国 美洲 东海岸"],
+  ["Asia/Shanghai","上海","中国 北京 亚洲"],
+  ["Asia/Tokyo","东京","日本 亚洲"],
+  ["Europe/London","伦敦","英国 欧洲"],
+  ["UTC","协调世界时","标准时间"],
+  ["Etc/UTC","协调世界时","标准时间"]
+];
+const panelLocales=[
+  ["C.UTF-8","C.UTF-8（默认）"],["en_US.UTF-8","英语 · en_US.UTF-8"],
+  ["zh_CN.UTF-8","中文 · zh_CN.UTF-8"],["en_GB.UTF-8","英语 · en_GB.UTF-8"],
+  ["ja_JP.UTF-8","日语 · ja_JP.UTF-8"]
+];
+const panelSizes=["1280x720","1366x768","1600x900","1920x1080","2560x1440"];
+function panelZoneTitle(id,name,now){
+  let offset="";
+  try{
+    const parts=new Intl.DateTimeFormat("en",{timeZone:id,timeZoneName:"shortOffset"}).formatToParts(now);
+    const gmt=parts.find(p=>p.type==="timeZoneName")?.value||"";
+    if(/^GMT([+-]\d{1,2}(:\d{2})?)?$/.test(gmt))offset=" UTC"+(gmt.slice(3)||"+0");
+  }catch{} // Keep the saved zone even when this browser has no offset for it.
+  return name+offset+" · "+id;
+}
+function regionControls(saved){
+  const region=saved||defaultRegion;
+  const zones=panelZones.slice(),languages=panelLocales.slice();
+  const knownZone=zones.some(([id])=>id===region.timezone);
+  const knownLocale=languages.some(([id])=>id===region.locale);
+  if(!knownZone)zones.push([region.timezone,"已保存",""]);
+  if(!knownLocale)languages.push([region.locale,region.locale+"（已保存）"]);
+  const search=field("搜时区","search","");
+  search.el.placeholder="城市、地区或时区名";
+  const tz=field("时区","select",region.timezone,[]);
+  const feedback=small("");
+  feedback.setAttribute("role","status");
+  const now=new Date();
+  const choices=zones.map(([id,name,keywords])=>({
+    id,title:panelZoneTitle(id,name,now),
+    words:(id+" "+id.replaceAll("/"," ").replaceAll("_"," ")+" "+name+" "+keywords).toLowerCase()
+  }));
+  const filter=()=>{
+    const query=search.el.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const selected=tz.el.value||region.timezone;
+    const matches=choices.filter(z=>query.every(q=>z.words.includes(q)));
+    const fallback=choices.find(z=>z.id===selected&&!matches.includes(z));
+    if(fallback)matches.push(fallback);
+    tz.el.replaceChildren(...matches.map(z=>new Option(z.title,z.id)));
+    tz.el.value=selected;
+    const n=matches.length-(fallback?1:0);
+    feedback.textContent=query.length?(n?"匹配 "+n+" 项。":"没有匹配的时区。")+
+      (fallback?"保留已选时区，清空搜索可查看全部。":""):"";
+    feedback.hidden=!query.length;
+  };
+  search.el.oninput=filter;
+  tz.el.onchange=filter;
+  filter();
+  const lang=field("语言环境","select",region.locale,languages);
+  const sizes=panelSizes.map(v=>[v,v.replace("x"," × ")+(v===defaultRegion.screen?"（默认）":"")]);
+  const size=field("桌面分辨率","select",panelSizes.includes(region.screen)?region.screen:"other",
+    [...sizes,["other","自定义"]]);
+  const custom=field("自定义分辨率","text",region.screen);
+  custom.el.placeholder="例如 1440x900";
+  custom.el.maxLength=16;
+  const problem=node("p","region-problem");
+  problem.id="region-screen-error";
+  problem.setAttribute("role","alert");
+  custom.el.setAttribute("aria-errormessage",problem.id);
+  custom.el.oninput=()=>{
+    custom.el.removeAttribute("aria-invalid");
+    problem.textContent="";
+  };
+  size.el.onchange=()=>{
+    custom.el.oninput();
+    custom.box.hidden=custom.el.disabled=size.el.value!=="other";
+  };
+  size.el.onchange();
+  const box=node("div","stack region-fields",search.box,tz.box,feedback,lang.box,size.box,custom.box,problem,
+    hint("本机模拟清单有 7 个时区和 5 种语言环境。桌面宽 800 至 3840，高 600 至 2160。"));
+  if(!knownZone||!knownLocale)box.append(hint("当前设置有清单外的值。保留原选项时，只提交其他更改。"));
+  const read=(creating=false)=>{
+    const screen=size.el.value==="other"?custom.el.value.trim():size.el.value;
+    const dims=/^([1-9]\d{2,3})x([1-9]\d{2,3})$/.exec(screen);
+    if(!dims||+dims[1]<800||+dims[1]>3840||+dims[2]<600||+dims[2]>2160){
+      const group=box.closest("details");
+      if(group)group.open=true;
+      problem.textContent="分辨率应写成宽x高，例如 1440x900。宽 800 至 3840，高 600 至 2160。";
+      custom.el.setAttribute("aria-invalid","true");
+      custom.el.focus();
+      throw Object.assign(Error(problem.textContent),{feedback:problem});
+    }
+    const values={timezone:tz.el.value,locale:lang.el.value,screen};
+    if(!values.timezone||!values.locale)throw Error("请选择时区和语言环境。");
+    // An unchanged imported value is kept on the server without re-probing
+    // it against the smaller local inventory. New records omit defaults.
+    if(creating){
+      for(const k of Object.keys(values))if(values[k]===defaultRegion[k])delete values[k];
+    }else{
+      if(!knownZone&&values.timezone===region.timezone)delete values.timezone;
+      if(!knownLocale&&values.locale===region.locale)delete values.locale;
+    }
+    return values;
+  };
+  return {box,read};
+}
+function regionSummary(identity){
+  const v=identity||defaultRegion;
+  const status=v.configured?"已配置":"默认";
+  const own=typeof v.machineIdSet==="boolean"?" · 机器标识"+(v.machineIdSet?"已单独设置":"未单独设置"):"";
+  return status+" · "+v.timezone+" · "+v.locale+" · "+v.screen+own;
+}
 function language(rec){
-  const region=rec.identity||defaultRegion;
-  const options=list=>list.map(v=>[v,v]);
-  const tz=field("时区","select",region.timezone,options([
-    "America/Los_Angeles","America/New_York","UTC","Etc/UTC","Asia/Shanghai","Asia/Tokyo","Europe/London"
-  ]));
-  const languages=options(["C.UTF-8","en_US.UTF-8","en_GB.UTF-8","zh_CN.UTF-8","ja_JP.UTF-8"]);
-  if(!languages.some(([id])=>id===region.locale))languages.push([region.locale,region.locale]);
-  const lang=field("语言","select",region.locale,languages);
-  const screen=field("桌面分辨率","text",region.screen);
-  show("区域与桌面",form("保存设置",()=>change(rec,"identity",{
-    timezone:tz.el.value,locale:lang.el.value,screen:screen.el.value
-  }),tz.box,lang.box,screen.box,hint("宽 800 到 3840，高 600 到 2160，例如 1920x1080。"),
-    hint(rec.role==="work"?"下次执行任务时，网关会把此时区和语言发送给算力站。":"此处设置仅用于通讯区。")),
+  const region=regionControls(rec.identity);
+  show("区域与桌面",hint(regionSummary(rec.identity)),form("保存设置",()=>change(rec,"identity",region.read()),
+    region.box,hint(rec.role==="work"?"下次执行任务时，网关会把此时区和语言发送给算力站。":"此处设置仅用于通讯区。")),
     button("恢复默认设置",()=>update(()=>change(rec,"identity/clear"))));
 }
 function workspacePort(rec){
@@ -778,15 +1146,64 @@ function drawBridgeDetail(box,rec){
     box.append(hint(mode.hint));
   }
 }
-async function readBridgeDetail(box){
-  const view=await request("/api/workspaces/"+box.dataset.bridgeDetail);
-  if(dialog.open&&box.isConnected&&view.id===box.dataset.bridgeDetail&&view.role==="comm")
-    drawBridgeDetail(box,view);
+// The detail endpoint distinguishes the display state from the saved record.
+// Keep every action tied to the list item. A poll cannot grant a new action.
+async function readWorkspaceDetail(box){
+  const id=box.dataset.workspaceFor,rec=get(id);
+  const marker=Symbol();
+  box.detailRequest=marker;
+  const current=()=>dialog.open&&box.isConnected&&box.detailRequest===marker&&get(id)===rec;
+  const status=box.querySelector("[data-workspace-state]");
+  const bridge=box.querySelector("[data-bridge-detail]");
+  const memory=box.querySelector("[data-memory-for]");
+  const unavailable=message=>{
+    status.textContent=message;
+    if(bridge){
+      delete bridge.dataset.display;
+      bridge.replaceChildren(node("strong","","微信桥"),small("等待状态更新"));
+    }
+    if(memory)drawMemory(memory,null);
+  };
+  if(!rec||box.dataset.workspaceRole!==rec.role){
+    if(current())unavailable("列表已变更，请关闭并刷新。");
+    return;
+  }
+  let view;
+  try{view=await request("/api/workspaces/"+id)}
+  catch{
+    if(current())unavailable("暂时无法读取显示状态，稍后会重试。");
+    return;
+  }
+  if(!current())return;
+  const saved=view?.record;
+  if(view?.id!==id||view.role!==rec.role||saved?.id!==id||saved.role!==rec.role||
+      saved.state!==rec.state||!["running","stopped","failed","destroyed"].includes(view.state)){
+    unavailable("列表已变更，请关闭并刷新。");
+    return;
+  }
+  let text=states[view.state];
+  if(view.state==="failed"&&view.failedStep)text+=" · "+view.failedStep;
+  if(view.state!==saved.state)text+=" · 保存的状态为"+(states[saved.state]||"未知")+"，操作按保存的状态提供。";
+  if(status.textContent!==text)status.textContent=text;
+  if(memory)drawMemory(memory,view);
+  if(bridge){
+    if(view.state===saved.state)drawBridgeDetail(bridge,view);
+    else{
+      delete bridge.dataset.display;
+      bridge.replaceChildren(node("strong","","微信桥"),small("显示状态与记录不一致，请刷新核对。"));
+    }
+  }
 }
 function details(rec){
   const controls=node("div","");
   const modify=(title,path,body={})=>button(title,()=>update(()=>change(rec,path,body),()=>details(get(rec.id))));
   const row=(name,...buttons)=>controls.append(node("div","item",node("strong","",name),...buttons));
+  controls.dataset.workspaceFor=rec.id;
+  controls.dataset.workspaceRole=rec.role;
+  const status=small("正在读取…");
+  status.dataset.workspaceState="";
+  status.setAttribute("role","status");
+  row("显示状态",status);
   if(rec.state!=="destroyed"&&rec.targetValid===false){
     controls.append(hint("原工作区已拆除。即使编号相同，也需要拆除并重新创建此通讯区。"));
   }else if(rec.state!=="destroyed"){
@@ -799,9 +1216,7 @@ function details(rec){
       if(rec.xfer.enabled&&!rec.xfer.keyed)row("文件授权",modify("重新授权","filelink",{on:true}));
       const bridge=node("div","item bridge-detail");
       bridge.dataset.bridgeDetail=rec.id;
-      drawBridgeDetail(bridge,rec);
       controls.append(bridge);
-      if(rec.state==="running")readBridgeDetail(bridge).catch(()=>{}); // retried on the next panel poll
       row("微信名单",button("编辑联系人与群",()=>contacts(rec)));
       if(selected.comm!==rec.id)row("三区联调",button("选用此通讯区",()=>update(async()=>{
         await eventCall("use-comm",{id:rec.id});
@@ -821,11 +1236,10 @@ function details(rec){
     if(rec.state==="running")row("Orca 入口",button("查看启动记录",()=>run(()=>access(rec,false))));
     row("出口与访问",small(modeName[rec.egress?.mode]||(rec.egress?.pending?"等待选择":"未指定")),
       button("出口管理",()=>run(()=>chooseExit(rec))),button("访问预览",()=>run(()=>clientPreview(rec))));
-    const region=rec.identity||defaultRegion;
     if(["running","stopped","failed"].includes(rec.state))
       row(roles[rec.role]+"端口",small(String(rec.port)),button("更换端口",()=>workspacePort(rec)));
     row("开放端口",small(rec.openPorts.length+" / 4"),button("编辑清单",()=>ports(rec)));
-    row("区域",small(region.timezone+" · "+region.locale+" · "+region.screen));
+    row("区域",node("small","region-summary",regionSummary(rec.identity)));
     for(const [k,v] of Object.entries(rec.components)){
       row(({desktop:"桌面",rdp:"远程桌面入口",files:"文件服务",wxbridge:"微信桥服务"})[k]||k,
         small(v?"已开启":"已关闭"),modify(v?"关闭":"开启","components",{component:k,on:!v}));
@@ -837,6 +1251,7 @@ function details(rec){
   }
   row("拆除",button(rec.homeKept?"释放编号":"拆除"+roles[rec.role],()=>remove(rec),"danger"));
   show(rec.name+" · "+rec.id,hint("组件状态与维护结果仅作用于本机测试记录。"),controls);
+  readWorkspaceDetail(controls);
 }
 function metric(name,value,unit){
   return node("div","metric",small(name),node("strong","",String(value)," ",small(unit)));
@@ -905,15 +1320,15 @@ async function watchBadges(){
         if(record.role==="comm")current.wxbridge=record.wxbridge;
       }
     }
-    for(const box of document.querySelectorAll("[data-memory-for]")){
+    for(const box of $("cards").querySelectorAll("[data-memory-for]")){
       const record=list.find(r=>r.id===box.dataset.memoryFor);
       drawMemory(box,record);
       // Opening details after this poll should show the same sample as the card.
       const current=get(box.dataset.memoryFor);
       if(current)current.memoryNow=box.hidden?null:record.memoryNow;
     }
-    const bridge=dialog.open&&content.querySelector("[data-bridge-detail]");
-    if(bridge&&active())await readBridgeDetail(bridge);
+    const detail=dialog.open&&content.querySelector("[data-workspace-for]");
+    if(detail&&active())await readWorkspaceDetail(detail);
     const target=stationDetails;
     if(target?.box.isConnected&&dialog.open){
       const view=await request("/api/workspaces/"+target.rec.id+"/compute");
@@ -1021,7 +1436,8 @@ async function refresh(){
     metric("工作区内存",c.memCommittedMB/1024,"GiB")
   );
   render();
-  for(const box of content.querySelectorAll("[data-memory-for]"))drawMemory(box,get(box.dataset.memoryFor));
+  const detail=dialog.open&&content.querySelector("[data-workspace-for]");
+  if(detail)await readWorkspaceDetail(detail);
   const comm=get(status.comm), work=get(status.work);
   $("bridgeStatus").hidden=!comm;
   if(!comm)$("bridgeStatus").open=false;

@@ -22,7 +22,7 @@ func (p *localPanel) heartbeatCard(item row, detail bool) {
 	delete(item, "wxbridge")
 	id, _ := item["id"].(string)
 	rec, ok := p.z.manager.Get(id)
-	if !ok || rec.Role != workspace.Comm || rec.State != "running" {
+	if !ok || rec.Role != workspace.Comm || rec.State != "running" || item["state"] != "running" {
 		return
 	}
 	if p.bridgeCache == nil {

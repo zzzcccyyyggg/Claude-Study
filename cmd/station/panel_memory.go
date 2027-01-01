@@ -87,11 +87,19 @@ func (p *localPanel) projectMemory(path string, data any) {
 		if !ok {
 			return
 		}
-		if item["role"] != workspace.Work || item["state"] != "running" || len(p.z.manager.History(id)) != cached.transitions {
+		// The allocation controls cache lifetime. A failed display state
+		// alone hides the sample without ending the list's running interval.
+		record, ok := item["record"].(row)
+		if !ok {
+			record = item
+		}
+		if record["role"] != workspace.Work || record["state"] != "running" || len(p.z.manager.History(id)) != cached.transitions {
 			delete(p.memoryCache, id)
 			return
 		}
-		item["memoryNow"] = cached.reading
+		if item["state"] == "running" {
+			item["memoryNow"] = cached.reading
+		}
 	}
 	switch v := data.(type) {
 	case []row:

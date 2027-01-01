@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前版本是 **v0.1.70-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.70.md)。
+当前版本是 **v0.1.71-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.71.md)。
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -50,7 +50,7 @@
 | 项目 | 结果 |
 | --- | --- |
 | 完整离线联调 | 90 组、6,834 次交互、392 个外层会话通过 |
-| 本轮新增 | [主机容量查询](WORKSPACE-HOST-STATUS.md)、[私聊对齐提醒](WECHAT-ALIGNMENT.md)、[消息计时](WECHAT-CONFIRMATION-CLOCK.md)、[站端重开后的用量](VM-FOLDER-RECOUNT.md)和[双助手查单](PC-JOBS-DETAILS.md#第-86-组查单) |
+| 本轮新增 | [工作区状态](PANEL-WORKSPACE-DETAIL.md)、[微信名单](PANEL-CONTACTS.md)、[算力站档位与任务](PANEL-COMPUTE-STATUS.md)和[原版管理接口](ORIGINAL-MANAGEMENT-API-AUDIT.md) |
 | 主机目录安装验收 | 断网 Linux 客机通过安装、核验、权限探测和安全卸载 |
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |

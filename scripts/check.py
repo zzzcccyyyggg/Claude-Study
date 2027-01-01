@@ -43,6 +43,8 @@ def main():
         raise SystemExit("Run gofmt on these files\n" + os.fsdecode(pending))
     run(sys.executable, "-B", "scripts/orca_tool_test.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/offline_lab_test.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/panel_evidence_test.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/panel_examples.py", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_source_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_source_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_fixed_receipt_compare.py")

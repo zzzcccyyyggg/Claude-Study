@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.70-offline**　[本轮变化](docs/RELEASE-0.1.70.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.70.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.71-offline**　[本轮变化](docs/RELEASE-0.1.71.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.71.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
@@ -8,7 +8,7 @@
 
 完整的文件交付可看[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)。乙区私聊提交一份 CSV，一号站打包，重启后仍由原会话领取。要看失败时各方能看到什么，可运行[第 86 组双助手查单](docs/PC-JOBS-DETAILS.md#第-86-组查单)。同站一项成功、一项失败，两次查询只显示各自任务的说明。
 
-本版可以从保存的目录查询[隔离区容量和已安装功能](docs/WORKSPACE-HOST-STATUS.md)。[微信提醒、限流和确认时限](docs/WECHAT-CONFIRMATION-CLOCK.md)按实际处理时间判断。[算力站重开](docs/VM-FOLDER-RECOUNT.md)也会重新统计已保存的文件，避免漏算配额。
+本版补齐了[面板](docs/PANEL.md)中的工作区显示状态、创建时的区域设置、微信名单编辑和算力站任务列表。原部署中登记的 [40 条管理路由](docs/ORIGINAL-MANAGEMENT-API-AUDIT.md)已逐项与仓库示例核对。另 7 个扩展示例单独统计。
 
 ## 哪些来自原版
 
@@ -57,6 +57,7 @@ flowchart LR
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
 | 跑完整的离线联调 | `python scripts/three_zones.py --all` | 90 组，6,834 次交互，392 个外层会话 |
+| 核对管理面板的入口和回执 | `python -I -B -X utf8 scripts/panel_examples.py --json` | [40 条原版路由和 7 条扩展示例](docs/ORIGINAL-MANAGEMENT-API-AUDIT.md#如何复查) |
 | 在同一台算力站核对两位助手的任务 | `python -I -B -X utf8 scripts/assistant_job_details.py` | [成功和失败各一次，重启后继续查单](docs/PC-JOBS-DETAILS.md#第-86-组查单) |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 核对文件、关机与桌面命令 | `python -I -B -X utf8 scripts/pc_vm_compare.py` | [95 组原版 VM 命令](docs/PC-VM-FILE.md)与合成回复对照 |

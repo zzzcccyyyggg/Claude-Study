@@ -1,6 +1,6 @@
 # 验证记录与复测步骤
 
-[返回首页](../README.md) · [v0.1.70 复测结果](VALIDATION-0.1.70.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
+[返回首页](../README.md) · [v0.1.71 复测结果](VALIDATION-0.1.71.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
 
 ## 仓库内可复测
 
@@ -16,7 +16,7 @@
 | [单站五进程](PC-AGENT-LAB.md)与[三站常驻](PC-AGENT-KEEP.md) | 需要已有的无网 QEMU 运行时，在客机内实测独立 UID、晚加入、重连与锁释放 | — | — |
 | [一条命令复测 12 组 Linux 实验](OFFLINE-LAB.md) | 在已有的无网 QEMU 运行时复测隔离区、微信、电脑端与五进程，检查同名程序构建摘要 | — | — |
 | `python scripts/pc_vm_compare.py` | [95 组文件、关机和桌面请求](PC-VM-FILE.md)，使用归档函数和合成回执 | — | — |
-| [本版完整复测](VALIDATION-0.1.70.md) | 主机容量、微信对齐、分回合查单与 12 组断网实验 | — | — |
+| [本版完整复测](VALIDATION-0.1.71.md) | 管理面板、40 条原版路由、7 条扩展示例与 12 组断网实验 | — | — |
 | [上版完整复测](VALIDATION-0.1.69.md) | 通道清单和跨区取件、进程中止、固定任务回执及排队数 | — | — |
 | [源码与 VM 样本逐项对照](VALIDATION-2027-01-01.md) | 部署清单、微信与助手、pc、Windows 控制面、VM 配置文件和安装事务 | — | — |
 
@@ -170,7 +170,7 @@ python scripts/startup.py
 python scripts/lifecycle.py
 python scripts/cycle.py
 python scripts/delivery.py
-python scripts/panel_examples.py
+python -I -B -X utf8 scripts/panel_examples.py --json
 python scripts/demo.py
 python scripts/package_source.py
 ```
@@ -183,7 +183,7 @@ python scripts/package_source.py
 | [wechat_answer_compare.py](../scripts/wechat_answer_compare.py) | 8 组原版答复对照，含私聊模型提示与群等待提示的收件人 |
 | [zones.py](../scripts/zones.py) | 103 次交互，包括合成画面识别框、通道切换、回执重试、面板操作、专用目录自动保存、停止旧进程，在新进程恢复两个待处理回合，原会话取回 ZIP，群回复独立确认，变更名单后撤销请求 |
 | [bootstrap.py](../scripts/bootstrap.py) | 从空白主机创建两个区域、登记站点，再恢复和拆除。共 94 次交互 |
-| [panel_examples.py](../scripts/panel_examples.py) | 从[接口表](PANEL.md)读取 47 个示例，逐个启动全新进程，检查每个请求的成功状态、返回码及步骤数 |
+| [panel_examples.py](../scripts/panel_examples.py) | 核对[原版 40 条和扩展 7 条路由](ORIGINAL-MANAGEMENT-API-AUDIT.md#如何复查)，逐个启动全新进程，检查状态码及步骤数 |
 | [inbound.py](../scripts/inbound.py) | 50 次交互、3 次进程重启。核对下载边界、同名文件、助手取回结果与实际 ZIP 内容 |
 | [archives.py](../scripts/archives.py) | 50 次交互、三次重启。核对未删节的原文、投递失败分段、过期和清理 |
 | [workers.py](../scripts/workers.py) | 45 次交互、三次重启。已提交的私聊和群聊分别继续，未投给错误会话 |
