@@ -64,10 +64,9 @@ python -B scripts/three_zones.py --all --json
 ### 打包产物
 
 使用同一份 Go 1.26.11 工具链重新生成了 1,649 文件的源码包和 19 文件的
-Windows x64 体验包。当前归档摘要为源码包
-`d96b6bc2cf0118dfdc05f80f0eefd325686a3c512796c4c583b2977dc023e1ba`，Windows 包
-`f32af735524f05471477fe34cb59c7d69b9a14e82691de42cd864b86e3a1df0b`。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
-避免把归档自身的摘要写回归档造成自引用。
+Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
+避免把归档自身的摘要写回归档造成自引用。以工作树当前内容重新运行
+`python -B scripts/package_windows.py` 即可得到新的摘要。
 
 本轮静态复核还确认原 `configureToolFiles` 的两个用户目录相对路径是
 `.m2/settings.xml` 与 `.gradle/gradle.properties`。仓库的
