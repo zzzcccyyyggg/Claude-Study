@@ -42,7 +42,7 @@
 
 ## 本版新增的可复测边界
 
-- 四进程接线脚本在 POSIX 环境会把四个子进程的退出码、网关套接字删除和 relay 线程停止都作为成功条件。Windows 环境明确跳过 Unix socket 实跑。
+- 接线脚本在 POSIX 环境会把 `compute-gate`、`station` 和 `vm-agent` 的子进程退出码、网关套接字删除和 relay 线程停止作为成功条件，并对 `pc-agent` 做部署路径拒绝探测。Windows 环境明确跳过 Unix socket 实跑。真实部署目录中的 `pc-agent` 跨包 `stream.pc` 长连接仍属于 S6 实机验收。
 - `internal/hostinstall` 现在提供显式绝对 `TargetRoot` 和 `BuildExecutionPlan`，`workspace-ctl` 暴露 `--plan-target` 与 `--target-root --plan`。计划会固定映射主机命令步骤，逐级拒绝符号链接与非法路径，但不会执行 root、systemd、账号、网络或挂载操作。
 - `wxbridge` 增加可注入的 X11 命令适配器，固定 `xdotool`、`xwininfo`、`xclip` 白名单和 argv，并覆盖经过范围校验的鼠标、键盘和剪贴板动作。VM 工具链安装采用显式 guest-root、清单 pin、SHA-256、`tar.gz`/`zip`/`tar.xz` 安全解包和 staging 原子替换。`pc-agent --identity-file` 与 `pcagent` 配对材料库只做本地预检和格式校验，不执行 SSH 配对。`hostinstall.Executor` 和 `station.VirshVMRunner` 也只有显式注入路径才可能接触平台命令。它们都不会自动登录微信、联网安装或启动真实 VM。
 - 这些内容已经写入 [TODO.md](../TODO.md) 的已完成离线基线，真实主机执行仍属于 H1/H2/H3/H4/S6。
