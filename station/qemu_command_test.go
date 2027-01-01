@@ -39,8 +39,13 @@ func TestBuildQEMUCommandUsesFixedOfflineGuestArguments(t *testing.T) {
 		"-kernel", cfg.Kernel, "-initrd", cfg.Initrd,
 		"-append", "console=ttyS0 quiet loglevel=3 panic=-1 rdinit=/init",
 	}
-	if got.Dir != cfg.WorkDir || got.Path != cfg.Executable || !reflect.DeepEqual(got.Args, want) {
-		t.Fatalf("command=%#v want dir=%q path=%q args=%#v", got, cfg.WorkDir, cfg.Executable, want)
+	if got.Directory() != cfg.WorkDir || got.Executable() != cfg.Executable || !reflect.DeepEqual(got.Args(), want) {
+		t.Fatalf("command dir=%q path=%q args=%#v want dir=%q path=%q args=%#v", got.Directory(), got.Executable(), got.Args(), cfg.WorkDir, cfg.Executable, want)
+	}
+	args := got.Args()
+	args[0] = "-bad"
+	if got.Args()[0] != "-L" {
+		t.Fatal("QEMU command exposed mutable arguments")
 	}
 }
 
@@ -53,6 +58,11 @@ func TestBuildQEMUCommandRejectsInjectionAndUnsafeResources(t *testing.T) {
 			return x
 		}(),
 		func() QEMUConfig { x := base; x.Initrd += "\n"; return x }(),
+		func() QEMUConfig {
+			x := base
+			x.ReplyFile = filepath.Join(filepath.Dir(x.ReplyFile), "reply,unsafe.bin")
+			return x
+		}(),
 		func() QEMUConfig { x := base; x.MemoryMB = 127; return x }(),
 		func() QEMUConfig { x := base; x.CPUs = 65; return x }(),
 		func() QEMUConfig { x := base; x.WorkDir = "."; return x }(),

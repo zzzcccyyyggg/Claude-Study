@@ -25,12 +25,12 @@ type QEMUConfig struct {
 	CPUs        int
 }
 
-// QEMUCommand is a reviewed process description. Args excludes Executable and
-// contains only fixed switches plus validated paths and resource numbers.
+// QEMUCommand is a reviewed process description. Its accessors return only
+// copies or immutable scalar values, so callers cannot mutate the argv vector.
 type QEMUCommand struct {
-	Dir  string
-	Path string
-	Args []string
+	dir  string
+	path string
+	args []string
 }
 
 const qemuReplyPortName = "org.stationlab.reply"
@@ -40,6 +40,10 @@ var errQEMUConfig = errors.New("invalid QEMU guest configuration")
 
 func validQEMUPath(raw string) bool {
 	return raw != "" && filepath.IsAbs(raw) && filepath.Clean(raw) == raw && !strings.ContainsAny(raw, "\x00\r\n")
+}
+
+func validQEMUFileBackendPath(raw string) bool {
+	return validQEMUPath(raw) && !strings.ContainsRune(raw, ',')
 }
 
 func validQEMUExecutable(raw string) bool {
@@ -56,7 +60,7 @@ func validQEMUExecutable(raw string) bool {
 // into the explicit work directory before starting the command.
 func BuildQEMUCommand(cfg QEMUConfig) (QEMUCommand, error) {
 	if !validQEMUExecutable(cfg.Executable) || !validQEMUPath(cfg.FirmwareDir) || !validQEMUPath(cfg.WorkDir) ||
-		!validQEMUPath(cfg.Kernel) || !validQEMUPath(cfg.Initrd) || !validQEMUPath(cfg.SerialFile) || !validQEMUPath(cfg.ReplyFile) {
+		!validQEMUPath(cfg.Kernel) || !validQEMUPath(cfg.Initrd) || !validQEMUFileBackendPath(cfg.SerialFile) || !validQEMUFileBackendPath(cfg.ReplyFile) {
 		return QEMUCommand{}, errQEMUConfig
 	}
 	if cfg.MemoryMB < 128 || cfg.MemoryMB > 65536 || cfg.CPUs < 1 || cfg.CPUs > 64 {
@@ -74,8 +78,17 @@ func BuildQEMUCommand(cfg QEMUConfig) (QEMUCommand, error) {
 		"-kernel", cfg.Kernel, "-initrd", cfg.Initrd,
 		"-append", qemuKernelAppend,
 	}
-	return QEMUCommand{Dir: cfg.WorkDir, Path: cfg.Executable, Args: args}, nil
+	return QEMUCommand{dir: cfg.WorkDir, path: cfg.Executable, args: args}, nil
 }
+
+// Args returns a copy of the reviewed argument vector.
+func (q QEMUCommand) Args() []string { return append([]string(nil), q.args...) }
+
+// Directory returns the reviewed working directory.
+func (q QEMUCommand) Directory() string { return q.dir }
+
+// Executable returns the reviewed executable path.
+func (q QEMUCommand) Executable() string { return q.path }
 
 // Command materializes the fixed process without inheriting caller settings.
 // It does not start the process. A caller can attach bounded stdout/stderr and
@@ -84,11 +97,11 @@ func (q QEMUCommand) Command(ctx context.Context) (*exec.Cmd, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if !validQEMUExecutable(q.Path) || !validQEMUPath(q.Dir) || len(q.Args) == 0 {
+	if !validQEMUExecutable(q.path) || !validQEMUPath(q.dir) || len(q.args) == 0 {
 		return nil, errQEMUConfig
 	}
-	cmd := exec.CommandContext(ctx, q.Path, q.Args...)
-	cmd.Dir = q.Dir
+	cmd := exec.CommandContext(ctx, q.path, q.args...)
+	cmd.Dir = q.dir
 	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.Stdin = nil
 	return cmd, nil
