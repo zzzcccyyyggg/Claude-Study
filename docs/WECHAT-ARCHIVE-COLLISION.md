@@ -24,4 +24,19 @@ go test -count=1 ./cmd/station -run "^TestNativeArchiveCollision$"
 
 [对照脚本](../scripts/wechat_archive_collision.py)校验归档摘要，通过 AST 提取指定的桥接、队列和写入方法，使用固定时间、内存队列与拒绝创建同名文件的模拟 `open`。[Go 测试](../cmd/station/zones_native_archive_collision_test.go)在会话私有临时目录预占下一条逻辑存档名，由[归档库拒绝覆盖](../wxbridge/archive.go#L97)，核对已有内容保持原样。测试不修改目录权限，不启动微信、桌面或外部助手。
 
-输出中的 `paired_live=8` 是无历史模式的直接配对数。`stored_regressions=8` 由 4 次保留旧提交和 4 次豁免提交组成。这些输入沿用[上轮脚本](../scripts/wechat_failure_compare.py)的 8 组异常样例，不重复计入原版样例总数。仅验证独占新建冲突，未覆盖写入中途磁盘耗尽或断电。
+输出中的 `paired_live=8` 是无历史模式的直接配对数。`stored_regressions=8` 由 4 次保留旧提交和 4 次豁免提交组成。这些输入沿用[上轮脚本](../scripts/wechat_failure_compare.py)的 8 组异常样例，不重复计入原版样例总数。这 8 组只验证独占新建冲突。部分写入由下面的独立实验覆盖。
+
+## 部分写入失败
+
+运行 [Linux 站端实验](../scripts/station_guest_tests.py)或在[统一入口](OFFLINE-LAB.md)选择 `--only station-tests`。另可在 Linux 本地用 `go test -count=1 ./cmd/station -run '^TestNativeArchiveShortWrite$'` 只运行 Go 部分。
+
+[原版纯函数对照](../scripts/wechat_archive_collision.py)给 `Store.write_text` 提供内存中的文件。写入时只接受前 7 字节，随后模拟写入异常。原函数使用独占创建且不主动删除前缀。这里对照的是可见的失败标记、说明、实际收件人及不提供可用原文的行为。未在真实服务器上制造写入异常。
+
+[Go 实验](../cmd/station/zones_native_archive_io_linux_test.go)只在单独测试子进程里把普通文件的大小软上限临时调至 7 字节。每次先用对照文件验证内核确实只接受前 7 字节，再对站端下一条未送达原文施加相同限制。验证失败后恢复原上限。复原端还会[清除刚创建的不完整文件](../wxbridge/archive_fs.go)并拒绝建立索引。
+
+| 场景 | 对照结果 |
+| --- | --- |
+| 私聊、群聊各一条无类型正文和一条 `answer` | 4 组可见结果与原函数一致。提示再失败不会重复生成提示。目录中没有残留原文片段。 |
+| 同样 4 组开启会话持久化 | 写入失败不改变旧提交，拒绝继续操作。重开后仍是第一次失败时的待发项。解除限制并重交同一条合成观测，只保存一份正文。 |
+
+测试模拟单个文件的写入上限。整块磁盘耗尽、突然掉电和系统缓存落盘顺序尚未验证。

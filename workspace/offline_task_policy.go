@@ -9,15 +9,36 @@ import (
 	"strings"
 )
 
-// ParseOfflineTaskProfile bounds both a policy edit and the first import of
-// a standalone policy. A malformed station limit must not silently become 1.
+// ParseOfflineTaskProfile accepts only a profile that permits task edits.
+// The read-only importer can also handle an explicitly disabled host.
 func ParseOfflineTaskProfile(data []byte) (HostProfile, error) {
+	f, err := parseOfflineComputeProfile(data)
+	if err != nil || !f.Compute || !f.CommValid {
+		return HostProfile{}, ErrDenied
+	}
+	return f, nil
+}
+
+// ValidateOfflinePolicySeed permits a first import after an explicit
+// shutdown, even if no PC has been paired yet. LoadNativeStations still
+// requires the saved server and set arrays to be empty in that case.
+func ValidateOfflinePolicySeed(data []byte) error {
+	f, err := parseOfflineComputeProfile(data)
+	if err != nil || !f.CommValid || scanFeatureLines(string(data)).compute.count != 1 {
+		return ErrDenied
+	}
+	return nil
+}
+
+// A compatibility pass can also remove a grant when compute is disabled.
+// A missing COMPUTE line is off in the original installation reader.
+func parseOfflineComputeProfile(data []byte) (HostProfile, error) {
 	f, err := ParseHostProfile(data)
-	if err != nil || !f.ComputeValid || !f.Compute || !f.CommValid {
+	if err != nil || !f.ComputeValid {
 		return HostProfile{}, ErrDenied
 	}
 	lines := scanFeatureLines(string(data))
-	if lines.compute.count != 1 || strings.TrimSpace(lines.compute.value) != "task" ||
+	if lines.compute.count > 1 || lines.compute.count == 1 && !oneOfCommandWords(strings.TrimSpace(lines.compute.value), "task", "off") ||
 		lines.stations.count > 1 || lines.stations.count == 1 && strings.TrimSpace(lines.stations.value) != strconv.Itoa(f.MaxStations) {
 		return HostProfile{}, ErrDenied
 	}
@@ -47,6 +68,52 @@ func (c *offlineControl) policyInputs(rec Record) (map[string][]byte, error) {
 	return files, nil
 }
 
+func (c *offlineControl) samePolicyInputs(rec Record, before map[string][]byte) bool {
+	state, err := offlineRead(c.stateDir, "state.json", 512<<10)
+	if err != nil || !bytes.Equal(c.state.data, state.data) {
+		return false
+	}
+	limits, err := offlineOptional(c.root, "etc/workspace-mgr", "limits.conf", ManagedReadLimit)
+	if err != nil || string(limits) != c.limits || !offlineMutable(c.root) {
+		return false
+	}
+	current, err := c.policyInputs(rec)
+	return err == nil && maps.EqualFunc(before, current, bytes.Equal)
+}
+
+// Orphaned telemetry cannot establish a registration. As in the station
+// importer, reject a stale slot instead of detaching it from its owner.
+func (s *stationSet) seenFilesConsistent(dir *os.Root) bool {
+	for i, name := range []string{"seen.json", "seen-2.json", "seen-3.json"} {
+		if _, paired := s.rows[i+1]; !paired {
+			if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Load only validated documents into the command-local manager. A pending
+// installation write needs the original replay state, not an inferred grant.
+func (c *offlineControl) loadPolicyInputs(id string, profile HostProfile, files map[string][]byte) (*stationSet, error) {
+	c.manager.profile = profile
+	if len(files) == 1 && files[stationsPolicy] != nil {
+		// compute.set_tiers can precede the first registration. Validate a
+		// previous standalone policy without creating any station files.
+		files = maps.Clone(files)
+		files[stationsRegistry] = (StationState{mode: "single"}).Registry()
+	}
+	if c.manager.LoadNativeStations(id, files) != nil {
+		return nil, ErrInvalid
+	}
+	s := &c.manager.records[id].stations
+	if s.retry != nil {
+		return nil, ErrDenied
+	}
+	return s, nil
+}
+
 func (c *offlineControl) setTaskPolicy(rec Record, raw []byte) (ComputeSettings, error) {
 	const step = "本地算力站"
 	var empty ComputeSettings
@@ -55,21 +122,13 @@ func (c *offlineControl) setTaskPolicy(rec Record, raw []byte) (ComputeSettings,
 	if err != nil {
 		return empty, &SetupError{3, step, "离线目录只支持明确的固定任务上限"}
 	}
-	// Never use the manager's demo defaults to authorize a copied installation.
-	c.manager.profile = profile
 	before, err := c.policyInputs(rec)
 	if err != nil {
 		return empty, failed
 	}
-	check := before
-	if len(before) == 1 && before[stationsPolicy] != nil {
-		// compute.set_tiers can precede the first registration. Validate a
-		// previous standalone policy without creating any station files.
-		check = maps.Clone(before)
-		check[stationsRegistry] = (StationState{mode: "single"}).Registry()
-	}
 	conflict := &SetupError{3, step, "离线算力站设置不一致或上限尚未同步"}
-	if c.manager.LoadNativeStations(rec.ID, check) != nil || c.manager.HostRefreshPending() {
+	s, err := c.loadPolicyInputs(rec.ID, profile, before)
+	if err != nil {
 		return empty, conflict
 	}
 	settings, err := c.manager.SetComputeTiers(rec.ID, raw)
@@ -81,16 +140,7 @@ func (c *offlineControl) setTaskPolicy(rec Record, raw []byte) (ComputeSettings,
 	}
 	// Recheck the input files and the two backup markers while holding the
 	// offline writer lock. Replace only policy.json, including on a retry.
-	state, err := offlineRead(c.stateDir, "state.json", 512<<10)
-	if err != nil || !bytes.Equal(c.state.data, state.data) {
-		return empty, failed
-	}
-	limits, err := offlineOptional(c.root, "etc/workspace-mgr", "limits.conf", ManagedReadLimit)
-	if err != nil || string(limits) != c.limits || !offlineMutable(c.root) {
-		return empty, failed
-	}
-	current, err := c.policyInputs(rec)
-	if err != nil || !maps.EqualFunc(before, current, bytes.Equal) {
+	if !c.samePolicyInputs(rec, before) {
 		return empty, failed
 	}
 	dir, err := offlineDir(c.root, "var/lib/workspace-compute/"+rec.ID, true)
@@ -98,14 +148,8 @@ func (c *offlineControl) setTaskPolicy(rec Record, raw []byte) (ComputeSettings,
 		return empty, failed
 	}
 	defer dir.Close()
-	// Orphaned telemetry cannot establish a registration. As in the station
-	// importer, reject a stale slot instead of detaching it from its owner.
-	for i, name := range []string{"seen.json", "seen-2.json", "seen-3.json"} {
-		if _, paired := c.manager.records[rec.ID].stations.rows[i+1]; !paired {
-			if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
-				return empty, conflict
-			}
-		}
+	if !s.seenFilesConsistent(dir) {
+		return empty, conflict
 	}
 	saved, err := offlineRead(dir, "policy.json", 32<<10)
 	old := before[stationsPolicy]

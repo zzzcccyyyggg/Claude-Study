@@ -48,7 +48,7 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 | 命令 | 依据与行为 |
 | --- | --- |
 | `set-contacts ws02` | `contacts.py`、`state.py:710`、`role.py`。标准输入最多 16384 字节。校验私聊和群聊，并按 `limits.conf` 保留未安装功能的原名单。保存后同步 `contacts.json`、`target-home` 和 `off`，保留 `mode.json`。 |
-| `fw-compat` | `compat.py:247–259`、`role.py:123–154`、`features.py:25–40`。离线仅复原通信名单文件刷新，按编号处理已有控制目录。无编号参数，无请求体。 |
+| `fw-compat` | `compat.py:185–206,236–259`、`role.py:123–154`、`features.py:25–40`。按编号刷新通信名单和[已有的固定任务策略与站点清单](WORKSPACE-COMPUTE-LIMITS.md)。无编号参数，无请求体。 |
 | `set-component ws01 desktop\|rdp\|files on` | [components.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/components.py#L59) 中停止和失败状态只保存选择的分支。`applied` 固定为 `false`，不执行单元操作。 |
 | `compute set ws01` | [compute.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/compute.py#L816) 的固定任务授权。标准输入最多 4096 字节，写入 `policy.json`。 |
 | `set-component ws02 wxbridge on\|off` | `components.py`、`state.py:851`。只接受运行、停止或失败的通信区。`off` 文件存在表示关闭。`applied` 表示控制文件落盘完成。 |
@@ -75,7 +75,7 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 
 - `desktop` 和 `rdp` 需要 `setupVersion ≥ 1`，打开远程桌面前要先选中桌面。`files` 独立。成功返回 `on=true`、`applied=false`。关闭组件或在运行状态改变这三项需要实际操作服务，因此当前目录入口拒绝。微信桥有自己独立的控制文件。
 - [策略写入](../workspace/offline_task_policy.go)只允许 `[]` 或 `["task"]`。启用或清空不会创建站点、写入密钥、改变已有备注、配对期限、首选站号或伪造在线状态。主机上限不明确、输入无效、旧清单冲突、索引已存在、读入过程中清单或上限变化时拒绝写入。
-- 原版可以先有授权文件，再配对电脑。[首次导入](../cmd/station/zones_host_policy.go)仅给普通、无索引且没有其他站点记录的独立策略补一份内存空登记表。源目录不变。已有索引、历史和角色模板沿用原校验，不猜测缺失站点或配对。
+- 原版可以先有授权文件，再配对电脑。[首次导入](../cmd/station/zones_host_policy.go)仅给普通、无索引且没有其他站点记录的独立策略补一份内存空登记表。源目录不变。首次导入必须明确声明任务上限。如果已明确关闭，策略里的两份权限列表必须同时为空。已有索引、历史和角色模板沿用原校验，不猜测缺失站点或配对。
 - [组件对照](../scripts/workspace_component_compare.py)共 9 组原版输入，保存 5 次、拒绝 4 次。另测 3 个关闭请求和 2 次索引保护，往返文件数为 4 → 19 → 19 → 19。[策略对照](../scripts/workspace_task_policy_compare.py)共 15 组输入，5 次写入与归档函数的文件字节一致，10 次拒绝。另测 5 次索引保护。三轮独立策略往返各 5 → 20 → 20，二号站已有登记的两轮各 9 → 21 → 21。
 
 ```powershell
@@ -117,6 +117,8 @@ python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json
 
 ## 功能变更后刷新通信名单
 
+如果副本还含固定任务策略，同一次刷新还会按 `limits.conf` 裁剪权限并更新已有的站点清单。此时 `scope` 为 `offline-contact-and-compute-files-only`，另按发生改动的工作区计 `computeLimits`。详见[关闭、恢复和失败重试的 8 轮原版对照](WORKSPACE-COMPUTE-LIMITS.md)。下面的例子只含通信名单。
+
 `station` 导入时会用当前 `limits.conf` 核对已有控制文件。示例关闭群聊后，旧 `contacts.json` 仍含群成员，直接导入会失败。第一次运行 `fw-compat` 会将 `etc/workspace-mgr/wxbridge/ws02/contacts.json` 改成仅含私聊名单和 `"group": false` 的文件。第二次运行检测到字节相同，保留原文件。两次返回的 `data` 如下。
 
 ```jsonl
@@ -124,8 +126,8 @@ python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json
 {"scope":"offline-contact-files-only"}
 ```
 
-- `commControl` 只在有改动时出现，值为已写入的通信区数量。`scope` 和可选的 `failed` 是离线入口补充的说明。原版定时任务还处理主机配置，这里只手动运行一次名单刷新，不启动定时器、网络或防火墙命令，也不重启微信桥。
-- 刷新以清单里保存的联系人和群成员为准。恢复 `COMM=private,group` 后再执行一次，之前隐藏的群名单重新生效。`COMM=group` 会隐藏私聊，`COMM=off` 或重复、无效的 `COMM` 配置会同时隐藏两类名单。`state.json`、`mode.json`、`off`、`target-home` 和其他文件都保持原样。
+- `commControl` 只在有改动时出现，值为已写入的通信区数量。`scope` 和可选的 `failed` 是离线入口补充的说明。原版定时任务还处理主机配置，这里手动刷新名单和已有的[任务上限](WORKSPACE-COMPUTE-LIMITS.md)，不启动定时器、网络或防火墙命令，也不重启微信桥。
+- 刷新以清单里保存的联系人和群成员为准。恢复 `COMM=private,group` 后再执行一次，之前隐藏的群名单重新生效。`COMM=group` 会隐藏私聊，`COMM=off` 或重复、无效的 `COMM` 配置会同时隐藏两类名单。`state.json`、`mode.json`、`off`、`target-home` 和其他通信区文件都保持原样。
 - 缺少控制目录时跳过。已有目录缺少名单时补写该文件。正在拆除的 `destroying` 区仍有目录就刷新，已拆除的 `destroyed` 区跳过。新文件沿用离线副本的私有写入方式，已有文件替换时保留原权限。
 - 单个区域无法安全读写时，其他区域继续处理。即使返回 `ok: true`，也应检查 `data.failed`。例如 `"failed":["ws02"]` 表示该区的名单没有完成刷新。修复占用或链接后重试即可。若 `set-contacts` 已保存新选择但同步失败，这一步能补写名单。其他控制文件若也缺失，应重试原命令。
 
@@ -163,3 +165,5 @@ python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json
 v0.1.65 在 2027-01-02 复测同一版本的原版模块。客机无网卡，UID 为 1000。`workspace-ctl` 57 次和 `station` 6 次均完成。新增的 11 次 `status wsNN` 查询后，含 29 个文件的目录通过索引复导入。停用不可信内存样本的四种情形和五个 Go 测试均通过，六轮刷新写入 `[2,1,3,3,3,0]`。完整流程导入 7 个文件、导出 29 个文件，筛选流程分别为 5 个和 25 个。路由顺序为 `ws02 → ws01`。路径拒绝、心跳过滤、同步重试、回滚再提交和明文对照均通过。客机与 QEMU 均正常退出。
 
 v0.1.66 保留上述 57 次和 6 次调用，新增 15 次控制器调用及 3 次站端导入导出。额外的副本先拒绝单独开启远程桌面，再依次保存三个开关，按启用、清空、再启用的顺序核对授权。归档前后文件数为 5 → 20 → 20，始终没有已配对电脑。14 个顶层工作区测试和其中 6 个链接子例均实跑，无跳过。
+
+v0.1.67 在无网 Linux 客机完成 80 次 `workspace-ctl`、15 次 `station` 及 19 个工作区顶层测试，包含 8 个链接子例。新增的[任务上限刷新](WORKSPACE-COMPUTE-LIMITS.md)在未配对副本中先关闭，再重新启用，分别重复运行一次。四次改动计数为 `[1,0,1,0]`。两轮均检查初次导入、带索引的导出与复导入。没有新增配对或恢复旧授权。

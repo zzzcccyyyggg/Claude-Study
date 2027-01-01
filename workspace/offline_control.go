@@ -157,7 +157,8 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	features := ParseHostFeatures(ctl.limits)
 	comm := Features{features.Comm.Comm, features.Comm.Private, features.Comm.Group}
 	if cmd.Name == "fw-compat" {
-		return ctl.refreshCommControl(comm), nil
+		ctl.now = clock().UTC()
+		return ctl.refreshOfflineFiles(comm), nil
 	}
 	m.SetFeatures(comm)
 	if err := offlinePrecondition(cmd, rec, features); err != nil {

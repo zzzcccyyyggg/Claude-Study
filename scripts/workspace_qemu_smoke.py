@@ -45,7 +45,7 @@ from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestOfflineRoot(RecordStatus|Component|TaskPolicy)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestOfflineRoot(RecordStatus|Component|TaskPolicy|ComputeLimits)"]
 
 def check(condition, reason):
     if not condition:
@@ -642,6 +642,41 @@ def component_and_policy():
     check(files[1] == files[2] and snapshot(exported) == index, "edited indexed backup")
     return dict(files=files, components=record["components"], paired=False, indexed=True)
 
+def task_limits():
+    # Continue the same unpaired, task-enabled plain copy. Neither an
+    # administrative shutdown nor starting it again may invent a pairing.
+    source = Path("/tmp/task-copy")
+    policy = "var/lib/workspace-compute/ws01/policy.json"
+    expected = "offline-contact-and-compute-files-only"
+    counts = []
+    paths = {}
+    for name, maximum in (("off", 1), ("task", 3)):
+        write(source / LIMITS, f"COMM=private,group\nCOMPUTE={name}\nCOMPUTE_STATIONS={maximum}\n")
+        for count in (1, 0):
+            old = (source / policy).stat()
+            outcome = ctl("fw-compat", root=source)
+            check(outcome["scope"] == expected and outcome.get("computeLimits", 0) == count
+                  and not outcome.get("failed"), ("compute refresh", outcome))
+            counts.append(count)
+            if not count:
+                new = (source / policy).stat()
+                check((old.st_ino, old.st_mtime_ns) == (new.st_ino, new.st_mtime_ns), "unchanged policy rewritten")
+        server = ["task"] if name == "task" else []
+        wanted = dict(server=server, set=[])
+        check(load(source / policy) == wanted, "old grant restored")
+        check(not (source / REGISTRY).exists() and not (source / RUNTIME).exists(), "created a registration")
+        store, exported = Path("/tmp/limits-" + name), Path("/tmp/limits-reopened-" + name)
+        files = [station("import", source, store), station("export", store, exported)]
+        check(load(exported / policy) == wanted and not (source / REGISTRY).exists(), "import changed source")
+        view = ctl("compute", "status", "ws01", root=exported)
+        check(view["maxStations"] == maximum and view["server"] == server and not view["set"]
+              and not view["paired"] and not view["online"], ("restored grant", view))
+        ctl("fw-compat", root=exported, expected=3)
+        files.append(station("import", exported, Path("/tmp/limits-again-" + name)))
+        check(files[1] == files[2], "failed to reopen indexed backup")
+        paths[name] = files
+    return dict(counts=counts, files=paths, restored_grant=False)
+
 def run_record_tests():
     home = Path("/tmp/status-go")
     work = home / "workspace"
@@ -663,7 +698,8 @@ def run_record_tests():
     for family, cases in [
             ("Component", ["Selection", "Preconditions", "WriteGuards"]),
             ("TaskPolicy", ["Standalone", "Paired", "RefusesUnsupported", "RefusesConflicts",
-                            "DetectsReplacement", "Links"])]:
+                            "DetectsReplacement", "Links"]),
+            ("ComputeLimits", ["DisableReenable", "MixedFailuresAndRetry", "StrictProfiles", "Rollback", "Guards"])]:
         names.extend("TestOfflineRoot" + family + case for case in cases)
         links.extend(names[-1] + "/" + kind for kind in ("hard-link", "symlink"))
     check(p.returncode == 0 and not skipped and text.rstrip().endswith("PASS")
@@ -682,12 +718,14 @@ baseline = dict(COUNTS)
 records = record_status()
 check(COUNTS == {"workspace-ctl":57, "station":6}, ("changed record coverage", COUNTS))
 choices = component_and_policy()
+check(COUNTS == {"workspace-ctl":72, "station":9}, ("changed choice coverage", COUNTS))
+limits = task_limits()
 go_tests = run_record_tests()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
       import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
       rejected=rejections, rollback_units=restored, compute_history=station_history,
-      baseline=baseline, record_status=records, record_tests=go_tests, component_policy=choices,
+      baseline=baseline, record_status=records, record_tests=go_tests, component_policy=choices, compute_limits=limits,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -719,10 +757,12 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 14 and not result["record_tests"]["skipped"]
-                 and len(result["record_tests"]["links"]) == 6
+                 and result["record_tests"]["passed"] >= 19 and not result["record_tests"]["skipped"]
+                 and len(result["record_tests"]["links"]) == 8
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
-                 and result["checks"] == {"workspace-ctl":72, "station":9}) else 1
+                 and result["compute_limits"]["counts"] == [1, 0, 1, 0]
+                 and not result["compute_limits"]["restored_grant"]
+                 and result["checks"] == {"workspace-ctl":80, "station":15}) else 1
 
 
 if __name__ == "__main__":

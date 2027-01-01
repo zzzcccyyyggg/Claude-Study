@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.66-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.66.md)和[复测记录](docs/VALIDATION-0.1.66.md)。
+当前基线为 **v0.1.67-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.67.md)和[复测记录](docs/VALIDATION-0.1.67.md)。
 
 下面的清单只记录尚未完成或尚未实机证明的事项。离线单测、合成联调和断网客机验收已经通过的内容不再重复列为待办。实机检查只用专用测试账号、测试数据和可重置设备。
 
@@ -25,17 +25,24 @@
 
 ## 下一轮离线对照
 
-- [ ] 隔离区 `fw-compat` 还缺任务上限变动后的已有策略与发布清单刷新。核对撤权、恢复时不自动加权、多区回滚、索引保护和重复执行。
-- [ ] 对照原版派发器，验证答复清理后只在原文出现的附件、正文排队与进度提示的失败处理，以及私聊模型提示待发时的普通导出。保留群聊禁发文件、撤权和旧会话回放。
-- [ ] 首次项目扫描、上传前本地摘要计算和最终源文件复核可能使控制连接空闲超过五分钟。验证下一条请求发送前能否沿原路径恢复，保留取消和超时，避免重复提交。
-- [ ] 未送达存档的同名冲突已覆盖，仍需区分中途写入失败和断电恢复。旧导出一旦丢失正文类型，不能单凭文字猜测其原有类型。
-
+- [ ] 核对现有公开槽位和管理清单的模式、备注冲突。复测上次公开写入失败后，`fw-compat` 能否在不增删配对、不改变期限的前提下补发。
+- [ ] 核对普通副本中资源预留与功能上限同写一份 `limits.conf` 的解析和往返。保留原始资源选择，继续拒绝相互矛盾的设置。
+- [ ] 核对群等待提示发送给主控后，普通通信区与普通整机导出能否同时保留两端归属。撤销群成员或更换主控后不能交付给新收件人。旧导出一旦丢失归属，不能按文字推断。
+- [ ] 核对普通上传续传记录的类别和块区间，区分旧版空列表、其他用途的记录和损坏的区间。防止客户端跳过仍需重新传输的数据。
+- [ ] 将通信区写入中断、会话提交期间进程中断和真实断电分开验收。已验证同名文件拒绝、7 字节限制下的部分写入和历史回退。仍需专用环境复核实际磁盘耗尽与掉电。
 
 ## 代理生命周期补充
 
 已验证 `StartProxyHTTP` 的本地监听、超时、请求头限制与关闭，`proxyListener` 的槽位归还和空闲回收，以及 `ProxyStream` 的注入式转发。原始 `CONNECT` 从 `RequestURI` 读取目标，普通 HTTP 允许查询串并拒绝用户信息、不透明 URL 和片段。仍需验证真实授权、撤权后活动连接关闭次序、槽位容量及上游取消来源。见[目标解析](docs/VM-PROXY-TARGET.md)和[代理审计](docs/VM-AGENT-PROXY-AUDIT.md)。
 
 ## 已完成的离线基线
+
+- [x] [任务上限刷新](docs/WORKSPACE-COMPUTE-LIMITS.md)对照八轮刷新。撤权后重新开启不自动恢复权限，未配对副本可在明确关闭且无授权时导入。
+- [x] [答复与附件](docs/WECHAT-ANSWER.md)对照 8 组原版输入。第 83 组把二号站的表格经复核后迁移，错聊、撤权及重复确认都不能代替原私聊确认。[归档故障](docs/WECHAT-ARCHIVE-COLLISION.md)另验写入一半失败和重开。
+- [x] [长扫描](docs/PC-TRANSFER.md#长传输和下一条请求)覆盖首次检查、上传前摘要和提交前复核。[同步计划](docs/PC-SYNC.md#计划页的省略值与空值)区分省略字段与显式空值，计划出错不上传或提交。
+- [x] [设置页的 18 条路径](docs/STATION-UI-PARITY.md)逐一列明原版依据、回放情况及实机缺口。另验证桌面层状态和两次连接之间的模拟确认不能混用。
+- [x] [统一复测](docs/OFFLINE-LAB.md)把 12 组无网 Linux 客机实验汇总成 JSON，单列选中项、失败、跳过和同名程序摘要冲突。
+
 
 - [x] [组件选择与固定任务授权](docs/ISOLATION-PARITY.md#停机组件和固定任务授权)核对停机保存、先授权后配对、清空权限和导出复读。不会启动服务或生成配对。
 - [x] [微信存档同名冲突](docs/WECHAT-ARCHIVE-COLLISION.md)把 8 组原版写入异常与站端配对，另测保存失败后的重开和豁免记录。
@@ -140,7 +147,7 @@
 - [ ] **H4　持续文件权限**　离线安装目录现支持 `-offline-host-repair`，会在文件字节和目录结构未变时恢复属主、模式与 POSIX ACL，拒绝新文件、链接和内容漂移。仍需在一次性测试主机验证[文件服务](docs/FILES.md)的真实只读挂载、授权更新、撤权、重启、移入文件、默认权限为 0600 的新文件、挂载失效和其他用户不可读边界。
 - [ ] **W2　桌面长时间运行**　在不同缩放、字体和主题下验证[气泡识别](docs/BUBBLES.md)、滚动、通知、前后台切换、人工接管与进程锁。离线 `Watch` 已拒绝旧代际回调，`DesktopLease` 已覆盖 owner、PID、启动代际和旧退出通知，`AcquireDesktopProcessLock` 已覆盖 Unix/Windows 的 OS 句柄锁，`DesktopSupervisor` 已把三者组合为可调用的适配器边界，非空事件编号已拒绝控制字符、非法 UTF-8 和敏感标签。仍需在真实桌面验证锁句柄与 watcher 的接线、退出通知、崩溃恢复和长时间运行，重启后旧消息不再提交，漏识别或重名时允许人工复核。`Cycle`、`Watch` 和人工模式只有离线状态机证据，实机缺口见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)。
 - [ ] **W3　附件与待发回执**　核对[收发保护](docs/FILEGUARD.md)、不完整下载、重名、复杂文档及压缩包的内容检查范围。覆盖分段回复、桌面发送失败和送达未知，恢复后不会向错误会话发送或重复发送。离线已覆盖保护、`pending`、`unsure`、一次性领取和未知状态保留，真实下载、客户端回执和复杂文档仍缺，详见[微信通信区审计](docs/WECHAT-BOUNDARY-AUDIT.md)。
-- [ ] **S2　内置虚拟机与桌面**　将[设置页的 18 条路径](docs/COVERAGE.md#18-条设置页路径)逐一标记为实测、回放或缺失。`station.VirshVMRunner` 现在提供显式注入的 Linux `virsh` 状态、启动、关机、强制停止和可取消轮询边界，`station.BuildQEMUCommand` 还把一次性无网络 QEMU 客机的固件、kernel、initramfs、串口回执和资源参数固定化，`WaitStopped` 遇到 paused/crashed guest 会立即失败，`station.Power` 提供可选 `SetVMLifecycle`、`EnsureContext`、`StopContext`、`ExpireIdleContext`、`SetRegionContext`、`ManualContext` 和 `SyncVMContext` 接线，`VMUI.HandleContext` 会把桌面开关机和连接变更的停机操作传给该接线，只接受固定虚拟机名称和参数，不会由默认面板调用。仍需实测镜像导入、校验、开关机、调内存、查看桌面、忙碌取消、重置和更新失败回退，详见[VM 生命周期接线](docs/VM-LIFECYCLE-RUNNER.md)。
+- [ ] **S2　内置虚拟机与桌面**　[设置页的 18 条路径](docs/STATION-UI-PARITY.md)已完成离线分类，下一步核对各项是否实际改变虚拟机和磁盘状态。`station.VirshVMRunner` 现在提供显式注入的 Linux `virsh` 状态、启动、关机、强制停止和可取消轮询边界，`station.BuildQEMUCommand` 还把一次性无网络 QEMU 客机的固件、kernel、initramfs、串口回执和资源参数固定化，`WaitStopped` 遇到 paused/crashed guest 会立即失败，`station.Power` 提供可选 `SetVMLifecycle`、`EnsureContext`、`StopContext`、`ExpireIdleContext`、`SetRegionContext`、`ManualContext` 和 `SyncVMContext` 接线，`VMUI.HandleContext` 会把桌面开关机和连接变更的停机操作传给该接线，只接受固定虚拟机名称和参数，不会由默认面板调用。仍需实测镜像导入、校验、开关机、调内存、查看桌面、忙碌取消、重置和更新失败回退，详见[VM 生命周期接线](docs/VM-LIFECYCLE-RUNNER.md)。
 - [ ] **S3　大文件与跨会话续传**　[本机 8 GiB 往返](docs/PC-TRANSFER.md)已验证上传、提交回执丢失、下载和最终校验时的进程中断。还需用独立主机验证跨机传输、断电、计算阶段中断、任务去重和交付确认。微信附件有[独立的会话限额](docs/STATION-CHUNKS.md)，整套验收应分开记录大文件与消息回执。
 - [ ] **S6　算力站现场接线**　[五进程客机](docs/PC-AGENT-LAB.md)已实际跑过分离 UID、身份清单、`stream.pc`、锁与重连。仍需在独立安装的主机核对 systemd 生命周期、单次 SSH 配对、长期登记、跨机撤权、真实 DNS、出口授权和端口监听。客机用本地 Unix 套接字及合成身份，不能证明真实站点已配对。
 - [ ] **E2　旧档与升级恢复**　旧目录缺少请求与答复的关联编号时，写入答复后、移除请求前中断仍可能重复收取。[只读复核](docs/ASSISTANT-REVIEW.md)已能标出八对合成中断记录，不会自动合并。仍需取得独立的收取与投递凭据，验证有凭据时的定向恢复、没有凭据时的人工处理和回退。参见[重启恢复](docs/WECHAT-PARITY.md)。用[普通目录和含历史备份](docs/HOST-FILES.md)分别检查停机积压、已发一部分、未取件和结果未知。验证旧档可读、混档被拒、回退保留原内容。当前送达不确定时先保留含历史备份。

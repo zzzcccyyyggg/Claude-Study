@@ -25,21 +25,37 @@ def check(value, message):
         raise ValueError(message)
 
 
-def source_case(item, group):
+def source_case(item, group, *, short_write=False):
     trace, problems = [], []
 
     def save(name, *, data):
         check(name == "sendq.json" and len(data) <= 1, "unexpected outbox update")
         trace.append("notice" if data else "removed")
 
+    fragments = []
+
+    def short_file(fd, kind, encoding):
+        check(fd == 11 and kind == "w" and encoding == "utf-8", "unexpected source file mode")
+
+        def write(text):
+            raw = text.encode("utf-8")
+            check(text == item["text"] and len(raw) > 7, "bad short-write input")
+            fragments.append(raw[:7])
+            trace.append("short")
+            raise OSError("synthetic file size limit")
+
+        return nullcontext(SimpleNamespace(write=write))
+
     def occupied(path, flags, mode):
         check(path == ("unsent", "20231114-221320-abcdef.txt") and flags == 15 and mode == 0o600,
               "unexpected non-exclusive write")
+        if short_write:
+            return 11
         trace.append("collision")
         raise FileExistsError("synthetic exclusive open")
 
     # No filesystem, clock, random ID generator or UI is exposed to the source.
-    fake_os = SimpleNamespace(open=occupied, O_WRONLY=1, O_CREAT=2, O_EXCL=4, O_NOFOLLOW=8)
+    fake_os = SimpleNamespace(open=occupied, fdopen=short_file, O_WRONLY=1, O_CREAT=2, O_EXCL=4, O_NOFOLLOW=8)
     clock = SimpleNamespace(strftime=lambda fmt, t: "20231114-221320", localtime=lambda now: now)
     uuid = SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="888888000001"))
     archive = extract("store.py", "write_text", "", owner="Store", os=fake_os)
@@ -65,22 +81,29 @@ def source_case(item, group):
     check(queue.items == [item] and not trace and not problems, "premature first failure")
     rule._send_failed(bridge, item, "switch")
     plain = item.get("kind") not in ("ack", "notice")
-    check(trace == (["removed", "collision", "notice"] if plain else ["removed"]), "wrong source ordering")
+    fault = "short" if short_write else "collision"
+    check(trace == (["removed", fault, "notice"] if plain else ["removed"]), "wrong source ordering")
+    check(fragments == ([item["text"].encode("utf-8")[:7]] if short_write and plain else []),
+          "unexpected source fragment")
     check(len(queue.items) == int(plain) and all(n["kind"] == "notice" for n in queue.items), "wrong source queue")
     notices = [dict(to=n["to"], text=n["text"]) for n in queue.items]
-    return dict(item=item, attempted="collision" in trace, problems=problems, unsent=0, notices=notices)
+    return dict(item=item, attempted=fault in trace, problems=problems, unsent=0, notices=notices)
 
 
-def exercise(go="go"):
+def expected_failures(*, short_write=False):
     expected = {}
     for group in (False, True):
-        for kind in ("", "answer", "notice", "ack"):
+        for kind in (("", "answer") if short_write else ("", "answer", "notice", "ack")):
             item = dict(id="abcdef123456", target="codex", to="合成组" if group else "乙方",
                         text="甲：核对完毕" if group else "[codex] 核对完毕")
             if kind:
                 item["kind"] = kind
-            expected[f"group={str(group).lower()}/kind={kind}"] = source_case(item, group)
+            expected[f"group={str(group).lower()}/kind={kind}"] = source_case(item, group, short_write=short_write)
+    return expected
 
+
+def exercise(go="go"):
+    expected = expected_failures()
     env = dict(os.environ)
     for name in ("GOOS", "GOARCH"):
         env.pop(name, None)

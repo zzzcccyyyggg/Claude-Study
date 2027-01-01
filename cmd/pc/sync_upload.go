@@ -48,6 +48,7 @@ func (b syncBlob) sendLarge(c *client, reserve func() (syncPutReply, error)) err
 	if err != nil {
 		return err
 	}
+	c.afterLocalRead("sync.put")
 	grant, err := reserve()
 	if err != nil {
 		return err

@@ -6,18 +6,34 @@ import (
 	"os"
 )
 
-// Only the contact-file pass of compat._refresh_comm_control is available
-// on an offline copy. Report failed IDs so a caller can repair and retry
-// without exposing file paths or the names on any contact list.
+// File-only subset of compat.run. Report IDs for repair and retry without
+// exposing paths, station details or the names on any contact list.
 type offlineRefreshResult struct {
-	Scope       string   `json:"scope"`
-	CommControl int      `json:"commControl,omitempty"`
-	Failed      []string `json:"failed,omitempty"`
+	Scope         string   `json:"scope"`
+	CommControl   int      `json:"commControl,omitempty"`
+	ComputeLimits int      `json:"computeLimits,omitempty"`
+	Failed        []string `json:"failed,omitempty"`
 }
 
-func (c *offlineControl) refreshCommControl(features Features) offlineRefreshResult {
+func (c *offlineControl) refreshOfflineFiles(features Features) offlineRefreshResult {
 	result := offlineRefreshResult{Scope: "offline-contact-files-only"}
+	profile, profileErr := parseOfflineComputeProfile([]byte(c.limits))
 	for _, rec := range c.manager.List() {
+		if rec.Role == Work {
+			if rec.State == "destroying" || rec.State == "destroyed" {
+				continue
+			}
+			found, changed, err := c.refreshTaskLimits(rec, profile, profileErr)
+			if found || err != nil {
+				result.Scope = "offline-contact-and-compute-files-only"
+			}
+			if err != nil {
+				result.Failed = append(result.Failed, rec.ID)
+			} else if changed {
+				result.ComputeLimits++
+			}
+			continue
+		}
 		// The original also refreshes a destroying workspace if its
 		// control directory still exists. Do not recreate that directory.
 		if rec.Role != Comm || rec.State == "destroyed" || (len(rec.Contacts) == 0 && rec.Contact == "") {

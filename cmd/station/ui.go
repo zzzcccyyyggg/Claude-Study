@@ -45,6 +45,7 @@ type operatorPanel struct {
 	archive     []byte
 	update      station.UpdatePanel
 	pairing     station.PairPanel
+	reconnect   *operatorReconnect
 	closeDisk   func()
 }
 
@@ -105,11 +106,14 @@ func (p *operatorPanel) reconcile(ctx context.Context, now time.Time, restart bo
 }
 func (p *operatorPanel) call(ctx context.Context, now time.Time, q operatorRequest) (operatorReply, error) {
 	var r station.VMUIReply
+	previous := p.view.ConnectionEpoch()
 	route, _, _ := strings.Cut(q.Path, "?")
 	if route != "/api/pair" && route != "/api/vm/import-package" {
 		route = q.Path
 	}
 	switch route {
+	case "connection.request", "connection.confirm":
+		return p.connectionFixture(ctx, now, q), nil
 	case "pair.request", "pair.result", "pair.timeout":
 		if q.Method != "FIXTURE" || q.Binary != nil || q.ContentType != "" ||
 			(route == "pair.request" && q.Body != nil) || (route != "pair.request" && q.Sample != "") {
@@ -163,6 +167,9 @@ func (p *operatorPanel) call(ctx context.Context, now time.Time, q operatorReque
 		r = p.guest.HandleToolsUI(ctx, q.Method, q.Path, q.Body)
 	default:
 		r = p.maintenance.Handle(now, p.view, q.Method, q.Path, q.Body)
+	}
+	if previous != p.view.ConnectionEpoch() {
+		p.replayTransition(q, r)
 	}
 	if r.Status == 200 && q.Path == "/api/vm/clear" {
 		if e := p.replaceDisk(false); e != nil {
@@ -239,7 +246,8 @@ func platformSession(ctx context.Context, r io.Reader, w io.Writer, mac bool) er
 		}
 		raw := bytes.TrimSpace(in.Bytes())
 		var q operatorRequest
-		if len(raw) > 8192 || station.DecodeStrict(raw, &q) != nil || q.Method == "" || q.Path == "" || len(q.Path) > 128 {
+		if len(raw) > 8192 || station.DecodeStrict(raw, &q) != nil || q.Method == "" || q.Path == "" || len(q.Path) > 128 ||
+			!validConnectionEnvelope(raw, q.Path) {
 			if e := enc.Encode(operatorReply{Status: 400, Body: "请求格式不正确"}); e != nil {
 				return e
 			}

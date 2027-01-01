@@ -170,10 +170,17 @@ func (z *zoneSession) completed(t *zoneTurn, answered bool) {
 	d := &z.dispatch
 	t.dispatch.completed = d.next()
 	t.legacyReply = z.legacyReply
+	var mentionSource string
 	if answered {
-		z.archiveReply(t)
+		original, withheld := t.terminal.ConsumeArchiveSource()
+		z.archiveReply(t, original, withheld)
+		if !z.legacyV37 && !withheld && !t.withheld {
+			// Only the text shown in chat loses the generated-image block.
+			// The dispatcher passes the original to the file hook once.
+			mentionSource = original
+		}
 	}
-	z.finishActivity(t, answered)
+	z.finishActivity(t, answered, mentionSource)
 	// A final result supersedes any undelivered early acknowledgment to
 	// this peer and target. Queue and retry notices retain their order.
 	d.notes = slices.DeleteFunc(d.notes, func(n dispatchNote) bool {

@@ -44,9 +44,17 @@ func reserveUnsentName(t *testing.T, z *zoneSession, to string) func(bool) {
 	}
 }
 
+type archiveTestFailure func(*testing.T, *zoneSession, string) func(bool)
+
 func TestNativeArchiveCollision(t *testing.T) {
+	runUnsentFailure(t, reserveUnsentName, "", "answer", "ack", "notice")
+}
+
+// Run identical public observations and persistence checks for each cause.
+// The callback arms the fault after the first retry and validates the result.
+func runUnsentFailure(t *testing.T, prepare archiveTestFailure, kinds ...string) {
 	for _, group := range []bool{false, true} {
-		for _, kind := range []string{"", "answer", "ack", "notice"} {
+		for _, kind := range kinds {
 			item := nativeReply{ID: "abcdef123456", To: "乙方", Text: "[codex] 核对完毕", Target: "codex", Kind: kind}
 			if group {
 				item.To, item.Text = "合成组", "甲：核对完毕"
@@ -56,13 +64,13 @@ func TestNativeArchiveCollision(t *testing.T) {
 				nativeRoot + "sendq.json": nativeJSON([]nativeReply{item}),
 			}
 			name := fmt.Sprintf("group=%t/kind=%s", group, kind)
-			t.Run("live/"+name, func(t *testing.T) { liveArchiveCollision(t, tree, item, group) })
-			t.Run("stored/"+name, func(t *testing.T) { storedArchiveCollision(t, tree, item) })
+			t.Run("live/"+name, func(t *testing.T) { liveArchiveFailure(t, tree, item, group, prepare) })
+			t.Run("stored/"+name, func(t *testing.T) { storedArchiveFailure(t, tree, item, prepare) })
 		}
 	}
 }
 
-func liveArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeReply, group bool) {
+func liveArchiveFailure(t *testing.T, tree wxbridge.BridgeTree, item nativeReply, group bool, prepare archiveTestFailure) {
 	z, err := newZones()
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +86,7 @@ func liveArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeRep
 	if head["to"] != item.To || head["parts"].([]string)[0] != item.Text {
 		t.Fatal("wrong queued reply")
 	}
-	check := reserveUnsentName(t, z, item.To)
+	check := prepare(t, z, item.To)
 	wrong := deliveryObservation(head, 0, wxbridge.ChatEvidence{Title: "其他会话"})
 	expectDrain(g, wrong, "retry", false, 0)
 	check(false)
@@ -120,7 +128,7 @@ func liveArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeRep
 		"problems": status["problems"], "unsent": status["unsent"], "notices": notices}))
 }
 
-func storedArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeReply) {
+func storedArchiveFailure(t *testing.T, tree wxbridge.BridgeTree, item nativeReply, prepare archiveTestFailure) {
 	dir := nativeFresh(t, tree)
 	z := nativeStoreFlow(t, dir).z
 	event := func(q zoneInput, action string) row {
@@ -150,7 +158,7 @@ func storedArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeR
 	peek := zoneInput{Op: "dispatch-peek"}
 	head := event(peek, "notice")
 	wrong := deliveryObservation(head, 0, wxbridge.ChatEvidence{Title: "其他会话"})
-	check := reserveUnsentName(t, z, item.To)
+	check := prepare(t, z, item.To)
 	if r := event(wrong, "drained"); r["status"] != "retry" || r["done"] != false {
 		t.Fatal(r)
 	}
@@ -180,7 +188,7 @@ func storedArchiveCollision(t *testing.T, tree wxbridge.BridgeTree, item nativeR
 	reopen()
 	if plain {
 		// No automatic retry on reopen. Resubmit only the failed synthetic
-		// observation against the same receipt after the collision is gone.
+		// observation against the same receipt after the failure is gone.
 		if !bytes.Equal(before, read()) || z.unsentCount() != 0 || len(z.delivery.problems) != 0 ||
 			!bytes.Equal(nativeJSON(head), nativeJSON(event(peek, "notice"))) {
 			t.Fatal("restart did not restore the first attempt")

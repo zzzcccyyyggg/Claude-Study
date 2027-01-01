@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -211,6 +212,19 @@ func syncCallProject(c *client, base vmproto.ProjectSyncRequest) syncProjectCall
 		timeout := 45 * time.Second
 		if q.Op == "plan" || q.Op == "commit" {
 			timeout = 31 * time.Minute
+		}
+		if q.Op == "plan" {
+			// Preserve omitted versus explicit null fields through validation.
+			var raw json.RawMessage
+			if err := syncRequest(c, "sync.project", q, &raw, timeout, time.Sleep); err != nil {
+				return err
+			}
+			page, err := decodeSyncPlanReply(raw, q.Offset)
+			if err != nil {
+				return err
+			}
+			*out = page
+			return nil
 		}
 		// Never inherit a preceding page's Done flag or item list.
 		var result *vmproto.ProjectSyncResult

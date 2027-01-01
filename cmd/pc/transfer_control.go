@@ -7,12 +7,18 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"wscompute/vmproto"
 )
 
 // The gate expires idle PC control sockets after five minutes. Progress
 // travels on a separate data socket. Leave some headroom for scheduling
 // and for the original reply to reach us before the idle clock starts.
 const transferControlIdle = 4*time.Minute + 30*time.Second
+
+// A confirmed data lane may be followed by any control operation for the
+// same command. A local read only authorizes the specific unsent operation.
+const afterDataLane = "*"
 
 type transferControlDial func(context.Context, string, time.Duration) (*client, error)
 
@@ -28,8 +34,8 @@ type transferControl struct {
 	cancel context.CancelFunc
 	mu     sync.Mutex
 
-	lastReply time.Time
-	completed bool
+	idleSince time.Time
+	readyFor  string
 	deadline  time.Time
 }
 
@@ -43,7 +49,13 @@ func (c *client) watchTransferControl(path string) {
 
 func newTransferControl(conn net.Conn, path string, dial transferControlDial, now func() time.Time) *transferControl {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &transferControl{Conn: conn, route: path, dial: dial, now: now, ctx: ctx, cancel: cancel}
+	return &transferControl{Conn: conn, route: path, dial: dial, now: now, ctx: ctx, cancel: cancel, idleSince: now()}
+}
+
+func (c *client) afterLocalRead(op string) {
+	if p, ok := c.conn.(*transferControl); ok && !p.idleSince.IsZero() {
+		p.readyFor = op
+	}
 }
 
 func (p *transferControl) Close() error {
@@ -55,7 +67,7 @@ func (p *transferControl) Close() error {
 }
 
 func (p *transferControl) due() bool {
-	return p.completed && !p.lastReply.IsZero() && p.now().Sub(p.lastReply) >= transferControlIdle
+	return p.readyFor != "" && !p.idleSince.IsZero() && p.now().Sub(p.idleSince) >= transferControlIdle
 }
 
 // nativeRequest applies its absolute deadline before client.call. An
@@ -69,14 +81,23 @@ func (p *transferControl) SetDeadline(d time.Time) error {
 	return p.Conn.SetDeadline(d)
 }
 
-func (p *transferControl) beforeRequest(c *client) error {
-	if !p.completed {
-		return nil
-	}
+func (p *transferControl) beforeRequest(c *client, kind string, body any) error {
+	ready := p.readyFor
 	renew := p.due()
-	p.completed = false
+	// Only the initial connection or a successful control reply starts an
+	// idle interval. In particular a failed quota probe may be ignored by
+	// precheckRoom but cannot authorize a fresh dial for the following put.
+	p.readyFor, p.idleSince = "", time.Time{}
 	if !renew {
 		return nil
+	}
+	if kind == "sync.project" {
+		q, _ := body.(vmproto.ProjectSyncRequest)
+		kind += "/" + q.Op
+	}
+	if ready != afterDataLane && ready != kind {
+		// SetDeadline may have deferred applying this absolute deadline.
+		return p.Conn.SetDeadline(p.deadline)
 	}
 
 	// Consume the mark exactly once, before assigning the request ID.

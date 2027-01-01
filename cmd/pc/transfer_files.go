@@ -126,6 +126,8 @@ func precheckRoom(c *client, remote string, size int64) error {
 	if size < 256<<20 {
 		return nil
 	}
+	// The local tree walk and openSharedInput have succeeded.
+	c.afterLocalRead("status")
 	var status proto.PcStatus
 	if c.call("status", nil, &status) != nil || status.LimitMB <= 0 || status.UsedMB < 0 ||
 		status.LimitMB > 1<<40 || status.UsedMB > 1<<40 ||
@@ -175,6 +177,7 @@ func putSharedFile(c *client, local, remote string, force bool) (fileReceipt, er
 		hash := sha256.Sum256(data)
 		digest = hex.EncodeToString(hash[:])
 		req := proto.PutReq{Path: remote, Size: n, Force: force, Sha256: digest, Data: data}
+		c.afterLocalRead("put")
 		if reply, err = c.registerUpload(req); err != nil {
 			return result, err
 		}
@@ -189,6 +192,7 @@ func putSharedFile(c *client, local, remote string, force bool) (fileReceipt, er
 		if !sameInput(f, st) {
 			return result, errors.New("本地文件在计算校验期间发生变化")
 		}
+		c.afterLocalRead("put")
 		reply, summary, err = uploadShared(c, f, remote, n, digest, force)
 		if err != nil {
 			return result, err

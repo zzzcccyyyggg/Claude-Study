@@ -126,3 +126,7 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 ```
 
 上述结果限于列出的样本与离线模拟。CLI 使用带本地索引的离线状态目录。`start` 和 `watch` 只模拟一轮看守。图像测试读取生成的像素与指定 OCR 行，未测真实客户端的菜单定位、剪贴板、登录状态或实际送达。
+
+## 原答复、显示正文和最终收件人
+
+[8 组补充对照](WECHAT-ANSWER.md)核对清理过程行前后的附件选择、模型提示和排队或等待消息。单独统计，不并入前面的 124 组。第 83 组实跑[二号站明细迁移](WECHAT-ANSWER.md#第-83-组明细复核)，把文件暂存、收件权限和最终确认连在一起。另在断网 Linux 中复测了[正文写到一半失败](WECHAT-ARCHIVE-COLLISION.md#部分写入失败)。均使用合成数据。

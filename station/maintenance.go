@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,22 @@ func (m *Maintenance) sameDisk(ui *VMUI) bool {
 	h := ui.Power.profile.Host
 	return m.owner == ui.Power && h.HasDisk && m.token != "" && m.displayedID == m.Disk.ID && m.displayedSize == h.DiskBytes
 }
+
+// Both the home page and the VM configuration use desktopLayerStatus.
+// A home refresh must never issue or renew a work-disk confirmation.
+func (m *Maintenance) desktopLayerStatus(ui *VMUI) string {
+	switch {
+	case ui.DesktopBusy:
+		return "preparing"
+	case !m.desktopReady:
+		return "missing"
+	case ui.Power.State() == "running" && ui.Power.manualSeq != m.desktopSeq:
+		return "attached"
+	default:
+		return "ready"
+	}
+}
+
 func (m *Maintenance) View(ui *VMUI) VMConfigView {
 	p := ui.Power
 	v := p.View(ui.Activity)
@@ -125,13 +142,7 @@ func (m *Maintenance) View(ui *VMUI) VMConfigView {
 	v.ImageVersion = m.ImageVersion
 	v.QEMUVersion = m.QEMUVersion
 	v.DesktopVersion = m.DesktopVersion
-	v.DesktopState = "missing"
-	if m.desktopReady {
-		v.DesktopState = "ready"
-		if p.State() == "running" && p.manualSeq != m.desktopSeq {
-			v.DesktopState = "attached"
-		}
-	}
+	v.DesktopState = m.desktopLayerStatus(ui)
 	return v
 }
 
@@ -224,8 +235,20 @@ func (m *Maintenance) HandleContext(ctx context.Context, now time.Time, ui *VMUI
 		}
 	default:
 		r := ui.HandleContext(ctx, now, method, path, body)
-		if r.Status == 200 && (path == "/api/vm/config" || path == "/api/vm/restart") {
+		if r.Status != 200 {
+			return r
+		}
+		switch path {
+		case "/api/vm/config", "/api/vm/restart":
 			return uiJSON(m.View(ui))
+		case "/api/state", "/api/settings", "/api/connection", "/api/vm/start", "/api/vm/stop":
+			// Add only the observed field. The fixture has no archive byte
+			// count, download progress or live channel observation.
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(r.Body, &fields) == nil && fields["status"] != nil && fields["settings"] != nil {
+				fields["vm_desktop"], _ = json.Marshal(m.desktopLayerStatus(ui))
+				return uiJSON(fields)
+			}
 		}
 		return r
 	}

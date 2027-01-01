@@ -53,6 +53,20 @@ type nativeQueueFull struct {
 	Target string `json:"target"`
 }
 
+// A private model hint is ordinary target text in sendq.json. The separate
+// index preserves its preview label without inferring it from user text.
+type nativeModelHint struct {
+	Peer   string `json:"peer"`
+	Slot   string `json:"slot"`
+	Target string `json:"target"`
+}
+
+func (h nativeModelHint) matches(item nativeReply, peer wxbridge.PeerSlot) bool {
+	return h.Peer != "" && h.Peer == item.To && h.Peer == peer.Name && !peer.Group && h.Slot == peer.Slot &&
+		h.Target != "" && h.Target == item.Target && item.Kind == "" && item.Times == nil && item.Path == "" && item.Media == "" &&
+		strings.HasPrefix(item.Text, "["+h.Target+"] 智能体说模型「")
+}
+
 var nativeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
 
 func nativeMarks(m wxbridge.TimingMarks) *nativeTimes {
@@ -240,7 +254,18 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if n.nativePlainText && !z.legacyV36 && (!backup || z.history != nil && z.history.SeedRevision >= 37) {
 			item.Kind = ""
 		}
-		if confirmation {
+		if !backup && !z.legacyV37 && n.kind == "model-hint" {
+			item.Kind = ""
+			peer := peers[n.peer]
+			hint := nativeModelHint{Peer: n.peer, Slot: peer.Slot, Target: n.agent}
+			if n.member != "" || n.partial != nil || n.needsFiles || n.file != nil || !hint.matches(item, peer) {
+				return errNative
+			}
+			if meta.ModelHints == nil {
+				meta.ModelHints = make(map[string]nativeModelHint)
+			}
+			meta.ModelHints[id] = hint
+		} else if confirmation {
 			if n.request != "" || n.partial != nil || item.Times != nil {
 				return errNative
 			}
@@ -621,7 +646,8 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 	if err != nil {
 		return err
 	}
-	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil || z.legacyV24 && meta.Replies != nil {
+	if z.legacyV21 && meta.QueueFull != nil || z.legacyV23 && meta.Confirmations != nil || z.legacyV24 && meta.Replies != nil ||
+		z.legacyV37 && meta.ModelHints != nil {
 		return errNative
 	}
 	slots := map[string]wxbridge.PeerSlot{}
@@ -638,6 +664,17 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		}
 		seenIDs[item.ID] = true
 		q, full := meta.QueueFull[item.ID]
+		hint, modelHint := meta.ModelHints[item.ID]
+		if modelHint {
+			_, final := meta.Finals[item.ID]
+			_, confirmation := meta.Confirmations[item.ID]
+			_, reply := meta.Replies[item.ID]
+			if full || final || confirmation || reply || i < end || linked[item.ID] != nil ||
+				owners[item.ID] != "" || !hint.matches(item, slots[item.To]) {
+				return errNative
+			}
+			delete(meta.ModelHints, item.ID)
+		}
 		if c, ok := meta.Replies[item.ID]; ok {
 			_, final := meta.Finals[item.ID]
 			_, confirmation := meta.Confirmations[item.ID]
@@ -735,7 +772,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		switch item.Kind {
 		case "":
 			item.Kind = "notice"
-			if full {
+			if modelHint {
+				item.Kind, plain = "model-hint", false
+			} else if full {
 				item.Kind = "queue-full"
 				delete(meta.QueueFull, item.ID)
 			} else if member != "" && !strings.HasPrefix(item.Text, member+"：") || archiveNoticeName(item.Text, item.Target, member) != "" {
@@ -791,7 +830,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			n.unverifiedGroupSender = head.unverifiedGroupSender
 		}
 	}
-	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 || len(meta.Replies) != 0 {
+	if restored != len(meta.Finals) || len(meta.Stages) != 0 || len(meta.QueueFull) != 0 || len(meta.Confirmations) != 0 || len(meta.Replies) != 0 || len(meta.ModelHints) != 0 {
 		return errNative
 	}
 	// Only the receiver knows whether a sending entry actually landed.

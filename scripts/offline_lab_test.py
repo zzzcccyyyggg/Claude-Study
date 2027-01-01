@@ -1,0 +1,127 @@
+"""Regression checks for the offline lab runner. No guest or external program is used."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import offline_lab as lab
+
+
+H = "a" * 64
+
+
+def guest(**fields):
+    row = dict(skipped=False, guest_exit=0, qemu_exit=0, uid=1000, interfaces=["lo"],
+               image_sha256=H, binaries_sha256={}, sha256=H, cases=1, tests=1)
+    return row | fields
+
+
+class LabTests(unittest.TestCase):
+    def test_compare_report(self):
+        header = (b"pc source comparison passed: 1 command cases, 0 fixed-task cases, 0 retained JSON extensions, "
+                  b"0 station/job scenarios, 0 folder scenarios (1 total)\n")
+        good = json.dumps(guest()).encode()
+        self.assertEqual(lab.read_result("client", header + good)["measurements"]["cases"], 1)
+        for bad in (good, b"", header + good + b"\n" + good, header + b"null",
+                    header + b'{"uid": 1000, ' + good[1:], b"missing\n" + good,
+                    header + json.dumps(guest(cases=2)).encode()):
+            with self.assertRaises(ValueError):
+                lab.read_result("client", bad)
+
+    def test_host_counts(self):
+        host = dict(total=3, groups=dict(g=3), exact=1, corrected_labels=2, unexpected_differences=0)
+        report = "\n" + json.dumps(guest(cases=3))
+        lab.read_result("route", json.dumps(host) + report)
+        for bad in (dict(total=1), dict(groups=dict(g=2)), dict(exact=2), dict(corrected_labels=1),
+                    dict(unexpected_differences=1)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                lab.read_result("route", json.dumps(host | bad) + report)
+
+    def test_reject_incomplete_guest(self):
+        for key, value in (("interfaces", []), ("interfaces", ["lo", "eth0"]), ("uid", 0),
+                           ("skipped", True), ("guest_exit", False), ("qemu_exit", 1),
+                           ("binaries_sha256", {"pc": H}), ("cases", 0), ("tests", True),
+                           ("sha256", H[:-1]), ("image_sha256", "x" * 64)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                lab.read_result("vm-cli", '{"total":1,"groups":{"g":1},"differences":0}\n' + json.dumps(guest(**{key: value})))
+
+    def test_skip_within_package(self):
+        packages = {p: dict(passed=4, skipped=0) for p in lab.PACKAGES}
+        row = guest(no_nic=True, packages=packages, tests_sha256={p + ".test": H for p in lab.PACKAGES})
+        lab.read_result("pc-tests", json.dumps(row))
+        packages["gate"]["skipped"] = 1
+        with self.assertRaises(ValueError):
+            lab.read_result("pc-tests", json.dumps(row))
+
+    def test_missing_status_or_wrong_binary(self):
+        row = guest(no_nic=True, reference_match=True, steps=[1], statuses=[1, 1], progress=[0, 2], large_bytes=25,
+                    reference_sha256=H, data_chunks=1, frames={"xfer.blob": 1},
+                    binaries_sha256={p: H for p in lab.STACK})
+        self.assertEqual(lab.read_result("sync", json.dumps(row))["measurements"]["vm_frames"], 1)
+        for wrong in (dict(statuses=[0, 1]), dict(no_nic=False), dict(reference_match=False),
+                      dict(binaries_sha256={}), dict(steps=[]), dict(progress=[True, 2])):
+            with self.assertRaises(ValueError):
+                lab.read_result("sync", json.dumps(row | wrong))
+
+    def test_invalid_archive_observation(self):
+        row = guest(no_nic=True, reference_match=True, test_count=1, skipped_tests=[], test_sha256=H,
+                    passed=["TestNativeArchiveShortWrite"], short_writes=4, stored_rollbacks=4)
+        lab.read_result("station-tests", json.dumps(row))
+        for wrong in (dict(skipped_tests=["anything"]), dict(short_writes=0), dict(stored_rollbacks=3),
+                      dict(passed=[]), dict(test_count=2), dict(reference_match=False)):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                lab.read_result("station-tests", json.dumps(row | wrong))
+
+    def test_summary(self):
+        one = dict(passed=True, programs={"station": H})
+        two = dict(passed=True, programs={"station": "b" * 64})
+        single = lab.summarize(["sync"], [one])
+        self.assertTrue(single["passed"])
+        self.assertFalse(single["complete"])
+        self.assertFalse(lab.summarize(["sync", "agent"], [one, two])["passed"])
+        failed = lab.summarize(["sync", "agent"], [one, dict(passed=False)])
+        self.assertFalse(failed["passed"])
+        self.assertEqual(failed["failed"], ["agent"])
+        all_results = dict.fromkeys(lab.LABS, one)
+        all_results["pc-tests"] = one | dict(measurements={"tests_sha256": {"vmagent.test": H}})
+        all_results["vm-tests"] = one | dict(measurements={"test_sha256": H})
+        self.assertTrue(lab.summarize(list(all_results), list(all_results.values()))["complete"])
+        all_results["vm-tests"] = one | dict(measurements={"test_sha256": "b" * 64})
+        mismatch = lab.summarize(list(all_results), list(all_results.values()))
+        self.assertFalse(mismatch["complete"])
+        self.assertEqual(mismatch["inconsistent_binaries"], ["vmagent.test"])
+        all_results["vm-tests"] = dict(passed=False)
+        self.assertFalse(lab.summarize(list(all_results), list(all_results.values()))["complete"])
+        with self.assertRaises(ValueError):
+            lab.summarize(["sync", "sync"], [one, one])
+        with self.assertRaises(ValueError):
+            lab.summarize(["sync", "agent"], [one])
+
+    def test_run_failure_without_private_details(self):
+        bad = subprocess.CompletedProcess([], 7, b"untrusted output", b"private path")
+        with patch.object(lab.subprocess, "run", return_value=bad) as call, contextlib.redirect_stderr(io.StringIO()):
+            result = lab.run_lab("route", Path("runtime"), "go")
+        self.assertFalse(result["passed"])
+        self.assertNotIn("private", json.dumps(result))
+        command = call.call_args.args[0]
+        self.assertIn("--qemu", command)
+        self.assertIn("--runtime", command)
+        self.assertFalse(call.call_args.kwargs.get("shell"))
+
+    def test_missing_runtime(self):
+        out = io.StringIO()
+        with patch.object(lab, "find_runtime", return_value=None), patch.object(sys, "argv", ["lab"]), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(lab.main(), 2)
+        self.assertEqual(json.loads(out.getvalue())["skipped"], True)
+
+
+if __name__ == "__main__":
+    unittest.main()

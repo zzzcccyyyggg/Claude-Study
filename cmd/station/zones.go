@@ -124,6 +124,7 @@ type zoneSession struct {
 	legacyV34                    bool
 	legacyV35                    bool
 	legacyV36                    bool
+	legacyV37                    bool
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
@@ -339,7 +340,7 @@ func (z *zoneSession) accept(r wxbridge.Result, id string) row {
 				}
 				pending++
 				if r.Command == "stop" && z.queue.Interrupt(id) {
-					z.finishActivity(t, false)
+					z.finishActivity(t, false, "")
 					z.discardTurn(id)
 				}
 			}

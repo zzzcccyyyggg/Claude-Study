@@ -31,7 +31,7 @@ func initialTaskPolicies(tree wxbridge.BridgeTree) (wxbridge.BridgeTree, error) 
 		}
 		if manager == nil {
 			var err error
-			if _, err = workspace.ParseOfflineTaskProfile(tree[wxbridge.HostLimitsFile]); err != nil {
+			if err = workspace.ValidateOfflinePolicySeed(tree[wxbridge.HostLimitsFile]); err != nil {
 				return nil, errHostTree
 			}
 			manager, err = workspace.LoadNativeState(tree[wxbridge.HostStateFile])

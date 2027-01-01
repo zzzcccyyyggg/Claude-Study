@@ -73,9 +73,59 @@ func TestHostTaskPolicyFirstImport(t *testing.T) {
 	}
 }
 
+func TestHostTaskPolicyDisabledBeforePairing(t *testing.T) {
+	for _, limits := range []string{"COMPUTE=off\n", "COMM=private,group\nCOMPUTE=off\nCOMPUTE_STATIONS=1\n"} {
+		tree := policySeed(t, []string{})
+		tree[wxbridge.HostLimitsFile] = []byte(limits)
+		tree[seedPolicy] = nativeJSON(row{"server": []string{}, "set": []string{}})
+		before := maps.Clone(tree)
+		z, err := readHostSnapshot(t.Context(), tree)
+		if err != nil {
+			t.Fatal("disabled standalone policy rejected", err)
+		}
+		t.Cleanup(z.close)
+		if !maps.EqualFunc(tree, before, bytes.Equal) || z.history.Host.Files[seedRegistry] == nil ||
+			z.history.Host.Files[seedRun] != nil || z.history.Host.Files[seedLive] != nil {
+			t.Fatal("disabled import wrote to the source or published a station")
+		}
+		check := func(z *zoneSession) {
+			t.Helper()
+			status, err := z.manager.ComputeStatus("ws01")
+			if err != nil || !status.Valid || status.Enabled || len(status.Server) != 0 || len(status.Set) != 0 {
+				t.Fatal(status, err)
+			}
+			for _, slot := range status.Stations {
+				if slot.Paired || slot.Waiting || slot.Online || len(slot.Effective) > 0 {
+					t.Fatal("created a grant", slot)
+				}
+			}
+			if _, err := z.manager.RouteStation("ws02", "ws01", 1); err == nil {
+				t.Fatal("disabled workspace became routable")
+			}
+		}
+		check(z)
+		for _, history := range []bool{false, true} {
+			exported, err := z.hostFiles(history)
+			if err != nil || !bytes.Equal(bytes.TrimSpace(exported[seedPolicy]), bytes.TrimSpace(tree[seedPolicy])) {
+				t.Fatal("changed disabled policy", err)
+			}
+			other, err := readHostSnapshot(t.Context(), exported)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(other)
+			other.close()
+		}
+	}
+}
+
 func TestHostTaskPolicyRefusesAmbiguousSeed(t *testing.T) {
 	for _, other := range []wxbridge.BridgeTree{
-		{wxbridge.HostLimitsFile: []byte("COMPUTE=off\n"), seedPolicy: []byte(`{"server":[],"set":[]}`)},
+		{wxbridge.HostLimitsFile: []byte("COMPUTE=off\n")},
+		{wxbridge.HostLimitsFile: []byte("COMPUTE=off\n"), seedPolicy: []byte(`{"server":[],"set":["task"]}`)},
+		{wxbridge.HostLimitsFile: []byte("COMPUTE=off\n"), seedPolicy: []byte(`{"server":["task"],"set":[]}`)},
+		{wxbridge.HostLimitsFile: []byte("COMPUTE=off\nCOMPUTE=off\n"), seedPolicy: []byte(`{"server":[],"set":[]}`)},
+		{wxbridge.HostLimitsFile: []byte("COMM=private,group\n"), seedPolicy: []byte(`{"server":[],"set":[]}`)},
 		{wxbridge.HostLimitsFile: []byte("COMPUTE=task,native\n")},
 		{wxbridge.HostLimitsFile: []byte("COMPUTE=task\nCOMPUTE_STATIONS=0\n")},
 		{seedPolicy: []byte(`{"server":["task"],"set":["script"]}`)},

@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前版本是 **v0.1.66-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.66.md)。
+当前版本是 **v0.1.67-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.67.md)。
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -49,8 +49,8 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| 完整离线联调 | 82 组、6,385 次交互、335 个外层会话通过 |
-| 本轮新增 | [旧答复复核](ASSISTANT-REVIEW.md)、[隔离区算力站状态查询](ISOLATION-PARITY.md)、[多站连接和端口登记](PC-ROUTING.md) |
+| 完整离线联调 | 83 组、6,428 次交互、339 个外层会话通过 |
+| 本轮新增 | [任务上限刷新](WORKSPACE-COMPUTE-LIMITS.md)、[附件和提示](WECHAT-ANSWER.md)、[同步计划](PC-SYNC.md#计划页的省略值与空值)、[电脑端设置页](STATION-UI-PARITY.md)与[12 组断网实验](OFFLINE-LAB.md) |
 | 主机目录安装验收 | 断网 Linux 客机通过安装、核验、权限探测和安全卸载 |
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |

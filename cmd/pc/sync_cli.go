@@ -316,6 +316,7 @@ func (r stationRoute) runSyncAt(c *client, args []string, jsonOut bool, store sy
 		return err
 	}
 	supported := func(st proto.PcStatus) bool { return st.VMSyncSupported }
+	c.afterLocalRead("status")
 	if err = r.readyForNative(c, supported, false, currentPortClock); err != nil {
 		return err
 	}
@@ -364,9 +365,6 @@ func (r stationRoute) runSyncAt(c *client, args []string, jsonOut bool, store sy
 	for {
 		if err = call(vmproto.ProjectSyncRequest{Op: "plan", Offset: offset}, &reply); err != nil {
 			return err
-		}
-		if len(reply.Items) > vmproto.MaxSyncPage || reply.Next < offset || reply.Next != offset+int64(len(reply.Items)) || reply.Next > 3*vmproto.MaxSyncEntries || !reply.Done && len(reply.Items) == 0 {
-			return errors.New("同步计划分页无效")
 		}
 		for _, item := range reply.Items {
 			key := item.Kind + "\x00" + item.Value
@@ -429,6 +427,7 @@ func (r stationRoute) runSyncAt(c *client, args []string, jsonOut bool, store sy
 			if readErr != nil {
 				return readErr
 			}
+			c.afterLocalRead("sync.project/blob")
 			if err = call(vmproto.ProjectSyncRequest{Op: "blob", Hash: hash, Data: data, Final: true}, &reply); err != nil {
 				return err
 			}
@@ -457,6 +456,7 @@ func (r stationRoute) runSyncAt(c *client, args []string, jsonOut bool, store sy
 			return context.Canceled
 		}
 		finishing = true
+		c.afterLocalRead("sync.project/commit")
 		if err = call(vmproto.ProjectSyncRequest{Op: "commit"}, &reply); err != nil {
 			return err
 		}

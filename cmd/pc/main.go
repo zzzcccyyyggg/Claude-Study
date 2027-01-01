@@ -59,7 +59,7 @@ func (c *client) close() { _ = c.conn.Close() }
 func (c *client) call(kind string, body any, out any) error {
 	control, _ := c.conn.(*transferControl)
 	if control != nil {
-		if err := control.beforeRequest(c); err != nil {
+		if err := control.beforeRequest(c, kind, body); err != nil {
 			return err
 		}
 	}
@@ -98,7 +98,7 @@ func (c *client) call(kind string, body any, out any) error {
 		return errors.New("算力站回复格式无效")
 	}
 	if control != nil {
-		control.lastReply = control.now()
+		control.idleSince = control.now()
 	}
 	return nil
 }

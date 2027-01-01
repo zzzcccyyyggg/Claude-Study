@@ -86,8 +86,7 @@ func (z *zoneSession) archiveText(folder string, r archiveRecord, text string) s
 
 const heldMarker = "答复可能包含敏感信息，未投递。只记录拦截结果，不保留原文。"
 
-func (z *zoneSession) archiveReply(t *zoneTurn) {
-	original, withheld := t.terminal.ConsumeArchiveSource()
+func (z *zoneSession) archiveReply(t *zoneTurn, original string, withheld bool) {
 	if z.legacyArchive {
 		return
 	}

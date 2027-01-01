@@ -91,6 +91,8 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part = drainPart{reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
+		} else if !z.legacyV37 && z.plainDispatchText(n) {
+			part.kind = "text"
 		} else if !z.legacyV36 && n.nativeID != "" && (n.nativePlainText || n.kind == "answer") {
 			// Dispatcher.answer omits kind. The preview may label the row
 			// as a notice, but only an explicit notice suppresses archiving.
@@ -134,6 +136,19 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part.kind, part.name = "file", t.output.Name
 	}
 	return part, nil
+}
+
+// These dispatcher messages use Outbox.put without an explicit kind.
+// A group's waiting message goes to the primary contact and remains
+// subject to both authorizations. Other progress and notices are unchanged.
+func (z *zoneSession) plainDispatchText(n *dispatchNote) bool {
+	if n.agent == "" || n.attachment != nil || n.needsFiles || n.file != nil || n.reply != nil || n.partial != nil {
+		return false
+	}
+	if n.member != "" {
+		return n.kind == "waiting" && n.to != n.peer && n.to == z.wechat.PrimaryContact()
+	}
+	return n.to == n.peer && (n.kind == "queued" || n.kind == "waiting" || n.kind == "model-hint")
 }
 
 func (z *zoneSession) deliveryEvent(q zoneInput) (row, error) {

@@ -260,6 +260,13 @@ func (c *client) fileStreams(token string, count int, missing []int, work func(n
 	if c == nil || token == "" || count < 1 || count > station.MaxConnections {
 		return errors.New("传输连接登记无效")
 	}
+	// A later local read cannot turn an unconfirmed data receipt into a
+	// reason to reconnect. Restore the idle start only on a confirmed finish.
+	control, _ := c.conn.(*transferControl)
+	var idleSince time.Time
+	if control != nil {
+		idleSince, control.idleSince = control.idleSince, time.Time{}
+	}
 	path := c.route
 	if path == "" {
 		path = socketPath()
@@ -369,8 +376,8 @@ func (c *client) fileStreams(token string, count int, missing []int, work func(n
 				}
 				return err
 			}
-			if control, ok := c.conn.(*transferControl); ok {
-				control.completed = true
+			if control != nil {
+				control.idleSince, control.readyFor = idleSince, afterDataLane
 			}
 			return nil
 		}

@@ -48,6 +48,8 @@ go test -count=1 ./cmd/station -run TestBridgeReview
 
 ## 待发正文连续失败
 
+v38 还覆盖派发器未设置类型的[模型提示、排队和等待文字](WECHAT-ANSWER.md)。群等待提示的实际接收者是主控，重开后仍检查两边的授权。旧历史按原版本继续回放。
+
 [原版派发器](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L421)写入普通答复时不指定 `kind`。[发送失败处理](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1168)在两次失败后保存这一段的原文，追加一条简短说明。私聊说明发给原联系人。[群聊说明](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L271)发给主控，带群名，不含失败正文。
 
 - v37 保留了 `dispatch-peek` 的预览标签。即使预览显示 `notice`，原记录未指定 `kind` 时仍按普通文字处理。离线分段记录的显式 `answer` 也按正文处理。一次失败后重启，下一次失败仍可完成归档。其余分段保持原顺序。

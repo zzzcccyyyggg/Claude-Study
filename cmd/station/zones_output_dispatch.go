@@ -285,7 +285,7 @@ func (z *zoneSession) directoryMentions(t *zoneTurn, text string, names []string
 // The direct act shortcut starts and ends a turn at the same simulated
 // instant. Queuing, waiting for a connection and cancelled unsent turns
 // must never make a contact the owner of a file.
-func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
+func (z *zoneSession) finishActivity(t *zoneTurn, answered bool, source string) {
 	if t == nil {
 		return
 	}
@@ -301,7 +301,17 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		return
 	}
 	reply, ok := z.queue.PendingReply(t.id)
-	if !ok || !wxbridge.WantsFiles(reply.Text) {
+	if !ok {
+		return
+	}
+	// Source text is only a selector over this peer's verified inventory.
+	// A saved URI is never opened or passed to a filesystem operation.
+	if source == "" {
+		source = reply.Text
+	} else if restrictedContent([]byte(source)) {
+		return
+	}
+	if !wxbridge.WantsFiles(source) {
 		return
 	}
 	// A fresh directory is an empty inventory. Resolve explicit mentions
@@ -314,7 +324,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		return
 	}
 	if err != nil {
-		if wxbridge.HasNamedOutput(reply.Text) {
+		if wxbridge.HasNamedOutput(source) {
 			text := "未能读取工作区文件，请稍后发 /取 文件名。"
 			d := wxbridge.FileDecision{Peer: t.peer, Status: "failed"}
 			if !z.legacyOutput {
@@ -325,7 +335,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool) {
 		}
 		return
 	}
-	plan, found := z.directoryMentions(t, reply.Text, names)
+	plan, found := z.directoryMentions(t, source, names)
 	for _, d := range plan {
 		switch {
 		case d.Status == "candidate":
