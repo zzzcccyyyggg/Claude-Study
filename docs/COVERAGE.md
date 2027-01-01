@@ -63,7 +63,7 @@
 | 表格统计 | `submitCSVStats` | 1 | 0 | 内置统计或选用固定版 DuckDB，核对类型、空值、极值和平均值 |
 | 表格查询 | `submitTableQuery` | 2 | 1 | [CSV 与 JSON 的 SELECT、分组和等值连接](ASSISTANT-JOIN.md)，选用固定工具后站端可读 Parquet |
 | 表格转Excel | `submitExcel` | 1 | 0 | [单表](TABLE-TASKS.md)，按列类型及字面格式写数值或内联文本，跳过空值 |
-| 视频信息 | `submitVideo` | 1 | 1 | 容器、时长、编码与尺寸。无 `MediaInfo.exe` 时，MP4/MOV 走受限 ISO BMFF 后备探测，见[离线视频信息](VIDEO-INFO.md) |
+| 视频信息 | `submitVideo` | 1 | 1 | 容器、时长、编码与尺寸。无 `MediaInfo.exe` 时，MP4/MOV 走受限 ISO BMFF 后备，WebM/MKV 走受限 EBML 后备，见[离线视频信息](VIDEO-INFO.md) |
 | 视频抽帧 | `submitFrame` | 1 | 1 | PNG 与原版 get 回读 |
 | 视频截取 | `submitClip` | 1 | 0 | 按毫秒指定起点与时长 |
 | 视频转码 | `submitConvert` | 1 | 0 | H.264 与可选 AAC |

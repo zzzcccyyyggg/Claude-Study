@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前公开版本是 **v0.1.30-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
+当前公开版本是 **v0.1.31-offline**。它是根据留存部署、开源对照和反汇验证据整理出的独立重写版本，目标是复现完整的三区组合
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -30,7 +30,7 @@
 | --- | --- | --- | --- |
 | 微信通信区 | `wxbridge`、消息路由、附件保护、桌面回放 | 离线合成消息、截图和存档已覆盖 | [WXBRIDGE](WXBRIDGE.md) |
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
-| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主，并可选校验本地部署身份清单的精确路由、pairId、指纹、摘要和过期时间。`pcagent` 还可以离线生成和校验一次性/长期 `authorized_keys` 材料，但不执行 SSH。VM 工具链 runner 只在显式注入的 guest root 中工作，下载校验后将 `tar.gz`、`zip` 或 `tar.xz` 安全解包到 staging 再原子替换。`station.VirshVMRunner` 只接已安装 guest 的固定 `virsh` 生命周期命令，不创建镜像或桌面。视频信息后备接受带音频轨的 MP4/MOV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏。桌面租约可由真实平台适配器接入 OS 锁，X11 命令边界已独立成可注入适配器，真实微信退出回调和窗口控制仍待实机。`station.status` 回执边界、旧看守回调保护、卸载隔离目录续删和 `pc-agent` 流取消保护已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
+| 算力站 | `compute-gate`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主，并可选校验本地部署身份清单的精确路由、pairId、指纹、摘要和过期时间。`pcagent` 还可以离线生成和校验一次性/长期 `authorized_keys` 材料，但不执行 SSH。VM 工具链 runner 只在显式注入的 guest root 中工作，下载校验后将 `tar.gz`、`zip` 或 `tar.xz` 安全解包到 staging 再原子替换。`station.VirshVMRunner` 只接已安装 guest 的固定 `virsh` 生命周期命令，不创建镜像或桌面。视频信息后备接受带音频轨的 MP4/MOV/WebM/MKV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏并带连接内单调序列。桌面租约可由真实平台适配器接入 OS 锁，X11 命令边界已独立成可注入适配器，真实微信退出回调和窗口控制仍待实机。`station.status` 回执边界、旧看守回调保护、卸载隔离目录续删和 `pc-agent` 流取消保护已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收。卸载取消时会保留隔离目录，便于复核和重试，`ResumeRemove` 会在再次核验后继续删除 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
 | Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open`、流连接与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。固定任务客户端会再次校验编号、类型和终态。项目 `exec`、`script` 保留助手授权入口，真实断点续传、配对和客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station` 与启动脚本 | 可离线解压运行的演示包，未签名 | [运行场景](SCENARIOS.md) |
@@ -61,7 +61,7 @@
 - 测试中的微信事件、助手答复和桌面截图是合成输入，不能证明真实微信已经收发成功。
 - 主机安装目前操作独立目录，不创建真实系统账号、systemd 服务、挂载或生产网络规则。权限修复只处理已核验且内容未变的目录。
 - `pc toolchain` 只验证请求、回执、分段和拒绝条件，真实工具安装仍未在客机验收。
-- `视频信息` 已有受限 MP4/MOV 后备探测，其他视频编码、转码和抽帧任务仍依赖固定工具。后备会跳过没有显示尺寸的音频或其他非视频轨，只要求首个有效视频轨的时长、尺寸和编码。
+- `视频信息` 已有受限 MP4/MOV/WebM/MKV 后备探测，其他视频编码、转码和抽帧任务仍依赖固定工具。后备会跳过没有显示尺寸的音频或其他非视频轨，只要求首个有效视频轨的时长、尺寸和编码。主机只读扫描回执只保留目标根内的相对路径，原始命令输出不会进入报告。
 - `音频切分` 的无工具 WAV 后备接受经典或 `WAVE_FORMAT_EXTENSIBLE` PCM 子格式，限制为 8–192 kHz、16 位、单声道或双声道，并按整数毫秒保留源采样率。其他音频编码仍依赖外部工具。
 - 协议握手现在拒绝空角色、非法版本范围和异常对端帧。该保护已由单测覆盖，不能替代真实跨机链路验收。
 - `scripts/four_process_smoke.py` 只验证临时目录中的 `compute-gate`、`station` 和 `vm-agent` 接线。它没有绕过 `pc-agent` 的部署路径、属主和非 root 约束。
