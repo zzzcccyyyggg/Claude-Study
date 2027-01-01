@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,5 +102,42 @@ func TestInspectAgentTreeMarksRetiredPackageBroken(t *testing.T) {
 	}
 	if len(got.Agents) == 0 || got.Agents[0].State != "broken" {
 		t.Fatalf("retired package=%+v", got.Agents)
+	}
+}
+
+func TestInspectAgentTreeUsesVersionFileOnlyWhenNativeFileMatches(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home", "ws01")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := writeAgentFixture(t, root, "home/ws01/.local/bin/agy", make([]byte, 1024*1024), 0o755)
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions, _ := json.Marshal(map[string]any{
+		"checkedAt": int64(1234),
+		"latest":    map[string]string{"antigravity": "9.9.9"},
+		"native": map[string]any{"antigravity": map[string]any{
+			"version": "1.2.3", "size": info.Size(), "mtime": info.ModTime().Unix(),
+		}},
+	})
+	writeAgentFixture(t, root, "home/ws01/.config/workspace/agent-versions.json", versions, 0o600)
+	got, err := InspectAgentTree(AgentTreeRequest{Root: root, Home: "home/ws01", SetupVersion: 1, Config: "antigravity|native:antigravity|1|agy|check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Agents) != 4 || got.Agents[3].State != "ok" || got.Agents[3].Version == nil || *got.Agents[3].Version != "1.2.3" || got.Agents[3].CheckedAt != 1234 || got.Agents[3].Latest != "9.9.9" {
+		t.Fatalf("version snapshot=%+v", got.Agents)
+	}
+	versions = []byte(`{"checkedAt":1234,"native":{"antigravity":{"version":"1.2.3","size":1,"mtime":1}}}`)
+	writeAgentFixture(t, root, "home/ws01/.config/workspace/agent-versions.json", versions, 0o600)
+	got, err = InspectAgentTree(AgentTreeRequest{Root: root, Home: "home/ws01", SetupVersion: 1, Config: "antigravity|native:antigravity|1|agy|check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Agents[3].Version != nil {
+		t.Fatalf("stale native version accepted: %+v", got.Agents[3])
 	}
 }

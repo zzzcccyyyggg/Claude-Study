@@ -37,6 +37,18 @@ type agentTreeConfig struct {
 	id, pkg, bin string
 }
 
+type agentTreeNativeVersion struct {
+	Version string `json:"version"`
+	Size    int64  `json:"size"`
+	Mtime   int64  `json:"mtime"`
+}
+
+type agentTreeVersions struct {
+	CheckedAt int64                             `json:"checkedAt"`
+	Latest    map[string]string                 `json:"latest"`
+	Native    map[string]agentTreeNativeVersion `json:"native"`
+}
+
 // InspectAgentTree reads only the explicit synthetic tree in q. It mirrors the
 // original agents.py status reader without running a package manager, a shell,
 // or a service. A missing agents.conf entry means the agent is absent. A
@@ -68,13 +80,14 @@ func InspectAgentTree(q AgentTreeRequest) (AgentSnapshot, error) {
 		return out, err
 	}
 	out.SetupVersion = q.SetupVersion
+	versions := readAgentTreeVersions(home, q.Owner)
 	for _, name := range []string{"codex", "claude", "grok", "antigravity"} {
 		cfg, ok := configured[name]
 		if !ok {
 			out.Agents = append(out.Agents, AgentStatus{ID: name, State: "absent"})
 			continue
 		}
-		status := inspectAgentTreeOne(home, cfg, q.Owner)
+		status := inspectAgentTreeOne(home, cfg, q.Owner, versions)
 		out.Agents = append(out.Agents, status)
 		if status.State == "broken" {
 			out.Unreadable = false
@@ -180,9 +193,10 @@ func parseAgentTreeConfig(text string) (map[string]agentTreeConfig, error) {
 	return out, nil
 }
 
-func inspectAgentTreeOne(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool) AgentStatus {
+func inspectAgentTreeOne(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool, versions agentTreeVersions) AgentStatus {
 	if cfg.id == "antigravity" {
-		return inspectNativeAgent(home, cfg, owner)
+		status := inspectNativeAgent(home, cfg, owner, versions)
+		return applyAgentTreeVersion(status, versions)
 	}
 	minSize := int64(0)
 	if cfg.id == "claude" {
@@ -209,10 +223,10 @@ func inspectAgentTreeOne(home *os.Root, cfg agentTreeConfig, owner func(os.FileI
 	if version != "" {
 		status.Version = &version
 	}
-	return status
+	return applyAgentTreeVersion(status, versions)
 }
 
-func inspectNativeAgent(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool) AgentStatus {
+func inspectNativeAgent(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool, versions agentTreeVersions) AgentStatus {
 	name := path.Join(".local", "bin", cfg.bin)
 	info, err := agentTreeLstat(home, name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -221,7 +235,11 @@ func inspectNativeAgent(home *os.Root, cfg agentTreeConfig, owner func(os.FileIn
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !agentTreeExecutable(info) || info.Size() < 1024*1024 || owner != nil && !owner(info) {
 		return AgentStatus{ID: cfg.id, State: "broken"}
 	}
-	return AgentStatus{ID: cfg.id, State: "ok"}
+	status := AgentStatus{ID: cfg.id, State: "ok"}
+	if seen, ok := versions.Native[cfg.id]; ok && seen.Size == info.Size() && seen.Mtime == info.ModTime().Unix() && agentTreeVerRE.MatchString(seen.Version) {
+		status.Version = &seen.Version
+	}
+	return status
 }
 
 func resolveAgentTreeCommand(home *os.Root, start string) (string, string) {
@@ -374,6 +392,47 @@ func agentTreeExecutable(info os.FileInfo) bool {
 		return info.Mode().IsRegular()
 	}
 	return info.Mode()&0o111 != 0
+}
+
+func applyAgentTreeVersion(status AgentStatus, versions agentTreeVersions) AgentStatus {
+	if versions.CheckedAt > 0 && versions.CheckedAt < 1<<40 {
+		status.CheckedAt = versions.CheckedAt
+		status.Latest = versions.Latest[status.ID]
+	}
+	return status
+}
+
+func readAgentTreeVersions(home *os.Root, owner func(os.FileInfo) bool) agentTreeVersions {
+	out := agentTreeVersions{Latest: map[string]string{}, Native: map[string]agentTreeNativeVersion{}}
+	name := path.Join(".config", "workspace", "agent-versions.json")
+	info, err := agentTreeLstat(home, name)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 16<<10 || owner != nil && !owner(info) {
+		return out
+	}
+	raw, err := agentTreeReadFile(home, name)
+	if err != nil || len(raw) > 16<<10 {
+		return out
+	}
+	var doc struct {
+		CheckedAt int64                             `json:"checkedAt"`
+		Latest    map[string]string                 `json:"latest"`
+		Native    map[string]agentTreeNativeVersion `json:"native"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return out
+	}
+	if doc.CheckedAt > 0 && doc.CheckedAt < 1<<40 {
+		out.CheckedAt = doc.CheckedAt
+	}
+	for id, version := range doc.Latest {
+		if (id == "codex" || id == "claude" || id == "grok" || id == "antigravity") && agentTreeVerRE.MatchString(version) {
+			out.Latest[id] = version
+		}
+	}
+	if value, ok := doc.Native["antigravity"]; ok && agentTreeVerRE.MatchString(value.Version) && value.Size >= 0 && value.Mtime >= 0 {
+		out.Native["antigravity"] = value
+	}
+	return out
 }
 
 func agentTreeRetiredPackage(home *os.Root, pkg string) bool {
