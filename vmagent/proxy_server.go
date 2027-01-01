@@ -92,6 +92,10 @@ func StartProxyHTTP(ctx context.Context, cfg ProxyHTTPConfig) (*ProxyHTTPServer,
 	if err != nil {
 		return nil, err
 	}
+	if err := validateProxyHTTPListener(ln); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
 	server := &http.Server{
 		Handler:           cfg.Handler,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
@@ -172,13 +176,31 @@ func validateProxyHTTPAddr(addr string) error {
 	if err != nil || host == "" {
 		return ErrProxyHTTPAddress
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || ip.To4() == nil || !ip.IsLoopback() {
-		return ErrProxyHTTPAddress
+	if err := validateProxyHTTPHost(host); err != nil {
+		return err
 	}
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port < 0 || port > 65535 || strings.TrimSpace(rawPort) != rawPort {
 		return ErrProxyHTTPPort
+	}
+	return nil
+}
+
+func validateProxyHTTPListener(ln net.Listener) error {
+	if ln == nil || ln.Addr() == nil {
+		return ErrProxyHTTPAddress
+	}
+	host, _, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil || host == "" {
+		return ErrProxyHTTPAddress
+	}
+	return validateProxyHTTPHost(host)
+}
+
+func validateProxyHTTPHost(host string) error {
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil || !ip.IsLoopback() {
+		return ErrProxyHTTPAddress
 	}
 	return nil
 }

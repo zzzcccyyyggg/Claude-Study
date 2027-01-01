@@ -105,3 +105,21 @@ func TestStartProxyHTTPUsesRecoveredDefaultAddress(t *testing.T) {
 		t.Fatalf("listen = %q %q", network, address)
 	}
 }
+
+func TestStartProxyHTTPRejectsInjectedNonLoopbackListener(t *testing.T) {
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Skipf("cannot bind wildcard test listener: %v", err)
+	}
+	defer ln.Close()
+	_, err = StartProxyHTTP(context.Background(), ProxyHTTPConfig{
+		ListenAddr: "127.0.0.1:0",
+		Handler:    http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+		Listen: func(string, string) (net.Listener, error) {
+			return ln, nil
+		},
+	})
+	if !errors.Is(err, ErrProxyHTTPAddress) {
+		t.Fatalf("wildcard listener error = %v", err)
+	}
+}
