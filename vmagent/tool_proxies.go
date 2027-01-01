@@ -84,7 +84,7 @@ func BuildToolProxyFiles() ToolProxyFiles {
 		MavenSettings: strings.Join([]string{
 			"<settings>",
 			"  <proxies>",
-			MavenProxyXML("    "),
+			strings.TrimSuffix(MavenProxyXML("    "), "\n"),
 			"  </proxies>",
 			"</settings>",
 		}, "\n"),
