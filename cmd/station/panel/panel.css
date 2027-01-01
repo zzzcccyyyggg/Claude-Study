@@ -71,6 +71,9 @@ article .line{border-top:1px solid #eef1f5;padding-top:14px}
 .node.online{border-color:#d6e4fe;background:#f1f6ff}
 #events{border-left:2px solid #c3d7ff;padding-left:28px;margin-top:14px}
 #events:empty{display:none}
+.group-trial,.group-trial label{grid-template-columns:minmax(0,1fr);min-width:0}
+.group-trial p,#events li,#guide{overflow-wrap:anywhere}
+@media(max-width:400px){.group-trial .line{gap:6px}.group-trial .line button{padding-inline:9px}}
 #downloads{margin:16px 0;padding:14px 16px;border-radius:10px;background:#f2f6ff}
 #downloads .line{border-top:1px solid #dae4fa;padding-top:10px;margin-top:10px;flex-wrap:wrap}
 #downloads .line strong{overflow-wrap:anywhere;min-width:0}

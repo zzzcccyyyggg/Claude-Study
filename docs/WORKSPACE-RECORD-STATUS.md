@@ -6,7 +6,7 @@
 
 ## 字段和来源
 
-对照[原版状态入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py)第 648–710 行。除范围标记外，查询只返回以下 14 个原版字段。
+对照[原版状态入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py)第 648–710 行。除范围标记外，基础查询返回以下 14 个原版字段。副本另有可读的 `setup/agents.conf` 时，会附加 [`agents` 和 `agentsBroken`](WORKSPACE-AGENT-STATUS.md)，分别表示静态安装结果和异常编号。
 
 | 字段 | 解释 |
 | --- | --- |

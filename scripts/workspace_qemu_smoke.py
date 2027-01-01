@@ -22,7 +22,7 @@ from qemu_lab import ROOT, build_environment, find_runtime, run_guest
 
 
 MARK = "WORKSPACE_QEMU_SMOKE "
-PROGRAMS = ("workspace-ctl", "station")
+PROGRAMS = ("workspace-ctl", "station", "wxbridge")
 ARCHIVE = ROOT / "recovered/original-deployment/usr/local/lib/workspace-mgr"
 TEMPLATES = ("wsNN.service", "wsNN.slice", "wsNN-files.service")
 
@@ -45,7 +45,9 @@ from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(OfflineRoot(HostStatus|RetiredSummary|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile)"]
+WX, WATCH_HOME = str(LAB / "wxbridge"), Path("/tmp/watch-store")
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(OfflineRoot(HostStatus|RetiredSummary|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
+WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree)"]
 
 def check(condition, reason):
     if not condition:
@@ -70,6 +72,9 @@ def restrict(event, args):
         executable, argv = args[:2]
         allowed = ((executable == CTL and argv[1] == "--offline-root") or
                    (executable == STATION and argv[1] in ("-offline-host-import", "-offline-host-export")) or
+                   (executable == WX and argv[1:3] == ["--home", str(WATCH_HOME)]
+                    and argv[3:] in (["watch", "--once"], ["pause", "status"], ["pause", "off"], ["status"])) or
+                   (executable == WX_TEST[0] and argv == WX_TEST) or
                    (executable == RECORD_TEST[0] and argv == RECORD_TEST))
         check(allowed, "unexpected guest program")
     if event in ("os.system", "os.exec", "os.spawn", "socket.connect", "socket.bind"):
@@ -677,6 +682,106 @@ def task_limits():
         paths[name] = files
     return dict(counts=counts, files=paths, restored_grant=False)
 
+def watch_handoff():
+    # Two independently built commands exchange the actual control files.
+    # Keep the indexed desktop store apart from the unindexed manager copy.
+    root = Path("/tmp/watch-copy")
+    control, home = root / COMM, WATCH_HOME
+    request, receipt, pause = control / "mode.json", home / "modeseq.json", home / "pause"
+    inventory(root)
+    ctl("set-contacts", "ws02", root=root, body={"contacts":[{"name":"示例"}],
+        "groups":[{"name":"项目组","self":"助手","members":["甲","乙"]}]})
+    roster = (control / "contacts.json").read_bytes()
+    counts = {"watch": 0, "pause": 0, "status": 0}
+
+    def send(mode, last):
+        command = ctl("wxbridge-mode", "ws02", mode, root=root)
+        doc = load(request)
+        check(command == {"id":"ws02","mode":mode} and doc["mode"] == mode
+              and type(doc["seq"]) is int and doc["seq"] > last, "new control request")
+        return doc["seq"]
+
+    def call(action, option, phrase):
+        before = request.read_bytes()
+        args = [WX, "--home", str(home), action]
+        if option:
+            args.append(option)
+        p = subprocess.run(args, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, WXBRIDGE_CONTROL_DIR=str(control)),
+                           capture_output=True, timeout=15)
+        check(p.returncode == 0 and not p.stderr and phrase in p.stdout.decode(),
+              ("watch command", action, option, p.returncode, p.stderr[-160:]))
+        check(before == request.read_bytes() and (control / "contacts.json").read_bytes() == roster,
+              "watch changed control files")
+        if action == "status":
+            check("示例" not in p.stdout.decode() and "运行中" not in p.stdout.decode(), "stale private state")
+        counts[action] += 1
+
+    def tick(seq, manual, disabled=False):
+        call("watch", "--once", "管理员关闭" if disabled else "已启动一轮")
+        check(load(receipt) == {"seq":seq} and pause.exists() == manual, "wrong mode receipt")
+        check(not (home / "status.json").exists(), "watch fabricated a client heartbeat")
+        if not disabled:
+            call("pause", "status", "已暂停" if manual else "运行中")
+
+    first = send("manual", -1)
+    call("pause", "status", "运行中")
+    check(not receipt.exists() and not pause.exists(), "read acknowledged the request")
+    tick(first, True)
+    call("pause", "off", "运行中")
+    tick(first, False)
+    second = send("manual", first)
+    tick(second, True)
+    ctl("set-component", "ws02", "wxbridge", "off", root=root)
+    third = send("auto", second)
+    tick(second, True, disabled=True)
+    ctl("set-component", "ws02", "wxbridge", "on", root=root)
+    tick(third, False)
+    # Change the public profile while keeping the old private contact in
+    # the manager. An empty group roster is not permission to use that name.
+    people = [{"name":"示例"}]
+    ctl("set-contacts", "ws02", body={"contacts":people}, root=root)
+    write(root / LIMITS, PROFILE.replace("private,group", "group"))
+    ctl("fw-compat", root=root)
+    roster = (control / "contacts.json").read_bytes()
+    check(json.loads(roster).get("private") is False and not json.loads(roster).get("groups"), "empty group mode")
+    fourth = send("manual", third)
+    call("watch", "--once", "离线名单待更新")
+    call("status", None, "离线名单待更新")
+    check(load(home / "watch.json")["phase"] == "no-peers" and load(receipt) == {"seq":third}
+          and not pause.exists() and not (home / "status.json").exists(), "idle watch acknowledged or went online")
+    ctl("set-contacts", "ws02", root=root, body={"contacts":people,
+        "groups":[{"name":"项目组","self":"助手","members":["甲"]}]})
+    roster = (control / "contacts.json").read_bytes()
+    check(json.loads(roster).get("private") is False and len(json.loads(roster)["groups"]) == 1,
+          "private channel unexpectedly re-enabled")
+    tick(fourth, True)
+    for p in (request, receipt, control / "contacts.json"):
+        info = p.lstat()
+        check(info.st_uid == os.getuid() and stat.S_ISREG(info.st_mode)
+              and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "unsafe handoff files")
+    check(counts == {"watch":7, "pause":7, "status":1}, "lost watch command")
+    return dict(counts, applied=4, duplicate_ignored=True, disabled_deferred=True, empty_deferred=True)
+
+def run_bridge_tests():
+    # Symlinks may not be available to the Windows account running the
+    # outer build. They are mandatory in the disposable Linux filesystem.
+    home = Path("/tmp/watch-go")
+    home.mkdir()
+    p = subprocess.run(WX_TEST, cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=70,
+                       env=dict(os.environ, HOME=str(home), TMPDIR=str(home), GOMAXPROCS="1"))
+    text = p.stdout.decode("utf-8", "replace")
+    passed = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
+    required = {"TestModeTreeLinuxLinksAndPipes", "TestModeTreeLinuxReplacedRoots",
+                "TestStoreModeWriteRetry", "TestStoreModeExplicitControl", "TestStoreModePrivateRosterBoundary",
+                "TestStoreNamesAndLinks", "TestStoreSymlinks", "TestStoreRestart"}
+    check(p.returncode == 0 and text.rstrip().endswith("PASS") and "--- SKIP:" not in text
+          and required.issubset(passed) and len(set(passed)) == len(passed),
+          ("watch Go tests", p.returncode, text[-1400:]))
+    return passed
+
+
 def run_record_tests():
     home = Path("/tmp/status-go")
     work = home / "workspace"
@@ -695,6 +800,14 @@ def run_record_tests():
     names = ["TestOfflineRootRecordStatus" + key for key in
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
+    names.append("TestOfflineRootRecordStatusConfiguredAgents")
+    names.extend("TestOfflineRootRecordStatusAgent" + case for case in
+                 ("Scope", "FileChanges", "Cache", "LinkedFiles", "InvalidDirectories",
+                  "LinkResolution", "UnixLinks"))
+    names.extend("TestInspectAgentTree" + case for case in
+                 ("ClassifiesConfiguredCommands", "RejectsSymlinkHomeAndOwnerMismatch",
+                  "MarksRetiredPackageBroken", "UsesVersionFileOnlyWhenNativeFileMatches",
+                  "OwnerIsolationAndBrokenVersion"))
     for family, cases in [
             ("Component", ["Selection", "Preconditions", "WriteGuards"]),
             ("TaskPolicy", ["Standalone", "Paired", "RefusesUnsupported", "RefusesConflicts",
@@ -732,12 +845,15 @@ check(COUNTS == {"workspace-ctl":57, "station":6}, ("changed record coverage", C
 choices = component_and_policy()
 check(COUNTS == {"workspace-ctl":72, "station":9}, ("changed choice coverage", COUNTS))
 limits = task_limits()
+check(COUNTS == {"workspace-ctl":80, "station":15}, ("changed limits coverage", COUNTS))
+handoff = watch_handoff()
+bridge_tests = run_bridge_tests()
 go_tests = run_record_tests()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
       import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
       rejected=rejections, rollback_units=restored, compute_history=station_history,
-      baseline=baseline, record_status=records, record_tests=go_tests, component_policy=choices, compute_limits=limits,
+      watch_handoff=handoff, bridge_tests=bridge_tests, baseline=baseline, record_status=records, record_tests=go_tests, component_policy=choices, compute_limits=limits,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -752,13 +868,16 @@ def main() -> int:
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}))
         return 1 if args.runtime else 0
     with tempfile.TemporaryDirectory(prefix="workspace-tests-") as temp:
-        binary = Path(temp) / "workspace.test"
-        subprocess.run([args.go, "test", "-c", "-o", str(binary), "./workspace"], cwd=ROOT,
-                       check=True, env=build_environment())
-        payload = binary.read_bytes()
+        tests = {}
+        for package in ("workspace", "wxbridge"):
+            binary = Path(temp) / (package + ".test")
+            subprocess.run([args.go, "test", "-c", "-o", str(binary), "./" + package], cwd=ROOT,
+                           check=True, env=build_environment())
+            tests[binary.name] = binary.read_bytes()
     result = run_guest(runtime, args.go, PROGRAMS, GUEST, MARK, files=reference_files(),
-                       executables={"workspace.test": payload}, timeout=300)
-    result["workspace_test_sha256"] = hashlib.sha256(payload).hexdigest()
+                       executables=tests, timeout=300)
+    for name, payload in tests.items():
+        result[Path(name).stem + "_test_sha256"] = hashlib.sha256(payload).hexdigest()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if (result["uid"] == 1000 and result["no_nic"] and result["reference_match"]
                  and len(result["rollback_units"]) == 3 and len(result["rejected"]) == 6
@@ -769,12 +888,16 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 43 and not result["record_tests"]["skipped"]
+                 and result["record_tests"]["passed"] >= 56 and not result["record_tests"]["skipped"]
                  and len(result["record_tests"]["links"]) == 12
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
                  and result["compute_limits"]["counts"] == [1, 0, 1, 0]
                  and not result["compute_limits"]["restored_grant"]
-                 and result["checks"] == {"workspace-ctl":80, "station":15}) else 1
+                 and len(result["bridge_tests"]) >= 16
+                 and result["watch_handoff"] == {"watch":7, "pause":7, "status":1, "applied":4,
+                                                  "duplicate_ignored":True, "disabled_deferred":True,
+                                                  "empty_deferred":True}
+                 and result["checks"] == {"workspace-ctl":90, "station":15}) else 1
 
 
 if __name__ == "__main__":

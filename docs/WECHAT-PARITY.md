@@ -2,6 +2,8 @@
 
 本轮对照以仓库内的[微信桥原始明文](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/)为准。所有输入均为合成数据。测试没有启动微信、连接账号、截取真实屏幕或操作生产目录。
 
+单独运行 `wxbridge` 时，见[模式交接与空名单等待](WECHAT-WATCH-MODE.md)。这部分使用独立的存储与控制目录，核对模式序号、暂停标记和当前名单。另有[群聊自检](PANEL-GROUP-TRIAL.md)，在面板核对点名、回执与中途换站。
+
 ## 复跑跨语言对照
 
 在仓库根目录运行下列命令。若 Go 不在 PATH 中，可给脚本追加 `--go` 和本机 Go 可执行文件的完整路径。

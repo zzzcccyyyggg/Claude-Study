@@ -335,6 +335,20 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The selected station can change in a second tab even when the
+	// communication allocation stays the same. Compare under p.mu. This
+	// optional precondition cannot select a destination or grant access.
+	if slots := r.Header.Values("X-Local-Station"); len(slots) != 0 {
+		if len(slots) != 1 || p.z.zoneRoute == nil {
+			reject(409, "STALE_ROUTE")
+			return
+		}
+		active, err := p.z.manager.SelectStation(p.z.work, 0)
+		if err != nil || active.Slot < 1 || strconv.Itoa(active.Slot) != slots[0] {
+			reject(409, "STALE_ROUTE")
+			return
+		}
+	}
 	// This explicit button advances one normal cycle. It cannot inject a
 	// screenshot, a receipt, a target change, or a clock value.
 	if event.Op == "bridge-poll" {
@@ -347,6 +361,11 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, ok := p.perform(r.Context(), event, reject)
 	if !ok {
 		return
+	}
+	if event.Op == "status" {
+		if trial := p.z.panelPendingTrial(); trial != nil {
+			data["trial"] = trial
+		}
 	}
 	if event.Op == "calibration" && p.ocr != nil {
 		data["ocr"] = true

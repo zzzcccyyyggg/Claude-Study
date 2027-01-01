@@ -57,6 +57,10 @@ func (s *Store) pauseState() (manual, legacy bool, err error) {
 func (s *Store) SetPaused(manual bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setPausedLocked(manual)
+}
+
+func (s *Store) setPausedLocked(manual bool) error {
 	was, legacy, err := s.pauseState()
 	if err != nil || was == manual {
 		return err

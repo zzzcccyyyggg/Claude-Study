@@ -120,6 +120,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("wechat_hint_transfer", "原群与主控分开收件，连续迁移、失败存档与模型切换后的答复时间", 54, 8, 1))
         cases.append(("assistant_file_results", "核对文件任务说明，领取原 ZIP 再解包，并验证校验失败的回执范围", 84, 7, 1))
         cases.append(("wechat_comm_profiles", "连续四次迁移通讯渠道配置，仅群聊时由原成员收取二号站结果", 77, 5, 1))
+        cases.append(("assistant_query_extrema", "按区域查批次和日期范围，工作区重启后由原私聊领取两份 CSV", 56, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -2,6 +2,8 @@
 
 [任务参数](../station/tasks.go)通过校验后，[固定任务入口](../vmagent/fixed_results.go)将文件交给[表格处理](../vmagent/fixed_table.go)或[受限查询](../vmagent/query.go)。原始证据来自 Windows 站端的任务和写表逻辑。默认使用 Go 处理合成数据，无需安装数据库、Excel 或脚本解释器。也可[单独启用本地数据库](ASSISTANT-JOIN.md)来做查询和 CSV 统计。
 
+要在同一批数据里分清文本和数字顺序，可看[第 97 组](QUERY-TEXT-EXTREMA.md)。内置 `min` 和 `max` 对纯数字列按数值比较，含普通文字的列按文本比较。格式统一的日期可以这样排序，尚未做日期类型转换。
+
 ## 四个任务
 
 | 任务 | 输入 | 结果 |

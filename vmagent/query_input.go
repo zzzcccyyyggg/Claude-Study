@@ -198,6 +198,11 @@ func (r *relation) readJSON(ctx context.Context, data []byte, array bool) error 
 			case nil:
 				vals[name] = queryCell{}
 			case string:
+				// A JSON escape can introduce NUL after the raw input check.
+				// Such a value would produce a CSV our table reader rejects.
+				if strings.IndexByte(x, 0) >= 0 {
+					return errTable
+				}
 				vals[name] = queryCell{x, true}
 			case bool:
 				vals[name] = queryCell{strconv.FormatBool(x), true}

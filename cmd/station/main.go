@@ -22,6 +22,21 @@ func serve(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink) erro
 	return serveObserved(conn, folder, guest, nil)
 }
 
+// Count and list from one visible queue snapshot. A worker may finish
+// one job and start the next immediately after List releases its lock.
+func fixedJobSnapshot(list func(bool) []proto.ActiveJob) (queued int, live []proto.ActiveJob) {
+	live = []proto.ActiveJob{}
+	for _, v := range list(false) {
+		switch v.State {
+		case "queued":
+			queued++
+		case "running", "cancelling":
+			live = append(live, v)
+		}
+	}
+	return queued, live
+}
+
 // The in-memory fixture can observe receipt after the same policy parser
 // and authority update used by the desktop. No extra wire message is sent.
 func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLink, observed chan<- proto.WorkspaceRegion) error {
@@ -59,13 +74,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	publish := func() error {
 		serial.Lock()
 		defer serial.Unlock()
-		live := jobs.List(true)
-		queued := 0
-		for _, v := range jobs.List(false) {
-			if v.State == "queued" {
-				queued++
-			}
-		}
+		queued, live := fixedJobSnapshot(jobs.List)
 		st := proto.StationStatus{Version: "offline-station", Tiers: []string{"task"}, VMState: "off", Queue: queued,
 			UsedMB: (folder.AddedBytes() + (1 << 20) - 1) >> 20, LimitMB: 4096,
 			Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048, Running: live}}

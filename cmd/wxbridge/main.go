@@ -33,7 +33,7 @@ func main() {
 }
 
 func (c *cli) run(argv []string) int {
-	home, args, code := parseHome(argv, c.err)
+	home, args, explicitHome, code := parseHome(argv, c.err)
 	if code != 0 {
 		return code
 	}
@@ -57,11 +57,11 @@ func (c *cli) run(argv []string) int {
 		fmt.Fprintln(c.out, versionText)
 		return 0
 	case "status":
-		return c.status(home, args[1:])
+		return c.status(home, args[1:], explicitHome)
 	case "pause":
 		return c.pause(home, args[1:])
 	case "watch", "start":
-		return c.watch(home, args[1:])
+		return c.watch(home, args[1:], explicitHome)
 	case "diag":
 		return c.diag(home, args[1:])
 	case "calibrate":
@@ -73,17 +73,18 @@ func (c *cli) run(argv []string) int {
 	}
 }
 
-func parseHome(argv []string, errOut io.Writer) (string, []string, int) {
+func parseHome(argv []string, errOut io.Writer) (string, []string, bool, int) {
 	fs := flag.NewFlagSet("wxbridge", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	home := fs.String("home", "", "离线状态目录")
 	if err := fs.Parse(argv); err != nil {
-		return "", nil, 2
+		return "", nil, false, 2
 	}
 	dir := strings.TrimSpace(*home)
 	if dir == "" {
 		dir = os.Getenv("WXBRIDGE_HOME")
 	}
+	explicit := dir != ""
 	if dir == "" {
 		if u, err := user.Current(); err == nil && u.HomeDir != "" {
 			dir = filepath.Join(u.HomeDir, ".wxbridge")
@@ -93,9 +94,9 @@ func parseHome(argv []string, errOut io.Writer) (string, []string, int) {
 	}
 	if dir == "" || !filepath.IsAbs(dir) || filepath.Clean(dir) == filepath.VolumeName(dir)+string(filepath.Separator) {
 		fmt.Fprintln(errOut, "状态目录必须是非根绝对路径")
-		return "", nil, 2
+		return "", nil, false, 2
 	}
-	return filepath.Clean(dir), fs.Args(), 0
+	return filepath.Clean(dir), fs.Args(), explicit, 0
 }
 
 func (c *cli) open(dir string) (*wxbridge.Store, int) {
@@ -107,7 +108,24 @@ func (c *cli) open(dir string) (*wxbridge.Store, int) {
 	return s, 0
 }
 
-func (c *cli) status(dir string, args []string) int {
+func idleReason() string {
+	return "离线名单待更新。" + wxbridge.ConnectionText("no-peers")
+}
+
+// The offline watch never publishes a heartbeat. Use its last successful
+// idle observation only to suppress an obsolete running /桥 instruction.
+func idleAfterRunning(s *wxbridge.Store, status json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	var state string
+	if json.Unmarshal(status, &fields) != nil || json.Unmarshal(fields["state"], &state) != nil || state != "running" {
+		return false
+	}
+	var last wxbridge.WatchStep
+	return s.Load("watch.json", &last) == nil && last.Phase == "no-peers" &&
+		last.Run && last.Launch && last.Generation > 0 && !last.Ignored && last.Code == 0
+}
+
+func (c *cli) status(dir string, args []string, explicitHome bool) int {
 	if len(args) != 0 {
 		return c.usage("status 不接受参数")
 	}
@@ -126,13 +144,35 @@ func (c *cli) status(dir string, args []string) int {
 		fmt.Fprintln(c.err, "状态文件无效：", err)
 		return 1
 	}
+	var roster wxbridge.WatchRoster
+	if control := os.Getenv("WXBRIDGE_CONTROL_DIR"); control == "" {
+		roster.Local = true
+	} else if explicitHome {
+		// An unavailable or invalid current roster must never unhide
+		// names or a private title from an earlier observation.
+		roster, _ = s.StatusRoster(control)
+	}
+	if roster.Local {
+		var contacts json.RawMessage
+		_ = s.Load("contacts.json", &contacts)
+		roster.Contacts = wxbridge.StatusContacts(contacts)
+	}
 	var title json.RawMessage
-	_ = s.Load("title.json", &title)
-	var contacts json.RawMessage
-	_ = s.Load("contacts.json", &contacts)
+	if roster.Local || len(roster.Contacts) != 0 {
+		_ = s.Load("title.json", &title)
+	}
 	paused, _ := s.Paused()
-	result := (wxbridge.StatusSample{Status: status, Title: title, Contacts: wxbridge.StatusContacts(contacts)}).Describe(c.now())
-	if paused && !result.Fresh {
+	result := (wxbridge.StatusSample{Status: status, Title: title, Contacts: roster.Contacts, Off: roster.Off}).Describe(c.now())
+	if roster.NoPeers && result.Fresh && idleAfterRunning(s, status) {
+		result.Text = idleReason()
+	} else if roster.NoPeers && !result.Fresh {
+		if len(status) == 0 {
+			result.Text = idleReason()
+		} else {
+			result.Text += "\n" + idleReason()
+		}
+	}
+	if paused && !result.Fresh && !roster.Off {
 		result.Text += "\n微信桥当前为人工模式，只看不动。"
 	}
 	fmt.Fprintln(c.out, result.Text)
@@ -179,7 +219,7 @@ func (c *cli) pause(dir string, args []string) int {
 	return result.Code
 }
 
-func (c *cli) watch(dir string, args []string) int {
+func (c *cli) watch(dir string, args []string, explicitHome bool) int {
 	once := false
 	for _, arg := range args {
 		switch arg {
@@ -206,12 +246,27 @@ func (c *cli) watch(dir string, args []string) int {
 	var w wxbridge.Watch
 	w.Start(once)
 	step := w.Poll(c.now(), false, false)
+	// Only two explicitly selected offline directories participate. A
+	// failed request is retried on the next tick, just as in Bridge.tick.
+	if control := os.Getenv("WXBRIDGE_CONTROL_DIR"); step.Run && explicitHome && control != "" {
+		roster, _ := s.PollModeRequest(control)
+		if roster.Off {
+			step = wxbridge.WatchStep{Phase: "disabled"}
+		} else if roster.NoPeers {
+			step.Phase = "no-peers"
+		}
+	}
 	if err := s.Save("watch.json", step); err != nil {
 		fmt.Fprintln(c.err, "保存看守状态失败：", err)
 		return 1
 	}
-	if step.Launch {
+	if step.Phase == "disabled" {
+		fmt.Fprintln(c.out, "微信桥已被管理员关闭")
+	} else if step.Launch {
 		fmt.Fprintln(c.out, "离线看守已启动一轮，未连接真实微信")
+		if step.Phase == "no-peers" {
+			fmt.Fprintln(c.out, idleReason())
+		}
 	} else {
 		fmt.Fprintln(c.out, "离线看守已记录状态")
 	}

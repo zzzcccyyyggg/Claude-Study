@@ -166,10 +166,12 @@ def check_portable_sessions(root):
     # the six single-process JSONL samples included in the Windows package.
     from assistant_file_results import exercise as file_results
     from wechat_comm_profiles import exercise as comm_profiles
+    from assistant_query_extrema import exercise as query_extrema
 
     checks = {}
     for label, exercise, expected in (("file_results", file_results, (84, 7)),
-                                      ("comm_profiles", comm_profiles, (77, 5))):
+                                      ("comm_profiles", comm_profiles, (77, 5)),
+                                      ("query_extrema", query_extrema, (56, 3))):
         folder = root / label
         folder.mkdir()
         with redirect_stdout(io.StringIO()):

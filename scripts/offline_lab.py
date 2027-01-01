@@ -44,7 +44,7 @@ LABS = {
 }
 STACK = {"compute-gate", "pc", "station", "vm-agent"}
 PROGRAMS = {
-    "workspace": {"station", "workspace-ctl"},
+    "workspace": {"station", "workspace-ctl", "wxbridge"},
     "wechat-enospc": {"station"},
     "agent": STACK | {"pc-agent"},
     "keep": STACK | {"pc-agent"},
@@ -167,7 +167,20 @@ def metrics(name, row):
         require(tests["skipped"] == [] and policy["indexed"] is True and policy["paired"] is False,
                 "workspace checks failed")
         require(limits["counts"] == [1, 0, 1, 0] and limits["restored_grant"] is False, "unexpected grants")
+        bridge = row["bridge_tests"]
+        require(len(set(bridge)) == len(bridge) >= 16 and "TestModeTreeLinuxLinksAndPipes" in bridge
+                and "TestStoreSymlinks" in bridge and "TestStoreModeWriteRetry" in bridge
+                and "TestStoreModePrivateRosterBoundary" in bridge
+                and count(tests["passed"]) >= 56, "incomplete Linux storage checks")
+        handoff = row["watch_handoff"]
+        expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
+                        disabled_deferred=True, empty_deferred=True)
+        require(checks == {"workspace-ctl":90, "station":15} and handoff == expected
+                and all(type(handoff[k]) is type(v) for k, v in expected.items()), "watch handoff incomplete")
         return dict(ctl=count(checks["workspace-ctl"]), station=count(checks["station"]),
+                    bridge_tests=len(bridge), bridge_test_sha256=digest(row["wxbridge_test_sha256"]),
+                    watch=handoff["watch"], pause=handoff["pause"], status=handoff["status"],
+                    applied=handoff["applied"],
                     tests=count(tests["passed"]), links=count(len(tests["links"])),
                     refresh=limits["counts"], test_sha256=digest(row["workspace_test_sha256"]))
     if name == "transfer":

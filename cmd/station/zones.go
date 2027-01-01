@@ -56,6 +56,7 @@ type zoneInput struct {
 	Slot        int                     `json:"slot,omitempty"`
 }
 type zoneTurn struct {
+	trial                                 *panelTrialOrigin
 	deferred                              *station.OutputFile
 	stationSource                         string
 	guest                                 *vmDeposit
@@ -410,6 +411,7 @@ func (z *zoneSession) recordForward(t *zoneTurn, r wxbridge.Result, id string, o
 		return row{"action": "duplicate", "id": receipt.ID}
 	}
 	t.id, t.session = receipt.ID, receipt.Session
+	t.trial = z.identifyPanelTrial(t, receipt.Text)
 	t.chat = z.pinChat(t)
 	t.choice = wxbridge.ModelChoice{Agent: z.chatEngine(t.agent, t.thread), Model: r.Model, Effort: r.Effort}
 	t.groupHint = z.pinGroupHint(t)

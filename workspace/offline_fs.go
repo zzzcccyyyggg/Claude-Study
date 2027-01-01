@@ -83,6 +83,13 @@ func offlineRead(dir *os.Root, name string, limit int) (offlineFile, error) {
 // The default read requires a complete file. Only the three optional cgroup
 // samples use a bounded prefix, like the original Files.read_text(limit=...).
 func offlineBoundedRead(dir *os.Root, name string, limit int, prefix bool) (offlineFile, error) {
+	return offlineOwnedRead(dir, name, limit, prefix, nil)
+}
+
+// Check ownership against the opened file before reading any bytes. An agent
+// observation is tied to the owner of its synthetic home, never to an account
+// resolved on the machine running workspace-ctl.
+func offlineOwnedRead(dir *os.Root, name string, limit int, prefix bool, owner func(os.FileInfo) bool) (offlineFile, error) {
 	info, err := dir.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return offlineFile{}, nil
@@ -97,7 +104,7 @@ func offlineBoundedRead(dir *os.Root, name string, limit int, prefix bool) (offl
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || bridgeHomeLink(opened) ||
-		!os.SameFile(info, opened) || !offlineSingleLink(file, opened) {
+		!os.SameFile(info, opened) || !offlineSingleLink(file, opened) || owner != nil && !owner(opened) {
 		return offlineFile{}, ErrManagedIO
 	}
 	bound := int64(limit)

@@ -137,6 +137,10 @@ func (t *ModeTree) ReadRequest(id string) (mode string, seq int64, ok bool) {
 		return "", 0, false
 	}
 	defer dir.Close()
+	return readModeRequest(dir)
+}
+
+func readModeRequest(dir *os.Root) (mode string, seq int64, ok bool) {
 	fields, seq, ok := readModeDocument(dir, "mode.json")
 	if !ok || json.Unmarshal(fields["mode"], &mode) != nil || mode != "manual" && mode != "auto" {
 		return "", 0, false
@@ -213,9 +217,12 @@ func (t *ModeTree) SaveSequence(user string, seq int64) error {
 		return err
 	}
 	defer dir.Close()
+	return (&Store{root: dir, tmp: ".modeseq.json.tmp"}).replace("modeseq.json", modeReceipt(seq))
+}
+
+func modeReceipt(seq int64) []byte {
 	// Store.save uses a one-space indent and no trailing line break.
-	raw := []byte("{\n \"seq\": " + strconv.FormatInt(seq, 10) + "\n}")
-	return (&Store{root: dir, tmp: ".modeseq.json.tmp"}).replace("modeseq.json", raw)
+	return []byte("{\n \"seq\": " + strconv.FormatInt(seq, 10) + "\n}")
 }
 
 func (t *ModeTree) State(user string) (manual bool, seq int64, have bool, err error) {

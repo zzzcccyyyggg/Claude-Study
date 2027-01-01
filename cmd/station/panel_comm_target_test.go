@@ -7,6 +7,34 @@ import (
 	"testing"
 )
 
+const panelCommDOM = `
+const all=el=>el instanceof Element?[el,...el.children.flatMap(all)]:[];
+class Element{
+  constructor(tag){
+    this.tagName=tag.toUpperCase();this.className="";this.children=[];this.dataset={};
+    this.disabled=this.hidden=false;this.value="";this.attributes={};
+  }
+  append(...children){this.children.push(...children)}
+  add(o){this.append(o)}
+  replaceChildren(...nodes){this.children=nodes}
+  setAttribute(k,v){this.attributes[k]=String(v)}
+  removeAttribute(k){delete this.attributes[k]}
+  get options(){return this.children}
+  get textContent(){return this.children.map(c=>c instanceof Element?c.textContent:String(c)).join("")}
+  set textContent(t){this.children=[t]}
+  get isConnected(){return all(content).includes(this)}
+  querySelectorAll(s){return all(this).filter(e=>s[0]==="."?e.className===s.slice(1):e.tagName===s.toUpperCase())}
+  querySelector(s){return this.querySelectorAll(s)[0]}
+  showModal(){this.open=true}
+  close(){this.open=false}
+  focus(){}
+  scrollIntoView(){}
+}
+class Option extends Element{constructor(label,id){super("option");this.value=id;this.textContent=label}}
+const ids={},document={hidden:false,addEventListener(){},createElementNS:(_,tag)=>new Element(tag),createElement:tag=>new Element(tag),getElementById:id=>ids[id]??=new Element(id)};
+const setTimeout=()=>{},clearTimeout=()=>{};
+`
+
 // Only the shipped panel functions run here. The list, host and status come
 // from the in-memory HTTP handler. No fetch can escape this synthetic page.
 func panelCommSnapshot(t *testing.T, p *localPanel) row {
@@ -41,30 +69,7 @@ const snapshots=`)
 		t.Fatal(err)
 	}
 	script.WriteString(`;
-const all=el=>el instanceof Element?[el,...el.children.flatMap(all)]:[];
-class Element{
-  constructor(tag){
-    this.tagName=tag.toUpperCase();this.className="";this.children=[];this.dataset={};
-    this.disabled=this.hidden=false;this.value="";this.attributes={};
-  }
-  append(...children){this.children.push(...children)}
-  add(o){this.append(o)}
-  replaceChildren(...nodes){this.children=nodes}
-  setAttribute(k,v){this.attributes[k]=String(v)}
-  removeAttribute(k){delete this.attributes[k]}
-  get options(){return this.children}
-  get textContent(){return this.children.map(c=>c instanceof Element?c.textContent:String(c)).join("")}
-  set textContent(t){this.children=[t]}
-  get isConnected(){return all(content).includes(this)}
-  querySelectorAll(s){return all(this).filter(e=>s[0]==="."?e.className===s.slice(1):e.tagName===s.toUpperCase())}
-  querySelector(s){return this.querySelectorAll(s)[0]}
-  showModal(){this.open=true}
-  close(){this.open=false}
-  focus(){}
-}
-class Option extends Element{constructor(label,id){super("option");this.value=id;this.textContent=label}}
-const ids={},document={hidden:false,createElement:tag=>new Element(tag),getElementById:id=>ids[id]??=new Element(id)};
-const setTimeout=()=>{},clearTimeout=()=>{};
+` + panelCommDOM + `
 let snapshot,live,reads=0,stationDetails=null;
 const posts=[],downloadPeers=[];
 const request=async(path,q)=>{

@@ -155,7 +155,9 @@ func (r stationRoute) unfinished() []string {
 	var result struct {
 		Jobs []proto.ActiveJob `json:"jobs"`
 	}
-	if c.conn.SetDeadline(time.Now().Add(10*time.Second)) != nil || c.call("jobs", struct{}{}, &result) != nil {
+	// This is an ordinary jobs request on the current station. A short
+	// probe deadline would turn a slow job list into permission to switch.
+	if c.timedCall("jobs", struct{}{}, &result) != nil {
 		return nil
 	}
 	var ids []string

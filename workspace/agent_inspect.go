@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // AgentTreeRequest describes an explicit, read-only synthetic host tree. Root
@@ -27,147 +28,65 @@ type AgentTreeRequest struct {
 }
 
 var (
-	agentTreePkgRE  = regexp.MustCompile(`^(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}$`)
-	agentTreeBinRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	agentTreeVerRE  = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}[0-9A-Za-z.+-]{0,40}$`)
-	agentTreePartRE = regexp.MustCompile(`^[A-Za-z0-9@._+-]{1,128}$`)
+	agentTreePkgRE     = regexp.MustCompile(`^(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}$`)
+	agentTreeBinRE     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	agentTreeRetiredRE = regexp.MustCompile("^[A-Za-z0-9]{8}$")
+	agentTreePartRE    = regexp.MustCompile(`^[A-Za-z0-9@._+-]{1,128}$`)
 )
 
 type agentTreeConfig struct {
-	id, pkg, bin string
+	pkg, bin string
 }
 
-type agentTreeNativeVersion struct {
-	Version string `json:"version"`
-	Size    int64  `json:"size"`
-	Mtime   int64  `json:"mtime"`
-}
+// Keep the five configured status IDs separate from the four maintenance
+// actions in setupAgents. Reading an entry never enables installation.
+var agentTreeIDs = [...]string{"codex", "claude", "grok", "deepseek", "antigravity"}
 
-type agentTreeVersions struct {
-	CheckedAt int64                             `json:"checkedAt"`
-	Latest    map[string]string                 `json:"latest"`
-	Native    map[string]agentTreeNativeVersion `json:"native"`
-}
-
-// InspectAgentTree reads only the explicit synthetic tree in q. It mirrors the
-// original agents.py status reader without running a package manager, a shell,
-// or a service. A missing agents.conf entry means the agent is absent. A
-// configured command whose package or executable is present but unusable is
-// reported as broken.
+// InspectAgentTree produces the four-slot snapshot consumed by
+// SetAgentSnapshot. Unconfigured slots are absent. The status projection
+// instead returns just the configured entries from inspectConfiguredAgents.
 func InspectAgentTree(q AgentTreeRequest) (AgentSnapshot, error) {
 	var out AgentSnapshot
-	if q.Root == "" || !filepath.IsAbs(q.Root) || filepath.Clean(q.Root) != q.Root || q.SetupVersion < 0 || q.SetupVersion > 1000 {
+	if q.SetupVersion < 0 || q.SetupVersion > 1000 {
 		return out, ErrInvalid
 	}
-	if err := validateAgentTreeRootPath(q.Root); err != nil {
-		return out, err
-	}
-	root, err := os.OpenRoot(q.Root)
+	root, err := offlineRoot(q.Root)
 	if err != nil {
 		return out, ErrInvalid
 	}
 	defer root.Close()
-	if err := agentTreeRootDir(root); err != nil {
-		return out, err
+	homeName := filepath.ToSlash(q.Home)
+	for part := range strings.SplitSeq(homeName, "/") {
+		if !agentTreePartRE.MatchString(part) {
+			return out, ErrInvalid
+		}
 	}
-	home, err := openAgentTreeDir(root, q.Home)
+	home, err := offlineDir(root, homeName, false)
 	if err != nil {
-		return out, err
+		return out, ErrInvalid
 	}
 	defer home.Close()
-	configured, err := parseAgentTreeConfig(q.Config)
-	if err != nil {
-		return out, err
+	entries := parseAgentTreeConfig(q.Config)
+	delete(entries, "deepseek")
+	observed := map[string]AgentStatus{}
+	for _, item := range inspectConfiguredAgents(home, entries, q.Owner) {
+		observed[item.ID] = item
 	}
 	out.SetupVersion = q.SetupVersion
-	versions := readAgentTreeVersions(home, q.Owner)
-	for _, name := range []string{"codex", "claude", "grok", "antigravity"} {
-		cfg, ok := configured[name]
+	for _, slot := range setupAgents {
+		item, ok := observed[slot.id]
 		if !ok {
-			out.Agents = append(out.Agents, AgentStatus{ID: name, State: "absent"})
-			continue
+			item = AgentStatus{ID: slot.id, State: "absent"}
 		}
-		status := inspectAgentTreeOne(home, cfg, q.Owner, versions)
-		out.Agents = append(out.Agents, status)
-		if status.State == "broken" {
-			out.Unreadable = false
-		}
+		out.Agents = append(out.Agents, item)
 	}
 	return out, nil
 }
 
-func agentTreeRootDir(root *os.Root) error {
-	info, err := root.Lstat(".")
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return ErrInvalid
-	}
-	return nil
-}
-
-func validateAgentTreeRootPath(name string) error {
-	volume := filepath.VolumeName(name)
-	base := volume + string(filepath.Separator)
-	rel, err := filepath.Rel(base, name)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ErrInvalid
-	}
-	current := base
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		if part == "" || part == "." || part == ".." {
-			return ErrInvalid
-		}
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return ErrInvalid
-		}
-	}
-	return nil
-}
-
-func openAgentTreeDir(root *os.Root, value string) (*os.Root, error) {
-	if value == "" || path.IsAbs(filepath.ToSlash(value)) || strings.ContainsRune(value, '\x00') {
-		return nil, ErrInvalid
-	}
-	clean := path.Clean(filepath.ToSlash(value))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return nil, ErrInvalid
-	}
-	cur := root
-	parts := strings.Split(clean, "/")
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." || !agentTreePartRE.MatchString(part) {
-			if cur != root {
-				cur.Close()
-			}
-			return nil, ErrInvalid
-		}
-		info, err := cur.Lstat(part)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			if cur != root {
-				cur.Close()
-			}
-			return nil, ErrInvalid
-		}
-		next, err := cur.OpenRoot(part)
-		if err != nil {
-			if cur != root {
-				cur.Close()
-			}
-			return nil, ErrInvalid
-		}
-		if cur != root {
-			cur.Close()
-		}
-		cur = next
-	}
-	return cur, nil
-}
-
-func parseAgentTreeConfig(text string) (map[string]agentTreeConfig, error) {
+func parseAgentTreeConfig(text string) map[string]agentTreeConfig {
 	out := map[string]agentTreeConfig{}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r", "\n"), "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -176,7 +95,7 @@ func parseAgentTreeConfig(text string) (map[string]agentTreeConfig, error) {
 			continue
 		}
 		id, pkg, bin := fields[0], fields[1], fields[3]
-		if id == "deepseek" || (id != "codex" && id != "claude" && id != "grok" && id != "antigravity") || !agentTreeBinRE.MatchString(bin) {
+		if !slices.Contains(agentTreeIDs[:], id) || !agentTreeBinRE.MatchString(bin) {
 			continue
 		}
 		if id == "antigravity" {
@@ -187,281 +106,236 @@ func parseAgentTreeConfig(text string) (map[string]agentTreeConfig, error) {
 			continue
 		}
 		if _, exists := out[id]; !exists {
-			out[id] = agentTreeConfig{id: id, pkg: pkg, bin: bin}
+			out[id] = agentTreeConfig{pkg: pkg, bin: bin}
 		}
-	}
-	return out, nil
-}
-
-func inspectAgentTreeOne(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool, versions agentTreeVersions) AgentStatus {
-	if cfg.id == "antigravity" {
-		status := inspectNativeAgent(home, cfg, owner, versions)
-		return applyAgentTreeVersion(status, versions)
-	}
-	minSize := int64(0)
-	if cfg.id == "claude" {
-		minSize = 4096
-	}
-	command := path.Join(".npm-global", "bin", cfg.bin)
-	final, state := resolveAgentTreeCommand(home, command)
-	if state == "absent" {
-		pkg := path.Join(".npm-global", "lib", "node_modules", cfg.pkg)
-		if info, err := agentTreeLstat(home, pkg); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 || agentTreeRetiredPackage(home, cfg.pkg) {
-			return AgentStatus{ID: cfg.id, State: "broken"}
-		}
-		return AgentStatus{ID: cfg.id, State: "absent"}
-	}
-	if state != "ok" {
-		return AgentStatus{ID: cfg.id, State: "broken"}
-	}
-	info, err := agentTreeLstat(home, final)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !agentTreeExecutable(info) || info.Size() < minSize || owner != nil && !owner(info) {
-		return AgentStatus{ID: cfg.id, State: "broken"}
-	}
-	version := inspectAgentTreeVersion(home, path.Join(".npm-global", "lib", "node_modules", cfg.pkg), owner)
-	status := AgentStatus{ID: cfg.id, State: "ok"}
-	if version != "" {
-		status.Version = &version
-	}
-	return applyAgentTreeVersion(status, versions)
-}
-
-func inspectNativeAgent(home *os.Root, cfg agentTreeConfig, owner func(os.FileInfo) bool, versions agentTreeVersions) AgentStatus {
-	name := path.Join(".local", "bin", cfg.bin)
-	info, err := agentTreeLstat(home, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return AgentStatus{ID: cfg.id, State: "absent"}
-	}
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !agentTreeExecutable(info) || info.Size() < 1024*1024 || owner != nil && !owner(info) {
-		return AgentStatus{ID: cfg.id, State: "broken"}
-	}
-	status := AgentStatus{ID: cfg.id, State: "ok"}
-	if seen, ok := versions.Native[cfg.id]; ok && seen.Size == info.Size() && seen.Mtime == info.ModTime().Unix() && agentTreeVerRE.MatchString(seen.Version) {
-		status.Version = &seen.Version
-	}
-	return status
-}
-
-func resolveAgentTreeCommand(home *os.Root, start string) (string, string) {
-	current := path.Clean(start)
-	for hop := 0; hop <= 4; hop++ {
-		info, err := agentTreeLstat(home, current)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", "absent"
-		}
-		if err != nil {
-			return "", "broken"
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return current, "ok"
-		}
-		target, err := agentTreeReadlink(home, current)
-		if err != nil || target == "" || path.IsAbs(target) {
-			return "", "broken"
-		}
-		base := path.Dir(current)
-		current = path.Clean(path.Join(base, filepath.ToSlash(target)))
-		if current == "." || current == ".." || strings.HasPrefix(current, "../") || !strings.HasPrefix(current, ".npm-global/lib/node_modules/") {
-			return "", "broken"
-		}
-	}
-	return "", "broken"
-}
-
-func agentTreeLstat(home *os.Root, name string) (os.FileInfo, error) {
-	clean := path.Clean(filepath.ToSlash(name))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return nil, ErrInvalid
-	}
-	parts := strings.Split(clean, "/")
-	cur := home
-	for _, part := range parts[:len(parts)-1] {
-		if part == "" || part == "." || part == ".." || !agentTreePartRE.MatchString(part) {
-			if cur != home {
-				cur.Close()
-			}
-			return nil, ErrInvalid
-		}
-		info, err := cur.Lstat(part)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			if cur != home {
-				cur.Close()
-			}
-			return nil, err
-		}
-		next, err := cur.OpenRoot(part)
-		if cur != home {
-			cur.Close()
-		}
-		if err != nil {
-			return nil, err
-		}
-		cur = next
-	}
-	info, err := cur.Lstat(parts[len(parts)-1])
-	if cur != home {
-		cur.Close()
-	}
-	return info, err
-}
-
-func agentTreeReadlink(home *os.Root, name string) (string, error) {
-	clean := path.Clean(filepath.ToSlash(name))
-	parts := strings.Split(clean, "/")
-	if len(parts) == 0 {
-		return "", ErrInvalid
-	}
-	cur := home
-	for _, part := range parts[:len(parts)-1] {
-		info, err := cur.Lstat(part)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			if cur != home {
-				cur.Close()
-			}
-			return "", err
-		}
-		next, err := cur.OpenRoot(part)
-		if cur != home {
-			cur.Close()
-		}
-		if err != nil {
-			return "", err
-		}
-		cur = next
-	}
-	target, err := cur.Readlink(parts[len(parts)-1])
-	if cur != home {
-		cur.Close()
-	}
-	return target, err
-}
-
-func inspectAgentTreeVersion(home *os.Root, pkg string, owner func(os.FileInfo) bool) string {
-	name := path.Join(pkg, "package.json")
-	info, err := agentTreeLstat(home, name)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 64<<10 || owner != nil && !owner(info) {
-		return ""
-	}
-	raw, err := agentTreeReadFile(home, name)
-	if err != nil || len(raw) > 64<<10 {
-		return ""
-	}
-	var doc struct {
-		Version string `json:"version"`
-	}
-	if json.Unmarshal(raw, &doc) != nil || !agentTreeVerRE.MatchString(doc.Version) {
-		return ""
-	}
-	return doc.Version
-}
-
-func agentTreeReadFile(home *os.Root, name string) ([]byte, error) {
-	clean := path.Clean(filepath.ToSlash(name))
-	parts := strings.Split(clean, "/")
-	cur := home
-	for _, part := range parts[:len(parts)-1] {
-		info, err := cur.Lstat(part)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			if cur != home {
-				cur.Close()
-			}
-			return nil, err
-		}
-		next, err := cur.OpenRoot(part)
-		if cur != home {
-			cur.Close()
-		}
-		if err != nil {
-			return nil, err
-		}
-		cur = next
-	}
-	f, err := cur.Open(parts[len(parts)-1])
-	if cur != home {
-		cur.Close()
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, (64<<10)+1))
-}
-
-func agentTreeExecutable(info os.FileInfo) bool {
-	if runtime.GOOS == "windows" {
-		return info.Mode().IsRegular()
-	}
-	return info.Mode()&0o111 != 0
-}
-
-func applyAgentTreeVersion(status AgentStatus, versions agentTreeVersions) AgentStatus {
-	if versions.CheckedAt > 0 && versions.CheckedAt < 1<<40 {
-		status.CheckedAt = versions.CheckedAt
-		status.Latest = versions.Latest[status.ID]
-	}
-	return status
-}
-
-func readAgentTreeVersions(home *os.Root, owner func(os.FileInfo) bool) agentTreeVersions {
-	out := agentTreeVersions{Latest: map[string]string{}, Native: map[string]agentTreeNativeVersion{}}
-	name := path.Join(".config", "workspace", "agent-versions.json")
-	info, err := agentTreeLstat(home, name)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 16<<10 || owner != nil && !owner(info) {
-		return out
-	}
-	raw, err := agentTreeReadFile(home, name)
-	if err != nil || len(raw) > 16<<10 {
-		return out
-	}
-	var doc struct {
-		CheckedAt int64                             `json:"checkedAt"`
-		Latest    map[string]string                 `json:"latest"`
-		Native    map[string]agentTreeNativeVersion `json:"native"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return out
-	}
-	if doc.CheckedAt > 0 && doc.CheckedAt < 1<<40 {
-		out.CheckedAt = doc.CheckedAt
-	}
-	for id, version := range doc.Latest {
-		if (id == "codex" || id == "claude" || id == "grok" || id == "antigravity") && agentTreeVerRE.MatchString(version) {
-			out.Latest[id] = version
-		}
-	}
-	if value, ok := doc.Native["antigravity"]; ok && agentTreeVerRE.MatchString(value.Version) && value.Size >= 0 && value.Mtime >= 0 {
-		out.Native["antigravity"] = value
 	}
 	return out
 }
 
-func agentTreeRetiredPackage(home *os.Root, pkg string) bool {
-	base := path.Base(pkg)
-	parent := path.Join(".npm-global", "lib", "node_modules")
-	root, err := openAgentTreeDir(home, parent)
-	if err != nil {
-		return false
+func inspectConfiguredAgents(home *os.Root, entries map[string]agentTreeConfig, owner func(os.FileInfo) bool) []AgentStatus {
+	out := make([]AgentStatus, 0, len(entries))
+	if len(entries) == 0 {
+		return out
 	}
-	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return false
+	versions := readAgentTreeVersions(home, owner)
+	npm, npmErr := offlineDir(home, ".npm-global", false)
+	if npmErr == nil {
+		defer npm.Close()
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "."+base+"-") || len(name) != len(base)+10 || !entry.IsDir() {
+	for _, id := range agentTreeIDs {
+		cfg, found := entries[id]
+		if !found {
 			continue
 		}
-		ok := true
-		for _, r := range name[len(base)+2:] {
-			if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
-				ok = false
-				break
+		item := AgentStatus{ID: id}
+		switch {
+		case id == "antigravity":
+			var info os.FileInfo
+			item.State, info = agentTreeCommand(home, ".local/bin/"+cfg.bin, 1<<20, owner, false)
+			v := versions.native
+			if info != nil && v.version != "" && info.Size() == v.size && info.ModTime().Unix() == v.mtime {
+				item.Version = &v.version
+			}
+		case errors.Is(npmErr, os.ErrNotExist):
+			item.State = "absent"
+		case npmErr != nil:
+			item.State = "broken"
+		default:
+			minSize := int64(1)
+			if id == "claude" {
+				minSize = 4096
+			}
+			item.State, _ = agentTreeCommand(npm, "bin/"+cfg.bin, minSize, owner, true)
+			pkg := "lib/node_modules/" + cfg.pkg
+			if item.State == "absent" && agentPackagePresent(npm, pkg) {
+				item.State = "broken"
+			}
+			if item.State != "absent" {
+				doc := agentTreeJSON(npm, pkg, "package.json", 64<<10, owner)
+				if v := agentTreeVersion(doc["version"]); v != "" {
+					item.Version = &v
+				}
 			}
 		}
-		if ok {
-			return true
+		if observedCheck(versions.checkedAt) {
+			item.CheckedAt = versions.checkedAt
+			item.Latest = versions.latest[id]
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// Resolve only a relative npm leaf link. Prevent even a transient ".."
+// outside .npm-global before checking the resulting node_modules prefix.
+func agentTreeTarget(base, link string) string {
+	if link == "" || len(link) > 400 || path.IsAbs(link) {
+		return ""
+	}
+	parts := strings.Split(base, "/")
+	for part := range strings.SplitSeq(link, "/") {
+		switch part {
+		case ".", "":
+		case "..":
+			if len(parts) == 0 {
+				return ""
+			}
+			parts = parts[:len(parts)-1]
+		default:
+			if !agentTreePartRE.MatchString(part) {
+				return ""
+			}
+			parts = append(parts, part)
 		}
 	}
-	return false
+	if len(parts) < 3 || parts[0] != "lib" || parts[1] != "node_modules" {
+		return ""
+	}
+	return strings.Join(parts, "/")
+}
+
+// Inspect one command, never executing it. Directory links and native
+// command links are invalid. A dangling npm entry is present but broken.
+func agentTreeCommand(root *os.Root, name string, minSize int64, owner func(os.FileInfo) bool, npm bool) (string, os.FileInfo) {
+	for hop := 0; hop <= 4; hop++ {
+		parent, leaf := path.Dir(name), path.Base(name)
+		dir, err := offlineDir(root, parent, false)
+		var info os.FileInfo
+		if err == nil {
+			info, err = dir.Lstat(leaf)
+		}
+		if err != nil {
+			if dir != nil {
+				dir.Close()
+			}
+			if hop == 0 && errors.Is(err, os.ErrNotExist) {
+				return "absent", nil
+			}
+			return "broken", nil
+		}
+		if npm && runtime.GOOS != "windows" && info.Mode()&os.ModeSymlink != 0 {
+			link, err := dir.Readlink(leaf)
+			dir.Close()
+			name = agentTreeTarget(parent, link)
+			if err != nil || name == "" {
+				return "broken", nil
+			}
+			continue
+		}
+		ok := info.Mode().IsRegular() && !bridgeHomeLink(info) && info.Size() >= minSize &&
+			(owner == nil || owner(info)) && agentTreeExecutable(dir, leaf, info)
+		dir.Close()
+		if ok {
+			return "ok", info
+		}
+		return "broken", nil
+	}
+	return "broken", nil
+}
+
+// The retired package sits next to its original name, including inside an
+// @scope. Read names in batches, without opening packages or following links.
+func agentPackagePresent(npm *os.Root, pkg string) bool {
+	parent, err := offlineDir(npm, path.Dir(pkg), false)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	defer parent.Close()
+	base := path.Base(pkg)
+	if _, err := parent.Lstat(base); !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	list, err := parent.Open(".")
+	if err != nil {
+		return true
+	}
+	defer list.Close()
+	prefix := "." + base + "-"
+	for {
+		names, err := list.Readdirnames(64)
+		for _, name := range names {
+			suffix, ok := strings.CutPrefix(name, prefix)
+			if !ok || !agentTreeRetiredRE.MatchString(suffix) {
+				continue
+			}
+			info, statErr := parent.Lstat(name)
+			if statErr != nil {
+				return !errors.Is(statErr, os.ErrNotExist)
+			}
+			if info.IsDir() && !bridgeHomeLink(info) {
+				return true
+			}
+		}
+		if err != nil {
+			return !errors.Is(err, io.EOF)
+		}
+	}
+}
+
+func agentTreeJSON(root *os.Root, parent, name string, limit int, owner func(os.FileInfo) bool) map[string]json.RawMessage {
+	dir, err := offlineDir(root, parent, false)
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	file, err := offlineOwnedRead(dir, name, limit, false, owner)
+	if err != nil || !utf8.Valid(file.data) {
+		return nil
+	}
+	return agentTreeObject(file.data)
+}
+
+func agentTreeObject(raw []byte) map[string]json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil
+	}
+	return obj
+}
+
+func agentTreeVersion(raw json.RawMessage) string {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return observedVersion(value)
+}
+
+func agentTreeNumber(raw json.RawMessage) int64 {
+	value := int64(-1) // Missing, null, malformed and negative all stay unusable.
+	if json.Unmarshal(raw, &value) != nil {
+		return -1
+	}
+	return value
+}
+
+type agentTreeVersions struct {
+	checkedAt int64
+	latest    map[string]string
+	native    struct {
+		version string
+		size    int64
+		mtime   int64
+	}
+}
+
+// Each field is independently optional. A malformed latest entry cannot
+// invalidate a different agent's version or a matching native file sample.
+func readAgentTreeVersions(home *os.Root, owner func(os.FileInfo) bool) agentTreeVersions {
+	obj := agentTreeJSON(home, ".config/workspace", "agent-versions.json", 16<<10, owner)
+	out := agentTreeVersions{checkedAt: agentTreeNumber(obj["checkedAt"])}
+	if observedCheck(out.checkedAt) {
+		latest := agentTreeObject(obj["latest"])
+		out.latest = map[string]string{}
+		for _, id := range agentTreeIDs {
+			out.latest[id] = agentTreeVersion(latest[id])
+		}
+	}
+	native := agentTreeObject(agentTreeObject(obj["native"])["antigravity"])
+	out.native.size = agentTreeNumber(native["size"])
+	out.native.mtime = agentTreeNumber(native["mtime"])
+	if out.native.size >= 0 && out.native.mtime >= 0 {
+		out.native.version = agentTreeVersion(native["version"])
+	}
+	return out
 }

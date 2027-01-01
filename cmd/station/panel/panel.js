@@ -9,7 +9,7 @@ const failures = {
   STORE_FULL:"本地会话记录已到容量上限，本次操作未执行。请保留原目录并换用新目录。",
   STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",
   STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
-  STALE_ROUTE:"当前选用的通讯区已改变。请刷新面板，核对工作区与联系人后再操作。",
+  STALE_ROUTE:"当前通讯区或算力站已改变。请刷新面板，核对配属与任务后再操作。",
   OCR_INPUT:"请核对识别请求和群聊选项。",
   OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",
   OCR_LAYOUT:"图片与当前窗口不匹配，请检查尺寸和五点布局。",
@@ -61,8 +61,11 @@ function notify(text){
   noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
 }
 async function request(path,body,commID,allocation){
+  const pinStation=path==="/lab/event"&&selected.slot&&
+    (["compute","jobs","wait"].includes(body?.op)||body?.op==="message"&&body.message?.sender);
   const res=await fetch(path,{method:body===undefined?"GET":"POST",
     headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{}),
+      ...(pinStation?{"X-Local-Station":String(selected.slot)}:{}),
       ...(allocation!==undefined?{"X-Local-Allocation":allocation}:{})},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json();
@@ -1292,9 +1295,9 @@ function bridgeMode(rec){
 }
 // The lab sends synthetic events directly to the selected allocation.
 // A delayed desktop observation can neither grant nor revoke that access.
-function labBridgeReady(status,comm,work){
+function labBridgeReady(status,comm,work,channel="direct"){
   return status.linked===true&&status.mode==="auto"&&
-    comm?.role==="comm"&&comm.channels?.direct!==false&&comm.state==="running"&&comm.id===status.comm&&
+    comm?.role==="comm"&&comm.channels?.[channel]!==false&&comm.state==="running"&&comm.id===status.comm&&
     comm.components?.desktop!==false&&comm.components?.wxbridge!==false&&
     comm.targetValid!==false&&comm.target===status.work&&
     work?.role==="work"&&work.state==="running"&&work.id===status.work;
@@ -1660,7 +1663,8 @@ async function refresh(){
   const list=records.map(channelView);
   if(selected.comm&&(selected.comm!==status.comm||selected.allocation!==status.allocation||
     selected.work!==status.work||selected.files&&!status.files||selected.mode==="auto"&&status.mode!=="auto"||
-    get(selected.comm)?.contacts?.[0]?.name!==list.find(x=>x.id===status.comm)?.contacts?.[0]?.name)){
+    get(selected.comm)?.contacts?.[0]?.name!==list.find(x=>x.id===status.comm)?.contacts?.[0]?.name||
+    JSON.stringify(get(selected.comm)?.groups)!==JSON.stringify(list.find(x=>x.id===status.comm)?.groups))){
     $("events").replaceChildren();
   }
   items=list;
@@ -1677,19 +1681,19 @@ async function refresh(){
   const slot=inventory(work)?.stations?.find(s=>s.slot===status.slot);
   const ownerOff=inventory(work)?.localTaskDisabled?.includes(status.slot);
   const ready=slot?.online&&!slot.paused&&!slot.expired&&!ownerOff&&inventory(work)?.taskEnabled;
+  const direct=labBridgeReady(status,comm,work);
+  const group=labBridgeReady(status,comm,work,"group");
   const step=(label,name,ok)=>node("div","node"+(ok?" online":""),small(label),node("strong","",name||"未选择"));
   $("route").replaceChildren(
-    step("微信通讯区 · 模拟私聊",comm?.name,labBridgeReady(status,comm,work)),
+    step("微信通讯区",comm?.name,direct||group),
     step("隔离工作区",work?.name,work?.state==="running"),
     step("算力站",slot?.label||"未登记",ready)
   );
-  const reason=!hostChannels.comm?hostChannels.note+"本页的模拟私聊不可用。":
-    !hostChannels.direct?"本机仅启用群聊，不支持模拟私聊。请在通讯区的微信名单中配置群聊。":
+  const blocked=!hostChannels.comm?hostChannels.note:
     !comm?"先创建工作区，登记本地算力站，再创建与它配对的通讯区。":
     !status.linked?"请启动两个分区并在通讯区详情中开启会话通道。":
     status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
-    !labBridgeReady(status,comm,work)?"请检查通讯区的桌面、微信桥服务和目标工作区。":
-    !comm.contacts?.length?"请在微信名单中添加私聊联系人。":
+    !(direct||group)?"请检查通讯区的桌面、微信桥服务和目标工作区。":
     work?.computeDisabled?"当前主机配置未启用算力站。":
     !slot?"请在工作区的「本地算力站」中勾选一台站点。":
     slot.expired?"当前站点已到期，请先续期。":
@@ -1697,10 +1701,21 @@ async function refresh(){
     slot.paused?"当前电脑已暂停，请在「电脑设置」中取消暂停。":
     ownerOff?"请在「"+slot.slot+" 号电脑设置」中勾选「固定任务」。":
     !inventory(work)?.taskEnabled?"固定任务已停用，请在「本地算力站」中恢复任务授权。":"";
-  $("guide").textContent=reason||("以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
-    (status.files?"可打包两份附件，或按门店合并销量和区域表。":"打包和合表需在通讯区详情中开启文件通道。"));
-  $("dispatch").disabled=!labBridgeReady(status,comm,work)||!comm.contacts?.length;
   const pending=status.pending+(status.notices||0);
+  const reason=blocked||(!direct||!comm?.contacts?.length?"请在微信名单中添加私聊联系人。":"");
+  const groupReason=blocked||(!group||!comm?.groups?.length?"请在通讯区的微信名单中添加群和成员。":"");
+  const waiting="有未确认的任务或答复，请先查看待处理记录。";
+  const groupOnly=hostChannels.group&&!hostChannels.direct;
+  const privateButtons=["dispatch","run","zip","join","workspaceOutput"];
+  for(const id of privateButtons)$(id).hidden=!hostChannels.direct;
+  $("groupRun").hidden=!hostChannels.group||(!groupOnly&&!comm?.groups?.length);
+  $("groupRun").disabled=!!groupReason||!!pending;
+  $("groupRun").title=groupReason||(pending?waiting:"选择群和发话成员，模拟点名小号。");
+  $("guide").textContent=groupOnly?
+    groupReason||(pending?waiting:"本机仅启用群聊。选择「群聊自检」模拟点名小号，结果将以文字回到原群。"):
+    reason||(pending?waiting:"以「"+comm.contacts[0].name+"」的身份模拟私聊。"+
+      (status.files?"可打包两份附件，或按门店合并销量和区域表。":"打包和合表需在通讯区详情中开启文件通道。"));
+  $("dispatch").disabled=!direct||!comm?.contacts?.length;
   $("review").hidden=!pending;
   $("review").textContent="待处理 "+pending+" 条";
   $("run").disabled=!!reason||!!pending;
@@ -1708,9 +1723,74 @@ async function refresh(){
   const restriction=hostChannels.direct?outputRestriction(status,comm,work):reason;
   $("workspaceOutput").disabled=!!restriction;
   $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
-  if(!reason&&pending)$("guide").textContent="有未确认的任务或答复，请先查看待处理记录。";
   return showDownloads(status,comm);
 }
+// The contact list stores a bare group name. A synthetic chat header
+// includes the bot and the rostered speakers, never a real head count.
+function groupHeader(group){
+  return group.name+"("+(group.members.length+1)+")";
+}
+function deliveryHeader(peer){
+  const group=get(selected.comm)?.groups?.find(g=>g.name===peer);
+  return group?groupHeader(group):peer;
+}
+function groupSelfCheck(){
+  const route=selected, rooms=get(route.comm)?.groups;
+  if($("groupRun").disabled||!rooms?.length)return;
+  const nick=value=>value.replace(/^[@＠]+/u,"").trim();
+  const room=field("微信群","select",rooms.length===1?rooms[0].name:"",
+    [["","请选择群聊"],...rooms.map(g=>[g.name,g.name])]);
+  const person=field("发话成员","select","");
+  const sample=node("p","hint");
+  sample.setAttribute("role","status");
+  const current=()=>rooms.find(g=>g.name===room.el.value);
+  const speakers=g=>(g?.members||[]).map(nick).filter(n=>n&&n.toLowerCase()!==nick(g.self).toLowerCase());
+  const start=button("发送模拟自检",()=>run(async()=>{
+    const group=current(),sender=person.el.value;
+    if(!speakers(group).includes(sender))return;
+    // A dialog can outlive an allocation or a roster edit in another tab.
+    // Check again before advancing time, sending or acknowledging anything.
+    start.disabled=room.el.disabled=person.el.disabled=true;
+    try{
+      await refresh();
+      if(!dialog.open||!sample.isConnected)return;
+      const live=get(selected.comm)?.groups?.find(g=>g.name===group.name);
+      if(!route.allocation||selected.allocation!==route.allocation||selected.comm!==route.comm||
+         selected.work!==route.work||selected.slot!==route.slot||$("groupRun").disabled||
+         JSON.stringify(live)!==JSON.stringify(group)){
+        dialog.close();
+        throw Error("群名单、配属或站点状态有变化，请重新选择。");
+      }
+      dialog.close();
+      await exercise("自检",{group, sender, self:nick(group.self)});
+    }finally{
+      room.el.disabled=false;
+      person.el.disabled=!speakers(current()).length;
+      preview();
+    }
+  }),"primary");
+  function preview(){
+    const group=current(),sender=person.el.value;
+    start.disabled=!sender||!group;
+    sample.textContent=group&&person.el.disabled?"群里没有可发话的成员。请在微信名单中添加小号以外的成员。":
+      start.disabled?"仅名单中的成员可以点名小号。群内只回文字。":
+      "「"+sender+"」在「"+group.name+"」中发言　@"+nick(group.self)+" 请检查电脑状态";
+  }
+  function members(){
+    const names=speakers(current());
+    person.el.replaceChildren(new Option("请选择成员",""),...names.map(name=>new Option(name,name)));
+    person.el.value=names.length===1?names[0]:"";
+    person.el.disabled=!names.length;
+    preview();
+  }
+  room.el.onchange=members;
+  person.el.onchange=preview;
+  members();
+  show("群聊自检",node("div","stack group-trial",room.box,person.box,sample,
+    hint("通过当前工作区向 "+route.slot+" 号算力站发起自检。只使用合成消息，不访问真实微信。"),
+    line(spacer(),button("取消",()=>dialog.close()),start)));
+}
+
 // Reproduce the local chat confirmation check. The evidence is generated
 // from this single demo recipient; nothing touches a real chat window.
 async function confirmSynthetic(out,title){
@@ -1840,7 +1920,7 @@ async function exerciseOutput(){
   const log=text=>events.append(node("li","",text));
   $("notice").hidden=true;
   events.replaceChildren();
-  $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
+  $("groupRun").disabled=$("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
     const result=await eventCall("workspace-output",{output:{action:"put",name,data}});
     if(result.action!=="workspace-output")throw Error("示例报告未进入工作区。");
@@ -1879,50 +1959,74 @@ function joinedSales(bytes){
   return table;
 }
 
-async function exercise(task){
+async function exercise(task,room,resume){
   const events=$("events");
   const log=text=>events.append(node("li","",text));
   const requireStep=(ok,why)=>{if(!ok)throw Error(why)};
-  const comm=get(selected.comm), title=comm?.contacts?.[0]?.name;
-  if(!title)throw Error("当前通讯区没有可用的私聊联系人。");
+  const comm=get(selected.comm),peer=room?room.group.name:comm?.contacts?.[0]?.name;
+  if(!peer||room&&task!=="自检")throw Error("当前会话不支持此任务。");
+  const title=room?groupHeader(room.group):peer;
   const send=fields=>eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",...fields}});
   const join=task==="表格查询", files=join||task==="ZIP打包";
   $("notice").hidden=true;
   events.replaceChildren();
-  $("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
+  $("groupRun").disabled=$("run").disabled=$("join").disabled=$("zip").disabled=$("workspaceOutput").disabled=true;
   try{
-    await eventCall("advance",{seconds:5});
-    let q;
-    if(files){
-      const samples=join?[
-        ["销量.csv","门店,件数\n甲,4\n乙,2\n甲,3\n丙,8\n丁,6\n"],
-        ["门店.json",JSON.stringify([{门店:"甲",区域:"东区"},{门店:"乙",区域:"西区"},{门店:"丙",区域:"东区"}])]
-      ]:[["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]];
-      for(const [name,body] of samples){
-        const data=btoa(String.fromCharCode(...new TextEncoder().encode(body)));
-        const ack=await send({attachment:{name,data}});
-        requireStep(ack.action==="buffer"&&ack.inbound?.name,"附件未传入隔离区，请检查文件授权。");
-        log("隔离区收到 "+ack.inbound.name+"，等待补充说明。");
-      }
-      await send({text:join?"请按门店匹配区域，汇总各区销量":"请把这两份材料打包"});
-      const flushed=await eventCall("advance",{seconds:4});
-      q=flushed.items[0];
-    }else q=await send({text:"请检查电脑状态"});
-    requireStep(q?.action==="forward","消息未转交，请检查联系人和会话状态。");
-    log(comm.name+" 收到「"+title+"」的"+(join?"两份表格和汇总请求。":files?"两份附件和打包请求。":"自检请求。"));
-    log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
-    const receipt=await eventCall("dispatch-peek");
-    requireStep(receipt.action==="notice"&&receipt.kind==="ack"&&receipt.to===title&&receipt.request===q.id,"未匹配到任务的开始回执。");
-    await confirmSynthetic(receipt,title);
-    log("已核对开始回执 "+receipt.parts.join(" "));
-    const started=await eventCall("assistant",{id:q.id,assistant:{}});
-    requireStep(started.next==="wait"&&started.can_compute,"隔离区助手没有确认收到本次任务。");
-    const model=started.choice.model||"默认模型";
-    log("隔离区模拟助手已"+(started.steps.includes("create")?"新建":"复用")+"会话，使用 "+model+"。");
+    let q,started;
+    if(resume){
+      requireStep(resume.peer===peer&&resume.slot===selected.slot&&resume.member===(room?.sender||"")&&
+        task===resume.task,"原任务的站号或收件人已改变，请重新查看。");
+      q={id:resume.id};
+      log("继续「"+peer+"」在 "+resume.slot+" 号站的原任务 "+q.id+"。");
+    }else{
+      await eventCall("advance",{seconds:5});
+      if(files){
+        const samples=join?[
+          ["销量.csv","门店,件数\n甲,4\n乙,2\n甲,3\n丙,8\n丁,6\n"],
+          ["门店.json",JSON.stringify([{门店:"甲",区域:"东区"},{门店:"乙",区域:"西区"},{门店:"丙",区域:"东区"}])]
+        ]:[["清单.csv","item,qty\nbox,5\n"],["说明.txt","Claude-Study demo\n"]];
+        for(const [name,body] of samples){
+          const data=btoa(String.fromCharCode(...new TextEncoder().encode(body)));
+          const ack=await send({attachment:{name,data}});
+          requireStep(ack.action==="buffer"&&ack.inbound?.name,"附件未传入隔离区，请检查文件授权。");
+          log("隔离区收到 "+ack.inbound.name+"，等待补充说明。");
+        }
+        await send({text:join?"请按门店匹配区域，汇总各区销量":"请把这两份材料打包"});
+        const flushed=await eventCall("advance",{seconds:4});
+        q=flushed.items[0];
+      }else if(room){
+        q=await send({sender:room.sender,text:"@"+room.self+" 请检查电脑状态"});
+        requireStep(q.action==="forward"&&q.peer===peer&&q.comm===selected.comm&&q.work===selected.work&&
+          q.position===1&&q.body===room.sender+"：请检查电脑状态"&&q.attachments===0,
+          "群消息未转交，请检查发话成员、点名和群内频率限制。");
+      }else q=await send({text:"请检查电脑状态"});
+      requireStep(q?.action==="forward","消息未转交，请检查联系人和会话状态。");
+      if(room)log(comm.name+" 收到「"+room.sender+"」在「"+peer+"」中点名 @"+room.self+" 的自检请求。");
+      else log(comm.name+" 收到「"+peer+"」的"+(join?"两份表格和汇总请求。":files?"两份附件和打包请求。":"自检请求。"));
+      log(get(q.work).name+" 将请求分配给 "+q.agent+" 会话。");
+      const receipt=await eventCall("dispatch-peek");
+      requireStep(receipt.action==="notice"&&receipt.kind==="ack"&&receipt.to===peer&&receipt.request===q.id&&
+        (!room||!receipt.attachment&&receipt.parts?.[0]?.startsWith(room.sender+"：")),"未匹配到任务的开始回执。");
+      await confirmSynthetic(receipt,title);
+      log("已核对开始回执 "+receipt.parts.join(" "));
+    }
+    if(!resume||resume.phase==="start"){
+      started=await eventCall("assistant",{id:q.id,assistant:{}});
+      requireStep(started.next==="wait"&&started.can_compute,"隔离区助手没有确认收到本次任务。");
+      const model=started.choice.model||"默认模型";
+      log("隔离区模拟助手已"+(started.steps.includes("create")?"新建":"复用")+"会话，使用 "+model+"。");
+    }
     const compute={id:q.id,task,mode:"background"};
     if(join)compute.params=["SELECT 区域, sum(件数) AS 合计 FROM 表1 JOIN 表2 USING (门店) GROUP BY 区域"];
-    let result=await eventCall("compute",compute);
-    if(result.action==="submitted"){
+    // Stop at the first unfinished step. Neither a page reload nor a
+    // changed station justifies replaying an accepted submission.
+    let result;
+    if(resume?.phase==="wait")result={action:"submitted",job:resume.job,slot:resume.slot};
+    else if(resume?.phase!=="finish")result=await eventCall("compute",compute);
+    // A wait receipt only describes the collection step. Keep the actual
+    // upload and submission trace as well as the intervening jobs call.
+    const trace=[...(result?.requests||[])];
+    if(result?.action==="submitted"){
       const list=await eventCall("jobs");
       const entry=list.jobs.find(v=>v.id===result.job&&v.task===task);
       requireStep(entry&&list.slot===result.slot,"任务已提交，站点列表里没有对应的编号。");
@@ -1930,35 +2034,42 @@ async function exercise(task){
       log("已核对站端任务 "+entry.id+" · "+task+" · "+states[entry.state]+"。");
       const received=await eventCall("wait",{id:entry.id});
       requireStep(received.job===entry.id&&received.id===q.id&&received.slot===list.slot,"领取的结果与原任务不匹配。");
+      trace.push("jobs",...(received.requests||[]));
       result=received;
     }
-    requireStep(["completed","failed"].includes(result.action),"未收到算力站结果。");
+    requireStep(result?["completed","failed"].includes(result.action):resume?.phase==="finish","未收到算力站结果。");
     const runtime=await eventCall("runtime-status");
     if(runtime.assistant?.connected)log("隔离区的本机模拟助手已连接，当前进程累计提交 "+runtime.assistant.stats.submissions+" 次。");
     if(runtime.transfer?.connected)log("工作区文件进程已连接。");
-    const station=runtime.stations.find(v=>v.slot===result.slot);
+    const station=runtime.stations.find(v=>v.slot===(result?.slot||resume?.slot));
     if(station?.process&&station.connected)log("已连接独立算力站进程 · "+station.slot+" 号站。");
     if(files&&runtime.files?.disk)log("临时文件通道已核对 · 入件 "+runtime.files.in+" 份，待领取的站端文件 "+runtime.files.results+" 份。");
     const finished=await eventCall("assistant",{id:q.id,assistant:{use_result:true}});
-    requireStep(finished.next==="completed"&&finished.handle===started.handle,"助手未取回本次算力结果。");
-    if(result.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
-    if(result.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+result.requests.join(" → ")+"。");
+    requireStep(finished.next==="completed"&&(!started||finished.handle===started.handle)&&
+      (!resume||finished.id===q.id),"助手未取回本次算力结果。");
+    if(result?.region)log("算力站已收到工作区设置 "+result.region.timezone+" · "+result.region.locale+"。");
+    if(result?.action==="completed")log("算力站 "+result.slot+" 号完成"+task+"，调用顺序为 "+trace.join(" → ")+"。");
     await eventCall("advance",{seconds:3});
     const out=await eventCall("dispatch-peek");
-    requireStep(out.action==="outbox"&&out.request===q.id&&out.to===title,"回执与请求不匹配，已保留待确认。");
+    requireStep(out.action==="outbox"&&out.request===q.id&&out.to===peer&&
+      (!room||!out.file&&!out.attachment&&out.parts?.[0]?.startsWith(room.sender+"：")),"回执与请求不匹配，已保留待确认。");
     let preview,report;
-    if(join&&result.action==="completed"){
+    if(join&&(result?.action==="completed"||!result&&out.attachment)){
       requireStep(out.attachment?.name===out.file?.name&&out.attachment?.data&&out.file?.status==="queued",
                   "尚未收到可核对的 CSV，回执已保留。");
       report=Uint8Array.from(atob(out.attachment.data),c=>c.charCodeAt(0));
       requireStep(report.length===out.file.size,"附件大小与回执不一致。");
       preview=joinedSales(report);
     }
-    if(!join||result.action==="failed"){
+    if(!join||!preview){
       requireStep(!out.attachment,"附件尚待保存，请查看待处理记录。");
       await confirmSynthetic(out,title);
     }
-    if(result.action==="failed"){
+    if(!result&&files&&!out.file){
+      log("已核对原任务的文字答复。"+out.parts.join(" "));
+      return;
+    }
+    if(result?.action==="failed"){
       log("任务未完成，已确认失败回执。"+out.parts.join(" "));
       return;
     }
@@ -1968,14 +2079,44 @@ async function exercise(task){
       const claim=await send({text:"/取 "+out.file.name});
       requireStep(claim.receipt&&claim.attachment?.name===out.file.name,"没有取到本次打包结果。");
       log("已取回「"+out.file.name+"」。请下载 ZIP 后模拟确认。");
-    }else log("已模拟确认给「"+title+"」的回执。"+out.parts.join(" "));
+    }else log("已模拟确认给"+(room?"群":"")+"「"+peer+"」的回执。"+out.parts.join(" "));
   }catch(e){
     log("联调中止。"+e.message);
     if(e.message===failures.STALE_ROUTE)notify(e.message);
   }finally{await refresh()}
 }
+function reviewTrial(status){
+  const trial=status.trial;
+  const who=trial.member?"「"+trial.member+"」在「"+trial.peer+"」":"「"+trial.peer+"」";
+  const step={start:"尚未启动助手",compute:"尚未提交算力任务",wait:"任务已提交，将按原编号取回结果",finish:"算力结果已取回，只需交给助手答复"};
+  const go=button("继续原任务",()=>run(async()=>{
+    // A second tab may already have finished this exact request.
+    await refresh();
+    if(status.comm!==selected.comm||status.work!==selected.work||status.allocation!==selected.allocation||
+       selected.slot!==trial.slot||JSON.stringify(selected.trial)!==JSON.stringify(trial)){
+      dialog.close();
+      throw Error("原任务、站点或配属已变化，请重新查看待处理记录。");
+    }
+    const comm=get(selected.comm),group=comm.groups?.find(g=>g.name===trial.peer);
+    if(trial.member&&!group||!trial.member&&comm.contacts?.[0]?.name!==trial.peer)
+      throw Error("原会话已变化，请核对微信名单。");
+    dialog.close();
+    await exercise(trial.task,trial.member?{group,sender:trial.member}:undefined,trial);
+  }),"primary");
+  go.disabled=status.slot!==trial.slot;
+  show("继续待处理任务",hint(who+" · "+trial.slot+" 号站 · "+trial.task),
+    node("p","",step[trial.phase]+"。"),small(trial.id+(trial.job?" · "+trial.job:"")),
+    ...(go.disabled?[hint("请先在工作区的「本地算力站」中切回 "+trial.slot+" 号站，再查看待处理记录。")]:[]),
+    line(spacer(),button("暂不处理",()=>dialog.close()),go));
+}
 $("review").onclick=()=>run(async()=>{
   await eventCall("advance",{seconds:3});
+  const current=await eventCall("status");
+  if(current.comm!==selected.comm||current.allocation!==selected.allocation)throw Error(failures.STALE_ROUTE);
+  if(current.trial){
+    reviewTrial(current);
+    return;
+  }
   let out;
   try{out=await eventCall("dispatch-peek")}
   catch(e){
@@ -1992,17 +2133,22 @@ $("review").onclick=()=>run(async()=>{
     if(pending?.some(item=>item.kind==="csv"&&item.id===out.id)&&out.to===get(selected.comm)?.contacts?.[0]?.name){
       $("downloads").scrollIntoView({block:"nearest"});
       notify("请在待保存的算力成果中下载 CSV 后模拟确认。");
-      return;
+    }else{
+      notify("没有找到这份 CSV 的下载入口。请核对原主控和文件通道，文件仍保留在待处理记录中。");
     }
+    // Without a matching download, a generic receipt would mark this file
+    // delivered even though the current contact could never retrieve it.
+    return;
   }
   show("待确认回执",hint((out.request||"通知")+" · "+out.to),...out.parts.map(t=>node("p","",t)),
     ...(out.attachment?[hint("附件 · "+out.attachment.name)]:[]),
     line(spacer(),button("暂不确认",()=>dialog.close()),button("模拟确认",()=>update(async()=>{
       const next=await eventCall("dispatch-peek");
       if(next.index!==out.index||next.id!==out.id||next.request!==out.request||next.to!==out.to)throw Error("回执已改变，请重新查看。");
-      await confirmSynthetic(out,out.to);
+      await confirmSynthetic(out,deliveryHeader(out.to));
     }),"primary")));
 });
+$("groupRun").onclick=groupSelfCheck;
 $("run").onclick=()=>run(()=>exercise("自检"));
 $("zip").onclick=()=>run(()=>exercise("ZIP打包"));
 $("join").onclick=()=>run(()=>exercise("表格查询"));

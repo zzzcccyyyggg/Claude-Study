@@ -56,7 +56,7 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 | `wxbridge-status ws02` | `cli.py`、`homefile.py`。从记录中的用户名找到 `home/<用户>/.wxbridge/status.json`，最多读 4096 字节，只返回允许的状态、原因、年龄和计数等字段。 |
 | `compute stations ws01` | `compute.py:182,508,537,553,942`。标准输入最多 4096 字节。写入管理目录的模式和备注。已有运行目录时同步 `run/workspace-compute/ws01/stations.json`，沿用其已登记槽位，按期限重新计算过期标志。 |
 | `compute status ws01` | `compute.py:211,508,553,1011,1131–1211`。只读设置、已登记电脑和历史传输，兼容原面板的一号站顶层字段。允许查询带索引的离线副本。 |
-| `status ws01` | [只读查询指定工作区](WORKSPACE-RECORD-STATUS.md)，返回 14 个存档字段和范围标记。可读取带索引副本和副本内的内存样本。 |
+| `status ws01` | [只读查询指定工作区](WORKSPACE-RECORD-STATUS.md)，返回 14 个存档字段和范围标记。可读取带索引副本和内存样本，有配置时另列[智能体安装状态](WORKSPACE-AGENT-STATUS.md)。 |
 | `set-resources ws01` | `resize.py`、`resources.py`、`state.py:786`。标准输入最多 512 字节。仅停止或失败状态可调整。先改已有受管单元，最后提交清单。 |
 
 ## 停机组件和固定任务授权

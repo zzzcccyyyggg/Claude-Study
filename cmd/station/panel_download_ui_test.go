@@ -141,3 +141,129 @@ async function eventCall(op,p={}){
 		t.Fatalf("panel downloads: %v\n%s", e, out)
 	}
 }
+
+func TestPanelPrivateFileSteps(t *testing.T) {
+	for _, button := range []string{"zip", "join"} {
+		t.Run(button, func(t *testing.T) {
+			f := newPanelComputeFixture(t, false)
+			runPanelPage(t, f.p, `
+     const name="`+button+`";
+     await click($(name));
+     const result=$("events").textContent, box=$("downloads");
+     // ZIP was claimed via /取. Its pending download is a separate
+     // receipt. Only a queued CSV must still hold a pending turn.
+     assert(!box.hidden,result+" "+box.textContent);
+     if(name==="join")assert(selected.pending>0);
+     const [submit]=calls("compute"), [wait]=calls("wait");
+     assert.equal(submit.data.job,wait.data.job);
+     assert.equal(submit.headers["X-Local-Station"],"1");
+     const chain=[...submit.data.requests,"jobs",...wait.data.requests];
+     assert.equal(chain.filter(op=>op==="run").length,1);
+     assert.equal(chain.filter(op=>op==="put").length,2);
+     assert(chain.includes("wait")&&chain.includes("get")&&result.includes(chain.join(" → ")),result);
+     assert.match(box.textContent,name==="zip"?/下载示例 ZIP/:/下载汇总 CSV/);
+     const confirm=box.querySelectorAll("button").find(b=>b.textContent==="模拟确认");
+     await click(confirm);
+     assert(box.hidden&&!selected.notices&&!selected.pending&&!$("groupRun").disabled);
+     assert.equal(calls("compute").length,1);
+   `)
+		})
+	}
+}
+
+// Swapping the first two contacts keeps the original private chat in
+// the roster, but removes its CSV from the panel's download list.
+func TestPanelPendingCSVPrimaryChange(t *testing.T) {
+	f := newPanelComputeFixture(t, false)
+	runPanelPage(t, f.p, `
+  const roster=get(selected.comm), owner=roster.contacts[0];
+  const other={name:"另一位",agent:"claude"}, box=$("downloads");
+  const setOrder=async contacts=>{
+    await change(roster,"contacts",{contacts,groups:roster.groups});
+    await refresh();
+    assert.equal(get(selected.comm).contacts[0].name,contacts[0].name);
+  };
+  const listed=()=>trace.filter(r=>r.path==="/lab/download"&&!r.body.id).at(-1).data.items;
+  const confirm=()=>box.querySelectorAll("button").filter(b=>b.textContent==="模拟确认");
+  await setOrder([owner,other]);
+  await click($("join"));
+  const [saved]=listed();
+  assert.equal(listed().length,1);
+  assert.equal(saved.kind,"csv");
+  assert.equal(selected.pending,1);
+  assert(!box.hidden);
+  const before=calls("drain").length;
+  await setOrder([other,owner]);
+  assert(box.hidden&&!$("review").hidden);
+  assert.deepEqual(listed(),[]);
+  await click($("review"));
+  const head=calls("dispatch-peek").at(-1).data;
+  assert.equal(head.id,saved.id);
+  assert.equal(head.to,owner.name);
+  assert.equal(head.file.status,"queued");
+  // Exercise any available generic confirmation, not just its label.
+  const wrong=dialog.open&&find("模拟确认");
+  if(wrong&&!wrong.disabled&&!wrong.hidden)await click(wrong);
+  assert.equal(calls("drain").length,before,"generic review consumed an unavailable CSV");
+  assert.equal(selected.pending,1);
+  assert(box.hidden&&!$("review").hidden);
+  if(dialog.open)dialog.close();
+  await setOrder([owner,other]);
+  assert.deepEqual(listed(),[saved]);
+  assert(!box.hidden&&!$("review").hidden);
+  assert.equal(confirm().length,1);
+  await click(confirm()[0]);
+  const completed=calls("drain").slice(before);
+  assert(completed.length&&completed.every(r=>r.body.id===saved.id&&r.body.delivery[0].title===owner.name));
+  assert(completed.at(-1).data.done);
+  assert.equal(calls("compute").length,1);
+  assert.equal(selected.pending,0);
+  assert.deepEqual(listed(),[]);
+  assert(box.hidden&&$("review").hidden);
+ `)
+}
+
+// The text has already gone out. A transient failure to read the download
+// list must leave just the file pending, even for the original contact.
+func TestPanelPendingCSVListUnavailable(t *testing.T) {
+	f := newPanelComputeFixture(t, false)
+	runPanelPage(t, f.p, `
+  await click($("join"));
+  const queued=calls("dispatch-peek").at(-1).data;
+  assert.equal(queued.file.status,"queued");
+  assert(queued.parts.length>0);
+  for(const [index,text] of queued.parts.entries()){
+    await eventCall("advance",{seconds:5});
+    const before=[{side:"L",text:"前文"}];
+    const delivery=[{title:queued.to,before,checks:[{after:[...before,{side:"R",text}]}]}];
+    const sent=await eventCall("drain",{id:queued.id,index,delivery});
+    assert.equal(sent.status,"sent");
+    assert.equal(sent.done,false);
+  }
+  const count=calls("drain").length, transport=fetch;
+  let interrupted=0;
+  fetch=async(path,req)=>{
+    if(path==="/lab/download"&&!JSON.parse(req.body).id){
+      interrupted++;
+      throw new TypeError("synthetic list interruption");
+    }
+    return transport(path,req);
+  };
+  try{await click($("review"))}finally{fetch=transport}
+  assert.equal(interrupted,1);
+  const wrong=dialog.open&&find("模拟确认");
+  if(wrong&&!wrong.disabled&&!wrong.hidden)await click(wrong);
+  assert.equal(calls("drain").length,count);
+  assert.equal(selected.pending,1);
+  if(dialog.open)dialog.close();
+  await click($("review"));
+  const box=$("downloads");
+  assert(!box.hidden);
+  await click(box.querySelectorAll("button").find(b=>b.textContent==="模拟确认"));
+  const sent=calls("drain").slice(count).filter(r=>r.data.status==="sent");
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].body.id,queued.id);
+  assert.equal(sent[0].body.index,queued.parts.length);
+  assert(sent[0].data.done&&box.hidden&&!selected.pending);
+ `)
+}

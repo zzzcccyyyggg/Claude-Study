@@ -94,7 +94,7 @@ type subtotal struct {
 	n        int
 	mixed    bool
 	floating float64
-	extreme  int64
+	extreme  int64 // exact integer, or winning row index for a text extremum
 	intSum   *big.Int
 }
 
@@ -172,7 +172,7 @@ func (a subtotal) value(op string) string {
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
-func (r relation) project(ctx context.Context, list, group string, limit int) (out relation, err error) {
+func (r relation) project(ctx context.Context, list, group string, limit int, sources ...relation) (out relation, err error) {
 	cols, key, agg, e := r.selections(list, group)
 	if e != nil {
 		return out, e
@@ -200,6 +200,10 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 			}
 		}
 		return out, nil
+	}
+	text, e := r.textExtrema(ctx, cols, sources)
+	if e != nil {
+		return out, e
 	}
 	totals := map[queryCell][]subtotal{}
 	order := []queryCell{}
@@ -237,6 +241,10 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 				if !cell.valid {
 					continue
 				}
+				if text[i] {
+					sums[i].addText(r, n, c)
+					continue
+				}
 				v = cell.text
 			}
 			if e = sums[i].add(v, c.op); e != nil {
@@ -246,9 +254,16 @@ func (r relation) project(ctx context.Context, list, group string, limit int) (o
 	}
 	for _, k := range order {
 		for i, c := range cols {
-			if c.op == "" {
+			switch {
+			case c.op == "":
 				row[i] = k
-			} else {
+			case text[i]:
+				a := totals[k][i]
+				row[i] = queryCell{}
+				if a.n > 0 {
+					row[i] = r.cell(int(a.extreme), c.field)
+				}
+			default:
 				v := totals[k][i].value(c.op)
 				row[i] = queryCell{v, v != ""}
 			}
@@ -285,6 +300,7 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 	if e != nil {
 		return out, e
 	}
+	var sources []relation
 	if len(names) == 2 {
 		other := r
 		if names[1] != names[0] {
@@ -293,6 +309,7 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 				return out, e
 			}
 		}
+		sources = []relation{r, other}
 		r, e = r.join(ctx, other, m[4])
 		if e != nil {
 			return out, e
@@ -302,7 +319,7 @@ func (f *FolderService) query(ctx context.Context, id string, args []string) (ou
 	if m[6] != "" {
 		limit, _ = strconv.Atoi(m[6])
 	}
-	result, e := r.project(ctx, m[1], m[5], limit)
+	result, e := r.project(ctx, m[1], m[5], limit, sources...)
 	if e != nil {
 		return out, e
 	}

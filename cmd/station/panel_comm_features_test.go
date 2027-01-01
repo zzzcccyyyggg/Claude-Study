@@ -94,10 +94,13 @@ func TestPanelCommFeaturesRoster(t *testing.T) {
   }
   if(mode!=="private"){
     assert.equal(rec.contacts.length,0);
-    assert.match($("guide").textContent,/模拟私聊/);
+    assert.match($("guide").textContent,mode==="group"?/仅启用群聊/:/未启用通讯区/);
+    for(const id of ["dispatch","run","zip","join","workspaceOutput"])assert($(id).hidden,id);
     for(const id of ["dispatch","run","zip","join","workspaceOutput"])assert($(id).disabled,id);
   }
   if(mode!=="group")assert.equal(rec.groups.length,0);
+  assert.equal($("groupRun").hidden,mode!=="group");
+  assert.equal($("groupRun").disabled,mode!=="group");
   contacts(rec);
   if(mode==="off"){
     assert.equal(editor(),undefined);

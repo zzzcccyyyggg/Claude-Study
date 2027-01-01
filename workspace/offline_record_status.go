@@ -21,6 +21,7 @@ type offlineRecordView struct {
 	Components   map[string]bool `json:"components"`
 	Link         *Link           `json:"link"`
 	Xfer         *Xfer           `json:"xfer"`
+	*offlineAgentReport
 }
 
 func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRecordView {
@@ -40,6 +41,7 @@ func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRec
 	if rec.State == "running" {
 		v.MemoryNow = offlineMemoryNow(root, rec.ID)
 	}
+	v.offlineAgentReport = offlineAgents(root, rec, setup.version)
 	return v
 }
 
