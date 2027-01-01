@@ -71,7 +71,12 @@ func run(args []string) error {
 			return errors.New("usage: compute-station mcp-check <server> <tool>")
 		}
 		return authorizeMCP(dir, args[1], args[2])
-	case "pair", "run":
+	case "pair":
+		if len(args) > 1 && args[1] == "--dry-run" {
+			return dryRunPair(args[2:])
+		}
+		return errors.New("offline compute-station refuses SSH pairing and resident worker startup")
+	case "run":
 		return errors.New("offline compute-station refuses SSH pairing and resident worker startup")
 	default:
 		return errors.New(usage)
