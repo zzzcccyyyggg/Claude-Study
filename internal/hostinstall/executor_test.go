@@ -32,6 +32,16 @@ func (r *recordingStepRunner) Apply(_ context.Context, _ HostExecutionPlan, step
 	}, nil
 }
 
+type recordingOutputStepRunner struct {
+	recordingStepRunner
+	output map[string][]byte
+}
+
+func (r *recordingOutputStepRunner) ApplyWithOutput(ctx context.Context, plan HostExecutionPlan, step string) (StepRollback, []byte, error) {
+	rollback, err := r.Apply(ctx, plan, step)
+	return rollback, r.output[step], err
+}
+
 func testExecutorPlan(t *testing.T, name string) HostExecutionPlan {
 	t.Helper()
 	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: name, ID: "ws01", Port: 7768})
@@ -87,6 +97,57 @@ func TestExecutorAllowsReadOnlyPlanWithInjectedRunner(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runner.apply, []string{"read-host-status"}) || !reflect.DeepEqual(report.Applied, runner.apply) {
 		t.Fatalf("apply=%v report=%v", runner.apply, report)
+	}
+}
+
+func TestExecutorReportsFixedReadOnlyEntriesRelativeToTarget(t *testing.T) {
+	plan := testExecutorPlan(t, "host-clean")
+	runner := &recordingOutputStepRunner{output: map[string][]byte{
+		"scan-managed-residue": []byte(plan.Target + "/old-cache\n" + plan.Target + "/file with spaces\n"),
+	}}
+	options := testExecutorOptions()
+	options.AllowMutation = false
+	report, err := (Executor{Runner: runner, Options: options}).Execute(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(report.ReadOnlyEntries, []string{"old-cache", "file with spaces"}) {
+		t.Fatalf("read-only entries = %#v", report.ReadOnlyEntries)
+	}
+	if !reflect.DeepEqual(report.Applied, []string{"read-host-status", "scan-managed-residue"}) {
+		t.Fatalf("applied = %#v", report.Applied)
+	}
+}
+
+func TestExecutorDiscardsOutputFromNonListingSteps(t *testing.T) {
+	plan := testExecutorPlan(t, "host-status")
+	runner := &recordingOutputStepRunner{output: map[string][]byte{
+		"read-host-status": []byte("diagnostic-token\n"),
+	}}
+	options := testExecutorOptions()
+	options.AllowMutation = false
+	report, err := (Executor{Runner: runner, Options: options}).Execute(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ReadOnlyEntries != nil {
+		t.Fatalf("non-listing output was reported: %#v", report.ReadOnlyEntries)
+	}
+}
+
+func TestExecutorRejectsReadOnlyEntryOutsideTarget(t *testing.T) {
+	plan := testExecutorPlan(t, "files-list")
+	runner := &recordingOutputStepRunner{output: map[string][]byte{
+		"list-managed-files": []byte("/tmp/outside\n"),
+	}}
+	options := testExecutorOptions()
+	options.AllowMutation = false
+	report, err := (Executor{Runner: runner, Options: options}).Execute(context.Background(), plan)
+	if !errors.Is(err, ErrExecutorOutput) {
+		t.Fatalf("error = %v, want ErrExecutorOutput", err)
+	}
+	if len(report.ReadOnlyEntries) != 0 {
+		t.Fatalf("report leaked rejected entries: %#v", report.ReadOnlyEntries)
 	}
 }
 

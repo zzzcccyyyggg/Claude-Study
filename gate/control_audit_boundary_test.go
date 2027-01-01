@@ -37,8 +37,9 @@ func TestSanitizeTrafficCoversManualEvents(t *testing.T) {
 		Items:    -2,
 		Bytes:    -3,
 		Offset:   &off,
+		Seq:      99,
 	})
-	if got.Request != "unknown" || got.Response != "unknown" || got.Op != "unknown" || got.Entries != 0 || got.Items != 0 || got.Bytes != 0 || got.Offset != nil {
+	if got.Request != "unknown" || got.Response != "unknown" || got.Op != "unknown" || got.Entries != 0 || got.Items != 0 || got.Bytes != 0 || got.Offset != nil || got.Seq != 0 {
 		t.Fatalf("unsafe traffic was retained: %#v", got)
 	}
 }

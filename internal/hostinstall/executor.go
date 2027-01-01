@@ -9,8 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -20,6 +23,7 @@ var (
 	ErrExecutorRunner    = errors.New("hostinstall: no step runner configured")
 	ErrExecutorStep      = errors.New("hostinstall: unsupported execution step")
 	ErrExecutorPlan      = errors.New("hostinstall: invalid execution plan")
+	ErrExecutorOutput    = errors.New("hostinstall: invalid read-only command output")
 )
 
 // StepRollback is returned by StepRunner.Apply after a mutating step.  It is
@@ -35,6 +39,15 @@ type StepRunner interface {
 	Apply(context.Context, HostExecutionPlan, string) (StepRollback, error)
 }
 
+// OutputStepRunner is an optional extension for fixed runners that can return
+// the output of a read-only command. Executor still accepts the narrow
+// StepRunner interface, so existing adapters remain valid. Implementations
+// must return output only from the same fixed argv they used for Apply.
+type OutputStepRunner interface {
+	StepRunner
+	ApplyWithOutput(context.Context, HostExecutionPlan, string) (StepRollback, []byte, error)
+}
+
 // ExecutorOptions controls the explicit host boundary.  The zero value is
 // read-only and therefore refuses plans that mutate the host.  RequireLinux
 // and RequireRoot default to true in NewExecutor.
@@ -44,15 +57,17 @@ type ExecutorOptions struct {
 	RequireRoot   bool
 }
 
-// ExecutionReport contains only fixed step names and status.  It intentionally
-// excludes command output because system paths, tokens and service diagnostics
-// can contain secrets.
+// ExecutionReport contains only fixed step names and status. ReadOnlyEntries
+// is populated only for the fixed find-based listing steps, and contains
+// normalized paths relative to the selected target root. Raw command output,
+// absolute paths, tokens and service diagnostics are never included.
 type ExecutionReport struct {
-	Target        string   `json:"target"`
-	Command       string   `json:"command"`
-	Applied       []string `json:"applied,omitempty"`
-	RolledBack    []string `json:"rolledBack,omitempty"`
-	RollbackError bool     `json:"rollbackError,omitempty"`
+	Target          string   `json:"target"`
+	Command         string   `json:"command"`
+	Applied         []string `json:"applied,omitempty"`
+	RolledBack      []string `json:"rolledBack,omitempty"`
+	RollbackError   bool     `json:"rollbackError,omitempty"`
+	ReadOnlyEntries []string `json:"readOnlyEntries,omitempty"`
 }
 
 // Executor consumes a HostExecutionPlan through an injected runner.  It never
@@ -145,7 +160,14 @@ func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (Executio
 	}
 	var applied []appliedStep
 	for _, step := range plan.Steps {
-		rollback, applyErr := e.Runner.Apply(ctx, plan, step)
+		rollback, output, applyErr := applyStep(ctx, e.Runner, plan, step)
+		if applyErr == nil {
+			var entries []string
+			entries, applyErr = normalizeReadOnlyEntries(plan, step, output)
+			if applyErr == nil {
+				report.ReadOnlyEntries = append(report.ReadOnlyEntries, entries...)
+			}
+		}
 		if applyErr != nil {
 			for i := len(applied) - 1; i >= 0; i-- {
 				if applied[i].rollback == nil {
@@ -165,6 +187,61 @@ func (e Executor) Execute(ctx context.Context, plan HostExecutionPlan) (Executio
 		report.Applied = append(report.Applied, step)
 	}
 	return report, nil
+}
+
+func applyStep(ctx context.Context, runner StepRunner, plan HostExecutionPlan, step string) (StepRollback, []byte, error) {
+	if outputRunner, ok := runner.(OutputStepRunner); ok {
+		return outputRunner.ApplyWithOutput(ctx, plan, step)
+	}
+	rollback, err := runner.Apply(ctx, plan, step)
+	return rollback, nil, err
+}
+
+const maxReadOnlyOutputBytes = 16 << 20
+
+// normalizeReadOnlyEntries turns the output of the two fixed find bindings
+// into relative paths. Output from every other step is discarded. Keeping the
+// parser here means a custom runner cannot accidentally put arbitrary command
+// diagnostics into the JSON report.
+func normalizeReadOnlyEntries(plan HostExecutionPlan, step string, output []byte) ([]string, error) {
+	if step != "list-managed-files" && step != "scan-managed-residue" {
+		return nil, nil
+	}
+	if len(output) == 0 {
+		return nil, nil
+	}
+	if len(output) > maxReadOnlyOutputBytes || !utf8.Valid(output) {
+		return nil, ErrExecutorOutput
+	}
+	root, err := NewTargetRoot(plan.Target)
+	if err != nil {
+		return nil, ErrExecutorPlan
+	}
+	text := string(output)
+	if !strings.HasSuffix(text, "\n") {
+		return nil, ErrExecutorOutput
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	entries := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line == "" || strings.ContainsRune(line, '\r') {
+			return nil, ErrExecutorOutput
+		}
+		for _, r := range line {
+			if unicode.IsControl(r) {
+				return nil, ErrExecutorOutput
+			}
+		}
+		if !filepath.IsAbs(line) || filepath.Clean(line) != line {
+			return nil, ErrExecutorOutput
+		}
+		relative, err := filepath.Rel(root.String(), line)
+		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
+			return nil, ErrExecutorOutput
+		}
+		entries = append(entries, filepath.ToSlash(relative))
+	}
+	return entries, nil
 }
 
 // ValidateStepName is provided to platform adapters that expose their own

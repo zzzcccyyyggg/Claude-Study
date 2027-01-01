@@ -74,7 +74,7 @@ go run ./cmd/workspace-ctl --apply-target /fixture/host-root -- host-status
 go run ./cmd/workspace-ctl --target-root /fixture/host-root --apply host-status
 ```
 
-`--apply-target` 和 `--target-root ... --apply` 是唯一的内置执行入口。输出的 `linux-apply` JSON 只包含固定步骤和状态，不包含命令输出。Windows、非 root、目标根不存在、计划步骤未绑定或任一步失败都会返回错误并保持默认的无副作用边界。当前 runner 尚未实现真实账号、服务、网络、挂载或配额生命周期，这些缺口仍按 [`TODO.md` 的 H1、H2、H3、H4、S7](../TODO.md#p0-实机联调) 验收。
+`--apply-target` 和 `--target-root ... --apply` 是唯一的内置执行入口。输出的 `linux-apply` JSON 会在 `files-list` 和 `host-clean` 的固定 `find` 步骤中增加 `report.readOnlyEntries`，其中只有相对目标根的路径，其他步骤的原始命令输出仍会丢弃。Windows、非 root、目标根不存在、计划步骤未绑定或任一步失败都会返回错误并保持默认的无副作用边界。当前 runner 尚未实现真实账号、服务、网络、挂载或配额生命周期，这些缺口仍按 [`TODO.md` 的 H1、H2、H3、H4、S7](../TODO.md#p0-实机联调) 验收。
 
 命令行也提供同样的无副作用边界
 

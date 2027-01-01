@@ -23,7 +23,8 @@ type CommandExecutor interface {
 
 // OSCommandExecutor executes an absolute program with a fixed working
 // directory and environment. Its output is returned to the runner for tests
-// and diagnostics, but the runner never includes it in a JSON report.
+// and the fixed read-only report path. The executor never includes raw output
+// in a JSON report.
 type OSCommandExecutor struct{}
 
 func (OSCommandExecutor) Run(ctx context.Context, argv ...string) ([]byte, error) {
@@ -138,20 +139,29 @@ var linuxStepArgv = map[string]func(string) []string{
 }
 
 func (r LinuxStepRunner) Apply(ctx context.Context, plan HostExecutionPlan, step string) (StepRollback, error) {
+	rollback, _, err := r.ApplyWithOutput(ctx, plan, step)
+	return rollback, err
+}
+
+// ApplyWithOutput executes the same fixed argv as Apply and returns stdout for
+// the executor's bounded, relative-path read-only report. It never changes the
+// rollback contract and does not expose stderr or a shell.
+func (r LinuxStepRunner) ApplyWithOutput(ctx context.Context, plan HostExecutionPlan, step string) (StepRollback, []byte, error) {
 	if runtime.GOOS != "linux" {
-		return nil, ErrExecutorPlatform
+		return nil, nil, ErrExecutorPlatform
 	}
 	argv, err := LinuxStepArgv(plan, step)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if r.Commands == nil {
-		return nil, ErrExecutorRunner
+		return nil, nil, ErrExecutorRunner
 	}
-	if _, err := r.Commands.Run(ctx, argv...); err != nil {
-		return nil, err
+	output, err := r.Commands.Run(ctx, argv...)
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil, nil
+	return nil, output, nil
 }
 
 func containsNUL(value string) bool {

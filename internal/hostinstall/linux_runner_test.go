@@ -112,6 +112,24 @@ func TestLinuxStepRunnerBindsHostCleanScanReadOnly(t *testing.T) {
 	}
 }
 
+func TestLinuxStepRunnerReturnsFixedReadOnlyOutput(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("LinuxStepRunner is Linux-only")
+	}
+	plan, err := BuildExecutionPlan(t.TempDir(), workspace.Command{Name: "files-list", ID: "ws02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := &recordingCommandExecutor{data: []byte(plan.Target + "/managed\n")}
+	rollback, output, err := NewLinuxStepRunner(commands).ApplyWithOutput(context.Background(), plan, "list-managed-files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rollback != nil || string(output) != string(commands.data) {
+		t.Fatalf("rollback=%v output=%q", rollback, output)
+	}
+}
+
 func TestLinuxStepRunnerDoesNotFallbackToShell(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("LinuxStepRunner is Linux-only")
