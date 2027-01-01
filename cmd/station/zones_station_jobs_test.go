@@ -198,7 +198,14 @@ func blockedJobSlot(t *testing.T) *localSlot {
 	t.Cleanup(s.close)
 	barrier := &slotLaneBarrier{t.Context(), make(chan struct{}), make(chan struct{})}
 	done := make(chan struct{})
-	go func() { defer close(done); _, _ = folder.Handle(barrier, proto.Msg{}) }()
+	// ID zero is reserved for the internal fixture.folder lane. Use a valid
+	// release frame here so the barrier exercises lane ownership without
+	// bypassing the station request-ID boundary.
+	release, err := proto.NewMsg("fixture.folder", 0, station.FileSlice{Op: "release", Xfer: strings.Repeat("0", 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { defer close(done); _, _ = folder.Handle(barrier, release) }()
 	t.Cleanup(func() { close(barrier.resume); <-done })
 	select {
 	case <-barrier.entered:
