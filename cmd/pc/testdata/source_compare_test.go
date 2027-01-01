@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -26,6 +27,9 @@ type sourceCase struct {
 	Unavailable bool
 	Folder      bool
 	VM          bool
+	Route       bool
+	AgentExit   *int
+	LaunchError bool
 }
 
 func TestPCSourceCompare(t *testing.T) {
@@ -80,7 +84,14 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	if err == nil && len(args) > 0 {
 		switch args[0] {
 		case "status", "jobs", "-h", "--help", "help":
+		case "port":
+			if !tc.Route || tc.Kind != "scenario" {
+				t.Fatal("port is restricted to the synthetic route recorder")
+			}
 		case "vm":
+			if tc.Route && tc.Kind == "scenario" && len(args) == 2 && args[1] == "connect" {
+				break
+			}
 			if !tc.VM || tc.Kind != "scenario" || len(args) > 1 && args[1] == "connect" {
 				t.Fatal("VM operation outside synthetic request fixture")
 			}
@@ -152,7 +163,31 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 		dial = fixture.dial
 	}
 	loader := func(string) *stationCatalog { return parseStationCatalog(tc.Catalog) }
-	code := reportPCResult(runWithInventory(tc.Args, dial, dial, loader))
+	links := vmConnectDeps{}
+	launches := []string{}
+	_, now, sleep := fakeVMClock()
+	start := now()
+	if tc.Route {
+		// Always use the injected fixture. No OS socket, agent process
+		// or actual port exists during either half of this comparison.
+		if tc.Kind != "scenario" || len(args) == 0 || (args[0] != "vm" && args[0] != "port") {
+			t.Fatal("route fixture required")
+		}
+		links = vmConnectDeps{now: now, sleep: sleep,
+			status: func(target string) (bool, error) { return vmStatusFor(fixture.dial, target) },
+			launch: func(target string) (vmAgentProcess, error) {
+				launches = append(launches, target)
+				if tc.LaunchError {
+					return nil, errors.New("fixture: not installed")
+				}
+				return fakeVMProcess{code: tc.AgentExit}, nil
+			},
+		}
+		old := currentPortClock
+		currentPortClock = portClock{now: now, sleep: sleep}
+		defer func() { currentPortClock = old }()
+	}
+	code := reportPCResult(runWithServices(tc.Args, dial, dial, loader, links))
 	if oneShotStation.Load() != 0 {
 		t.Fatal("one-shot selector leaked into the next command")
 	}
@@ -177,8 +212,13 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 				call["body"] = body
 			}
 		}
-		return map[string]any{"exit": code, "out": read(os.Stdout), "err": read(os.Stderr),
+		result := map[string]any{"exit": code, "out": read(os.Stdout), "err": read(os.Stderr),
 			"calls": calls, "choice": selectedStation()}
+		if tc.Route {
+			result["launches"] = launches
+			result["elapsed_ms"] = now().Sub(start).Milliseconds()
+		}
+		return result
 	}
 	result := map[string]any{"exit": code, "path": path, "out": read(os.Stdout), "err": read(os.Stderr)}
 	select {

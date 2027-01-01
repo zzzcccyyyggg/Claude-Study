@@ -347,6 +347,42 @@ def round_trip(roster, mode, published):
     check(load(restored / COMM / "mode.json") == mode, "indexed export changed")
     return [imported, exported]
 
+def compute_history():
+    def query(root):
+        files = {p: p.read_bytes() for p in root.rglob("*") if not p.is_symlink() and p.is_file()}
+        view = ctl("compute", "status", "ws01", root=root)
+        check(files == {p: p.read_bytes() for p in root.rglob("*") if not p.is_symlink() and p.is_file()},
+              "compute status rewrote the exported directory")
+        slots = view["stations"]
+        check(view["id"] == "ws01" and view["mode"] == "multi" and view["paired"] and not view["online"]
+              and [row["slot"] for row in slots] == [1, 2, 3]
+              and [row["label"] for row in slots] == ["一号", "待配对", ""]
+              and [row["paired"] for row in slots] == [True, False, False]
+              and not any(row["online"] for row in slots), "offline inventory mismatch")
+        return view
+
+    plain = query(BASE)
+    restored = query(Path("/tmp/restored"))
+    check(plain["stations"] == restored["stations"], "indexed station status changed")
+    # All writes are to fixtures in the disposable RAM filesystem, after
+    # import/export. Exercise both kinds of link on the original test tree.
+    seen = (BASE / REGISTRY).with_name("seen.json")
+    other = Path("/tmp/seen-source.json")
+    check(not seen.exists() and not other.exists(), "unexpected fixture")
+    write(other, {"lastOnline":"2001-02-03T04:05:06Z"})
+    seen.symlink_to(other)
+    ctl("compute", "status", "ws01", root=BASE, expected=6)
+    seen.unlink()
+    os.link(other, seen)
+    ctl("compute", "status", "ws01", root=BASE, expected=6)
+    seen.unlink()
+    write(seen, other.read_bytes())
+    recovered = query(BASE)
+    check(recovered["lastOnline"] == recovered["stations"][0]["lastOnline"] == load(other)["lastOnline"]
+          and "lastOnline" not in recovered["stations"][1], "station history ownership")
+    seen.unlink()
+    return {"indexed":True, "links_rejected":2, "recovered":True}
+
 def guards():
     alias = Path("/tmp/alias")
     alias.symlink_to(BASE)
@@ -464,12 +500,13 @@ roster, mode, limited_counts = communication()
 refresh_counts = multiple_rosters()
 published = workstations()
 counts = round_trip(roster, mode, published)
+station_history = compute_history()
 rejections = guards()
 restored = resize()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
       import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
-      rejected=rejections, rollback_units=restored,
+      rejected=rejections, rollback_units=restored, compute_history=station_history,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -489,7 +526,8 @@ def main() -> int:
                  and len(result["rollback_units"]) == 3 and len(result["rejected"]) == 6
                  and result["sync_retry"] and result["linked_heartbeat_filtered"]
                  and result["comm_refresh"] == [2, 1, 3, 3, 3, 0]
-                 and result["resize_committed"] and result["checks"] == {"workspace-ctl":41, "station":5}) else 1
+                 and result["compute_history"] == {"indexed":True, "links_rejected":2, "recovered":True}
+                 and result["resize_committed"] and result["checks"] == {"workspace-ctl":46, "station":5}) else 1
 
 
 if __name__ == "__main__":

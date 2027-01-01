@@ -45,6 +45,9 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_source_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_source_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_vm_compare.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_routing_compare.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_reply_window.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_compute_status_compare.py", "--roundtrip", "--json")
     run("go", "test", "-count=1", "./...")
     run("go", "vet", "./...", "./scripts/testdata/orca", "./wxbridge/testdata/source_compare")
     if not args.quick:

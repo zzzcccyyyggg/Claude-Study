@@ -17,7 +17,7 @@ MARK = "PC_KEEP_QEMU_SMOKE "
 PROGRAMS = ("pc-agent", "pc", "compute-gate", "station", "vm-agent")
 
 # Only the RAM guest runs this supervisor. No host directory is mounted.
-GUEST_RUNNER = r'''import fcntl, json, os, signal, socket, stat, struct, subprocess, sys, time
+GUEST_RUNNER = r'''import ctypes, fcntl, json, os, signal, socket, stat, struct, subprocess, sys, time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -26,6 +26,7 @@ sys.path.insert(0, str(LAB))
 import four_process_smoke as wiring
 
 RUN = Path("/run/workspace-compute/ws01")
+DEFAULT = Path("/run/compute")
 HOME = Path("/tmp/keep-home")
 CACHE = HOME / ".cache/pc"
 PC = dict(user=1000, group=1000, extra_groups=[], umask=0o077)
@@ -37,10 +38,34 @@ FIRST = (1, 3)
 ROUTES = {n: RUN / ("gate.sock" if n == 1 else f"gate-{n}.sock") for n in SLOTS}
 LOCKS = {n: CACHE / ("pc-agent.pid" if n == 1 else f"pc-agent-{n}.pid") for n in SLOTS}
 PC_ENV = dict(HOME=str(HOME), PATH="/usr/bin:/bin", LANG="C.UTF-8")
+LABELS = ("甲", "乙", "丙")
 
 def check(condition, detail):
     if not condition:
         raise RuntimeError(detail)
+
+def publish_inventory():
+    # Both paths live in this guest's private RAM root. Mirror the deployed
+    # workspace bind so the CLI can discover its default gate without a
+    # socket override. The keeper keeps using its original service path.
+    check(not os.path.lexists("/usr/local/bin/pc-agent"), "unexpected installed agent")
+    source = RUN / "stations.json"
+    with source.open("x", encoding="utf8") as f:
+        json.dump(dict(mode="multi", max=3, stations=[dict(slot=n, label=LABELS[n-1]) for n in SLOTS]), f)
+    source.chmod(0o444)
+    DEFAULT.mkdir(mode=0o750)
+    libc = ctypes.CDLL(None, use_errno=True)
+    bind = 4096  # MS_BIND
+    if libc.mount(os.fsencode(RUN), os.fsencode(DEFAULT), None, ctypes.c_ulong(bind), None):
+        raise OSError(ctypes.get_errno(), "guest workspace bind")
+    flags = bind | 32 | 1 | 2 | 4 | 8  # MS_REMOUNT | RDONLY | NOSUID | NODEV | NOEXEC
+    if libc.mount(None, os.fsencode(DEFAULT), None, ctypes.c_ulong(flags), None):
+        raise OSError(ctypes.get_errno(), "read-only guest workspace bind")
+    catalog = DEFAULT / "stations.json"
+    info = catalog.lstat()
+    check(DEFAULT.samefile(RUN) and catalog.samefile(source) and stat.S_ISREG(info.st_mode)
+          and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o444
+          and os.statvfs(DEFAULT).f_flag & os.ST_RDONLY, "unexpected guest inventory mount")
 
 def credentials(process, account):
     check(process.poll() is None, ("process exited", process.pid, process.returncode))
@@ -105,9 +130,11 @@ def exercise():
     RUN.mkdir(parents=True, mode=0o750)
     os.chown(RUN, GATE["user"], PC["group"])
     os.chmod(RUN, 0o750)
+    publish_inventory()
     HOME.mkdir(mode=0o700)
     os.chown(HOME, PC["user"], PC["group"])
     epochs, samples, inodes = [], [], {}
+    audits, routed = {}, []
 
     @contextmanager
     def stack(slot, generation=1):
@@ -120,6 +147,7 @@ def exercise():
         with wiring.running_stack(work, BINARIES, ROUTES[slot], account=account,
                                   cwd=work, vm_jobs=jobs) as (vm, station, gate, cleanup):
             gate_peer(gate, slot)
+            audits[slot] = work / "gate-audit.jsonl"
             for proc in (vm, station, gate):
                 credentials(proc, GATE)
                 check(Path(f"/proc/{proc.pid}/cwd").resolve() == work, (tag, proc.pid, "cwd"))
@@ -153,6 +181,45 @@ def exercise():
         port = 18080 + slot
         check(pc(slot, "port", "open", str(port))["ports"] == [port], ("reservation", slot))
 
+    def check_routing(phase, agent):
+        # The gates log each response before sending it. Compare just the
+        # new records for each invocation, preserving station attribution.
+        def invoke(args, code, stdout, stderr, expected):
+            check(not os.path.lexists("/usr/local/bin/pc-agent"), "unexpected installed agent")
+            offsets = {n: audits[n].stat().st_size for n in SLOTS}
+            response = subprocess.run([BINARIES["pc"], *args], cwd=HOME, env=PC_ENV, **PC,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            output = response.stdout.decode("utf8")
+            error = response.stderr.decode("utf8")
+            check((response.returncode, output, error) == (code, stdout, stderr),
+                  (phase, args, response.returncode, output, error))
+            observed = {}
+            for n in SLOTS:
+                with audits[n].open("rb") as f:
+                    f.seek(offsets[n])
+                    rows = [json.loads(line) for line in f]
+                check(all(r["id"] == 1 and r["response"] == "reply" for r in rows), (phase, n, rows))
+                observed[str(n)] = [r["request"] + (":" + r["op"] if "op" in r else "") for r in rows]
+            check(observed == expected, (phase, args, observed, expected))
+            return observed
+
+        for n in SLOTS:
+            check(ROUTES[n].samefile(DEFAULT / ROUTES[n].name), ("gate alias", n))
+            stream(n, True, agent)
+        ready = "Linux 虚拟机的隔离区流连接已就绪\n"
+        lines = "".join(f"{n} 号算力站（{LABELS[n-1]}）：{ready}" for n in SLOTS)
+        all_slots = invoke(["vm", "connect"], 0, lines, "",
+                           {"1": ["status"], "2": ["status", "status"], "3": ["status", "status"]})
+        chosen = invoke(["--站", "2", "vm", "connect"], 0, ready, "",
+                        {"1": [], "2": ["status"], "3": []})
+        blocked = invoke(["--站", "2", "port", "18081"], 1, "",
+                         "端口 18081 已被 1 号算力站占用：换一个端口，或先关掉那边的（pc --站 1 port 18081 --关）\n",
+                         {"1": ["port:list"], "2": [], "3": []})
+        check(not (HOME / ".local/state/pc/station").exists(), "one-shot station persisted")
+        for n in SLOTS:
+            check(lease(n, agent.pid, True) == inodes[n], ("keeper ownership changed", n))
+        routed.append(dict(phase=phase, all_slots=all_slots, chosen=chosen, conflict=blocked))
+
     with stack(1) as first, stack(3) as third:
         for slot in FIRST:
             stream(slot, False)
@@ -170,6 +237,7 @@ def exercise():
                 stream(2, True, agent)
                 reserve(2)
                 snapshot("joined", agent, {**stable, 2: [18082]})
+                check_routing("joined", agent)
                 duplicate = subprocess.run([BINARIES["pc_agent"], "--socket", ROUTES[2]],
                                            cwd=HOME, env=PC_ENV, stdin=subprocess.DEVNULL,
                                            capture_output=True, timeout=10, **PC)
@@ -183,6 +251,7 @@ def exercise():
                 snapshot("second_reconnected", agent, {**stable, 2: []})
                 reserve(2)
                 snapshot("second_reopened", agent, {**stable, 2: [18082]})
+                check_routing("second_reopened", agent)
                 gate_peer(first, 1)
                 gate_peer(third, 3)
                 agent.send_signal(signal.SIGTERM)
@@ -197,7 +266,8 @@ def exercise():
     return dict(no_nic=interfaces == ["lo"], interfaces=interfaces, uid=PC["user"], gate_uid=GATE["user"],
                 agent_pid=agent.pid, agent_exit=agent.returncode, duplicate_exit=duplicate.returncode,
                 pid_files=[LOCKS[n].name for n in SLOTS], lock_inodes=[inodes[n] for n in SLOTS],
-                samples=samples, epochs=sorted(epochs, key=lambda item: (item["slot"], item["generation"])))
+                samples=samples, routed=routed,
+                epochs=sorted(epochs, key=lambda item: (item["slot"], item["generation"])))
 
 print("PC_KEEP_QEMU_SMOKE " + json.dumps(exercise(), separators=(",", ":")), flush=True)
 '''.encode()
@@ -213,11 +283,18 @@ def verify_report(result: dict) -> dict[str, bool]:
     joined = {**stable, "2": [18082]}
     held = [row["held"] for row in samples]
     epochs = result["epochs"]
+    routed = result["routed"]
+    if [row["phase"] for row in routed] != ["joined", "second_reopened"]:
+        raise RuntimeError("incomplete multistation command sequence")
     expected = [(1, 1), (2, 1), (2, 2), (3, 1)]
     return {
         "isolated": result["no_nic"] and result["interfaces"] == ["lo"]
                     and (result["uid"], result["gate_uid"]) == (1000, 1001),
         "late_join": samples[0]["ports"] == stable and samples[1]["ports"] == joined,
+        "vm_connect_all": all(row["all_slots"] == {"1": ["status"], "2": ["status", "status"],
+                                                    "3": ["status", "status"]} for row in routed),
+        "vm_connect_selected": all(row["chosen"] == {"1": [], "2": ["status"], "3": []} for row in routed),
+        "port_conflict": all(row["conflict"] == {"1": ["port:list"], "2": [], "3": []} for row in routed),
         "second_restart": samples[2]["ports"] == stable
                           and samples[3]["ports"] == {**stable, "2": []}
                           and samples[4]["ports"] == joined,
@@ -242,6 +319,8 @@ def main() -> int:
     args = parser.parse_args()
     runtime = find_runtime(args.runtime)
     if runtime is None:
+        if args.runtime is not None:
+            parser.error("the explicitly requested QEMU runtime is unavailable or incomplete")
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}))
         return 0
     result = run_guest(runtime, args.go, PROGRAMS, GUEST_RUNNER, MARK, timeout=240,

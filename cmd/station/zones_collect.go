@@ -57,6 +57,34 @@ func (z *zoneSession) collectionOrigin(p orca.Receipt, t *zoneTurn) string {
 		t.nativeID, t.peer, t.member, p.Agent, p.Text}))
 }
 
+// The original dispatcher closes the turn before writing any reply and
+// removes the sent request afterwards. Both a previous answer and this
+// one can have the same recipient and target. Count possible text rows
+// without reading their contents, linking them, or advancing either queue.
+func (z *zoneSession) reviewCollections() row {
+	items := []row{}
+	for _, p := range z.queue.Pending() {
+		t := z.turns[p.ID]
+		if p.Position != 1 || !z.canObserve(t) || !t.synthetic || t.manualBackend || t.nativeID == "" || t.dispatch.sent.IsZero() {
+			continue
+		}
+		state, ok := z.queue.Progress(p.ID)
+		if !ok || state.Phase != "sent" || !z.activity.LastTurnClosed(t.peer, t.thread, t.dispatch.sent) {
+			continue
+		}
+		count := 0
+		for _, n := range z.dispatch.notes {
+			if n.nativeID != "" && n.request == "" && !n.unaddressed && !n.unverifiedGroupSender &&
+				n.peer == t.peer && n.to == t.peer && n.member == t.member && n.agent == t.agent && n.thread == t.thread &&
+				(n.kind == "notice" || n.kind == "answer") && !n.needsFiles && n.partial == nil {
+				count++
+			}
+		}
+		items = append(items, row{"id": p.ID, "thread": p.Sender, "agent": p.Agent, "reason": "possible-repeat", "same_route_rows": count})
+	}
+	return row{"action": "assistant-status", "mode": "review", "items": items}
+}
+
 func (z *zoneSession) collectHead(p orca.Receipt, t *zoneTurn, v *bridgeCollection) (row, error) {
 	if !t.synthetic || t.manualBackend || v.Thread != p.Sender || v.ID != p.ID || t.session != p.Session {
 		return nil, errNoTurn

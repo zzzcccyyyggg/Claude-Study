@@ -25,7 +25,8 @@ PROGRAMS = ("pc-agent", "pc", "compute-gate", "station", "vm-agent")
 CHECKS = ("stream_handshake", "pid_lock", "wrong_path_rejected", "cancel_exit", "non_root_agent",
           "no_nic", "gate_peer_verified", "identity_mismatch_rejected", "root_rejected",
           "reconnected", "port_reset", "port_round_trip", "stream_detached", "pid_released", "jobs_forwarded",
-          "environment_forwarded", "tool_files_configured")
+          "environment_forwarded", "tool_files_configured", "port_not_ready_rejected",
+          "native_port_cli", "port_audit")
 
 
 GUEST_RUNNER = r'''import fcntl, hashlib, json, os, signal, socket, stat, struct, subprocess, sys, time
@@ -88,6 +89,24 @@ def pc(*args):
     check(response.returncode == 0, (args, response.stderr.decode("utf-8", "replace")))
     return json.loads(response.stdout)
 
+def port_text(*args, code=0):
+    # Only the rebuilt CLI and the fixture's anonymous mux reservations
+    # are exercised. The addresses in its display text are never contacted.
+    response = subprocess.run([BINARIES["pc"], "port", *args], **PC,
+                              env=dict(HOME="/tmp", PATH="/usr/bin:/bin", LANG="C.UTF-8", PC_SOCKET=str(SOCKET)),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    check(response.returncode == code and not (response.stdout if code else response.stderr),
+          ("pc port", args, response.returncode, response.stdout, response.stderr))
+    return (response.stderr if code else response.stdout).decode("utf-8")
+
+def native_port_sequence():
+    empty = "当前没有已登记的虚拟机端口\n"
+    rows = [port_text(), port_text("18081"), port_text("--列出"), port_text("18081", "--关"), port_text("--列出")]
+    check(rows == [empty, "已开启 TCP 转发 127.0.0.1:18081。HTTP 服务可在隔离区访问 http://127.0.0.1:18081/\n",
+                   "127.0.0.1:18081\n", "端口 18081 的转发已关闭\n", empty], ("port display", rows))
+    check(pc("port", "list") == {"ports": []}, "closed reservation visible through JSON")
+    return [line.rstrip("\n") for line in rows]
+
 def expect_stream(connected, agent=None):
     deadline = time.monotonic() + 20
     while True:
@@ -146,7 +165,7 @@ def exercise():
 
     agent = None
     gate_pids, streams, audit_ids, shutdowns = [], [], [], []
-    ports, jobs, query_ids = [], [], []
+    ports, jobs, query_ids, port_ops = [], [], [], []
     try:
         for attempt in (1, 2):
             work = Path(f"/tmp/stack-{attempt}")
@@ -157,6 +176,9 @@ def exercise():
                 gate_pids.append(gate.pid)
                 if attempt == 1:
                     streams.append(expect_stream(False))
+                    refused = port_text("18081", code=1)
+                    check(refused == "流连接尚未就绪，请先运行 pc vm connect\n" and not PID.exists(),
+                          ("unattached port", refused))
                     agent = subprocess.Popen(agent_args(), stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **PC)
                 streams.append(expect_stream(True, agent))
@@ -187,6 +209,8 @@ def exercise():
                 else:
                     ports.append(pc("port", "close", "18080")["ports"])
                     check(ports[-1] == [], "mux Fin failed")
+                    native_lines = native_port_sequence()
+                    check(locked_by(agent), "port commands changed agent ownership")
                     agent.send_signal(signal.SIGTERM)
                     check(agent.wait(timeout=10) == 0, "SIGTERM did not cancel the agent cleanly")
                     streams.append(expect_stream(False))
@@ -195,6 +219,10 @@ def exercise():
                 check(vm.poll() is None and station.poll() is None and gate.poll() is None, "stack exited early")
             shutdowns.append(shutdown)
             records = [json.loads(line) for line in (work / "gate-audit.jsonl").read_text().splitlines()]
+            requests = [row for row in records if row.get("request") == "port"]
+            check(all(row.get("response") == "reply" and row.get("id") == 2 for row in requests),
+                  ("port command bypassed status or failed", requests))
+            port_ops.append([row.get("op") for row in requests])
             accepted = [(row.get("id"), row.get("response")) for row in records if row.get("request") == "stream.pc"]
             check(accepted == [(1, "reply")], ("stream.pc audit", accepted))
             audit_ids.append(accepted[0][0])
@@ -213,7 +241,12 @@ def exercise():
                     jobs_forwarded=jobs == [wiring.VM_JOBS, wiring.VM_JOBS],
                     environment_forwarded=len(set(query_ids)) == 2, tool_files_configured=True,
                     port_states=ports, port_reset=ports[1:3] == [[18080], []],
-                    port_round_trip=ports[2:] == [[], [18080], []])
+                    port_round_trip=ports[2:] == [[], [18080], []],
+                    port_not_ready_rejected=refused == "流连接尚未就绪，请先运行 pc vm connect\n",
+                    native_port_lines=native_lines, native_port_cli=len(native_lines) == 5,
+                    port_operations=port_ops,
+                    port_audit=port_ops == [["list", "open"],
+                                            ["list", "open", "close", "list", "open", "list", "close", "list", "list"]])
     finally:
         if agent is not None:
             if agent.poll() is None:
@@ -232,6 +265,8 @@ def main() -> int:
     args = parser.parse_args()
     runtime = find_runtime(args.runtime)
     if runtime is None:
+        if args.runtime is not None:
+            parser.error("the explicitly requested QEMU runtime is unavailable or incomplete")
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}, ensure_ascii=False))
         return 0
     result = run_guest(runtime, args.go, PROGRAMS, GUEST_RUNNER, MARK,

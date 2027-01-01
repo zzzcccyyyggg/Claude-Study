@@ -62,7 +62,45 @@ v36 导入群聊的 `queued`、`sending` 和 `sent` 请求时逐条核对这两�
 
 [原版 Outbox.put](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L82)允许答复替换同一收件人、同一目标尚未发出的确认。新任务的确认不能反向移除已写入的答复。离线站端的通知队列有 256 条上限。v36 保护已导入的答复和带目标的原生文字。队列全满且没有可替换的通知时，任务仍入队，未加入待发队列的提前确认不会标为已登记。若助手确认时已有空位，可以追加一条正常回执。[队列容量测试](../cmd/station/zones_reply_delivery_test.go)核对原生无类型文字、显式答复、重启后的分段顺序，以及 v35 历史兼容。
 
-以上续发检查依赖已保存的回执或分段状态。[原版 _collect](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L382)先将答复写入发件箱，再删除请求。若恰在两步之间中断，原版允许再次收取同一答复。无索引的旧目录缺少将每条待发文字对应到原请求的可靠编号，离线导入不会仅凭正文相同删除消息。
+### 重启后复核可能重复的答复
+
+[原版 _collect](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L379)先在 `turns.json` 记下结束时间，再将答复逐段写进 `sendq.json`，最后从 `queue/<目标>.json` 移除请求。若写入答复后、删除请求前中断，重启时仍可能再次收取。[请求编号](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L186)和[待发编号](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L82)分别生成。答复首段可能继承同一收件人、同一目标的未发确认时间。确认已发时没有这份时间记录。[超长或拦截答复的存档名](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L407)只用请求编号的前六位。
+
+离线站端可在恢复后、收取答复前发起只读查询。
+
+```json
+{"op":"assistant-status","mode":"review"}
+```
+
+下面的合成样例有一个值得复核的请求。
+
+```json
+{"action":"assistant-status","mode":"review","items":[{"id":"req-000000000002","thread":"ext-codex","agent":"codex","reason":"possible-repeat","same_route_rows":1}]}
+```
+
+- [查询](../cmd/station/zones_collect.go)沿用现有会话和文件权限。仅列出从目录恢复、仍在 `sent` 队首的合成请求，要求[同一会话和线程的最近一轮](../orca/activity.go)已经结束，且开始时间与请求的 `sentAt` 一致。不输出正文、联系人、群成员、终端句柄或收取凭据。
+- `same_route_rows` 统计同一会话、目标和发话人名下尚未关联请求的候选文字行。三段答复可占三行。确认提示、附件和已绑定的附件续发记录不计入。其他请求也能在这条会话里留下文字。
+- `possible-repeat` 只提示中断可能发生的位置。原版在写第一段之前、收取失败时也会记录结束时间。行数为零时，答复可能尚未写入或已经离开发件箱。缺少对应的回合记录时返回空列表，也无法排除重复。查询不会修改队列、确认送达、暂停收取或新增历史。遇到不确定的记录可先保留[含历史备份](HOST-FILES.md)，不能只凭相同正文删掉答复。
+
+#### 两次不同中断留下相同记录
+
+[内存对照脚本](../scripts/wechat_reply_window.py)从已核验的明文中提取调度、分段和发件箱函数，注入固定回执、编号和时钟。它比较两条轨迹。
+
+1. 上一条答复已从发件箱移除。本轮答复已写入，原请求尚未移除。
+2. 上一条同文答复仍在发件箱。本轮只记下结束时间，还没有写入新答复。这里模拟[唤醒处理线程后、写入提前确认前](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L198)接收线程暂时停下。
+
+私聊和群聊各测单段、三段两种答复。无确认时间的样例采用递增时钟，携带提前确认时间的样例使用固定时刻。两条轨迹选用相同的可见待发编号，每条轨迹内部的编号均不重复。实测 8 对、16 条轨迹，每对的请求队列、发件箱和回合记录均逐字节相同。该反例只比较这三个文件，不代表整个目录相同，也不计入 124 组跨语言对照。
+
+```text
+python scripts/wechat_reply_window.py
+python scripts/assistant_review.py
+go test -count=1 ./orca -run "^TestNativeTurns"
+go test -count=1 ./cmd/station -run "^TestBridgeReview"
+```
+
+[站端验收测试](../cmd/station/zones_collect_review_test.go)检查查询前后的队列、导出文件、时间和历史，覆盖普通目录、主机备份、撤销权限、私聊和群聊。以 `9432744` 的 v36 代码取得默认状态、收取状态及五条回执摘要，核实查询前后原有投递顺序不变，两条相同文字仍可分别确认。
+
+[第 81 组离线验收](../scripts/assistant_review.py)将每对轨迹共同产生的三份数据连同合成名单导入站端。实测 192 次交互、24 个会话。查询前后目录内容一致，导出后重新导入，逐段确认只会减少候选行数。所有待发文字确认后再重启，原请求仍可复核。该脚本没有收取可能重复的答复。
 
 ### 已撤销收件人的待发文字
 

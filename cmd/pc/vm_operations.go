@@ -74,6 +74,8 @@ func vmAdmissionStatus(raw []byte) (proto.PcStatus, error) {
 		"online": &st.Online, "paused": &st.Paused, "effective": &st.Effective,
 		"station": &st.Station, "server": &st.Server, "set": &st.Set, "vm_state": &st.VMState,
 		"vm_files_supported": &st.VMFilesSupported, "vm_desktop_open_supported": &st.VMDesktopOpenSupported,
+		"vm_port_supported": &st.VMPortSupported, "vm_web_sharing": &st.VMWebSharing,
+		"stream_supported": &st.StreamSupported, "stream_connected": &st.StreamConnected,
 	}
 	for key := range fields {
 		if canonical := strings.ToLower(key); canonical != key && targets[canonical] != nil {
@@ -81,7 +83,9 @@ func vmAdmissionStatus(raw []byte) (proto.PcStatus, error) {
 		}
 	}
 	for key, target := range targets {
-		if v, exists := fields[key]; exists && (string(v) == "null" || json.Unmarshal(v, target) != nil) {
+		// Older stations may omit the optional sharing preference or send
+		// null. Only the literal boolean false records an explicit denial.
+		if v, exists := fields[key]; exists && (string(v) == "null" && key != "vm_web_sharing" || json.Unmarshal(v, target) != nil) {
 			return proto.PcStatus{}, bad
 		}
 	}

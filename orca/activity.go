@@ -114,6 +114,21 @@ func (l *ActivityLedger) End(peer, thread string, now time.Time) {
 	closeActivity(l.peers[peer], thread, l.turnTime(l.peers[peer], now))
 }
 
+// LastTurnClosed reports whether the latest interval for this conversation
+// and thread began at sentAt and has ended. A closed interval does not imply
+// a successful collection or a delivered reply.
+func (l *ActivityLedger) LastTurnClosed(peer, thread string, sentAt time.Time) bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	turns := l.peers[peer]
+	for i := len(turns) - 1; i >= 0; i-- {
+		if t := turns[i]; t.thread == thread {
+			return t.closed && t.start == l.seconds(sentAt)
+		}
+	}
+	return false
+}
+
 // Restart reconciles a peer's replayed history with its configured threads.
 // Only threads with a sent request still awaiting collection may stay open.
 // No interval is synthesized from the pending queue.

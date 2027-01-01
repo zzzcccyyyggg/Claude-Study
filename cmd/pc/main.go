@@ -355,6 +355,10 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 }
 
 func runWithInventory(args []string, dial, probe stationDial, load func(string) *stationCatalog) error {
+	return runWithServices(args, dial, probe, load, currentVMConnectDeps)
+}
+
+func runWithServices(args []string, dial, probe stationDial, load func(string) *stationCatalog, links vmConnectDeps) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
 	args, jsonOut := parseGlobalJSON(args)
@@ -404,13 +408,16 @@ func runWithInventory(args []string, dial, probe stationDial, load func(string) 
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
+	if args[0] == "port" {
+		return runPCPort(route, args[1:], jsonOut)
+	}
 	var vm vmPlan
 	if args[0] == "vm" {
 		if vm, err = parseVMPlan(args[1:]); err != nil {
 			return err
 		}
 		if vm.op == "connect" {
-			return runVMConnect()
+			return route.runVMConnect(links)
 		}
 	}
 	var plan fixedPlan
@@ -470,31 +477,6 @@ func runWithInventory(args []string, dial, probe stationDial, load func(string) 
 		err = runGet(c, args[1:], jsonOut)
 	case "sync":
 		err = runSync(c, args[1:], jsonOut)
-	case "port":
-		if len(args) < 2 {
-			return errors.New("用法：pc port list|open|close [端口]")
-		}
-		q := proto.VMPortRequest{Op: args[1]}
-		if q.Op != "list" {
-			if len(args) != 3 {
-				return errors.New("需要端口")
-			}
-			q.Port, err = strconv.Atoi(args[2])
-			if err != nil {
-				return err
-			}
-		}
-		var out proto.VMPortReply
-		if err == nil {
-			err = c.call("port", q, &out)
-		}
-		if err == nil {
-			if jsonOut {
-				err = printJSON(out)
-			} else {
-				fmt.Println(strings.Trim(fmt.Sprint(out.Ports), "[]"))
-			}
-		}
 	case "toolchain":
 		q, e := toolRequest(args[1:])
 		if e != nil {

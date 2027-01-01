@@ -130,17 +130,25 @@ func (z *zoneSession) canInspect(t *zoneTurn) bool {
 }
 
 func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
-	// Preserve the original status response for clients comparing a
-	// pending request across upgrades. Only the collection view needs a handle.
-	collectView := q.Op == "assistant-status" && q.Mode == "collect"
 	if z.legacyModel || z.wechat == nil || !z.ingressReady() || z.wechat.Mode() != "auto" ||
-		(q.Mode != "" && !collectView && !(q.Op == "assistant-status" && q.Mode == "target")) || !reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
+		!reflect.DeepEqual(q, zoneInput{Op: q.Op, ID: q.ID, Assistant: q.Assistant, Mode: q.Mode}) {
 		return nil, errNoTurn
 	}
-	if q.Op == "assistant-status" && q.Mode == "target" && q.Assistant == nil {
-		return z.assistantTargetStatus(q.ID)
-	}
-	if q.Op == "assistant-status" && q.Assistant == nil && q.ID == "" {
+	if q.Op == "assistant-status" && q.Assistant == nil {
+		if q.Mode == "target" {
+			return z.assistantTargetStatus(q.ID)
+		}
+		if q.ID != "" {
+			return nil, errNoTurn
+		}
+		switch q.Mode {
+		case "review":
+			return z.reviewCollections(), nil
+		case "", "collect":
+			// Only the collection view discloses a handle.
+		default:
+			return nil, errNoTurn
+		}
 		states := []row{}
 		for _, p := range z.queue.Pending() {
 			t := z.turns[p.ID]
@@ -175,7 +183,7 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 			} else if next, e := z.backend.Next(z.queue, p.ID, &t.terminal, z.now); e == nil {
 				state["next"] = next.Next
 				state["delay"] = next.Delay
-				if collectView && next.Next == "wait" && t.managed() && !t.manualBackend {
+				if q.Mode == "collect" && next.Next == "wait" && t.managed() && !t.manualBackend {
 					state["handle"] = next.Handle
 					if origin := z.collectionOrigin(p, t); origin != "" {
 						state["origin"] = origin
@@ -192,7 +200,7 @@ func (z *zoneSession) assistantEvent(q zoneInput) (row, error) {
 		return row{"action": "assistant-status", "items": states}, nil
 	}
 
-	if q.Op != "assistant" || q.Assistant == nil {
+	if q.Op != "assistant" || q.Assistant == nil || q.Mode != "" {
 		return nil, errNoTurn
 	}
 	a := *q.Assistant

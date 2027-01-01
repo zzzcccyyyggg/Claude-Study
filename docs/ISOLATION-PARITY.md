@@ -32,8 +32,10 @@ go build -o $ctl ./cmd/workspace-ctl
 & $ctl --offline-root $root fw-compat
 & $ctl --offline-root $root fw-compat
 '{"mode":"multi","labels":{"2":"预留"}}' | & $ctl --offline-root $root compute stations ws01
+& $ctl --offline-root $root compute status ws01
 go run ./cmd/station -offline-host-import $root (Join-Path $base 'session')
 go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path $base 'restored')
+& $ctl --offline-root (Join-Path $base 'restored') compute status ws01
 ```
 
 导入和导出应识别两个分区和一条配属。`wxbridge-status` 会返回 `absent`，因为示例没有运行微信桥。`manual` 是发送给微信桥的请求，实时状态仍以通信区自己的心跳文件为准。给 2 号站写备注也不会新增配对。
@@ -50,7 +52,23 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 | `wxbridge-mode ws02 manual\|auto` | `wxmode.py`。只写带毫秒序号的 `mode.json`。空白目录如需导入 `station`，先用名单或组件命令生成完整控制文件。 |
 | `wxbridge-status ws02` | `cli.py`、`homefile.py`。从记录中的用户名找到 `home/<用户>/.wxbridge/status.json`，最多读 4096 字节，只返回允许的状态、原因、年龄和计数等字段。 |
 | `compute stations ws01` | `compute.py:182,508,537,553,942`。标准输入最多 4096 字节。写入管理目录的模式和备注。已有运行目录时同步 `run/workspace-compute/ws01/stations.json`，沿用其已登记槽位，按期限重新计算过期标志。 |
+| `compute status ws01` | `compute.py:211,508,553,1011,1131–1211`。只读设置、已登记电脑和历史传输，兼容原面板的一号站顶层字段。允许查询带索引的离线副本。 |
 | `set-resources ws01` | `resize.py`、`resources.py`、`state.py:786`。标准输入最多 512 字节。仅停止或失败状态可调整。先改已有受管单元，最后提交清单。 |
+
+## 查看 Windows 电脑对应的算力站
+
+`workspace-ctl --offline-root ABS -- compute status ws01` 对应[管理面板查询](ORIGINAL-MANAGEMENT-API-AUDIT.md)生成的命令。可在修改模式后复查，也可直接查看 `station -offline-host-export` 生成的副本。查询不读标准输入，不创建锁或目录，不改写清单、历史和索引。完整备份的摘要校验仍由 `station -offline-host-import` 负责。
+
+**离线结果中的 `online` 固定为 `false`。** [原版控制器](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/compute.py)会向网关查询实时状态。此入口仅复原网关不可用时可由目录证明的部分，不把先前记录的在线、暂停或负载状态当作实时读数。
+
+| 要核对的信息 | 读取位置和解释 |
+| --- | --- |
+| 整机功能与已选档位 | `limits.conf` 提供 `enabled`、`valid`、`server` 和 `maxStations`。`var/lib/workspace-compute/ws01/policy.json` 提供 `set`。关闭功能后仍能查到原选择。显示某一档不会开启相应执行权限。 |
+| 模式、备注和登记 | 管理目录的 `stations.json` 保留模式、备注和到期日。`run/workspace-compute/ws01/stations.json` 中的槽位作为离线登记依据。仅有备注不会显示已配对。有效期按查询时的 UTC 时钟重新计算，管理记录和发布记录的期限相互矛盾时返回 6。 |
+| 等待配对 | 仅采用通过校验的 `study/stations/ws01.json` 里的合成申请，按期限判定 `waiting`。超出当前上限的已登记或仍在等待的槽位也会显示。不会打开 SSH 密钥、真实配对文件或网关套接字。 |
+| 最近活动 | 仅给已登记的槽位读取管理目录中的 `seen.json`、`seen-2.json`、`seen-3.json`。保留合法的 `lastOnline` 和 `last_xfer`，不显示路径。顶层只镜像一号站。例如二号 Windows 电脑最后一次下载在 `stations` 中 `slot=2` 的记录内。 |
+
+执行 `python -I -B scripts/workspace_compute_status_compare.py --roundtrip --json` 复测。[对照脚本](../scripts/workspace_compute_status_compare.py)校验归档摘要后只提取配置常量和状态计算函数，向原版函数提供内存文件、合成登记记录和不可用的网关。六组对照覆盖空配置、一号站、超出上限、功能关闭、无效设置和等待配对。另用离线 `station` 导入 7 个合成文件，导出带索引的 21 个文件，查询后重新导入全部 21 个文件。脚本另复制一份目录，截断发布清单，确认拒绝查询且不自动修改文件，再还原原字节并重试。共执行 9 次只读查询。
 
 ## 名单重名检查和导入后的归属
 
@@ -110,8 +128,8 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 - 用真实的 `station -offline-host-import` 和 `-offline-host-export` 检查旧名单导入失败，刷新后可往返导入导出，保留隐藏的群成员及独立模式请求。再核对启用全部功能后的 `ws02 → ws01` 配属、名单、已配对电脑及预留槽位。尝试写带索引的导出目录应被拒绝。
 - 创建根目录、父目录和文件符号链接、硬链接和 FIFO，检查拒绝结果及原文件。借助管道在读取清单和提交之间制造状态冲突。保持原文件描述符打开，确认三个恢复后的单元与旧文件编号不同，字节和权限相同，且另一位编辑者的清单被保留。再提交一次有效资源请求并与原版 `render.render_text` 的输出逐字节比较。
 
-完整验收会调用 `workspace-ctl` 41 次、`station` 5 次。汇总中的 `comm_refresh` 记录六轮多区写入数，预期为 `[2,1,3,3,3,0]`。第一轮跳过一份被占用的名单，第二轮只补写它，随后依次验证仅群聊、重复配置、功能恢复和重复运行。
+完整验收会调用 `workspace-ctl` 46 次、`station` 5 次。新增的五次 `compute status` 覆盖普通目录、带索引副本、合成历史记录的符号链接和硬链接拒绝，以及换回普通文件后恢复。客机内检查查询前后目录的文件内容相同。汇总中的 `comm_refresh` 记录六轮多区写入数，预期为 `[2,1,3,3,3,0]`。第一轮跳过一份被占用的名单，第二轮只补写它，随后依次验证仅群聊、重复配置、功能恢复和重复运行。
 
 2027-01-01 实测原版模块版本为 `5.3.30-compute55`。当时的流程运行 `workspace-ctl` 26 次、`station` 2 次，导入 7 个文件、导出 29 个文件。6 项路径拒绝检查、链接心跳过滤、名单同步失败重试和 3 个单元的回滚及重新提交均通过，客机与 QEMU 退出码均为 0。输出另含程序和客机镜像的 SHA-256。此流程没有启动 systemd 服务、安装主机账号或进行跨机配对。
 
-2027-01-02 复测同一版本的原版模块。客机无网卡，UID 为 1000。`workspace-ctl` 41 次和 `station` 5 次均完成，六轮刷新写入 `[2,1,3,3,3,0]`。完整流程导入 7 个文件、导出 29 个文件，筛选流程分别为 5 个和 25 个。路由顺序为 `ws02 → ws01`。路径拒绝、心跳过滤、同步重试、回滚再提交和明文对照均通过。客机与 QEMU 均正常退出。
+2027-01-02 复测同一版本的原版模块。客机无网卡，UID 为 1000。`workspace-ctl` 46 次和 `station` 5 次均完成，六轮刷新写入 `[2,1,3,3,3,0]`。完整流程导入 7 个文件、导出 29 个文件，筛选流程分别为 5 个和 25 个。路由顺序为 `ws02 → ws01`。路径拒绝、心跳过滤、同步重试、回滚再提交和明文对照均通过。客机与 QEMU 均正常退出。

@@ -53,11 +53,15 @@ class Failed(Exception):
         self.code = code
 
 
-def source_functions(*, vm=False):
+def source_functions(*, vm=False, routing=False):
     raw = SOURCE.read_bytes()
     if SOURCE.is_symlink() or hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected pc source, refusing to compile it")
     functions, constants = set(FUNCTIONS.split()), set(CONSTANTS.split())
+    if routing:
+        functions.update(("cmd_vm", "cmd_port", "native_check", "native_status", "native_request",
+                          "vm_stream_status", "ensure_vm_stream", "other_native_slots", "connect_all"))
+        constants.update(("PC_AGENT", "PORT_USAGE"))
     if vm:
         functions.update(("cmd_vm", "cmd_vm_file", "vm_guest_path", "native_check", "native_status",
                           "native_request", "valid_sync_text"))
@@ -159,6 +163,8 @@ def scenario_reference(env, case, out, err):
     def request(path, msg, timeout=None):
         allowed = (("status", "vm.ensure", "vm.stop", "vm.files.get", "vm.files.put", "vm.desktop.open")
                    if case.get("vm") else ("status", "jobs", "run", "wait", "cancel", "ls", "du", "mv", "rm"))
+        if case.get("route"):
+            allowed = ("status", "vm.ensure", "port")
         if msg["t"] not in allowed or msg["id"] != 1:
             raise ValueError("unexpected request")
         if path not in [env["slot_socket"](n) for n in (1, 2, 3)]:
@@ -199,6 +205,8 @@ def scenario_reference(env, case, out, err):
                   "wait": lambda a: env["job_action"]("wait", a),
                   "cancel": lambda a: env["job_action"]("cancel", a)},
     )
+    if case.get("route"):
+        route = install_route_fixture(env, case)
     if case.get("vm"):
         if case["args"][:2] == ["vm", "connect"]:
             raise ValueError("no agent launch in this fixture")
@@ -223,7 +231,46 @@ def scenario_reference(env, case, out, err):
     status = env["main"](["pc", *case["args"]])
     if len(calls) != len(case["replies"]):
         raise ValueError(("unused synthetic replies", case["args"], calls))
-    return dict(exit=status, out=out.getvalue(), err=err.getvalue(), calls=calls, choice=choice)
+    outcome = dict(exit=status, out=out.getvalue(), err=err.getvalue(), calls=calls, choice=choice)
+    if case.get("route"):
+        outcome.update(launches=route.launches, elapsed_ms=route.elapsed_ms)
+    return outcome
+
+
+def install_route_fixture(env, case):
+    """Inject a simulated clock and process object. No process may be started."""
+    state = SimpleNamespace(elapsed_ms=0, launches=[])
+    devnull = object()
+
+    def delay(seconds):
+        if seconds not in (0.5, 1):
+            raise ValueError("unexpected delay")
+        state.elapsed_ms += int(seconds * 1000)
+        if state.elapsed_ms > 211000:
+            raise RuntimeError("polling exceeded three station deadlines")
+
+    def model_process(argv, **kwargs):
+        expected = ["/usr/local/bin/pc-agent", "--socket", env["SOCKET"]]
+        settings = dict(stdin=devnull, stdout=devnull, stderr=devnull, cwd="/",
+                        start_new_session=True, close_fds=True, env=dict(HOME="/lab/user", PATH="/usr/bin:/bin"))
+        if argv != expected or kwargs != settings:
+            raise ValueError("unexpected model process request")
+        state.launches.append(env["SOCKET"])
+        if case.get("launchError"):
+            raise OSError("synthetic launch failure")
+        return SimpleNamespace(poll=lambda: case.get("agentExit"))
+
+    def only_connect(args):
+        if args != ["connect"]:
+            raise ValueError("only the VM status exercise is permitted")
+        return env["cmd_vm"](args)
+
+    env["os"].path.expanduser = lambda _: "/lab/user"
+    env["os"].path.isabs = posixpath.isabs
+    env.update(COMMANDS={"vm": only_connect, "port": env["cmd_port"]},
+               subprocess=SimpleNamespace(Popen=model_process, DEVNULL=devnull),
+               time=SimpleNamespace(monotonic=lambda: state.elapsed_ms / 1000, sleep=delay))
+    return state
 
 
 def cases():

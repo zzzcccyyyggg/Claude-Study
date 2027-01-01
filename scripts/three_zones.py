@@ -104,6 +104,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_host_refresh", "切换微信名单与算力站上限，恢复原配对申请，重新授权后三号站交付私聊 ZIP", 72, 3, 1))
         cases.append(("host_two_pending", "恢复两个通信区的同名待办，分别由原站处理和原私聊确认", 71, 6, 1))
         cases.append(("assistant_resume_reply", "首段待送时迁移三段答复，原私聊逐段确认并领取二号站 ZIP", 99, 8, 1))
+        cases.append(("assistant_review", "复核原版私聊和群聊中断窗口，核对候选答复和待收取请求", 192, 24, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

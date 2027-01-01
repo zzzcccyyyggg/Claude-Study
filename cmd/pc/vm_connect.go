@@ -7,11 +7,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 	"wscompute/pcagent"
-	"wscompute/proto"
 )
 
 const (
@@ -23,7 +21,8 @@ const (
 var (
 	errVMConnectSocket = errors.New("pc vm connect 只接受已安装的 gate.sock")
 	errVMConnectRoot   = errors.New("pc vm connect 不能由 root 运行")
-	errVMConnectWait   = errors.New("等待算力站虚拟机连接超时")
+	errVMConnectWait   = errors.New("等待虚拟机流连接超时")
+	errVMLaunch        = errors.New("无法启动 pc-agent")
 )
 
 // vmAgentProcess is deliberately smaller than os.Process. Tests can model a
@@ -125,43 +124,23 @@ func launchPcAgent(socket string) (vmAgentProcess, error) {
 }
 
 func vmStreamConnected(socket string) (bool, error) {
-	c, err := connect(socket)
-	if err != nil {
-		return false, err
-	}
-	defer c.close()
-	var st proto.PcStatus
-	if err := c.call("status", struct{}{}, &st); err != nil {
-		return false, err
-	}
-	return validateVMConnectStatus(st)
+	return vmStatusFor(connect, socket)
 }
 
-func validateVMConnectStatus(st proto.PcStatus) (bool, error) {
-	if !st.Online {
-		return false, errors.New("算力站不在线")
-	}
-	if st.Paused {
-		return false, errors.New("算力站已暂停")
-	}
-	if !slices.Contains(st.Effective, "native") {
-		return false, errors.New("当前算力站未开放原生能力")
-	}
-	if !st.StreamSupported {
-		return false, errors.New("当前算力站版本不支持虚拟机连接")
-	}
-	if st.VMState != "running" && !slices.Contains([]string{"off", "error", "starting", "configuring"}, st.VMState) {
-		return false, errors.New("虚拟机状态不允许建立 Linux 连接")
-	}
-	return st.StreamConnected, nil
+type vmAgentFailure struct{ code int }
+
+func (e *vmAgentFailure) Error() string {
+	return fmt.Sprintf("pc-agent 未能连接到算力站（退出码 %d）", e.code)
 }
 
 func runVMConnect() error {
-	deps := currentVMConnectDeps
+	return waitVMConnect(socketPath(), currentVMConnectDeps)
+}
+
+func waitVMConnect(socket string, deps vmConnectDeps) error {
 	if deps.launch == nil || deps.status == nil || deps.now == nil || deps.sleep == nil {
 		return errors.New("pc vm connect 依赖未配置")
 	}
-	socket := socketPath()
 	if !validVMConnectSocket(socket) {
 		return errVMConnectSocket
 	}
@@ -174,10 +153,10 @@ func runVMConnect() error {
 	}
 	child, err := deps.launch(socket)
 	if err != nil {
-		return fmt.Errorf("无法启动 pc-agent：%w", err)
+		return fmt.Errorf("%w：%w", errVMLaunch, err)
 	}
 	deadline := deps.now().Add(vmConnectTimeout)
-	for {
+	for deps.now().Before(deadline) {
 		ready, statusErr := deps.status(socket)
 		if statusErr != nil {
 			return statusErr
@@ -186,7 +165,7 @@ func runVMConnect() error {
 			return nil
 		}
 		if code := child.Poll(); code != nil && *code != 4 {
-			return fmt.Errorf("pc-agent 未能连接到算力站（退出码 %d）", *code)
+			return &vmAgentFailure{*code}
 		}
 		now := deps.now()
 		if !now.Before(deadline) {
@@ -198,4 +177,5 @@ func runVMConnect() error {
 		}
 		deps.sleep(wait)
 	}
+	return errVMConnectWait
 }

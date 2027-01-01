@@ -31,6 +31,7 @@ type stationCatalog struct {
 	Stations  []stationView `json:"stations"`
 	paired    int
 	published bool
+	canProbe  bool
 	canSearch bool
 }
 
@@ -158,7 +159,10 @@ func parseStationCatalog(raw []byte) *stationCatalog {
 		rows[i].Slot = i
 		catalog.Stations = append(catalog.Stations, rows[i])
 	}
-	catalog.canSearch = clean && catalog.Mode == "multi" && catalog.paired > 1 && count <= catalog.Max
+	// Read-only ownership checks also apply when only one station can
+	// accept work. Never widen the search for a task to single mode.
+	catalog.canProbe = clean && catalog.paired > 1 && count <= catalog.Max
+	catalog.canSearch = catalog.canProbe && catalog.Mode == "multi"
 	return &catalog
 }
 

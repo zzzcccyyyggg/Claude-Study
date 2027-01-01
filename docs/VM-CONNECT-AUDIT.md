@@ -6,7 +6,7 @@
 
 当前项目没有独立的 `pc vm connect` 控制帧。虚拟机工作流由 Linux `pc-agent` 常驻进程自动维护。它发现本机工作区的 `gate.sock`，通过 `stream.pc` 建立网关到算力站的复用流，再由 `station` 和 `vm-agent` 转发 VM 文件、端口和桌面控制请求。
 
-`pc vm connect` 现在只作为受控启动器使用。它先检查固定的 gate.sock 路由，再以 `/usr/local/bin/pc-agent --socket <path>` 启动后台代理，使用普通账号、`HOME`、固定 `PATH=/usr/bin:/bin` 和可选的绝对 `XDG_CACHE_HOME`，不继承其他环境或标准输入输出。随后它轮询 `status.stream_connected`，最多等待约 70 秒。Unix 对端凭据、目录权限、PID 锁、配对策略和撤权生命周期仍由 `pc-agent` 的 `stream.pc` 常驻流负责，CLI 不建立第二条直连流。真实配对和跨机链路仍列为待办。
+`pc vm connect` 先按[站点选择与连接规则](PC-ROUTING.md)核对本地路由和流状态。当前站或已配对候选站的流已经就绪时，命令复用现有流。单独指定站号时不扩大范围。只有需要启动时才调用固定的 `/usr/local/bin/pc-agent --socket <path>`，使用普通账号、`HOME`、固定 `PATH=/usr/bin:/bin` 和可选的绝对 `XDG_CACHE_HOME`，不继承其他环境或标准输入输出。每站最多轮询 70 秒。Unix 对端凭据、目录权限、PID 锁、配对策略和撤权清理由常驻代理与网关负责。
 
 ## 现有连接路径
 

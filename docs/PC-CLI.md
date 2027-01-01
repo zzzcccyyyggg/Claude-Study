@@ -38,6 +38,10 @@ pc vm connect
 pc vm 打开 http(s)://127.0.0.1[:端口]/路径
 pc vm 放 [--yes] 素材/文件 虚拟机文件或目录/
 pc vm 取 [--yes] 虚拟机文件
+pc port
+pc port --列出
+pc port 8123
+pc port 8123 --关
 pc port list
 pc port open 8123
 pc port close 8123
@@ -66,7 +70,9 @@ pc toolchain apt --组 基础
 
 [`vm 放` 和 `vm 取`](PC-VM-FILE.md)保留 `vm put` 和 `vm get` 两个英文别名。两者使用 `vm.files.put/get` 协议，把算力站共享目录中的单个文件复制到虚拟机，或把虚拟机文件复制回算力站的 `成果` 目录。虚拟机路径默认位于 `/home/dev`，禁止目录穿越和私有控制目录。大于 100 MB 的复制需要 `--yes`，单文件上限为 8 GiB。回执中的路径、大小和安全文件名会在客户端再次核对。复制中按 Ctrl+C，客户端通过原站的第二条控制连接发送 `vm.files.cancel`，以退出码 130 结束。取消请求获接受、任务已结束和未能确认会分别提示。
 
-`vm connect` 不会建立第二条直连流。它只核对安装命名空间内的 gate.sock，以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，再轮询 `status.stream_connected`。这样保留部署身份、PID 锁和撤权清理的所有权。
+[`vm connect`](PC-ROUTING.md) 默认先确认其他已配对站的能力，再从当前站开始检查各站。`--站 N` 或 `PC_STATION=N` 仅选择一站。流尚未就绪时只允许在安装命名空间内以普通账号、净化环境和固定 `/usr/local/bin/pc-agent --socket <path>` 交给代理维护。每站最多轮询 70 秒，现有流可以直接复用。
+
+[`pc port`](PC-ROUTING.md) 查询和关闭只联系目标站。开启前查询其他有效站的登记，避免让同一端口归属两台机器。原版数字、`--列出`、`--关` 和英文别名均可用。流未就绪时先单独运行连接命令。离线回执沿用原版显示文字，实际只维护登记状态。
 
 `vm 打开`（也支持 `vm open` 和 `vm 开`）先核对站端能力和虚拟机运行状态，只接受虚拟机回环地址，并通过 `vm.desktop.open` 交给已连接的虚拟机桌面。外部域名、用户信息、控制字符和非法端口会在客户端拒绝。
 

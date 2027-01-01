@@ -39,6 +39,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	if err != nil {
 		return nil, err
 	}
+	readCompute := cmd.Name == "compute" && cmd.Option == "status"
 	var limit int
 	switch {
 	case cmd.Name == "set-contacts":
@@ -47,7 +48,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		limit = 512
 	case cmd.Name == "compute" && cmd.Option == "stations":
 		limit = 4096
-	case cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode", cmd.Name == "wxbridge-status",
+	case readCompute, cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode", cmd.Name == "wxbridge-status",
 		cmd.Name == "set-component" && cmd.Component == "wxbridge":
 	default:
 		return nil, &SetupError{2, "离线目录", "该命令不支持离线目录"}
@@ -62,7 +63,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, &SetupError{3, "状态目录", "状态目录不存在或不可用"}
 	}
 	defer stateDir.Close()
-	if cmd.Name != "wxbridge-status" {
+	if cmd.Name != "wxbridge-status" && !readCompute {
 		// Indexed exports bind their contents to digests or a replay log.
 		// Editing individual files would invalidate that backup.
 		if !offlineMutable(root) {
@@ -147,6 +148,9 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	case "set-resources":
 		return ctl.resize(rec, raw)
 	case "compute":
+		if readCompute {
+			return ctl.computeStatus(rec, features)
+		}
 		return ctl.stations(rec, raw, features.MaxStations)
 	case "set-contacts":
 		return ctl.contacts(rec, raw, features.Comm)
@@ -236,7 +240,7 @@ func offlinePrecondition(cmd Command, rec Record, features HostFeatures) error {
 		if rec.State == "destroying" || rec.State == "destroyed" {
 			return &SetupError{3, "本地算力站", "这一套已经拆除或正在拆除"}
 		}
-		if !features.Compute.Enabled {
+		if cmd.Option != "status" && !features.Compute.Enabled {
 			msg, _ := features.Compute.Describe()
 			return &SetupError{3, "本地算力站", msg}
 		}

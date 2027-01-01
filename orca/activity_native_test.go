@@ -82,6 +82,32 @@ func TestNativeTurnsReconcile(t *testing.T) {
 	}
 }
 
+func TestNativeTurnsLastClosed(t *testing.T) {
+	var l ActivityLedger
+	at := time.Unix(17, 123456789)
+	targets := map[string]string{"codex": "thread", "claude": "other"}
+	raw := []byte(`[{"target":"codex","start":17.123456789,"end":18},{"target":"claude","start":18,"end":null}]`)
+	if err := l.ImportTurns("甲", raw, targets, []string{"thread", "other"}, time.Unix(20, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if !l.LastTurnClosed("甲", "thread", at) || l.LastTurnClosed("乙", "thread", at) ||
+		l.LastTurnClosed("甲", "other", time.Unix(18, 0)) || l.LastTurnClosed("甲", "thread", at.Add(time.Nanosecond)) {
+		t.Fatal("incorrect peer, thread, closure or timestamp")
+	}
+	if got, err := l.ExportTurns("甲", targets); err != nil || !bytes.Equal(got, raw) {
+		t.Fatal("inspection rewrote activity", string(got), err)
+	}
+	l.Start("甲", "thread", time.Unix(19, 0))
+	if l.LastTurnClosed("甲", "thread", at) {
+		t.Fatal("found a superseded interval")
+	}
+	l.End("甲", "thread", time.Unix(19, 0))
+	l.Start("甲", "thread", time.Unix(19, 0))
+	if l.LastTurnClosed("甲", "thread", time.Unix(19, 0)) {
+		t.Fatal("an older turn at the same instant hid an open interval")
+	}
+}
+
 func TestNativeTurnsLimit(t *testing.T) {
 	var l ActivityLedger
 	targets := map[string]string{"agent": "thread"}

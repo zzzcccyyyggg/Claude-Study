@@ -12,7 +12,7 @@
 python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 ```
 
-可通过 `--go` 指定 Go 可执行文件，通过 `--runtime` 或 `REPRO_QEMU` 指定包含 `qemu-system-x86_64.exe`、`kernel`、`base.cpio.gz` 及配套固件的保留目录。脚本也会查找仓库旁的研究目录。缺少运行时时输出 `skipped: true`，这种结果不计为通过。
+可通过 `--go` 指定 Go 可执行文件，通过 `--runtime` 或 `REPRO_QEMU` 指定包含 `qemu-system-x86_64.exe`、`kernel`、`base.cpio.gz` 及配套固件的保留目录。脚本也会查找仓库旁的研究目录。未显式指定且找不到运行时时输出 `skipped: true`，这种结果不计为通过。
 
 ## 客机内的验证顺序
 
@@ -40,3 +40,7 @@ python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 脚本还会报告构建产物和临时 initramfs 的 SHA-256。检查项失败、客机退出标记缺失或重复、QEMU 超时均会使脚本失败。
 
 这项复测覆盖同一客机中的重建程序、合成部署清单和离线回放协议。端口操作只交换 mux 控制帧，不建立 TCP 监听，也没有实际运行任务。真实 SSH 配对、root 登记、systemd、跨机传输与撤权、桌面接线仍需单独实测。
+
+## 中文端口命令
+
+无流时请求 `pc port 18081` 应提示单独运行连接命令，并且不能产生 PID 文件。网关重连后依次运行 `pc port`、`pc port 18081`、`pc port --列出`、`pc port 18081 --关` 和 `pc port --列出`，最后用英文 JSON 接口复查。两轮网关的端口审计记录数分别为 2 和 9。每次登记、关闭和查询都先核对状态，端口请求的编号均为 2。测试只核对文字和离线 mux 的登记状态，不访问文案里的地址。显式提供的 `--runtime` 不可用时，脚本以状态 2 结束。[多站连接规则](PC-ROUTING.md)
