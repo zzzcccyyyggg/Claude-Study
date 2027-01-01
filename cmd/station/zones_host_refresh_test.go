@@ -185,7 +185,7 @@ func TestHostRefreshOrderingAndHistory(t *testing.T) {
 		t.Fatal("recorded a station after disabling compute")
 	}
 	h := f.z.history
-	if len(h.Events) != 1 || h.Events[0].Revision != 34 || bytes.Contains(nativeJSON(h), []byte("discarded")) {
+	if len(h.Events) != 1 || h.Events[0].Revision != zoneRevision || bytes.Contains(nativeJSON(h), []byte("discarded")) {
 		t.Fatal("invalid normalized host receipt")
 	}
 	runProfilePoll(f, row{"hostLimits": narrowProfile, "computeSeen": seen}, 1, 1)
@@ -197,11 +197,14 @@ func TestHostRefreshOrderingAndHistory(t *testing.T) {
 		t.Fatal("lost observation after replay")
 	}
 	original := h.Events[1]
-	for _, rev := range []uint8{33, 34} {
+	for _, rev := range []uint8{33, 34, zoneRevision} {
 		h.Events[1] = original
 		h.Events[1].Revision = rev
-		if rev == 34 {
+		if rev == zoneRevision {
 			changed := bytes.Replace(original.Request.Admin.Payload, []byte("COMM=group"), []byte("COMM=private"), 1)
+			if bytes.Equal(changed, original.Request.Admin.Payload) {
+				t.Fatal("missing host limits in current revision")
+			}
 			h.Events[1].Request = pollCommand(string(changed))
 		}
 		if _, err := replayConnectionHistory(t, h); err == nil {

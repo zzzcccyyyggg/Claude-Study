@@ -202,7 +202,7 @@ func (m *nativeIndex) reservedOutput(name string) bool {
 func (z *zoneSession) checkResult(tree wxbridge.BridgeTree, meta *nativeIndex, t *zoneTurn, item nativeRequest, links nativeLinks) error {
 	r := links.Result
 	if r == nil || !z.validHandoffSummary(*r) || r.Binding != z.resultBinding(t, item, links) || links.CanCompute || len(links.Names) != 0 ||
-		item.State != "sent" || item.Before == nil || t.work != z.work || !z.manager.StoredPeer(z.comm, z.work, t.peer, t.member) {
+		item.State != "sent" || item.Before == nil || t.work != z.work || !z.chatRoutes().StoredPeer(z.comm, z.work, t.peer, t.member) {
 		return errNative
 	}
 	if len(r.Files) == 0 && r.Tree == nil {

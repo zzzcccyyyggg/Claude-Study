@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"wscompute/orca"
+	"wscompute/workspace"
 )
 
 // ConnectionInput contains snapshots, never paths to read. Workspace pins the
@@ -169,7 +170,7 @@ func connectionName(s string, plain bool) bool {
 }
 
 func mentionName(s string) string {
-	return strings.TrimSpace(strings.TrimLeft(s, "@＠"))
+	return workspace.GroupNickname(s)
 }
 
 // A bad group list discards all groups, leaving valid private contacts

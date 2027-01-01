@@ -2,6 +2,46 @@ package wxbridge
 
 import "testing"
 
+func TestControlGroupNicknameRouting(t *testing.T) {
+	raw := []byte(`{"contacts":[{"name":"@主控"}],"groups":[{"name":"项目组","self":"@＠助手 ","members":["＠张三","@Alex"],"agent":"codex"}]}`)
+	b, err := NewFromControl(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"@张三", "＠张三", "张 三"} {
+		e := room("@助手 不转")
+		e.Sender = name
+		if got := b.HandleSelected(epoch, e); got.Reason != "unknown-peer" {
+			t.Fatal("relaxed input nickname", got)
+		}
+	}
+	e := room("")
+	e.OCR = "@助手 请核对"
+	if got := b.HandleSelected(epoch, e); got.Reason != "pending" || got.ReplyTo != "@主控" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{
+		`{"contacts":[],"groups":[{"name":"项目组","self":"助手","members":["张三","@张三"]}]}`,
+		`{"contacts":[],"groups":[{"name":"项目组","self":"＠","members":["张三"]}]}`,
+		`{"contacts":[],"groups":[{"name":"项目组","self":"助手","members":["@＠"]}]}`,
+	} {
+		if err := b.ReloadControl([]byte(bad)); err == nil {
+			t.Fatal("bad group accepted", bad)
+		}
+	}
+	plain := []byte(`{"contacts":[{"name":"@主控"}],"groups":[{"name":"项目组","self":"助手","members":["张三","Alex"],"agent":"codex"}]}`)
+	if err := b.ReloadControl(plain); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.HandleSelected(epoch, direct("/确认")); got.Reason != "unknown-peer" {
+		t.Fatal("private name was rewritten", got)
+	}
+	if got := b.HandleSelected(epoch, Event{Title: "@主控", Side: "L", Text: "/确认"}); got.Body != "张三：请核对" ||
+		got.Thread != "ext-codex-g1" || got.Sender != "张三" {
+		t.Fatal(got)
+	}
+}
+
 func TestStableThreadsAcrossRosterChanges(t *testing.T) {
 	b := testBridge(t)
 	e := direct("@codex 选择")

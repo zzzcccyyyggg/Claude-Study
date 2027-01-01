@@ -119,6 +119,7 @@ type zoneSession struct {
 	legacyV31                    bool
 	legacyV32                    bool
 	legacyV33                    bool
+	legacyV34                    bool
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
@@ -170,6 +171,7 @@ type zoneSession struct {
 	manager *workspace.Manager
 }
 type zoneRoute struct {
+	literalNames   bool
 	collectSource  string
 	controlMode    string
 	controlSeq     int64
@@ -277,7 +279,7 @@ func (z *zoneSession) permitted(t *zoneTurn) bool {
 	if t == nil {
 		return false
 	}
-	route, e := z.manager.Resolve(z.comm, t.peer, t.member)
+	route, e := z.chatRoutes().Resolve(z.comm, t.peer, t.member)
 	return e == nil && route.WorkID == t.work && route.CommID == z.comm && t.work == z.work
 }
 func (z *zoneSession) accept(r wxbridge.Result, id string) row {

@@ -110,16 +110,30 @@ func (b *Bridge) SetLegacyMessages(legacy bool) {
 	b.legacyMessages = legacy
 }
 
+// SetLegacyCopyEvidence restores the through-v34 handling of pixel-only
+// bubbles and private media retries. Keep any unfinished copy across upgrade.
+func (b *Bridge) SetLegacyCopyEvidence(legacy bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.legacyCopyEvidence = legacy
+}
+
 // ValidTextEvidence applies one budget across all observations of a bubble.
-// A non-nil empty retry is a second attempt that produced no text.
+// A non-nil empty retry is a second attempt that produced no text. If
+// the first copy was missing, RetryCopy is the supplied observation for
+// that same bubble after the UI retried it.
 func (e Event) ValidTextEvidence() bool {
 	total := len(e.Text) + len(e.OCR) + len(e.Copied) + len(e.Notified)
+	if total > 128<<10 || !utf8.ValidString(e.OCR) {
+		return false
+	}
 	if e.RetryCopy != nil {
-		if e.Text != "" || e.hasFile() || e.Retried || e.Copied == "" || !utf8.ValidString(*e.RetryCopy) {
+		if e.Text != "" || e.hasFile() || e.Retried || !utf8.ValidString(*e.RetryCopy) ||
+			e.Copied == "" && !e.Media && NormalizeText(e.OCR) == "" {
 			return false
 		}
 		total += len(*e.RetryCopy)
 	}
-	return total <= 128<<10 && utf8.ValidString(e.Text) && utf8.ValidString(e.OCR) &&
+	return total <= 128<<10 && utf8.ValidString(e.Text) &&
 		utf8.ValidString(e.Copied) && utf8.ValidString(e.Notified)
 }

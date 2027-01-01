@@ -44,7 +44,7 @@ func (z *zoneSession) validReplyArchive(a nativeArchive, p wxbridge.PeerSlot) bo
 	if a.Peer == "" || p.Name != a.Peer || p.Slot != a.Slot || p.Group != (a.Member != "") ||
 		!nativeID.MatchString(a.ID) || !hostTime(a.Modified) || a.Modified.After(z.now) ||
 		path.Base(a.Name) != a.Name || !wxbridge.IsReplyArchive(peerPath(p, "outbox/"+a.Name)) ||
-		!z.manager.StoredPeer(z.comm, z.work, a.Peer, a.Member) {
+		!z.chatRoutes().StoredPeer(z.comm, z.work, a.Peer, a.Member) {
 		return false
 	}
 	for _, t := range z.wechat.DispatchTargets(a.Peer) {

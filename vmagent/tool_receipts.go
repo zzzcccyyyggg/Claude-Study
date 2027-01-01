@@ -14,8 +14,8 @@ import (
 	"wscompute/vmproto"
 )
 
-// Only fixture receipts are managed. No commands, package downloads, archive
-// extraction, system installations or real desktop services are involved.
+// By default, replay jobs only update fixture receipts. The explicitly
+// injected Linux runner can also manage private archive trees in the guest.
 type toolReceipts struct {
 	Tools []archiveToolReceipt `json:"tools"`
 	Base  []string             `json:"base,omitempty"`
@@ -65,6 +65,9 @@ func saveReceipts(r *os.Root, t toolReceipts) error {
 	}
 	defer r.Remove(tmp)
 	_, e = fd.Write(b)
+	if e == nil {
+		e = fd.Sync()
+	}
 	if ce := fd.Close(); e == nil {
 		e = ce
 	}
@@ -165,6 +168,12 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		}
 		return listArchiveTools(pins, t.Tools), 0
 	case "rm":
+		if q.Validate() != nil {
+			return "工具链请求无效", 1
+		}
+		if linux, ok := runner.(*LinuxToolchainRunner); ok {
+			return linux.removeArchive(ctx, r, q.Tool)
+		}
 		if idx < 0 {
 			return "没有这个工具链的安装记录", 1
 		}
@@ -174,7 +183,8 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		}
 		return "已移除离线安装记录 " + q.Tool, 0
 	case "add":
-		if idx >= 0 && t.Tools[idx].SHA256 == q.SHA256 {
+		linux, realArchive := runner.(*LinuxToolchainRunner)
+		if !realArchive && idx >= 0 && t.Tools[idx].SHA256 == q.SHA256 {
 			return "安装记录已存在 " + q.Tool + " " + t.Tools[idx].Version, 0
 		}
 		if runner == nil {
@@ -187,6 +197,9 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		pinIndex := slices.IndexFunc(pins, func(p vmproto.ToolchainPin) bool { return p.ID == q.Tool && p.SHA256 == q.SHA256 })
 		if pinIndex < 0 {
 			return "工具链校验值不匹配", 1
+		}
+		if realArchive {
+			return linux.addRecordedArchive(ctx, r, pins[pinIndex])
 		}
 		if err := runner.InstallArchive(ctx, r, pins[pinIndex]); err != nil {
 			if ctx.Err() != nil {
@@ -219,20 +232,7 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 		if runner == nil {
 			return "离线环境缺少系统包，未安装 " + strings.Join(missing, " "), 1
 		}
-		if err := runner.InstallApt(ctx, missing); err != nil {
-			if ctx.Err() != nil {
-				return "工具链操作已取消", 1
-			}
-			return "系统包安装失败: " + err.Error(), 1
-		}
-		if err := ctx.Err(); err != nil {
-			return "工具链操作已取消", 1
-		}
-		t.Apt.Packages = append(t.Apt.Packages, missing...)
-		if saveReceipts(r, t) != nil {
-			return "记录未能更新", 1
-		}
-		return "系统包已安装 " + strings.Join(missing, " "), 0
+		return installRecordedAPT(ctx, r, t, runner, missing)
 	}
 	return "工具链请求无效", 1
 }

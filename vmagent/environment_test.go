@@ -39,7 +39,7 @@ func TestBuildOfflineEnvironmentRejectsProxyOverride(t *testing.T) {
 
 func TestBuildRecoveredEnvironmentMatchesLiveFixedAssignments(t *testing.T) {
 	got, err := BuildRecoveredEnvironment(vmproto.ExecStart{
-		ID: "env", Argv: []string{"true"}, Env: []string{"APP_MODE=qa", "LANG=ignored"},
+		ID: "env", Argv: []string{"true"}, Env: []string{"APP_MODE=qa"},
 	}, RecoveredEnvironmentOptions{Home: "/home/dev_lab", Path: "/bin", Lang: "zh_CN.UTF-8", Timezone: "Asia/Shanghai"})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestBuildRecoveredEnvironmentMatchesLiveFixedAssignments(t *testing.T) {
 		"https_proxy=http://127.0.0.1:3128",
 		"no_proxy=localhost,127.0.0.1,::1",
 	}
-	// The helper sorts keys for deterministic process construction.
+	// The helper sorts complete assignments for deterministic process construction.
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environment=%v want=%v", got, want)
@@ -106,10 +106,7 @@ func TestRecoveredToolPathSortsToolBinsAndAppendsSystemBins(t *testing.T) {
 }
 
 func TestRecoveredToolPathRejectsInvalidGlob(t *testing.T) {
-	for _, glob := range []string{"relative/*/bin", "", "/tmp/\x00/bin", "/tmp/["} {
-		if glob == "" {
-			continue
-		}
+	for _, glob := range []string{"relative/*/bin", "/tmp/\x00/bin", "/tmp/["} {
 		if _, err := RecoveredToolPath(glob); err == nil {
 			t.Fatalf("accepted invalid tool glob %q", glob)
 		}
@@ -133,6 +130,58 @@ func TestBuildRecoveredEnvironmentDerivesLanguageFallback(t *testing.T) {
 	for _, item := range got {
 		if strings.HasPrefix(item, "LANGUAGE=") {
 			t.Fatalf("C locale unexpectedly produced LANGUAGE: %v", got)
+		}
+	}
+}
+
+func TestRecoveredExecEnvironmentUsesRequestAndFirstNonemptyLocale(t *testing.T) {
+	options := RecoveredEnvironmentOptions{Path: "/bin", Lang: "de_DE.UTF-8"}
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"LANG=fr_CA.UTF-8"}, "LANGUAGE=fr_CA:fr"},
+		{[]string{"LC_ALL=", "LC_MESSAGES=es_AR.UTF-8"}, "LANGUAGE=es_AR:es"},
+		{[]string{"LC_ALL=fr_FR.UTF-8", "LC_MESSAGES=en_US.UTF-8"}, "LANGUAGE=fr_FR:fr"},
+		{[]string{"LC_ALL=C.UTF-8", "LC_MESSAGES=zh_TW.UTF-8"}, ""},
+		{[]string{"LC_MESSAGES=C"}, ""},
+		{[]string{"LC_ALL=", "LC_MESSAGES=", "LANG="}, ""},
+		{[]string{"LANGUAGE="}, "LANGUAGE="},
+		{[]string{"LANGUAGE=pt:es", "LC_ALL=C"}, "LANGUAGE=pt:es"},
+		{[]string{"LC_ALL=POSIX"}, "LANGUAGE=POSIX:POSIX"},
+	} {
+		got, err := BuildRecoveredEnvironment(vmproto.ExecStart{ID: "locale", Argv: []string{"true"}, Env: tc.env}, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual string
+		for _, x := range got {
+			if strings.HasPrefix(x, "LANGUAGE=") {
+				actual = x
+			}
+		}
+		if actual != tc.want {
+			t.Errorf("env=%v: %q want %q", tc.env, actual, tc.want)
+		}
+	}
+	request := []string{"A=value=tail", "A0=earlier", "HOME=/home/dev/child", "TZ=UTC", "TERM=vt100", "PATH=/custom/bin", "SHELL=/bin/sh", "USER=qa", "LOGNAME=qa"}
+	q := vmproto.ExecStart{ID: "vars", Argv: []string{"true"}, Env: request}
+	got, err := BuildRecoveredEnvironment(q, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sort.StringsAreSorted(got) {
+		t.Fatalf("unsorted assignments: %v", got)
+	}
+	for _, assignment := range request {
+		if !slices.Contains(got, assignment) {
+			t.Errorf("missing override %q", assignment)
+		}
+	}
+	for _, key := range []string{"HTTP_PROXY", "https_proxy", "all_proxy", "NO_PROXY", "JAVA_TOOL_OPTIONS"} {
+		q.Env = []string{key + "=bad"}
+		if _, err := BuildRecoveredEnvironment(q, options); err == nil {
+			t.Errorf("reserved %s accepted", key)
 		}
 	}
 }

@@ -387,8 +387,13 @@ REQUIRED = CATALOG | XIMAGE | {
     "cmd/compute-gate/main.go", "cmd/pc-agent/main_linux.go",
     "cmd/station/main.go", "cmd/vm-agent/main.go",
     "scripts/four_process_smoke.py", "docs/FOUR-PROCESS-SMOKE.md",
+    "scripts/pc_source_compare.py", "cmd/pc/testdata/source_compare_test.go",
+    "scripts/wechat_source_compare.py", "wxbridge/testdata/source_compare/main.go",
+    "scripts/vm_guest_tests.py", "scripts/workspace_qemu_smoke.py", "scripts/compute_station_control_compare.py",
+    "scripts/qemu_lab.py", "scripts/vm_tool_proxy_qemu.py", "vmagent/testdata/tool_proxy.json",
     "scripts/pc_agent_qemu_smoke.py", "docs/PC-AGENT-LAB.md",
-    "scripts/verify_original_deployment.py",
+    "scripts/pc_keep_qemu_smoke.py", "docs/PC-AGENT-KEEP.md",
+    "scripts/verify_original_deployment.py", "scripts/verify_release.py",
 }
 ALLOWED = REQUIRED | {".gitignore", ".gitattributes", "scripts/demo.py"}
 

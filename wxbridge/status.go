@@ -1,12 +1,48 @@
 package wxbridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+// StatusContacts reads an offline snapshot of the deployment roster, or
+// the earlier flat list of private names. A bad list must not introduce a
+// fallback contact into a wrong-chat diagnosis.
+func StatusContacts(raw json.RawMessage) []string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > 64<<10 || !utf8.Valid(raw) {
+		return nil
+	}
+	if raw[0] == '[' {
+		var names []string
+		if json.Unmarshal(raw, &names) != nil || len(names) > 5 {
+			return nil
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			key := strings.ToLower(name)
+			if !connectionName(name, false) || seen[key] {
+				return nil
+			}
+			seen[key] = true
+		}
+		return names
+	}
+	peers, ok := connectionPeers(connectionObject(raw), false, map[string]bool{})
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, p := range peers {
+		names = append(names, p.Name)
+	}
+	return names
+}
 
 const (
 	statusEntry      = "/usr/local/lib/workspace-mgr/wxbridge/wxbridge"

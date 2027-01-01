@@ -53,6 +53,9 @@ type Event struct {
 	Media      bool        `json:"media,omitempty"`
 	Fetch      *FetchInput `json:"fetch,omitempty"`
 	Attachment *Attachment `json:"attachment,omitempty"`
+	// Set only by the panel reader. The visible fingerprint is retained
+	// for alignment but cannot corroborate text copied from this block.
+	pixelOnly bool
 }
 
 // Only forward contains work for an agent. ReplyTo can differ from Peer
@@ -121,6 +124,7 @@ type Bridge struct {
 	mediaRetry               *mediaCopyRetry
 	legacyMediaRetry         bool
 	legacyMediaArrival       bool
+	legacyCopyEvidence       bool
 	legacyModel              bool
 	legacyMessages           bool
 	legacyConnection         bool
@@ -217,9 +221,19 @@ func New(cfg Config) (*Bridge, error) {
 	return b, nil
 }
 
+// ControlReader preserves literal group nicknames only for pre-v35
+// snapshots. The usual reader follows parse_groups, including on reload.
+type ControlReader struct {
+	LiteralGroupNames bool
+}
+
 // NewFromControl reads the contact and group arrays emitted by workspace.ControlJSON.
 // The selected agent is the private chat default. An explicit @ can switch it.
 func NewFromControl(raw []byte) (*Bridge, error) {
+	return ControlReader{}.New(raw)
+}
+
+func (reader ControlReader) New(raw []byte) (*Bridge, error) {
 	type entry struct {
 		Name    string   `json:"name"`
 		Agent   string   `json:"agent"`
@@ -252,6 +266,12 @@ func NewFromControl(raw []byte) (*Bridge, error) {
 		for _, g := range src.Groups {
 			if len(g.Members) > 10 || (g.Agent != "" && g.Agent != "claude" && g.Agent != "codex") {
 				return nil, errors.New("invalid group control data")
+			}
+			if !reader.LiteralGroupNames {
+				g.Self = mentionName(g.Self)
+				for i, member := range g.Members {
+					g.Members[i] = mentionName(member)
+				}
 			}
 			cfg.Groups = append(cfg.Groups, Group{Name: g.Name, Target: g.Agent, Self: g.Self, Members: g.Members, Model: g.Model, Effort: g.Effort})
 		}
@@ -403,7 +423,8 @@ func (b *Bridge) handle(now, captionAt time.Time, p *route, e Event, screenIndex
 	// interrupted-input journal. Keep the live path on the same label and
 	// control/sensitive-text policy as that journal. Empty IDs remain valid for
 	// desktop samples that cannot expose a stable message identifier.
-	if e.ID != "" && !validInflightID(e.ID) || len(e.Sender) > 1024 || !e.ValidTextEvidence() || b.legacyMessages && e.RetryCopy != nil {
+	if e.ID != "" && !validInflightID(e.ID) || len(e.Sender) > 1024 || !e.ValidTextEvidence() ||
+		e.RetryCopy != nil && (b.legacyMessages || b.legacyCopyEvidence && e.Copied == "") {
 		return r.drop("invalid-event")
 	}
 	if e.ID != "" && slices.Contains(p.seen, e.ID) {
@@ -436,7 +457,7 @@ func (b *Bridge) process(now, captionAt time.Time, p *route, e Event, r Result, 
 		if r.Sender == "" {
 			return r.drop("not-member")
 		}
-		if e.hasFile() || e.Media && e.Copied == "" {
+		if e.hasFile() || e.pixelOnly && !b.legacyCopyEvidence || e.Media && e.Copied == "" && e.RetryCopy == nil {
 			return r.drop("group-media")
 		}
 		if !strings.ContainsAny(e.OCR, "@＠") {
@@ -457,7 +478,7 @@ func (b *Bridge) process(now, captionAt time.Time, p *route, e Event, r Result, 
 		// In manual mode only the visible text may resume processing.
 		e.Copied, e.Notified = "", ""
 	} else if !p.group() && !b.legacyMediaRetry && !b.legacyMessages {
-		if result, handled := b.copyMedia(now, p, e, r, screenIndex, previous); handled {
+		if result, handled := b.copyMedia(now, captionAt, p, e, r, screenIndex, previous); handled {
 			return result
 		}
 	}
@@ -467,7 +488,21 @@ func (b *Bridge) process(now, captionAt time.Time, p *route, e Event, r Result, 
 		}
 		return b.receiveFile(now, p, r, e)
 	}
+	if b.mode != "manual" && e.Copied == "" && e.RetryCopy != nil && (!e.Media || p.group()) {
+		// The panel owner supplies the copy from the same incoming bubble
+		// after finding it again on the scrolled screen. The source check
+		// still compares it with the original OCR, including in groups.
+		if b.intake != nil {
+			if sampled := b.intake.WaitForFile(1000); sampled.After(now) {
+				now = sampled
+			}
+		}
+		e.Copied, e.RetryCopy = *e.RetryCopy, nil
+	}
 	if e.Media && e.Copied == "" {
+		if p.group() {
+			return r.drop("group-media")
+		}
 		if b.mode == "manual" {
 			return r.drop("paused")
 		}
@@ -475,6 +510,15 @@ func (b *Bridge) process(now, captionAt time.Time, p *route, e Event, r Result, 
 			return r.reply(p.name, "未取得附件内容，请重新发送。")
 		}
 		return r.reply(p.name, "这个图片或文件没取到，没有转过去，请重发")
+	}
+	return b.processText(now, captionAt, p, e, r)
+}
+
+func (b *Bridge) processText(now, captionAt time.Time, p *route, e Event, r Result) Result {
+	if e.pixelOnly && !b.legacyMessages && !b.legacyCopyEvidence {
+		// An image fingerprint is not OCR. Keep the copy as a single
+		// source, as for a direct event with an empty OCR field.
+		e.OCR = ""
 	}
 	text, auto, retry := b.incomingText(e)
 	if retry {

@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 from package_source import ARCHIVE, DIST, ROOT, main as package_source
 
 NAME = "Claude-Study-Windows-x64.zip"
+PROGRAMS = ("station", "compute-station", "workspace-ctl", "wxbridge")
 EXAMPLES = {
     "archives": ("ARCHIVES", 15),
     "runtime": ("RUNTIME", 17),
@@ -68,6 +69,12 @@ lifecycle.cmd  模拟桌面启动失败，查看资源占用和失败阶段，�
 仓库 https://github.com/zzzcccyyyggg/Claude-Study
 对应源码包 SHA-256 为 {digest}
 
+独立检查隔离区与微信通信区
+在命令提示符中运行 workspace-ctl.exe --offline compute status ws02 可查看隔离区命令计划。
+运行 wxbridge.exe --home "%TEMP%\\Claude-Study-WX-Demo" version 可检查离线通信区版本。
+如需读写隔离区副本，请按源码包 docs/ISOLATION-PARITY.md 创建独立的合成数据目录。
+通信区的其他命令请始终显式传入专用的 --home，以免写入默认状态目录。
+
 电脑端控制入口
 在解压目录的命令提示符中运行 compute-station.exe --version、pause、resume、stop、mcp-init 或 mcp-check。
 当前体验包只提供离线控制面。pair 和 run 会固定拒绝真实 SSH 与常驻 worker。
@@ -99,10 +106,9 @@ def example(doc, count):
     return data.encode("utf-8")
 
 
-def assemble(binary, compute_station_binary, digest):
+def assemble(programs, digest):
     files = {
-        "station.exe": binary,
-        "compute-station.exe": compute_station_binary,
+        **{name + ".exe": programs[name] for name in PROGRAMS},
         "说明.txt": (README.format(digest=digest) + DECODER_NOTICE).replace("\n", "\r\n").encode("utf-8-sig"),
         "demo.cmd": launcher("-offline-panel demo", True),
         "resume.cmd": launcher(r'-offline-panel-store "%LOCALAPPDATA%\Claude-Study-Session"', True),
@@ -126,11 +132,9 @@ def main():
                GOSUMDB="off", GOTELEMETRY="off")
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         out = Path(tmp) / NAME
-        exe = Path(tmp) / "station.exe"
-        compute_exe = Path(tmp) / "compute-station.exe"
-        subprocess.run(["go", "build", "-o", exe, "./cmd/station"], cwd=ROOT, env=env, check=True)
-        subprocess.run(["go", "build", "-o", compute_exe, "./cmd/compute-station"], cwd=ROOT, env=env, check=True)
-        files = assemble(exe.read_bytes(), compute_exe.read_bytes(), digest)
+        subprocess.run(["go", "build", "-o", str(Path(tmp)) + os.sep, *("./cmd/" + name for name in PROGRAMS)],
+                       cwd=ROOT, env=env, check=True)
+        files = assemble({name: (Path(tmp) / (name + ".exe")).read_bytes() for name in PROGRAMS}, digest)
         with zipfile.ZipFile(out, "x") as archive:
             for name, data in files.items():
                 entry = zipfile.ZipInfo("Claude-Study/" + name)

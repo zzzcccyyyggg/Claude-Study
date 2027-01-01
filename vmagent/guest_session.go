@@ -14,13 +14,14 @@ import (
 // It is not a network endpoint. All effects are limited to the replay root,
 // output history and the same fixed test workers as the public adapter.
 type GuestSession struct {
-	jobs       *LocalJobs
-	life       context.Context
-	cancel     context.CancelFunc
-	configured bool
-	stopping   bool
-	setup      vmproto.Setup
-	diskGB     int
+	jobs            *LocalJobs
+	life            context.Context
+	cancel          context.CancelFunc
+	configured      bool
+	stopping        bool
+	setup           vmproto.Setup
+	diskGB          int
+	toolProxyStatus int
 }
 
 // Validate the region before changing either the station or the guest. A
@@ -39,6 +40,18 @@ func (g *GuestSession) CurrentSetup() (vmproto.Setup, bool) {
 	defer g.jobs.guestMu.Unlock()
 	return g.setup, g.jobs.guest == g && g.configured && !g.stopping
 }
+
+// ToolProxyStatus reports the helper result for the current setup only. The
+// wire acknowledgement still contains just the region, even on file errors.
+func (g *GuestSession) ToolProxyStatus() (int, bool) {
+	g.jobs.guestMu.Lock()
+	defer g.jobs.guestMu.Unlock()
+	if g.jobs.guest != g || !g.configured || g.stopping {
+		return 0, false
+	}
+	return g.toolProxyStatus, true
+}
+
 func (j *LocalJobs) AttachGuest() *GuestSession {
 	j.guestMu.Lock()
 	defer j.guestMu.Unlock()
@@ -133,7 +146,11 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 		if m.Decode(&q) != nil || q.Validate() != nil || !ValidGuestRegion(proto.WorkspaceRegion{Timezone: q.TZ, Locale: q.Lang}) {
 			return bad("setup")
 		}
-		// Never set the host clock, OS locale, environment or proxy.
+		// The original helper reports file warnings without rejecting setup.
+		// Map /home/dev only to the explicitly opened private replay home.
+		j.store.mu.Lock()
+		g.toolProxyStatus = configureToolFiles(j.store.root)
+		j.store.mu.Unlock()
 		g.setup = q
 		g.configured = true
 		return vmproto.SetupResult{TZ: q.TZ, Lang: q.Lang}, nil
@@ -187,7 +204,7 @@ func (g *GuestSession) dispatch(ctx context.Context, m vmproto.Msg) (any, error)
 		if m.Decode(&q) != nil || q.Validate() != nil {
 			return bad(m.T)
 		}
-		return j.execStart(q)
+		return j.execStartForSetup(q, g.setup)
 	case "toolchain.start":
 		var q vmproto.ToolchainStart
 		if m.Decode(&q) != nil || (vmproto.ExecRead{ID: q.ID}).Validate() != nil || q.Validate() != nil {

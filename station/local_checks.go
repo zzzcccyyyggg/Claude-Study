@@ -12,6 +12,26 @@ import (
 // It is not the VM command capability and never authorizes a shell.
 const LocalChecksCap = "offline-fixed-checks"
 
+// EnvironmentQuery recognizes only guest environment reads. In particular
+// env with arguments could start a command and is never a local check.
+func EnvironmentQuery(argv []string) bool {
+	if len(argv) == 0 || len(argv) > 65 {
+		return false
+	}
+	switch argv[0] {
+	case "env":
+		return len(argv) == 1
+	case "printenv":
+		for _, name := range argv[1:] {
+			if !vmproto.ValidEnvironmentName(name) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // ValidLocalCheck restricts the synthetic worker to an enumerated operation.
 // The assistant still has to resolve ownership of the project and file.
 func ValidLocalCheck(c NativeCommand) bool {
@@ -38,6 +58,8 @@ func ValidLocalCheck(c NativeCommand) bool {
 		return false
 	}
 	switch op {
+	case "env", "printenv":
+		return EnvironmentQuery(c.Argv)
 	case "pwd", "true", "false":
 		return len(args) == 0
 	case "sleep":

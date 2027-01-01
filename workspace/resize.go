@@ -63,6 +63,15 @@ func resourceQuotas(cpus, memoryMB int) (UnitQuota, UnitQuota) {
 	return core, files
 }
 
+func decodeResourceUpdate(q *Resources, raw []byte) bool {
+	if len(raw) > 512 {
+		return false
+	}
+	keys, err := requestFields(raw, map[string]any{"cpus": &q.CPUs, "memoryMB": &q.MemoryMB})
+	return err == nil && len(keys) == 2 && q.CPUs >= 1 && q.CPUs <= 1_000_000_000 &&
+		q.MemoryMB >= 1 && q.MemoryMB <= 1_000_000_000
+}
+
 func (m *Manager) resize(q Resources, raw []byte, decode bool, before ResizeUnits, diagnostics bool) (Resources, ResizeUnits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -79,14 +88,8 @@ func (m *Manager) resize(q Resources, raw []byte, decode bool, before ResizeUnit
 	if u.State != "stopped" && u.State != "failed" {
 		return fail(ErrState, 3, "状态", "运行中要先停止，再改资源")
 	}
-	if decode {
-		if len(raw) > 512 {
-			return fail(ErrInvalid, 2, "参数校验", "资源参数不合法")
-		}
-		keys, err := requestFields(raw, map[string]any{"cpus": &q.CPUs, "memoryMB": &q.MemoryMB})
-		if err != nil || len(keys) != 2 || q.CPUs < 1 || q.CPUs > 1_000_000_000 || q.MemoryMB < 1 || q.MemoryMB > 1_000_000_000 {
-			return fail(ErrInvalid, 2, "参数校验", "资源参数不合法")
-		}
+	if decode && !decodeResourceUpdate(&q, raw) {
+		return fail(ErrInvalid, 2, "参数校验", "资源参数不合法")
 	}
 	l := m.limits
 	if l.CPUs < 1 {

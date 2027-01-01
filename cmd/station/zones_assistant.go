@@ -70,6 +70,7 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 			}
 		}
 	}
+	z.backend.SetLegacySubmittedText(z.legacyV34)
 	next, e := step(z.queue, z.now, t.id, &t.terminal, f)
 	if e != nil {
 		return orca.Transition{}, e

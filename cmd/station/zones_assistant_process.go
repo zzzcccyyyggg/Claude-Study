@@ -123,6 +123,14 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 	if z.cli != nil {
 		return z.orcaFrame(p, t, n)
 	}
+	anchor := ""
+	if !z.legacyV34 && (n.Next == "wait" || n.Next == "probe" || n.Next == "after") {
+		var err error
+		p, anchor, err = t.terminal.ScreenInput(p, n)
+		if err != nil {
+			return orca.Frame{}, err
+		}
+	}
 	if n.Next == "open" || !z.processes || z.replaying {
 		return z.fixture.FrameForChat(p, n, a, t.choice.Agent)
 	}
@@ -144,6 +152,9 @@ func (z *zoneSession) assistantFrame(p orca.Receipt, t *zoneTurn, n orca.Transit
 	request, err := z.fixture.PrepareChat(p, n, t.choice.Command(), selector, t.choice.Agent, a, resume)
 	if err != nil {
 		return orca.Frame{}, err
+	}
+	if resume && anchor != "" {
+		request.Resume = anchor
 	}
 	var reply assistantResult
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(request.Plan.TimeoutMS)*time.Millisecond)

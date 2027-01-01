@@ -29,7 +29,7 @@ func (z *zoneSession) mayQueryGroup(r wxbridge.Result) bool {
 	}
 	for _, t := range z.wechat.DispatchTargets(r.Peer) {
 		if t.Agent == r.Agent && t.Thread == r.Thread {
-			rec, ok := z.manager.Get(z.comm)
+			rec, ok := z.chatRoutes().Get(z.comm)
 			return ok && slices.ContainsFunc(rec.Groups, func(g workspace.Group) bool {
 				return g.Name == r.Peer && g.Agent == r.Agent
 			})
@@ -53,7 +53,7 @@ func (z *zoneSession) replyAllowed(p *replyRoute, to string) bool {
 	if p == nil || p.Subject == "" {
 		return true
 	}
-	rec, ok := z.manager.Get(z.comm)
+	rec, ok := z.chatRoutes().Get(z.comm)
 	return ok && p.allowed(rec, to)
 }
 
@@ -68,7 +68,7 @@ func (z *zoneSession) queueDirectReply(r wxbridge.Result, out row) {
 	}
 	text, _ := out["text"].(string)
 	to, _ := out["to"].(string)
-	if text == "" || to == "" || to != r.ReplyTo || !z.manager.StoredPeer(z.comm, z.work, to, r.Sender) {
+	if text == "" || to == "" || to != r.ReplyTo || !z.chatRoutes().StoredPeer(z.comm, z.work, to, r.Sender) {
 		return
 	}
 	link := &replyRoute{Files: r.Command == "get" && out["reason"] != "not-configured" || r.Command == "files"}
@@ -78,7 +78,7 @@ func (z *zoneSession) queueDirectReply(r wxbridge.Result, out row) {
 		if !z.mayQueryGroup(r) {
 			return
 		}
-		rec, ok := z.manager.Get(z.comm)
+		rec, ok := z.chatRoutes().Get(z.comm)
 		if !ok {
 			return
 		}

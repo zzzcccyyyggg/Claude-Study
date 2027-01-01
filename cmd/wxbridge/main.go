@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,23 +13,24 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"wscompute/orca"
 	"wscompute/wxbridge"
 )
 
 const versionText = "wxbridge D5（设计 24、26）"
 
-var selectorPattern = regexp.MustCompile(`^(path:/[\p{L}\p{N}_./@+~-]{1,200}|name:[\p{L}\p{N}_ .@+~-]{1,80}|branch:[\p{L}\p{N}_./@+~-]{1,80})$`)
-
 type cli struct {
+	in       io.Reader
 	out, err io.Writer
 	now      func() time.Time
 }
 
-func main() { os.Exit((&cli{out: os.Stdout, err: os.Stderr, now: time.Now}).run(os.Args[1:])) }
+func main() {
+	os.Exit((&cli{in: os.Stdin, out: os.Stdout, err: os.Stderr, now: time.Now}).run(os.Args[1:]))
+}
 
 func (c *cli) run(argv []string) int {
 	home, args, code := parseHome(argv, c.err)
@@ -37,6 +39,15 @@ func (c *cli) run(argv []string) int {
 	}
 	if len(args) == 0 {
 		args = []string{"watch", "--once"}
+	}
+	// The launcher gates these commands before entering the Python
+	// handlers. In particular a disabled calibration must not read input.
+	switch args[0] {
+	case "pause", "start", "diag", "calibrate":
+		if controlOff() {
+			fmt.Fprintln(c.err, "微信桥已被管理员关闭（在管理页面的服务状态里可以重新打开）")
+			return 3
+		}
 	}
 	switch args[0] {
 	case "version":
@@ -100,6 +111,11 @@ func (c *cli) status(dir string, args []string) int {
 	if len(args) != 0 {
 		return c.usage("status 不接受参数")
 	}
+	if controlOff() {
+		result := (wxbridge.StatusSample{Off: true}).Describe(c.now())
+		fmt.Fprintln(c.out, result.Text)
+		return result.Code
+	}
 	s, code := c.open(dir)
 	if s == nil {
 		return code
@@ -112,16 +128,10 @@ func (c *cli) status(dir string, args []string) int {
 	}
 	var title json.RawMessage
 	_ = s.Load("title.json", &title)
-	var contacts []string
+	var contacts json.RawMessage
 	_ = s.Load("contacts.json", &contacts)
-	paused := false
-	var pauseDoc struct {
-		Manual bool `json:"manual"`
-	}
-	if err := s.Load("pause.json", &pauseDoc); err == nil {
-		paused = pauseDoc.Manual
-	}
-	result := (wxbridge.StatusSample{Status: status, Title: title, Contacts: contacts, Off: controlOff()}).Describe(c.now())
+	paused, _ := s.Paused()
+	result := (wxbridge.StatusSample{Status: status, Title: title, Contacts: wxbridge.StatusContacts(contacts)}).Describe(c.now())
 	if paused && !result.Fresh {
 		result.Text += "\n微信桥当前为人工模式，只看不动。"
 	}
@@ -130,55 +140,43 @@ func (c *cli) status(dir string, args []string) int {
 }
 
 func (c *cli) pause(dir string, args []string) int {
-	if len(args) > 1 || len(args) == 1 && args[0] != "on" && args[0] != "off" && args[0] != "status" && args[0] != "toggle" {
-		return c.usage("用法：wxbridge pause [on|off|status]（不带参数是切换）")
+	req, err := wxbridge.ParsePause(args)
+	if err != nil {
+		return c.usage(err.Error())
 	}
 	s, code := c.open(dir)
 	if s == nil {
 		return code
 	}
 	defer s.Close()
-	var doc struct {
-		Manual bool `json:"manual"`
-	}
-	if err := s.Load("pause.json", &doc); err != nil && !errors.Is(err, os.ErrNotExist) {
+	paused, err := s.Paused()
+	if err != nil {
 		fmt.Fprintln(c.err, "暂停状态无效：", err)
 		return 1
 	}
-	action := "toggle"
-	if len(args) == 1 {
-		action = args[0]
+	mode := "auto"
+	if paused {
+		mode = "manual"
 	}
-	if action == "status" {
-		fmt.Fprintln(c.out, pauseText(doc.Manual))
-		return 0
+	answer := ""
+	if prompt := req.Prompt(mode); prompt != "" {
+		fmt.Fprint(c.out, prompt)
+		if c.in != nil {
+			line := bufio.NewScanner(c.in)
+			if line.Scan() {
+				answer = line.Text()
+			}
+		}
 	}
-	want := doc.Manual
-	switch action {
-	case "on":
-		want = true
-	case "off":
-		want = false
-	case "toggle":
-		want = !want
-	}
-	if want != doc.Manual {
-		if err := s.Save("pause.json", struct {
-			Manual bool `json:"manual"`
-		}{want}); err != nil {
+	result := req.Decide(mode, answer)
+	if result.Changed {
+		if err := s.SetPaused(result.Mode == "manual"); err != nil {
 			fmt.Fprintln(c.err, "保存暂停状态失败：", err)
 			return 1
 		}
 	}
-	fmt.Fprintln(c.out, pauseText(want))
-	return 0
-}
-
-func pauseText(manual bool) string {
-	if manual {
-		return "现在是：已暂停（人工模式）。微信桥只看不动。\n要恢复：wxbridge pause off"
-	}
-	return "现在是：运行中。微信桥接着工作。\n要暂停：wxbridge pause on"
+	fmt.Fprintln(c.out, result.Text)
+	return result.Code
 }
 
 func (c *cli) watch(dir string, args []string) int {
@@ -309,27 +307,28 @@ func (c *cli) worktree(dir string, args []string) int {
 		return code
 	}
 	defer s.Close()
-	var cfg map[string]any
+	var cfg map[string]json.RawMessage
 	if err := s.Load("config.json", &cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(c.err, "配置文件无效：", err)
 		return 1
 	}
 	if cfg == nil {
-		cfg = map[string]any{}
+		cfg = map[string]json.RawMessage{}
 	}
 	if len(args) == 0 {
-		if value, ok := cfg["worktree"].(string); ok && value != "" {
+		var value string
+		if json.Unmarshal(cfg["worktree"], &value) == nil && value != "" {
 			fmt.Fprintln(c.out, value)
 		} else {
 			fmt.Fprintln(c.out, "未指定 worktree")
 		}
 		return 0
 	}
-	if !selectorPattern.MatchString(args[0]) || strings.Contains(args[0], "..") {
+	if !orca.ValidWorktree(args[0]) || strings.Contains(args[0], "..") {
 		fmt.Fprintln(c.err, "worktree 选择器无效")
 		return 2
 	}
-	cfg["worktree"] = args[0]
+	cfg["worktree"], _ = json.Marshal(args[0])
 	if err := s.Save("config.json", cfg); err != nil {
 		fmt.Fprintln(c.err, "保存 worktree 失败：", err)
 		return 1
@@ -347,8 +346,8 @@ func controlOff() bool {
 			dir = "/run/wxbridge-control"
 		}
 	}
-	info, err := os.Lstat(filepath.Join(dir, "off"))
-	return err == nil && info.Mode().IsRegular()
+	_, err := os.Lstat(filepath.Join(dir, "off"))
+	return err == nil
 }
 
 func (c *cli) usage(reason string) int {

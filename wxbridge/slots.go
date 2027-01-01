@@ -128,7 +128,11 @@ func readSlots(raw json.RawMessage) (labelSlots, error) {
 // attached. Replacing the tables on a running bridge could relabel a queue.
 // The supplied roster is the only source of authorization.
 func NewFromControlWithSlots(raw []byte, files PeerSlotFiles) (*Bridge, error) {
-	b, err := NewFromControl(raw)
+	return ControlReader{}.NewWithSlots(raw, files)
+}
+
+func (reader ControlReader) NewWithSlots(raw []byte, files PeerSlotFiles) (*Bridge, error) {
+	b, err := reader.New(raw)
 	if err != nil {
 		return nil, err
 	}

@@ -89,9 +89,11 @@ func (z *zoneSession) refreshHostContacts(failed []string) int {
 
 func (z *zoneSession) installHostRoster(c workspace.Record, raw []byte) bool {
 	var prev, next workspace.Record
+	old := z.chatRoutes()
 	if json.Unmarshal([]byte(z.roster), &prev) != nil || json.Unmarshal(raw, &next) != nil || z.reloadRoster(raw) != nil {
 		return false
 	}
+	prev, next = old.Project(prev), z.chatRoutes().Project(next)
 	l := &z.loop
 	if l.told == nil && !l.restart && c.State == "running" && z.manager.BridgeEnabled(c.ID) {
 		// A running bridge may not have received a synthetic tick yet.

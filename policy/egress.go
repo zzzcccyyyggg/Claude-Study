@@ -6,6 +6,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -18,41 +19,21 @@ var (
 	ErrInvalidEgressTarget = errors.New("policy: invalid egress target")
 	ErrInvalidEgressName   = errors.New("policy: invalid egress name")
 	ErrInvalidEgressPort   = errors.New("policy: invalid egress port")
-	ErrBlockedEgressIP     = errors.New("policy: blocked egress address")
+	ErrBlockedEgress       = errors.New("policy: blocked egress")
+	ErrBlockedEgressName   = fmt.Errorf("%w name", ErrBlockedEgress)
+	ErrBlockedEgressIP     = fmt.Errorf("%w address", ErrBlockedEgress)
 )
 
-// ParseEgressTarget parses the wire form used by pc-agent.  The binary uses
-// the egress: prefix and returns a host, a numeric TCP port, and an error.
-// Bracketed IPv6 targets follow net.SplitHostPort semantics.
+// ParseEgressTarget validates the wire form shared by pc-agent and vm-agent.
+// The authority must round-trip exactly, including IPv6 brackets and the
+// decimal port. Preserve the original host spelling on success.
 func ParseEgressTarget(target string) (string, int, error) {
-	if !strings.HasPrefix(target, "egress:") {
+	body, ok := strings.CutPrefix(target, "egress:")
+	if !ok || body == "" || len(body) > maxEgressTarget || !utf8.ValidString(body) {
 		return "", 0, ErrInvalidEgressTarget
 	}
-	body := strings.TrimPrefix(target, "egress:")
-	if body == "" || len(body) > maxEgressTarget || !utf8.ValidString(body) {
-		return "", 0, ErrInvalidEgressTarget
-	}
-	var host, portText string
-	if strings.HasPrefix(body, "[") {
-		close := strings.IndexByte(body, ']')
-		if close < 0 || close+1 >= len(body) || body[close+1] != ':' {
-			return "", 0, ErrInvalidEgressTarget
-		}
-		host = body[1:close]
-		portText = body[close+2:]
-	} else {
-		// Split on the final colon, then reject any remaining colon so an
-		// unbracketed IPv6 literal cannot be mistaken for host:port.
-		cut := strings.LastIndexByte(body, ':')
-		if cut <= 0 || cut == len(body)-1 {
-			return "", 0, ErrInvalidEgressTarget
-		}
-		host, portText = body[:cut], body[cut+1:]
-		if strings.Contains(host, ":") {
-			return "", 0, ErrInvalidEgressTarget
-		}
-	}
-	if host == "" || strings.Contains(host, "[") || strings.Contains(host, "]") || strings.Contains(portText, ":") {
+	host, portText, err := net.SplitHostPort(body)
+	if err != nil || host == "" || net.JoinHostPort(host, portText) != body {
 		return "", 0, ErrInvalidEgressTarget
 	}
 	if portText == "" || len(portText) > 5 {
@@ -68,26 +49,57 @@ func ParseEgressTarget(target string) (string, int, error) {
 	return host, port, nil
 }
 
+// Exact suffixes from the installed policy's 28-entry table. Match only
+// complete DNS labels after validating and normalizing the input.
+var blockedEgressNames = map[string]bool{
+	"localhost":                         true,
+	"local":                             true,
+	"home.arpa":                         true,
+	"internal":                          true,
+	"anthropic.com":                     true,
+	"claude.ai":                         true,
+	"claude.com":                        true,
+	"openai.com":                        true,
+	"chatgpt.com":                       true,
+	"openai.azure.com":                  true,
+	"generativelanguage.googleapis.com": true,
+	"aiplatform.googleapis.com":         true,
+	"deepseek.com":                      true,
+	"dashscope.aliyuncs.com":            true,
+	"dashscope-intl.aliyuncs.com":       true,
+	"dashscope-us.aliyuncs.com":         true,
+	"maas.aliyuncs.com":                 true,
+	"moonshot.cn":                       true,
+	"moonshot.ai":                       true,
+	"kimi.com":                          true,
+	"bigmodel.cn":                       true,
+	"z.ai":                              true,
+	"ark.cn-beijing.volces.com":         true,
+	"ark.ap-southeast.bytepluses.com":   true,
+	"mistral.ai":                        true,
+	"x.ai":                              true,
+	"openrouter.ai":                     true,
+	"groq.com":                          true,
+}
+
 // CheckName validates a host name and port without doing DNS resolution.
-// Literal IP addresses are passed through CheckIP.  Names use the ordinary
-// DNS presentation form with ASCII labels and no leading/trailing hyphens.
+// Literal IP addresses are passed through CheckIP. DNS names must have at
+// least two ASCII labels and a nonnumeric final label.
 func CheckName(host string, port int) error {
-	if host == "" || len(host) > 254 || port < 1 || port > 65535 || !utf8.ValidString(host) {
-		if port < 1 || port > 65535 {
-			return ErrInvalidEgressPort
-		}
+	if port < 1 || port > 65535 {
+		return ErrInvalidEgressPort
+	}
+	if host == "" || len(host) > 254 || !utf8.ValidString(host) {
 		return ErrInvalidEgressName
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return CheckIP(addr)
 	}
-	if strings.HasSuffix(host, ".") {
-		host = strings.TrimSuffix(host, ".")
-	}
-	if host == "" || len(host) > 253 {
+	host = strings.TrimSuffix(host, ".")
+	if len(host) > 253 || !strings.Contains(host, ".") {
 		return ErrInvalidEgressName
 	}
-	for _, label := range strings.Split(host, ".") {
+	for label := range strings.SplitSeq(host, ".") {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return ErrInvalidEgressName
 		}
@@ -99,33 +111,62 @@ func CheckName(host string, port int) error {
 			return ErrInvalidEgressName
 		}
 	}
+	host = strings.ToLower(host)
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if strings.Trim(last, "0123456789") == "" ||
+		(strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "") {
+		return ErrInvalidEgressName
+	}
+	if strings.HasSuffix(host, "-aiplatform.googleapis.com") {
+		return ErrBlockedEgressName
+	}
+	for host != "" {
+		if blockedEgressNames[host] {
+			return ErrBlockedEgressName
+		}
+		_, host, _ = strings.Cut(host, ".")
+	}
 	return nil
+}
+
+var globalIPv6 = netip.MustParsePrefix("2000::/3")
+
+var blockedEgressPrefixes = [...]netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("168.63.129.16/32"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3ffe::/16"),
+	netip.MustParsePrefix("3fff::/20"),
 }
 
 // CheckIP rejects addresses that cannot be used as a public egress target.
 // This is intentionally stricter than netip.Addr.IsGlobalUnicast because Go
 // treats RFC1918 and carrier-grade NAT space as global unicast.
 func CheckIP(addr netip.Addr) error {
-	if !addr.IsValid() || !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() || addr.IsMulticast() {
+	if !addr.IsValid() || addr.Zone() != "" {
 		return ErrBlockedEgressIP
 	}
-	blocked := []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("127.0.0.0/8"),
-		netip.MustParsePrefix("169.254.0.0/16"),
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("192.88.99.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("198.51.100.0/24"),
-		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("224.0.0.0/4"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("168.63.129.16/32"),
-		netip.MustParsePrefix("2001:db8::/32"),
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() || addr.IsMulticast() {
+		return ErrBlockedEgressIP
 	}
-	for _, p := range blocked {
+	if addr.Is6() && !globalIPv6.Contains(addr) {
+		return ErrBlockedEgressIP
+	}
+	for _, p := range blockedEgressPrefixes {
 		if p.Contains(addr) {
 			return fmt.Errorf("%w: %s", ErrBlockedEgressIP, p)
 		}

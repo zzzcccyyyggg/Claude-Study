@@ -333,6 +333,9 @@ func run() error {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--configure-tool-proxies" {
+		os.Exit(vmagent.ToolProxyHelper())
+	}
 	if len(os.Args) == 3 && os.Args[1] == "-offline-worker" {
 		os.Exit(vmagent.OfflineWorker(os.Args[2], os.Stdin, os.Stdout))
 	}

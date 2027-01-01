@@ -6,9 +6,7 @@ import (
 	"strings"
 )
 
-// Errors returned by ParseHTTPProxyTarget. The function is deliberately pure.
-// It only converts the request shape observed in the guest proxy into the
-// mux target string and never resolves, dials, or checks station authorization.
+// Request-shape errors are separate from the shared egress policy errors.
 var (
 	ErrProxyRequestNil      = errors.New("vmagent: nil proxy http request")
 	ErrProxyRequestScheme   = errors.New("vmagent: proxy request requires http scheme")
@@ -16,43 +14,45 @@ var (
 	ErrProxyRequestURLParts = errors.New("vmagent: proxy request has unsupported URL parts")
 )
 
-// ParseHTTPProxyTarget reproduces the target-shape portion of the original
-// guest proxy. It returns an egress target suitable for mux.Session.Open and a
-// flag identifying CONNECT. Ordinary requests must use an absolute http URL,
-// must have a host, and must not contain user information, a query, or a
-// fragment. A missing ordinary HTTP port is filled with 80. CONNECT keeps the
-// request host exactly as supplied so a missing port remains visible to the
-// policy parser instead of being guessed here.
+// ParseHTTPProxyTarget extracts and validates the egress target from a server
+// request. CONNECT uses the request-line authority verbatim. Ordinary HTTP
+// uses URL.Host and defaults to port 80. The path and query stay on the
+// request and never enter the target.
 //
-// This helper has no side effects. Authorization, DNS, dialing and CONNECT
-// hijacking remain explicit caller responsibilities.
+// Successful parsing grants no permission to open a stream. This helper
+// does not resolve names, authorize a station, or open a connection.
 func ParseHTTPProxyTarget(req *http.Request) (target string, connect bool, err error) {
 	if req == nil {
 		return "", false, ErrProxyRequestNil
 	}
-	if req.Method == http.MethodConnect {
-		if req.Host == "" {
-			return "", true, ErrProxyRequestHost
+	connect = req.Method == http.MethodConnect
+	authority := req.RequestURI
+	if !connect {
+		u := req.URL
+		if u == nil {
+			return "", false, ErrProxyRequestHost
 		}
-		return "egress:" + req.Host, true, nil
+		if u.Scheme != "http" {
+			return "", false, ErrProxyRequestScheme
+		}
+		if u.Host == "" {
+			return "", false, ErrProxyRequestHost
+		}
+		if u.User != nil || u.Opaque != "" || u.Fragment != "" {
+			return "", false, ErrProxyRequestURLParts
+		}
+		authority = u.Host
+		if needsHTTPProxyPort(authority) {
+			authority += ":80"
+		}
+	} else if authority == "" {
+		return "", true, ErrProxyRequestHost
 	}
-	if req.URL == nil {
-		return "", false, ErrProxyRequestHost
+	target = "egress:" + authority
+	if _, _, err := ParseProxyTarget(target); err != nil {
+		return "", connect, err
 	}
-	if req.URL.Scheme != "http" {
-		return "", false, ErrProxyRequestScheme
-	}
-	if req.URL.Host == "" {
-		return "", false, ErrProxyRequestHost
-	}
-	if req.URL.User != nil || req.URL.RawQuery != "" || req.URL.Fragment != "" {
-		return "", false, ErrProxyRequestURLParts
-	}
-	host := req.URL.Host
-	if needsHTTPProxyPort(host) {
-		host += ":80"
-	}
-	return "egress:" + host, false, nil
+	return target, connect, nil
 }
 
 func needsHTTPProxyPort(host string) bool {

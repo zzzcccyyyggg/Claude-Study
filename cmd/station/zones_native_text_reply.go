@@ -48,10 +48,10 @@ func (z *zoneSession) validTextReply(c nativeTextReply, item nativeReply, peers 
 	to, ok := peers[c.To]
 	if !ok || item.To == "" || item.To != c.To || c.Slot != to.Slot || item.Text == "" || item.Kind != "" ||
 		item.Target != "" || item.Times != nil || item.Media != "" || item.Path != "" || c.SHA256 != c.digest(item) ||
-		!z.manager.StoredPeer(z.comm, z.work, c.To, c.Member) {
+		!z.chatRoutes().StoredPeer(z.comm, z.work, c.To, c.Member) {
 		return false
 	}
-	rec, ok := z.manager.Get(z.comm)
+	rec, ok := z.chatRoutes().Get(z.comm)
 	if !ok || !c.Route.allowed(rec, c.To) {
 		return false
 	}

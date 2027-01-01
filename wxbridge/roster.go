@@ -68,17 +68,21 @@ func (l *labelSlots) trim(live map[string]*route, group bool) {
 // outstanding confirmations between owners. Invalid input changes nothing.
 // As on a restart, per-session model overrides revert to the saved profile.
 func (b *Bridge) ReloadControl(raw []byte) error {
-	return b.reloadControl(raw, false)
+	return ControlReader{}.Reload(b, raw)
+}
+
+func (reader ControlReader) Reload(b *Bridge, raw []byte) error {
+	return reader.reloadControl(b, raw, false)
 }
 
 // ReloadControlLegacy reproduces the pre-v15 replay order: pending work
 // was filtered against the built-in target names before connection setup.
 func (b *Bridge) ReloadControlLegacy(raw []byte) error {
-	return b.reloadControl(raw, true)
+	return ControlReader{LiteralGroupNames: true}.reloadControl(b, raw, true)
 }
 
-func (b *Bridge) reloadControl(raw []byte, legacy bool) error {
-	next, err := NewFromControl(raw)
+func (reader ControlReader) reloadControl(b *Bridge, raw []byte, legacy bool) error {
+	next, err := reader.New(raw)
 	if err != nil {
 		return err
 	}

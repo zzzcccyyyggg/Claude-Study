@@ -92,7 +92,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 	for _, r := range z.queue.Pending() {
 		t := z.turns[r.ID]
 		state, ok := z.queue.Progress(r.ID)
-		if !ok || t == nil || !z.manager.StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || t.deferred != nil || (!includeFiles || backup) && (t.stationAnswer != "" || t.output != nil) || !backup && t.guest != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
+		if !ok || t == nil || !z.chatRoutes().StoredPeer(z.comm, t.work, t.peer, t.member) || t.job != nil || t.upload != nil || t.deferred != nil || (!includeFiles || backup) && (t.stationAnswer != "" || t.output != nil) || !backup && t.guest != nil || state.RetryID != "" || state.Failures != 0 || !state.Next.IsZero() {
 			return errNative
 		}
 		marks := t.dispatch.marks
@@ -227,7 +227,7 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		} else if n.kind == "queue-full" {
 			_, target := queues[peerPath(peers[n.peer], "queue/"+n.agent+".json")]
 			if !target || n.request != "" || item.Times != nil || n.text != queueFullText(n.agent, n.member) ||
-				!z.manager.StoredPeer(z.comm, z.work, n.peer, n.member) {
+				!z.chatRoutes().StoredPeer(z.comm, z.work, n.peer, n.member) {
 				return errNative
 			}
 			if meta.QueueFull == nil {
@@ -428,7 +428,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				}
 				// A stopped allocation can retain its queued text. This path
 				// records the request only. Live actions still use Resolve.
-				if !z.manager.StoredPeer(z.comm, z.work, r.Peer, r.Sender) {
+				if !z.chatRoutes().StoredPeer(z.comm, z.work, r.Peer, r.Sender) {
 					return errNative
 				}
 				turn := &zoneTurn{work: z.work, peer: r.Peer, member: r.Sender, thread: r.Thread, agent: r.Agent}
@@ -478,8 +478,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 						meta.Version != 0 && x != nil && x.applied.configured() && links.Worktree == "" {
 						return errNative
 					}
-					if z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil ||
-						t.terminal.SetChatEngine(pin.engine) != nil {
+					z.backend.SetLegacySubmittedText(z.legacyV34)
+					if t.terminal.SetChatEngine(pin.engine) != nil ||
+						z.backend.RestoreAccepted(z.queue, &z.fixture, id, &t.terminal, *item.Before, sent) != nil {
 						return errNative
 					}
 					if z.terminalTrees == nil {
@@ -677,7 +678,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if item.Target != "" && thread == "" {
 			return errNative
 		}
-		if !z.manager.StoredPeer(z.comm, z.work, item.To, member) {
+		if !z.chatRoutes().StoredPeer(z.comm, z.work, item.To, member) {
 			return errNative
 		}
 		z.bridgeNotice(item.Kind, item.Text, item.To, item.To, member, item.Target, item.Kind == "output" || linked[item.ID] != nil)

@@ -182,10 +182,54 @@ func applyFailure(err error) (string, string) {
 	}
 }
 
-// run keeps planning as the default. Host mutation requires the explicit
-// --apply-target or --target-root ABS --apply form and still uses only the
-// fixed Linux StepRunner.
 func run(argv []string, out io.Writer) int {
+	return runWithInput(argv, os.Stdin, out)
+}
+
+// Match the original one-line JSON reply in this mode. Existing plan and
+// Linux execution modes retain their own reports and failure envelope.
+func runOfflineCopy(args []string, in io.Reader, out io.Writer) int {
+	failure := func(code int, step, message string) int {
+		if writeJSON(out, map[string]any{"ok": false, "code": code, "step": step, "message": message}) != nil {
+			return 1
+		}
+		return code
+	}
+	if len(args) < 2 {
+		return failure(2, "离线目录", "--offline-root 需要一个绝对目录和工作区子命令")
+	}
+	root, args := args[0], args[1:]
+	if args[0] == "--" {
+		args = args[1:]
+	}
+	data, err := workspace.RunOfflineRoot(root, args, in)
+	if err != nil {
+		var op *workspace.SetupError
+		var usage *workspace.UsageError
+		var capacity *workspace.AllocationError
+		switch {
+		case errors.As(err, &op):
+			return failure(op.Code, op.Step, op.Message)
+		case errors.As(err, &usage):
+			return failure(usage.Code, usage.Step, usage.Message)
+		case errors.As(err, &capacity):
+			return failure(capacity.Code, capacity.Step, capacity.Message)
+		default:
+			return failure(6, "离线目录", "离线操作失败")
+		}
+	}
+	if writeJSON(out, map[string]any{"ok": true, "data": data}) != nil {
+		return 1
+	}
+	return 0
+}
+
+// The offline copy has its own strict allowlist. It never falls through to
+// the Linux runner or reads stdin for a command that does not need a body.
+func runWithInput(argv []string, in io.Reader, out io.Writer) int {
+	if len(argv) > 0 && argv[0] == "--offline-root" {
+		return runOfflineCopy(argv[1:], in, out)
+	}
 	if len(argv) > 0 && argv[0] == "--plan-target" {
 		if len(argv) < 2 {
 			return fail(out, 2, "目标根计划", "--plan-target 需要绝对目录和工作区子命令")

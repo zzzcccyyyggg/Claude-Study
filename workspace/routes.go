@@ -212,9 +212,67 @@ func livePair(c, w *unit) bool {
 }
 func sameName(a, b string) bool { return strings.ToLower(a) == strings.ToLower(b) }
 
+// GroupNickname applies the control file's _no_at rule to a configured
+// self or member name. It must never be applied to a sender or chat title.
+func GroupNickname(s string) string {
+	return strings.TrimSpace(strings.TrimLeft(s, "@＠"))
+}
+
+// ChatRoutes is the read-only roster used by the bridge and its queues.
+// A pre-v35 roster keeps literal names until the next roster installation.
+// Management records and exported contacts.json always retain the spelling
+// entered by the operator.
+type ChatRoutes struct {
+	manager *Manager
+	literal bool
+}
+
+func (m *Manager) ChatRoutes(literal bool) ChatRoutes {
+	return ChatRoutes{manager: m, literal: literal}
+}
+
+func (v ChatRoutes) groups(groups []Group) []Group {
+	if v.literal || len(groups) == 0 {
+		return groups
+	}
+	out := cloneGroups(groups)
+	for i := range out {
+		g := &out[i]
+		g.Self = GroupNickname(g.Self)
+		if !validName(g.Self) {
+			return nil
+		}
+		seen := map[string]bool{}
+		for j, raw := range g.Members {
+			g.Members[j] = GroupNickname(raw)
+			if !uniqueName(seen, g.Members[j]) {
+				return nil
+			}
+		}
+	}
+	return out
+}
+
+// Project makes membership comparisons during a roster change use the
+// same names as live authorization. An ambiguous list grants no group.
+func (v ChatRoutes) Project(record Record) Record {
+	record.Groups = v.groups(record.Groups)
+	return record
+}
+
+func (v ChatRoutes) Get(id string) (Record, bool) {
+	record, ok := v.manager.Get(id)
+	return v.Project(record), ok
+}
+
 // Resolve takes a private conversation name with an empty sender or an exact
 // group name with a non-empty member name. No fallback across the two lists.
 func (m *Manager) Resolve(commID, chat, sender string) (Route, error) {
+	return m.ChatRoutes(false).Resolve(commID, chat, sender)
+}
+
+func (v ChatRoutes) Resolve(commID, chat, sender string) (Route, error) {
+	m := v.manager
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	c, e := m.authorized(commID)
@@ -224,12 +282,17 @@ func (m *Manager) Resolve(commID, chat, sender string) (Route, error) {
 	if !c.bridgeEnabled() {
 		return Route{}, ErrDenied
 	}
-	return m.rosterRoute(c, chat, sender)
+	return v.rosterRoute(c, chat, sender)
 }
 
 // StoredPeer checks the owner of an existing queue on a stopped allocation.
 // It does not authorize an action. Resolve still requires both services live.
 func (m *Manager) StoredPeer(commID, workID, chat, sender string) bool {
+	return m.ChatRoutes(false).StoredPeer(commID, workID, chat, sender)
+}
+
+func (v ChatRoutes) StoredPeer(commID, workID, chat, sender string) bool {
+	m := v.manager
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	c, w, e := m.endpoints(commID)
@@ -239,11 +302,12 @@ func (m *Manager) StoredPeer(commID, workID, chat, sender string) bool {
 	if c.State != "running" && c.State != "stopped" || w.State != "running" && w.State != "stopped" {
 		return false
 	}
-	_, e = m.rosterRoute(c, chat, sender)
+	_, e = v.rosterRoute(c, chat, sender)
 	return e == nil
 }
 
-func (m *Manager) rosterRoute(c *unit, chat, sender string) (Route, error) {
+func (v ChatRoutes) rosterRoute(c *unit, chat, sender string) (Route, error) {
+	m := v.manager
 	if sender == "" && m.features.Private {
 		for _, person := range c.Contacts {
 			if sameName(chat, person.Name) {
@@ -252,7 +316,7 @@ func (m *Manager) rosterRoute(c *unit, chat, sender string) (Route, error) {
 		}
 	}
 	if sender != "" && m.features.Group {
-		for _, g := range c.Groups {
+		for _, g := range v.groups(c.Groups) {
 			if !sameName(chat, g.Name) || sameName(sender, g.Self) {
 				continue
 			}

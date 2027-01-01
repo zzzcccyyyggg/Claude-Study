@@ -3,11 +3,98 @@ package wxbridge
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestMediaRetryReturnsCopiedCaption(t *testing.T) {
+	b := testBridge(t)
+	s := &inboundTimedIntake{now: epoch}
+	b.SetIntake(s)
+	rows := []Event{{Side: "R", Text: "锚点"}}
+	read := func() []Result {
+		t.Helper()
+		_, out, stopped, _, err := b.ObserveGuardedAt(s.now, s.now, "主控", rows, false, nil, -1)
+		if err != nil || stopped {
+			t.Fatal(err, stopped)
+		}
+		return out
+	}
+	read()
+	rows = append(rows, Event{Side: "L", OCR: "a.txt", Fetch: &FetchInput{Kind: "file", Name: "a.txt", Data: []byte("a")}})
+	if out := read(); len(out) != 1 || out[0].Action != "buffer" {
+		t.Fatal(out)
+	}
+	s.now = epoch.Add(9 * time.Second)
+	visible := s.now
+	rows = append(rows, Event{ID: "a", Side: "L", OCR: "@codex 请整理", Media: true}, direct("补充说明"))
+	if out := read(); len(out) != 1 || out[0].Action != "retry" {
+		t.Fatal(out)
+	}
+	rows[2].ID, rows[2].Copied = "b", "@codex 请整理[微笑]"
+	out := read()
+	if len(out) != 2 || out[0].Action != "buffer" || out[0].Inbound == nil || out[0].Inbound.Copies != 2 ||
+		out[0].Inbound.CopyWaitMS != 0 || len(out[0].Before) != 0 || out[1].Action != "buffer" ||
+		len(s.tries) != 1 || s.now.Sub(visible) != 1500*time.Millisecond {
+		t.Fatal(out, s)
+	}
+	if len(read()) != 0 || len(b.Flush(visible.Add(3*time.Second), false)) != 0 {
+		t.Fatal("caption replayed or flushed before deadline")
+	}
+	got := b.Flush(visible.Add(3*time.Second+1), false)
+	if len(got) != 1 || got[0].Body != "请整理\n补充说明 data/transfer/in/a.txt" || got[0].Thread != "ext-codex" ||
+		!got[0].SeenAt.Equal(visible) || len(got[0].Attachments) != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestPixelOnlyBubbleCopyNeedsConfirmation(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 350, 150))
+	paintPanel(img, img.Bounds(), panelBG)
+	paintPanel(img, image.Rect(5, 20, 45, 60), color.Black)
+	paintPanel(img, image.Rect(60, 20, 210, 90), color.White)
+	items, err := ReadBubbles(img, nil, false)
+	if err != nil || len(items) != 1 || !items[0].Media || len(items[0].Lines) != 0 {
+		t.Fatal(items, err)
+	}
+	group := items[0].Event("项目组(3)")
+	group.Sender, group.Copied = "张三", "@助手 不可用的群图片"
+	if got := testBridge(t).HandleSelected(epoch, group); got.Reason != "group-media" || got.ReplyTo != "" {
+		t.Fatal("a pixel-only group block must not reach copy confirmation", got)
+	}
+	for _, retry := range []bool{false, true} {
+		b := testBridge(t)
+		b.ObserveSelected(epoch, "主控", nil, false)
+		ev := items[0].Event("主控")
+		ev.ID = "capture-a"
+		if retry {
+			_, out := b.ObserveSelected(epoch, "主控", []Event{ev}, false)
+			if len(out) != 1 || out[0].Action != "retry" {
+				t.Fatal(out)
+			}
+			ev.ID = "capture-b"
+		}
+		ev.Copied = "@codex 请核对原稿"
+		_, out := b.ObserveSelected(epoch.Add(2*time.Second), "主控", []Event{ev}, false)
+		if len(out) != 1 || out[0].Reason != "pending" || out[0].ReplyTo != "主控" ||
+			!strings.Contains(out[0].Reply, "请核对原稿") || strings.Contains(out[0].Reply, "[图]") {
+			t.Fatal(retry, out)
+		}
+		raw, ok := b.ExportSeen("主控", false)
+		if !ok || !bytes.Contains(raw, []byte(items[0].Text)) || bytes.Contains(raw, []byte("原稿")) {
+			t.Fatal("screen identity was replaced by the clipboard", string(raw))
+		}
+		if _, repeated := b.ObserveSelected(epoch.Add(3*time.Second), "主控", []Event{ev}, false); len(repeated) != 0 {
+			t.Fatal("repeated frame", repeated)
+		}
+		if r := b.HandleSelected(epoch.Add(4*time.Second), direct("/确认")); r.Body != "请核对原稿" || r.Agent != "codex" {
+			t.Fatal(r)
+		}
+	}
+}
 
 func retryBubble(id string) Event {
 	return Event{Side: "L", Title: "主控", Media: true, OCR: "/暂停", ID: id}

@@ -27,7 +27,8 @@ type Bubble struct {
 
 // Event never promotes OCR text into independent copy or notification evidence.
 func (b Bubble) Event(title string) Event {
-	return Event{Title: title, Side: b.Side, Sender: b.Sender, OCR: b.Text, Media: b.Media}
+	return Event{Title: title, Side: b.Side, Sender: b.Sender, OCR: b.Text, Media: b.Media,
+		pixelOnly: b.Media && b.Lines != nil && len(b.Lines) == 0}
 }
 
 // ReadBubbles uses a pre-cropped message panel. Its Bounds and the supplied

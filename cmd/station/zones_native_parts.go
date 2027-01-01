@@ -65,7 +65,7 @@ func (z *zoneSession) groupReplyParts(replies []nativeReply, peers []wxbridge.Pe
 			slots[p.Name] = p.Slot
 		}
 	}
-	rec, ok := z.manager.Get(z.comm)
+	rec, ok := z.chatRoutes().Get(z.comm)
 	if !ok {
 		return nil, nil, errNative
 	}

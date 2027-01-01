@@ -9,10 +9,18 @@ import (
 // Backend consumes observations from one serialized event loop. It never
 // launches programs, approves prompts, or connects to a live shell.
 type Backend struct {
-	bindings map[string]*terminalBinding
-	isolated bool
-	worktree string
-	targets  *TargetConfig
+	legacySubmittedText bool
+	bindings            map[string]*terminalBinding
+	isolated            bool
+	worktree            string
+	targets             *TargetConfig
+}
+
+// SetLegacySubmittedText keeps through-v34 snapshots and screen reads
+// tied to the unadapted queue entry. Set this before send or restore.
+// Once accepted, a turn keeps its own copy across subsequent upgrades.
+func (b *Backend) SetLegacySubmittedText(legacy bool) {
+	b.legacySubmittedText = legacy
 }
 
 // NewIsolatedBackend only reuses panes created on this binding. A matching
@@ -489,6 +497,11 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 		}
 		if e := q.Confirm(id, p.RetryID); e != nil {
 			return Transition{}, e
+		}
+		// backend.py records the string sent to the assistant as before.text.
+		// The queue retains its original receipt for retries and deduplication.
+		if version == currentReply && !b.legacySubmittedText {
+			t.receipt.Text = cliMessage(t.screenAgent(), t.receipt.Text)
 		}
 		t.submitted = now
 		next := t.next("wait")

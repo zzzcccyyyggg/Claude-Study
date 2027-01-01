@@ -4,13 +4,74 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
+	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/vmproto"
 )
 
 const fixedJobWaitLimit = 30 * time.Minute
+
+var pcJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+var pcJobStates = map[string]string{
+	"queued": "排队中", "running": "运行中", "cancelling": "正在取消",
+	"done": "已完成", "cancelled": "已取消", "failed": "失败",
+}
+
+func jobLine(job proto.ActiveJob, step, message string) (string, error) {
+	label := pcJobStates[job.State]
+	if !pcJobID.MatchString(job.ID) || label == "" || job.Task == "" {
+		return "", errors.New("算力站返回的任务编号或状态不对")
+	}
+	line := job.ID + "  " + pcDisplay(job.Task, 80) + "  " + label
+	if step != "" {
+		line += "  " + pcDisplay(step, 120)
+	}
+	if message != "" {
+		line += "  " + pcDisplay(message, 300)
+	}
+	return line, nil
+}
+
+func runJobs(c *client, jsonOut bool) error {
+	var out struct {
+		Jobs []struct {
+			proto.ActiveJob
+			Step    string `json:"step"`
+			Message string `json:"message"`
+		} `json:"jobs"`
+	}
+	if err := c.call("jobs", struct{}{}, &out); err != nil {
+		return err
+	}
+	if out.Jobs == nil {
+		return errors.New("算力站返回的任务列表不对")
+	}
+	rows := make([]proto.ActiveJob, 0, len(out.Jobs))
+	for _, job := range out.Jobs {
+		line, err := jobLine(job.ActiveJob, job.Step, job.Message)
+		if err != nil {
+			return err
+		}
+		if jsonOut {
+			// Keep the existing JSON extension limited to ActiveJob fields.
+			rows = append(rows, job.ActiveJob)
+		} else if _, err = fmt.Fprintln(os.Stdout, line); err != nil {
+			return err
+		}
+	}
+	if jsonOut {
+		return printJSON(rows)
+	}
+	if len(out.Jobs) == 0 {
+		_, err := fmt.Fprintln(os.Stdout, "还没有任务")
+		return err
+	}
+	return nil
+}
 
 // parseFixedRunArgs accepts only the fixed-task grammar. The station performs
 // the same validation again after the request crosses the gate boundary.
@@ -42,6 +103,16 @@ func parseFixedRunArgs(args []string) (station.TaskRequest, bool, error) {
 	if err := q.Validate(); err != nil {
 		return station.TaskRequest{}, false, err
 	}
+	if q.Task == "ZIP打包" {
+		seen := make(map[string]bool, len(q.Args))
+		for _, path := range q.Args {
+			key := strings.ToUpper(path)
+			if seen[key] {
+				return station.TaskRequest{}, false, errors.New("用法：pc run ZIP打包 文件1 [文件2 …]（文件名不能重复）")
+			}
+			seen[key] = true
+		}
+	}
 	return q, background, nil
 }
 
@@ -59,24 +130,22 @@ func fixedJobDone(state string) bool {
 // is the authority for the task, but a malformed or VM-scoped receipt must not
 // be allowed to masquerade as a fixed job on the direct pc CLI.
 func validateFixedJobReceipt(info station.JobInfo, wantTask string) error {
-	if info.ID == "" || len(info.ID) > 64 || strings.ContainsAny(info.ID, "\r\n\x00") || strings.HasPrefix(info.ID, "vm-") {
+	if !pcJobID.MatchString(info.ID) || strings.HasPrefix(info.ID, "vm-") {
 		return errors.New("任务回执编号无效")
 	}
 	if info.Task == "" || wantTask != "" && info.Task != wantTask {
 		return errors.New("任务回执类型不一致")
 	}
-	switch info.State {
-	case "queued", "running", "cancelling", "done", "failed", "cancelled":
-		return nil
-	default:
+	if pcJobStates[info.State] == "" {
 		return errors.New("任务回执状态无效")
 	}
+	return nil
 }
 
 // waitFixedJob polls the station's non-blocking wait endpoint until it has a
 // terminal receipt. The station keeps the authoritative result and task ID.
 func waitFixedJob(c *client, id string, limit time.Duration) (station.JobInfo, error) {
-	if id == "" || len(id) > 64 || strings.ContainsAny(id, "\r\n\x00") {
+	if !pcJobID.MatchString(id) {
 		return station.JobInfo{}, errors.New("任务编号无效")
 	}
 	deadline := time.Now().Add(limit)
@@ -107,22 +176,12 @@ func printFixedJob(info station.JobInfo, jsonOut bool) error {
 	if jsonOut {
 		return printJSON(info)
 	}
-	if info.ID == "" {
-		return errors.New("任务回执缺少编号")
-	}
-	if _, err := fmt.Fprintf(os.Stdout, "%s\t%s\t%s\n", info.ID, info.State, info.Task); err != nil {
+	line, err := jobLine(proto.ActiveJob{ID: info.ID, Task: info.Task, State: info.State}, info.Step, info.Message)
+	if err != nil {
 		return err
 	}
-	if info.Step != "" {
-		if _, err := fmt.Fprintln(os.Stdout, info.Step); err != nil {
-			return err
-		}
-	}
-	if info.Message != "" {
-		_, err := fmt.Fprintln(os.Stdout, info.Message)
-		return err
-	}
-	return nil
+	_, err = fmt.Fprintln(os.Stdout, line)
+	return err
 }
 
 func runFixedJob(c *client, args []string, jsonOut bool) error {
@@ -147,7 +206,7 @@ func runFixedJob(c *client, args []string, jsonOut bool) error {
 }
 
 func waitFixedJobCommand(c *client, args []string, jsonOut bool) error {
-	if len(args) != 1 {
+	if len(args) != 1 || !pcJobID.MatchString(args[0]) {
 		return errors.New("用法：pc wait 任务编号")
 	}
 	if strings.HasPrefix(args[0], "vm-") {
@@ -164,13 +223,10 @@ func waitFixedJobCommand(c *client, args []string, jsonOut bool) error {
 }
 
 func cancelFixedJob(c *client, args []string, jsonOut bool) error {
-	if len(args) != 1 {
+	if len(args) != 1 || !pcJobID.MatchString(args[0]) {
 		return errors.New("用法：pc cancel 任务编号")
 	}
 	id := args[0]
-	if id == "" || len(id) > 64 || strings.ContainsAny(id, "\r\n\x00") {
-		return errors.New("任务编号无效")
-	}
 	if strings.HasPrefix(id, "vm-") {
 		if !validSafeVMJobID(id) {
 			return errors.New("exec 任务编号无效")

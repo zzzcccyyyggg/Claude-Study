@@ -14,9 +14,8 @@ const (
 
 var moveFileExW = syscall.NewLazyDLL("kernel32.dll").NewProc("MoveFileExW")
 
-// replaceAtomic uses MoveFileExW with replacement enabled. os.Rename maps to
-// MoveFileEx without this flag on Windows, which can fail after the first
-// control update because control.json already exists.
+// Go's Windows os.Rename already requests replacement. The local control
+// writer additionally requests write-through when replacing control.json.
 func replaceAtomic(oldName, newName string) error {
 	oldPtr, err := syscall.UTF16PtrFromString(oldName)
 	if err != nil {

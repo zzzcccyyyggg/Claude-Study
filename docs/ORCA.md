@@ -2,7 +2,17 @@
 
 [项目首页](../README.md) · [队列代码](../orca/bridge.go) · [故障与回执](../orca/delivery.go) · [恢复检查](../orca/snapshot.go) · [测试](../orca/bridge_test.go)
 
-在仓库根目录运行 `go test -count=1 -v ./orca`。测试仅使用合成事件、内存数据和可控制的时钟。包内没有账号、终端、网络连接、文件读写或命令执行入口。调用方负责检查工作区关系、联系人权限和具体任务。
+在仓库根目录运行 `go test -count=1 ./orca -skip "^Test(CLIProcess|WorktreeProcessCopy)"` 可检验离线队列与回执处理，跳过 CLI 子进程测试。调用方负责检查工作区关系、联系人权限和具体任务。
+
+## 微信助手交接
+
+原版 [submit](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/backend.py#L186) 按智能体转换待发送文字，成功后把实际输入存入 `before.text`。[collect](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/backend.py#L234) 用这段文字定位屏幕回显。比如队列里写着「核对 @合成/表格.txt」，Codex 收到的是「核对 合成/表格.txt」。用队列原文搜索屏幕可能会把用户的问题当成新答复。
+
+[当前实现](../orca/backend.go)在确认发送后单独保存实际输入。队列原文继续用于去重与重试。Codex 采用[原版路径与末尾点名规则](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/attach.py#L37)，Claude 保留原文。重试须带原回执编号。收到普通等待超时时继续等待，连接异常时先读取同一终端的合成画面。遇到确认提示后继续轮询的间隔为 10 秒。空闲画面暂时没有新内容时每 3 秒重读一次，连续收取满 30 秒后允许空答复。
+
+[恢复已发送请求](../orca/saved_turn.go)时，只接受与队列原文或已绑定引擎转换结果一致的 `before.text`。已记录的原文回显仍然有效。v34 及更早的历史沿用旧规则，v35 的新提交和新快照使用已确认文字。别名必须与请求、会话及引擎匹配。恢复后从等待阶段继续，无需重新提交。
+
+[微信跨语言对照](WECHAT-PARITY.md)用固定回执和模拟时钟比较 37 组助手交接。另有 [Go 回显测试](../orca/submitted_text_test.go)与[旧版回放和新版快照测试](../cmd/station/zones_submitted_text_test.go)。这些测试未连接实际终端、微信账号或外部服务。
 
 ## 受控助手 CLI 生命周期
 

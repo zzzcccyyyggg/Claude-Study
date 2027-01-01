@@ -1,0 +1,1573 @@
+[
+  {
+    "name": "001_missing",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "1b3e917063ced5303a1e351219ba279078f74b223ee39b7a64e58ff96c8ee4f0",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "002_empty",
+    "maven": "",
+    "gradle": "",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "003_spaces",
+    "maven": "  \n",
+    "gradle": " \n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "8855c6119660c614d285554e51769066e94fcb75ff215ccc2fa6b4838b18756b",
+      "e6dcc6165cbd4c9e141d0a0a30dc94332353a4d17a36506d8ec02e3d305d62d7"
+    ]
+  },
+  {
+    "name": "004_basic",
+    "maven": "<settings></settings>",
+    "gradle": "k=1",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "ce3e2a9545b684754f6693522dc313a9884f6049af1ee199db4afc2fa932ec34",
+      "daabfd97af9830cdee5f61d46f2d268b1c92dfce282a5f4eb18f18ef8697aadc"
+    ]
+  },
+  {
+    "name": "005_xml",
+    "maven": "<?xml version=\"1.0\"?>\r\n<settings>\r\n  <localRepository>/tmp</localRepository>\r\n</settings>\r\n",
+    "gradle": "# keep\r\nabc\r\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "c1d204ee2f37eb4b35ea45bf0096486dc225b6b194e30eb36ddc9d7e7cce1643",
+      "5895ab97133c69aa578ad0689cc085e05ca95cc6fd188161c822c397b07fec51"
+    ]
+  },
+  {
+    "name": "006_p",
+    "maven": "<settings><proxies></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=old\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "eebf39edfbec67ad324177f2e99022c10b1317e4e9f0ea3a92ea3eb9d6fe00a1",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "007_self",
+    "maven": "<settings/>",
+    "gradle": "systemProp.https.proxyPassword=password\nsystemProp.http.proxyUser=u\nsystemProp.https.nonProxyHosts=foo\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "ce3e2a9545b684754f6693522dc313a9884f6049af1ee199db4afc2fa932ec34",
+      "0243603a2b7a54467ef5983b36a64ed474bc5d77aec2e15ed99e72f7f58051fb"
+    ]
+  },
+  {
+    "name": "008_pself",
+    "maven": "<settings><proxies /></settings>",
+    "gradle": "!a\rcomment\rfoo=2\r",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "ad15fa3561a1a10ffc22986ad452beeaff17c802b906e3ab96cb9ea558c833fd",
+      "1d6f5c91b6db955e6f35d02b010ebe218e4f27cc0267386cc6af5146fac52a11"
+    ]
+  },
+  {
+    "name": "009_bad",
+    "maven": "<settings><proxies>",
+    "gradle": "bad\\uXYZ0=1\n",
+    "status": [
+      3,
+      3
+    ],
+    "sha256": [
+      "644804c9521eba548058baa587a9f64997a76571277649d3f4f3933aa47913a6",
+      "29c12fb13d466aaaaffd4c43f5399cf8070cc70bb31d0945c58324ebbf748a37"
+    ]
+  },
+  {
+    "name": "010_legacy",
+    "maven": "<settings><proxies><proxy><id>vm-agent</id><active>false</active><host>old</host><port>8080</port></proxy></proxies></settings>",
+    "gradle": "# keep this comment\norg.gradle.jvmargs=-Xmx1g\nsystemProp.http.proxyHost=old\nsystemProp.http.proxyPort=8080\nescaped\\u002eproxy=keep\nsystemProp.https.proxyHost=old\\\n  continued\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "f97bf6ae788853fc612416b7af0a0f1e70d08dc9445259f60abe3eb0c7ed801f",
+      "4353d0fe8e148fed726840ef395468edd9d05018f5c02c6df910ed4bb22562a8"
+    ]
+  },
+  {
+    "name": "011_other",
+    "maven": "<?xml version=\"1.0\"?>\n<settings>\n  <localRepository>/cache</localRepository>\n  <proxies>\n    <proxy>\n      <id>other</id>\n      <active>true</active>\n    </proxy>\n  </proxies>\n</settings>\n",
+    "gradle": "systemProp.http.pro\\\n   xyHost:foo\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "02b45204c7e9c8717de8573d18f287b03466e2a1ca66b227a9b0acdf0a6ebaf1",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "012_inactive",
+    "maven": "<settings><proxies><proxy><id>my</id><active>false</active><protocol>http</protocol><host>old</host></proxy></proxies></settings>",
+    "gradle": "other=prefix\\\n  systemProp.http.proxyHost=mine\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "c20218ea469358d1f9456005d03d4cd0149911163c0ec8436587bcbd8bf81aa0",
+      "0fd4fa74a8536c63b88c7f59ba95d75dc022da1f648be4b39786a734959a406d"
+    ]
+  },
+  {
+    "name": "013_generated",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><host>old</host></proxy></proxies></settings>",
+    "gradle": "systemProp.http.\\u0070roxyPort: old\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "014_custom",
+    "maven": "<settings><proxies><proxy><id>my</id><protocol>http</protocol><host>old</host></proxy></proxies></settings>",
+    "gradle": "abc=trail\\",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "5a8c5f5e1a84cd2ee3b9b6703482f0d6fe79f38e2a6567536c30d586a9bedd4d",
+      "ee63a544b5d631c06ea2a3f2456b858f41a3d405e8704069b4e976cc6b58fe2e"
+    ]
+  },
+  {
+    "name": "015_namespaces",
+    "maven": "<m:settings xmlns:m=\"urn:test\"><m:proxies/></m:settings>",
+    "gradle": "non-ascii=你好\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "fc784e8c95a659aa43c55a68f57f3323716754c416e69a03246ee4ada04139d6",
+      "e34a4fd4ec0999a23490868e3c39b327d06b539f383d4d57133a043ad612d26c"
+    ]
+  },
+  {
+    "name": "016_double",
+    "maven": "<settings><proxies/><proxies/></settings>",
+    "gradle": "systemProp.http.proxyHost=127.0.0.1\n",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "6e10ae148d5543e23ec2c147dbd9031fe5f41aff244e86318129f3ba7d31a264",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "017_wm",
+    "maven": "<settings><proxies><proxy><id>foo</id><active>FALSE</active></proxy></proxies></settings>",
+    "gradle": "systemProp.https.proxyHost: x\nfoo=1\nsystemProp.http.nonProxyHosts=bad\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "49a6f0cdfe5c657d143c86518f93976f611b9402b53d7695ce55fc98b85b3291",
+      "d502fce071d1d2a544cdc719b9a255bad555dfc68b081e4abfdba649684ecf90"
+    ]
+  },
+  {
+    "name": "018_captrue",
+    "maven": "<settings><proxies><proxy><active> TRUE </active></proxy></proxies></settings>",
+    "gradle": "systemProp.https.nonProxyHosts=old\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "ba29152c9188e7cd29c0208d197afe36462808e7f98198f0e8eb0a5e2752fcae",
+      "98d4dfa70ad4c6cf01620f3bcf752a615ada100fb4293fd611cd8372b2484ae3"
+    ]
+  },
+  {
+    "name": "019_other",
+    "maven": "<settings><proxies><proxy><active>no</active></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyPassword=old\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "ba29152c9188e7cd29c0208d197afe36462808e7f98198f0e8eb0a5e2752fcae",
+      "7c13c531c59870d158b71134cc08dcddb76d68b390aaec8470ab1c686761ce73"
+    ]
+  },
+  {
+    "name": "020_space",
+    "maven": "<settings><proxies><proxy><active> false </active></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyUser=old\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "dc7437ea7ed0a285df32da01b91822e38cfa021dc7e89a67484897f24d42976d",
+      "4552a96df2b9bae5152c79855d1c8a9be2dd1c6e0f7e8a72e849eaa2d8d3cb54"
+    ]
+  },
+  {
+    "name": "021_emptyact",
+    "maven": "<settings><proxies><proxy><active/></proxy></proxies></settings>",
+    "gradle": "systemProp.https.proxyUser=xxx\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "ba29152c9188e7cd29c0208d197afe36462808e7f98198f0e8eb0a5e2752fcae",
+      "c222bf788b4685713bc3dd30c3281b31972def8ccc95bc1fbb07b0c24d2b1615"
+    ]
+  },
+  {
+    "name": "022_proself",
+    "maven": "<settings><proxies><proxy name=\"x\"/></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=127.0.0.1\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "2a645a39c50e444da70967cb17a90aef8dc0b23c0fdd4c01a1786571c27ebf7b",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "023_pre",
+    "maven": "<settings><proxies><proxy><id>x</id><protocol>socks</protocol></proxy></proxies></settings>",
+    "gradle": "  systemProp.https.proxyPort=3128\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "a8bc8df3f44381a7833491fa3b8915130888fdd6482863edd3cff1a59d30d141",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "024_ws",
+    "maven": "<settings><proxies><proxy><id>wscompute-test</id><host>a</host></proxy></proxies></settings>",
+    "gradle": "# foo\\\nsystemProp.http.proxyHost=XX\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "960c3be1dd4092b063f383b898f7be488735a92737364c1dfa7934198241ee6f",
+      "a07641b8a5bc654bfe94aef84331dab22559216da1300f6c46806dd17c6ebaee"
+    ]
+  },
+  {
+    "name": "025_wsh",
+    "maven": "<settings><proxies><proxy><id>wscompute-https</id><host>a</host></proxy></proxies></settings>",
+    "gradle": "org.gradle.daemon=true\\\n",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "06ac2e3e5a53c93074d3986ba2522094aef93b3da71d3230b87e4b6126ce609e",
+      "9e48bc988bccb95688fdf8b8f996e366821ceaeddf1ed6282e3667a15a732d76"
+    ]
+  },
+  {
+    "name": "026_many",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id></proxy><proxy><id>wscompute-http</id></proxy></proxies></settings>",
+    "gradle": "other=test\\\n\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "0df40aa1165dc06809c02a3d851c090c7ebfa7c2e18d78d20e9323a5fd429c61",
+      "c88456711285f98b9285bf4c157c6361e93dc8576804654be195012c9f0129e9"
+    ]
+  },
+  {
+    "name": "027_noid",
+    "maven": "<settings><proxies><proxy><protocol>http</protocol><host>foo</host></proxy></proxies></settings>",
+    "gradle": "key=value\\\n#bar\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "69f1ecfa9d8e5bb9398c6cfe7fb4b4d23193decc051969840918e78e6221780a",
+      "4903452f85cd60b5f2964326bd2141f0ea5937ba97dd0577f662d0af8d2209c7"
+    ]
+  },
+  {
+    "name": "028_2id",
+    "maven": "<settings><proxies><proxy><id>other</id><id>bad</id></proxy></proxies></settings>",
+    "gradle": "a\\uXXXX=xxx\n",
+    "status": [
+      3,
+      3
+    ],
+    "sha256": [
+      "5b9f7a4460b795ff104e77a36c2e3111de40d1aab0f8d992699a7b1a824a6e75",
+      "eaa3327b3b9b637d03b0f931fdd5a3cc9fb0e69f5ac289e03cba160fdecd9291"
+    ]
+  },
+  {
+    "name": "029_2a",
+    "maven": "<settings><proxies><proxy><active>true</active><active>false</active></proxy></proxies></settings>",
+    "gradle": "a=\\uWWWW\n",
+    "status": [
+      3,
+      3
+    ],
+    "sha256": [
+      "ab4c94e05e84fdf3fe8f3b762674ce0d9293399786c83644c92b54e0ec437100",
+      "1779263c169056a1ce5d56d2faf54ee76486a1da246ec1571b3f506d504bb9d1"
+    ]
+  },
+  {
+    "name": "030_comm",
+    "maven": "<settings><proxies><proxy><id>other</id><active><!--! -->true</active></proxy></proxies></settings>",
+    "gradle": "test=x\\\n   y\\\n",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "989b2d7e78619a3d591adb3985a97becb59f219e82d7e169d280d54b78754946",
+      "946b0a96133ce1eaafff1ca5738aa2853190c111b53df88167a8b94fe7388248"
+    ]
+  },
+  {
+    "name": "031_cdata",
+    "maven": "<settings><proxies><proxy><id><![CDATA[wscompute-http]]></id></proxy></proxies></settings>",
+    "gradle": "a=b\rfoo\\\r \tbar\r",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "d71ee152e23e6c3144a79f34d80e97c3a18601a8bf73e8455deda8d826c9f148"
+    ]
+  },
+  {
+    "name": "032_nested",
+    "maven": "<settings><proxies><proxy><id><a>test</a></id></proxy></proxies></settings>",
+    "gradle": "a=b\rc=d\r",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "d8757cc8e29eb5d7c27717fea92ae0bff86716e0a8ba2b00636a4a73880f015b",
+      "bbc92eec92fb9cb30c718eff49b3a24322220b6632ba09a0ba815383c773ad3b"
+    ]
+  },
+  {
+    "name": "033_elsewhere",
+    "maven": "<settings><test><proxies><proxy/></proxies></test></settings>",
+    "gradle": "a=b\r\ny=z\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "e5ba5a81bc88389d6d454c87ad936982dbfbf36b48a846f73653318b431b7898",
+      "da5be674b8b8afcbf61c25d1d674e77e4688db7ef8fc1d1b6058a3083a9a1006"
+    ]
+  },
+  {
+    "name": "034_utf8",
+    "maven": "﻿<settings/>",
+    "gradle": "a=b\ny=z\r\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "d0b7fbd0e4d762d8f6258fc6a288e7585f94cd3be34a2db2c2c70f948fd2ceb7",
+      "b668a93eb5dee75bc4ee4b61f40cb51df33cf0e2e3fe97a6bf4711d2e1094456"
+    ]
+  },
+  {
+    "name": "035_prefix",
+    "maven": "<m:settings xmlns:m=\"urn:for\"><abc/></m:settings>",
+    "gradle": "﻿systemProp.http.proxyHost=a\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "f4e30ba7e4df8b9d545a762452e06cef3b88c3a91d5d55aca7f85bd541ed15d8",
+      "e154cecee4c97b3e3a826a16992797231e3a55d29df86b336ae38a7ea76a0474"
+    ]
+  },
+  {
+    "name": "036_prefix2",
+    "maven": "<settings xmlns=\"urn:test\"><proxies xmlns=\"urn:other\"><proxy /></proxies></settings>",
+    "gradle_b64": "eD0ACg==",
+    "status": [
+      2,
+      2
+    ],
+    "sha256": [
+      "8ed21acd3874d4fbd7b17038bb2b9fbf4a9375bd007f70e012880a50cb1b22ed",
+      "a74269a8ea0536ff7ef4502a30827eff5b799dd5e40d3f2c348035a8b1550c45"
+    ]
+  },
+  {
+    "name": "037_undeclared",
+    "maven": "<m:settings/>",
+    "gradle_b64": "AD14eXoK",
+    "status": [
+      2,
+      2
+    ],
+    "sha256": [
+      "7db37f0934de61fb115975bc1acefdc33e0dabce224ff8cc3f5690fa8e840eca",
+      "4e298b16331d882c02d39fc8978c5f43e0631b0962e4c8e60aa367b47d003192"
+    ]
+  },
+  {
+    "name": "038_doctype",
+    "maven": "<!DOCTYPE settings><settings/>",
+    "gradle": "foo:bar\r\nsystemProp.http.proxyHost=y\r\nx=1\r\n",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "2d2b5bb67d5015a9eec14fcee8d2a18bdd14c94ee3a447b7e66720f79c7db5b8",
+      "f83f8e7ea2873dacbf5d725ec24c7f8f50c1df1a83bb32aea279e7572377be44"
+    ]
+  },
+  {
+    "name": "039_xmlver",
+    "maven": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><settings/>",
+    "gradle": "k=1\nsystemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "f54b2936dfcd7fe14359ee2cc6d2d48e384aa162f5a4ed59ac0febde1b99c7b8",
+      "daabfd97af9830cdee5f61d46f2d268b1c92dfce282a5f4eb18f18ef8697aadc"
+    ]
+  },
+  {
+    "name": "040_multi",
+    "maven": "<settings/><x/>",
+    "gradle": "systemProp.http.proxyHost=x\nsystemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "7e7b844ed1535c262e5646fc6a99c99ef390fcff132ab501cc71c250ddac9a79",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "041_bad",
+    "maven": "<foo/>",
+    "gradle": "a=b\nsystemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\nother=3\n",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "aa5928851f277c151914222ede7c8e59cc6626b5129e95d2495b59d8668bfe2f",
+      "f2e6bcb6f6a2d12a5b1b267a3895a46659379e5004bcadbcadfad6f4f72b13b4"
+    ]
+  },
+  {
+    "name": "042_nonwhite",
+    "maven": "a<settings/>",
+    "gradle": "systemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n\n",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "411298d9715555495f8bb0eab3e3617c5964e4326f27dc0c1d674d275065e21d",
+      "dc60013effc646099b134c6d3c958161d9ba4e77c1b7f0021cf24713ad3669c3"
+    ]
+  },
+  {
+    "name": "043_comment",
+    "maven": "<!-- pre --><settings>abc</settings>",
+    "gradle": "systemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n\nsystemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "576635b4f70e8e175e592092852e4b51e9272e631fd20726948db8a5f4a6c2b5",
+      "dc60013effc646099b134c6d3c958161d9ba4e77c1b7f0021cf24713ad3669c3"
+    ]
+  },
+  {
+    "name": "044_trim",
+    "maven": "<settings><proxies><proxy><id> wscompute-http </id></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=foo\nsystemProp.http.proxyHost=bar\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "045_exact",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><active>true</active><protocol>http</protocol><host>127.0.0.1</host><port>3128</port><nonProxyHosts>localhost|127.*|[::1]</nonProxyHosts></proxy></proxies></settings>",
+    "gradle": "systemProp.http.\\u0070roxyPort=3128\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "046_exact2",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><active>true</active><protocol>http</protocol><host>127.0.0.1</host><port>3128</port><nonProxyHosts>localhost|127.*|[::1]</nonProxyHosts><other>extra</other></proxy></proxies></settings>",
+    "gradle": "smile\\ud83d\\ude00=X\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "19286250318d899750dc961f7c862121a91cd1cdd3adc17b06f727aa45feff48"
+    ]
+  },
+  {
+    "name": "047_gen_ns",
+    "maven": "<s:settings xmlns:s=\"urn:s\"><s:proxies><s:proxy><s:id>wscompute-https</s:id></s:proxy></s:proxies></s:settings>",
+    "gradle": "other\\uD800=keep\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "5db284c5def4ef01a57ac8a4402b567d14d50677018a322dea80fb7724dee21b",
+      "7bf9f6799bdf485d04521e0ac9131bf68115c26dd969c70bd1eb6a638fa5e9d4"
+    ]
+  },
+  {
+    "name": "048_html",
+    "maven": "<settings><proxies><proxy><active>false</active><id>wscompute-https</id></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "06ac2e3e5a53c93074d3986ba2522094aef93b3da71d3230b87e4b6126ce609e",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "049_att",
+    "maven": "<settings><proxies><proxy><active a=\"2\">true</active></proxy></proxies></settings>",
+    "gradle": "!abc\\",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "fa50f49ef7e31d926ba7640c2a5ca0e40fd934b1bc21cace14a1f015681dde3f",
+      "9a1d10c27fa30d7074623ce417ec0a34ebe47aae3ea4d2677ed941cb27b04ba9"
+    ]
+  },
+  {
+    "name": "050_nogen",
+    "maven": "<settings><proxies><proxy><id>my</id><active>true</active></proxy>\n<proxy><id>my</id></proxy></proxies></settings>",
+    "gradle": "#abc\\\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "73b7a5527bf6d6f1159e0be877dfd68cb516685b3270c8102571986dde55855c",
+      "d8ae8abe7b4d5d6c2d7232e3aa5a5148038bd426ecbddabc25dcfdf0a4200708"
+    ]
+  },
+  {
+    "name": "051_unknownns",
+    "maven": "<settings><x:proxies/></settings>",
+    "gradle": "systemProp.http.proxyHost=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "aef00ba4bd3d6d6a23c76f6e098987d4c65f53a9dc412c3e9a6905a665e340df",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "052_wrongprot",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><protocol>https</protocol></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxy\\Host=127.0.0.1\nsystemProp.http.proxyPort=3128\nsystemProp.https.proxyHost=127.0.0.1\nsystemProp.https.proxyPort=3128\nsystemProp.http.nonProxyHosts=localhost|127.*|[::1]\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "053_genbad",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><active>true</active><active>false</active></proxy></proxies></settings>",
+    "gradle": " a=2\\\n  \t  systemProp.http.proxyHost=old\\\n hello\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "b31101d60588205e7b262309746f432171b66d24a1678970050b58fc900f8911",
+      "30be1735da3ea56c514d965cec7d343cf3a0a6ad08a10ff6d7a7d779e4efa1fa"
+    ]
+  },
+  {
+    "name": "054_cmtid",
+    "maven": "<settings><proxies><proxy><id>wscompute-<!-- -->http</id></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=\\x\\uZZZZ\n",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "638ab893aee84adc75bc4cd9b54b580b7f231c4bdc738f1dd93050c722925d71"
+    ]
+  },
+  {
+    "name": "055_modid",
+    "maven": "<settings><proxies><proxy><ID>wscompute-http</ID></proxy></proxies></settings>",
+    "gradle": "syst\\emProp.http.proxyHost\\ =bad\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "fcfd61ec22e9b3d29d424f67326e1ac8119c3500c0f4a34b1dc666ae01405971",
+      "467d323f0510ebcaf3d338cdd78d35e99cdc04e139a3e553a9c68525938ef5dc"
+    ]
+  },
+  {
+    "name": "056_special",
+    "maven": "<settings><proxies><proxy><active>0</active></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxy=bad\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "ba29152c9188e7cd29c0208d197afe36462808e7f98198f0e8eb0a5e2752fcae",
+      "7075b13cab112e5641d99e8d99c48d526f3b12ab654482b42b74847e998ea0cf"
+    ]
+  },
+  {
+    "name": "057_xml1",
+    "maven": "<?xml version=\"1.0\" encoding=\"UTF8\"?><settings/>",
+    "gradle": "systemProp.http.proxyPort = 1\rsecond=2\r",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "4b2296a67eca658dca6c4aae58cd999bcb3602d6436135047a9b328a90a1ba91",
+      "5ccf6633b92d12bd6a1784d6af88f23b4b2c192ffb1bf1a60af6e4120e8dbec3"
+    ]
+  },
+  {
+    "name": "058_xml2",
+    "maven": "<?xml version=\"1.0\" encoding=\"us-ascii\"?><settings/>",
+    "gradle": "foo=1\r\nsystemProp.http.proxyPort=1\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "f57160ad9a6bf2f4314d57d2dcab3bc5079863a64554b152944e1e4ef64ff500",
+      "127c5a3ea1713e7ccedbf728de5619f36db63f1bbdd270ee3ae129f203e626a5"
+    ]
+  },
+  {
+    "name": "059_xml3",
+    "maven": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><settings><other>é</other></settings>",
+    "gradle": "other=2\r\nsystemProp.http.proxyPort=1\r\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "b8236524d94da0b1ad1fd726b19a17f0d386a43b14d203d3bd120c9480f7f68a",
+      "0b2591f91d49539e66cf69d24e743fffe1fe0c482cb243cb4f79b594d0437693"
+    ]
+  },
+  {
+    "name": "060_xml4",
+    "maven": "<?xml version=\"1.0\" encoding=\"gbk\"?><settings/>",
+    "gradle": "a=b\\\n   ",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "f069c886443755b83934c2a0521c61cc00cbb4c05f3f6684c81e4a254fd115ac",
+      "aa2f4d83125a728ce72cf944f2ee0f3e81ede406e11087d428f86ad2bdf921d7"
+    ]
+  },
+  {
+    "name": "061_xml5",
+    "maven": "<?xml version=\"1.0\" encoding=\"utf-16\"?><settings/>",
+    "gradle": "a=b\\\r\n   \r\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "ad087589dace4ee955499101ee69817a346f090d29d09407bb6cdf748e8da82d",
+      "1c33b7640d447fb3e74a499d6d855a3a50c0d9803e8ab3f23b93a74d4020d7b5"
+    ]
+  },
+  {
+    "name": "062_xml6",
+    "maven": "<?xml version=\"1.0\" encoding=\"windows-1252\"?><settings/>",
+    "gradle": "foo=bar\\\\\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "a682778d4f434adc020661e6cbc484362f3a9501458bf36fef244c62ec7f37ab",
+      "332f7d95c71623e01b8714ee201acc2283baaddfd7f2d52baf0742a872f3edd7"
+    ]
+  },
+  {
+    "name": "063_actcom",
+    "maven": "<settings><proxies><proxy><active>a<!-- comment -->b</active></proxy></proxies></settings>",
+    "gradle": "abc=\u0001\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "a5a96f523bc9d01d8b63c1453a3efe4a0bf694a0fee169b828281f69553b0b2c",
+      "0bb79d1d9dc93b8e56c9d95eb59809a2109e394650f11558626e99b24bf9ccc8"
+    ]
+  },
+  {
+    "name": "064_actcd",
+    "maven": "<settings><proxies><proxy><active><![CDATA[true]]></active></proxy></proxies></settings>",
+    "gradle": " \t\\\n#\\uBBZ1\n",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "ba29152c9188e7cd29c0208d197afe36462808e7f98198f0e8eb0a5e2752fcae",
+      "ba48e34e2dc20007620b332c51869be6cbe5c0df0a13b18d50ddd0c0f5281005"
+    ]
+  },
+  {
+    "name": "065_actnone",
+    "maven": "<settings><proxies><proxy><active><!--comment--></active></proxy></proxies></settings>",
+    "gradle": " \\u0000=abc\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "436fc10f6d3e408f92b604eac6b0357a1a0041f00eddab6d5f6968365de22cae",
+      "d108ad03685dfeb95014e44bf116beeaa15a610f74cd6c05cad739f31b6b0596"
+    ]
+  },
+  {
+    "name": "066_actent",
+    "maven": "<settings><proxies><proxy><active>f&#97;lse</active></proxy></proxies></settings>",
+    "gradle": "!\\uGGGG\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "565706972e23cb4493a6d400e671c647883ffa67dcb7e4c6520807f2c377bc73",
+      "9b7c8a4bd70bbdcf7466c3e97019e850c5c6d8b937f81a91eab9e3d36e022cfe"
+    ]
+  },
+  {
+    "name": "067_actnest",
+    "maven": "<settings><proxies><proxy><active><v/></active></proxy></proxies></settings>",
+    "gradle": "foo=\\uu0030\n",
+    "status": [
+      3,
+      3
+    ],
+    "sha256": [
+      "f97e8c4b7f4657f1788170972e9e5a09a4bd3240e417d04cff7f404bb61b9199",
+      "3fc410210f451d61c26796253446d832fcf81aa4ffaf80d3a0ab08b2b1973f59"
+    ]
+  },
+  {
+    "name": "068_many",
+    "maven": "<settings><proxies><proxy><id>x</id><active>true</active></proxy><proxy><id>y</id><active>true</active></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyPort\\:v=3\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "83b86b74dc710b48b4db5ad5b76a365f3c12332dd96b54356e9c930724349195",
+      "5c5da1c645957c453f0dfb4e752d59984cede465784130cf115907f61417c84c"
+    ]
+  },
+  {
+    "name": "069_prefix4",
+    "maven": "<settings xmlns:s=\"u\"><proxies><s:proxy><id>a</id></s:proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyPort\\u003dvalue=1\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "801d97f8c06af2e3cdb414686d19c69904a0ade5883af59815e0da7fbef6cd8d",
+      "46e737c75282674f2fe7d0949169e8ada67a8fbe0e0ac27a94840c5407a8f94e"
+    ]
+  },
+  {
+    "name": "070_prefix5",
+    "maven": "<settings xmlns:t=\"u\" xmlns=\"u\"><t:proxies><proxy><id>a</id></proxy></t:proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=old\\\n  \\uX002\n",
+    "status": [
+      6,
+      2
+    ],
+    "sha256": [
+      "552b851dfca32bfee2273acb3114f299e3059db2b34917f8ec7ad95f73046a3d",
+      "c4659f3b2fa524dd23eb56739e3d2197184b640f48d4604d43b951dd06138d6b"
+    ]
+  },
+  {
+    "name": "071_prefix6",
+    "maven": "<settings xmlns:t=\"u\" xmlns=\"u\"><t:proxies><proxy><id>wscompute-http</id></proxy></t:proxies></settings>",
+    "gradle": "x=\\\\uXYZ!\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "e4c4833fbdfc04643718d5fecea41710c17da01a2693e29dd0fab4b06cd3e0de",
+      "4edf1ff68f4ca1dd112623cea26173840e6b78792ba06fafef3cdbb92a69d5a0"
+    ]
+  },
+  {
+    "name": "072_prefix7",
+    "maven": "<settings xmlns:t=\"u\" xmlns=\"u\"><proxies><t:proxy><id>wscompute-https</id></t:proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=1\rabc=2",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "910cb6ca64ce49fb10f5a4266e0d2bc6d5b5e680de24cdbeb723fd6852935855",
+      "5798beee9f4703d83847ac3ae46908dc63935ca91d25b174b4945c0725668e1d"
+    ]
+  },
+  {
+    "name": "073_nestedset",
+    "maven": "<settings><settings/></settings>",
+    "gradle": "abc=3\r\n\r\n",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "550dba970dec6a187efabccb90c9b2fcc056996c501989055638162b28bd064e",
+      "9213a6b362d514cd31cdfe03bd1561371ccde0c8adf6af88bfe5551580644348"
+    ]
+  },
+  {
+    "name": "074_dup",
+    "maven": "<settings><proxies><proxy><active>False</active></proxy><proxy/></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=1\\\n  a",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "299a5b6bd05dfafe3e534572bfa6d4003b2faaf0b9d0abe1119c7e0c8d8ad3e2",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "075_alreadyno",
+    "maven": "<settings><proxies>\n<proxy><id>mine</id><active>false</active></proxy>\n</proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=1\\\n",
+    "status": [
+      2,
+      2
+    ],
+    "sha256": [
+      "c7bd08d5cd0574695125e5451304d142feed931bb07b0dc8cb1d73d8843610dc",
+      "dec447af679306f4ff844a56efd8afa68340859085afca876432232b6aac91b2"
+    ]
+  },
+  {
+    "name": "076_denied",
+    "maven": "<!----><?foo abc?><settings/>",
+    "gradle": "systemProp.http.proxyHost=1\\",
+    "status": [
+      2,
+      2
+    ],
+    "sha256": [
+      "2930a4aa8cffa8daeebf6081350ba2a5fb561a6d01cd5c1ce53c3bba7957ae44",
+      "716bd0fcf081515eccb646ffa06e17c125c9275216e3bb2f8da5f5c1dcf87ad2"
+    ]
+  },
+  {
+    "name": "077_bom",
+    "maven": "﻿<?xml version=\"1.0\" encoding=\"UTF-8\"?><settings/>",
+    "gradle": "systemProp.http.nonProxyHosts=old",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "4a997b0d351c924ce3603e05f6f2f2e993866edd75e6c25a2f691fd1360daa76",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "078_weird",
+    "maven": "<settings>hello<!-- -->yes</settings>text",
+    "gradle": "systemProp.https.proxyPassword=foo\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "8111dc967a5721520b9703db7cac15c780295678a0b20031c4a86c19bf7edfe3",
+      "9d83efadf70d55f2f9e44952ad20565e9d38054bd68ea87b35cd3fc60b1007e1"
+    ]
+  },
+  {
+    "name": "079_encoded",
+    "maven": "<?xml version=\"1.0\" encoding=\"LATIN1\"?><settings/>",
+    "gradle": "\\u0023comment=abc",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "eeb8f439a91e7f204728fb9ff0c55a51a38abe3f0563cbbd2a5e01e78b7a817b",
+      "4784d38e8405f2b53e91a4c023a4fc83622713d8c1406052c3b0ca2933dcb67f"
+    ]
+  },
+  {
+    "name": "080_encoding",
+    "maven": "<?xml version=\"1.0\" encoding=\"utf-16LE\"?><settings/>",
+    "gradle": "systemProp.http.proxyHost=old\n  systemProp.http.proxyUser=old",
+    "status": [
+      9,
+      1
+    ],
+    "sha256": [
+      "c396dc07387f8803a96df21b5771f0fbec79e65bd4c06983c08205a6bcf05511",
+      "b4760fcbf5a497a092695bf846676b9e6b882d090b8e0ff884dcfaf27619c88f"
+    ]
+  },
+  {
+    "name": "081_duplicategenerated",
+    "maven": "<settings><proxies><proxy><id>wscompute-http</id><protocol>https</protocol><active>True</active></proxy></proxies></settings>",
+    "gradle": "abc=trail\\\\\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "56e7516f29f478e6d32c311a139dd403a841cb3548957db74f894d1948a2d126",
+      "766d00d5f7514a4ad82a8fc743bd90d0c1a064de51366be2e88efdc1aa2acb85"
+    ]
+  },
+  {
+    "name": "082_mvn-other",
+    "maven": "<settings><proxies><proxy><id>vm-agent</id></proxy></proxies></settings>",
+    "gradle": "a=b\\\n  # c\\\n  hello\n",
+    "status": [
+      4,
+      0
+    ],
+    "sha256": [
+      "57f391136bca48bb7a415fd37ad7ba9fb1910023d8ffdd78612723663a2da022",
+      "f988e497564716e0ac727058d2cc7025bab5baee6cf574c3195b9f97d29dde79"
+    ]
+  },
+  {
+    "name": "083_trailing",
+    "maven": "<settings><proxies><proxy><active value=\"false\"/></proxy></proxies></settings>",
+    "gradle": "systemProp\\.http\\.proxyHost=old\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "a422a624d1f50724811e4e43f6d81b70632eb49925eefe2880af17f2723298b4",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "084_two",
+    "maven": "<settings><proxies><proxy><active>tr<?my yes?>ue</active></proxy></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=x\r\n",
+    "status": [
+      12,
+      0
+    ],
+    "sha256": [
+      "8532a508c874e09812e97ba43beba166d8ab56863ca75caaa193f6cb676ebd23",
+      "73a72be2a9053733dba9d2fbdb5c5b7d1b72b178fcdae9a6ba80a2ff33f89c4e"
+    ]
+  },
+  {
+    "name": "085_generic",
+    "maven": "<settings><proxies><nothing/></proxies></settings>",
+    "gradle": "systemProp.http.proxyHost=\f\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "6551c4039f11f16ebde6fae345d15f76357b58bfd0e3c7df6ee493c611005e14",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "086_pro2",
+    "maven": "<settings><proxies>text</proxies></settings>",
+    "gradle": "\\\n  systemProp.http.proxyHost=a\n",
+    "status": [
+      8,
+      0
+    ],
+    "sha256": [
+      "3c178b849778b07871d58098342422cc65e789c01e1e757659d04ec4d2c01bac",
+      "903cc5f49f9178931c0cb59a9740556650e87ffdfb24e5de88b0b265a96ed024"
+    ]
+  },
+  {
+    "name": "087_xml7",
+    "maven": "<?xml version=\"1.0\" encoding=\"ASCII\"?><settings/>",
+    "gradle": "a=\\uDC00",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "b67444f72be327d4418f938849cdb482b382de0187b0064910a992483625481e",
+      "1f886dd5279abe91c94c2be761f43372ca8e2439f7b1bb137d6ece494e8c954d"
+    ]
+  },
+  {
+    "name": "088_xml8",
+    "maven": "<?xml version=\"1.0\" encoding=\"utf-32\"?><settings/>",
+    "gradle": "a=\\u0000",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "43301bf589dc48bc57e325f7eda9cc47c2bf68a10566e376586fbce5a6704a2d",
+      "d49196084f1a6872bf0d370af9d5e5f0a59c8753da3e6df911d3d31593539235"
+    ]
+  },
+  {
+    "name": "089_utf-80_as_",
+    "maven": "<settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "c3e283ff50af74c58511124418df1c7ca824d403514636088c5e780997a831d3",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "090_utf-80_as_iso-8859-1",
+    "maven": "<?xml version=\"1.0\" encoding=\"iso-8859-1\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "b8079a0ff2a4d47b4132a5ba70495bdf69ccbeb793ce51d500ee40a0f1167ef0",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "091_utf-80_as_us-ascii",
+    "maven": "<?xml version=\"1.0\" encoding=\"us-ascii\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "b52f0a457ddf58b0b6be14f9d0a2b5b7eb0826d933316564c8b6d328fbc1aac9",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "092_utf-80_as_utf-8",
+    "maven": "<?xml version=\"1.0\" encoding=\"utf-8\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "957bffb3fb9aafbd8aed0af0c0c99d18942d59fdb4bee0c232f70dbcdbd17993",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "093_utf-83_as_",
+    "maven": "﻿<settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "b18473cd34bd9555505cfb79b623ee191607830014d8e4bb8ead3ce9e59b4529",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "094_utf-83_as_iso-8859-1",
+    "maven": "﻿<?xml version=\"1.0\" encoding=\"iso-8859-1\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "48acc681f7b6a13786031d3dd7ca857f3795083385fff7b693861fc459296e00",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "095_utf-83_as_us-ascii",
+    "maven": "﻿<?xml version=\"1.0\" encoding=\"us-ascii\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "d61f64ef652d5420e38915c89eacdffbe4cc414dbfaa1cd91add4ee83623ab26",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "096_utf-83_as_utf-8",
+    "maven": "﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><settings><x>café</x></settings>",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "4915ec3dc3d86b4c72283879cb67a3970bbec2aaa52c0b0210080b0732ad6159",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "097_latin10_as_",
+    "maven_b64": "PHNldHRpbmdzPjx4PmNhZuk8L3g+PC9zZXR0aW5ncz4=",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "a7cf8910892eef130861800b225a0135f4f8217d9a0e7fe5617c039b299616b7",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "098_latin10_as_iso-8859-1",
+    "maven_b64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/PjxzZXR0aW5ncz48eD5jYWbpPC94Pjwvc2V0dGluZ3M+",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "e85ae83f95c6074a9a0d3cae5edbf898ff2856ccc8691354a3d7258d5d7beafd",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "099_latin10_as_us-ascii",
+    "maven_b64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXMtYXNjaWkiPz48c2V0dGluZ3M+PHg+Y2Fm6TwveD48L3NldHRpbmdzPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "10544583c733b126b7593fb27432195a1821495c0c52e5e00845e48525f73efa",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "100_latin10_as_utf-8",
+    "maven_b64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz48c2V0dGluZ3M+PHg+Y2Fm6TwveD48L3NldHRpbmdzPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "749ce02858595b43c08fd4863119597abafc4bcd274afed1e9bf82fde0370d07",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "101_utf-16-le2_as_",
+    "maven_b64": "//48AHMAZQB0AHQAaQBuAGcAcwA+ADwAeAA+AGMAYQBmAOkAPAAvAHgAPgA8AC8AcwBlAHQAdABpAG4AZwBzAD4A",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "5d6431d62f07a74a8b2355f3fa86432bc693bad046fd8b15e18b4d150838b45c",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "102_utf-16-le2_as_utf-16",
+    "maven_b64": "//48AD8AeABtAGwAIAB2AGUAcgBzAGkAbwBuAD0AIgAxAC4AMAAiACAAZQBuAGMAbwBkAGkAbgBnAD0AIgB1AHQAZgAtADEANgAiAD8APgA8AHMAZQB0AHQAaQBuAGcAcwA+ADwAeAA+AGMAYQBmAOkAPAAvAHgAPgA8AC8AcwBlAHQAdABpAG4AZwBzAD4A",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "e63c4fdb68d56c885ba300ebc807ca45769ed6892063506f24105b6e28b7ca5a",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "103_utf-16-le2_as_utf-16LE",
+    "maven_b64": "//48AD8AeABtAGwAIAB2AGUAcgBzAGkAbwBuAD0AIgAxAC4AMAAiACAAZQBuAGMAbwBkAGkAbgBnAD0AIgB1AHQAZgAtADEANgBMAEUAIgA/AD4APABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+AA==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "c47dd0c89fb1451f32f6cf818bb21a8b54e26386d4ec497d7444103dac305cfd",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "104_utf-16-le2_as_utf-8",
+    "maven_b64": "//48AD8AeABtAGwAIAB2AGUAcgBzAGkAbwBuAD0AIgAxAC4AMAAiACAAZQBuAGMAbwBkAGkAbgBnAD0AIgB1AHQAZgAtADgAIgA/AD4APABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+AA==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "79498664a74c6be5fd4834e63e3fd33152c8959602e589fb576628444ae46d07",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "105_utf-16-be2_as_",
+    "maven_b64": "/v8APABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "66e34ed556216a79f1c8542d0d7551715d453176fbe60470968f95c277aee412",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "106_utf-16-be2_as_utf-16",
+    "maven_b64": "/v8APAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQAxADYAIgA/AD4APABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "ac9581b20dac186b77f5f8396c0ff69e258d2a16e3396eeb921974336e46c096",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "107_utf-16-be2_as_utf-16LE",
+    "maven_b64": "/v8APAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQAxADYATABFACIAPwA+ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "0c798d18e4e8fe062811e30441a25d74c6bad6182474dc006b410065f6b01719",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "108_utf-16-be2_as_utf-8",
+    "maven_b64": "/v8APAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQA4ACIAPwA+ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "576cf48aaf630fa2aa18f1c285dbb80edd839322d3f5d397ededa09dfc8d9fc2",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "109_utf-16-le0_as_",
+    "maven_b64": "PABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+AA==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "9f31d3aac79c5883e38bae8f335f6af74eccdcefa8e74e18bc26b2ded9603020",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "110_utf-16-le0_as_utf-16",
+    "maven_b64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQAxADYAIgA/AD4APABzAGUAdAB0AGkAbgBnAHMAPgA8AHgAPgBjAGEAZgDpADwALwB4AD4APAAvAHMAZQB0AHQAaQBuAGcAcwA+AA==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "bacb7b7b6cb71b1ea38fbf244279599f0c59ee2ba68b037ce89880a23314bf24",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "111_utf-16-le0_as_utf-16LE",
+    "maven_b64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQAxADYATABFACIAPwA+ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPgA=",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "04fa0b2e62fc543be8b89019fe077d34716ed49c6b9a176383556f3d0809f49e",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "112_utf-16-le0_as_utf-8",
+    "maven_b64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQA4ACIAPwA+ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPgA=",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "347c983652803ab3a76370b19827a7ed9ab0fe724434880e1fe67554c1550d80",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "113_utf-16-be0_as_",
+    "maven_b64": "ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "a6de32b825778d2f6d519e2d68d82d5d5c7b347d99a1ea66c2b2707c7add7bf9",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "114_utf-16-be0_as_utf-16",
+    "maven_b64": "ADwAPwB4AG0AbAAgAHYAZQByAHMAaQBvAG4APQAiADEALgAwACIAIABlAG4AYwBvAGQAaQBuAGcAPQAiAHUAdABmAC0AMQA2ACIAPwA+ADwAcwBlAHQAdABpAG4AZwBzAD4APAB4AD4AYwBhAGYA6QA8AC8AeAA+ADwALwBzAGUAdAB0AGkAbgBnAHMAPg==",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "a164a11800f67d4ae1383fe0d56c0161f47888ed955290af007ef0068512306c",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "115_utf-16-be0_as_utf-16LE",
+    "maven_b64": "ADwAPwB4AG0AbAAgAHYAZQByAHMAaQBvAG4APQAiADEALgAwACIAIABlAG4AYwBvAGQAaQBuAGcAPQAiAHUAdABmAC0AMQA2AEwARQAiAD8APgA8AHMAZQB0AHQAaQBuAGcAcwA+ADwAeAA+AGMAYQBmAOkAPAAvAHgAPgA8AC8AcwBlAHQAdABpAG4AZwBzAD4=",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "e582d2ce8e74cf19c3f0056080c6d1857655c4c85cba302fc9104340cb758235",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "116_utf-16-be0_as_utf-8",
+    "maven_b64": "ADwAPwB4AG0AbAAgAHYAZQByAHMAaQBvAG4APQAiADEALgAwACIAIABlAG4AYwBvAGQAaQBuAGcAPQAiAHUAdABmAC0AOAAiAD8APgA8AHMAZQB0AHQAaQBuAGcAcwA+ADwAeAA+AGMAYQBmAOkAPAAvAHgAPgA8AC8AcwBlAHQAdABpAG4AZwBzAD4=",
+    "gradle_b64": "az2A+Ao=",
+    "status": [
+      0,
+      0
+    ],
+    "sha256": [
+      "ec58e85860cd60ea7917fccee66e7794c0802eefac1c24bb789bcaa0496890da",
+      "e06d0bebe7437dd9ccb8ed0288988cee254ab0a5f4c633ba94ec9452451748df"
+    ]
+  },
+  {
+    "name": "117_doctype",
+    "maven": "<!DOCTYPE a><settings/>",
+    "gradle": "k=A\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "f0ce59c396e1d8877e5b062d1f1de5b08c11fbdae3f5b26053021bdd1f4aff56",
+      "f9190140ac0ec9fc1dfe090c07cee8129eb11e66bd21f99cbdaaccf003f861a6"
+    ]
+  },
+  {
+    "name": "118_utf16_mismatch",
+    "maven": "<?xml version='1.0' encoding='utf-16'?><settings/>",
+    "gradle": "k=A\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "c2d698e9b0de069d2540542969685de69750d47918127d6d3112b5e9da8349a5",
+      "f9190140ac0ec9fc1dfe090c07cee8129eb11e66bd21f99cbdaaccf003f861a6"
+    ]
+  },
+  {
+    "name": "119_zero_prefix",
+    "maven_b64": "ADxzZXR0aW5ncy8+",
+    "gradle": "k=A\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "6d4cd2049910569ec7f50833035fa0648c4d88b3adc0c0898271d96786586df8",
+      "f9190140ac0ec9fc1dfe090c07cee8129eb11e66bd21f99cbdaaccf003f861a6"
+    ]
+  },
+  {
+    "name": "120_bom_only",
+    "maven_b64": "//4=",
+    "gradle": "k=A\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209",
+      "f9190140ac0ec9fc1dfe090c07cee8129eb11e66bd21f99cbdaaccf003f861a6"
+    ]
+  },
+  {
+    "name": "121_truncated_code_unit",
+    "maven_b64": "//48AGE=",
+    "gradle": "k=A\n",
+    "status": [
+      1,
+      1
+    ],
+    "sha256": [
+      "2ff000408bf786fd64c5de604e6de1361077c957b5410f2b241f292fb5bc1c96",
+      "f9190140ac0ec9fc1dfe090c07cee8129eb11e66bd21f99cbdaaccf003f861a6"
+    ]
+  }
+]

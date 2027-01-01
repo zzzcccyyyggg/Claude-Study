@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"runtime"
 	"strings"
@@ -188,18 +189,35 @@ func TestLinuxToolchainRunnerAcceptsXZCatalogPin(t *testing.T) {
 	if !supportedToolArchiveFormat(pin.Format) {
 		t.Fatalf("catalog format %q is not supported", pin.Format)
 	}
-	if runtime.GOOS == "linux" {
-		t.Skip("catalog URL download is intentionally not part of the offline test suite")
-	}
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	err = NewLinuxToolchainRunner().InstallArchive(context.Background(), root, pin)
-	if err == nil || !strings.Contains(err.Error(), "requires a Linux guest") {
-		t.Fatalf("error=%v", err)
+	runner := NewLinuxToolchainRunner()
+	// Never access the real catalog URL. Exercise the Linux preflight and
+	// stop at a synthetic HTTP failure before starting an extractor.
+	calls := 0
+	runner.HTTP.Transport = toolTestTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != pin.URL {
+			t.Fatalf("URL changed")
+		}
+		return &http.Response{StatusCode: 503, Header: make(http.Header), Body: http.NoBody, Request: req}, nil
+	})
+	err = runner.InstallArchive(context.Background(), root, pin)
+	if runtime.GOOS == "linux" {
+		if err == nil || !strings.Contains(err.Error(), "HTTP 503") || calls != 1 {
+			t.Fatal(err, calls)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "requires a Linux guest") || calls != 0 {
+		t.Fatal(err, calls)
 	}
+	pin.URL = "https://example.invalid/a"
+	if err = runner.InstallArchive(context.Background(), root, pin); err == nil || !strings.Contains(err.Error(), "embedded catalog") {
+		t.Fatal("accepted unpinned URL", err)
+	}
+
 }
 
 func TestToolchainRunnerRequiresPrivateAbsoluteRoot(t *testing.T) {
@@ -293,7 +311,7 @@ func TestArchiveMemberRejectsTraversal(t *testing.T) {
 	}
 }
 
-func TestExtractTarReaderRejectsLinksAndOversizedMembers(t *testing.T) {
+func TestExtractTarReaderChecksLinksAndOversizedMembers(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +335,15 @@ func TestExtractTarReaderRejectsLinksAndOversizedMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := vmproto.ToolchainPin{Root: "go"}
-	if err = extractTarReader(root, tar.NewReader(bytes.NewReader(archive.Bytes())), pin, "stage"); err == nil || !strings.Contains(err.Error(), "unsupported tar member type") {
+	err = extractTarReader(root, tar.NewReader(bytes.NewReader(archive.Bytes())), pin, "stage")
+	if runtime.GOOS == "linux" {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest, e := root.Readlink("stage/link"); e != nil || dest != "bin/node" {
+			t.Fatalf("link %q %v", dest, e)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "unsupported tar member type") {
 		t.Fatalf("link error=%v", err)
 	}
 	if got, readErr := root.ReadFile("stage/bin/node"); readErr != nil || string(got) != "node" {

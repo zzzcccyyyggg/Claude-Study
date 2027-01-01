@@ -4,6 +4,8 @@
 
 仓库现在包含一个 Linux 用户端 `cmd/pc`。它连接当前工作区的 `compute-gate` Unix 套接字，使用与原版 `/usr/local/bin/pc` 相同的长度前缀 JSON 帧。命令只提交预定义的站端操作，不执行用户提供的 Shell 字符串。
 
+[对照原版入口的 97 组样例](PC-SOURCE-PARITY.md) · [客机环境变量来源](VM-AGENT-ENVIRONMENT.md)
+
 ## 支持的操作
 
 ```sh
@@ -14,6 +16,8 @@ PC_STATION=2 pc status
 pc tasks
 pc run [--bg] 任务 [参数 ...]
 pc exec [--bg] [--timeout 秒] -- 命令 参数 ...
+pc exec -- printenv TZ LANG LANGUAGE
+pc exec -- env
 pc wait 任务编号
 pc cancel 任务编号
 pc sync [--dry-run] [--with-git] 项目目录
@@ -49,7 +53,7 @@ pc toolchain apt --组 基础
 
 `toolchain` 会提交固定版本和 SHA-256，随后按 256 KiB 的 `exec.read` 分块读取直到任务结束。客户端保留 32 MiB 的有界输出窗口，并只接受与当前任务编号一致的终态回执，提前结束、缺少终态或其他任务编号都会报错。工具包是否可用仍由 VM 代理和策略决定，离线环境会按原错误返回。`port` 只管理虚拟机回环端口，不能监听主机端口。
 
-`exec` 的直接 CLI 只开放无项目、无环境的固定检查。允许 `pwd`、`true`、`false`、`sleep` 0 到 30 秒，以及总长度受限的字面量 `echo`。必须用 `--` 结束选项，禁止项目目录、环境变量、Shell、脚本解释器和其他程序。前台调用会读取 `exec.read` 分段直到终态，最多保留 32 MiB 输出，`--bg` 返回 `vm-` 任务编号，随后可用 `pc wait` 或 `pc cancel`。项目文件核验仍由助手回合按联系人、工作区和站点授权提交。
+`exec` 的直接 CLI 只开放无项目、无环境的固定检查。允许 `pwd`、`true`、`false`、`sleep` 0 到 30 秒，总长度受限的字面量 `echo`，以及 `printenv` 和无参数 `env` 查询。它们只读取客机生成的环境，不暴露调用端进程的环境。必须用 `--` 结束选项，禁止项目目录、自定义环境注入、Shell、脚本解释器和其他程序。前台调用会读取 `exec.read` 分段直到终态，最多保留 32 MiB 输出，`--bg` 返回 `vm-` 任务编号，随后可用 `pc wait` 或 `pc cancel`。项目文件核验仍由助手回合按联系人、工作区和站点授权提交。
 
 `ls`、`du`、`mv` 和 `rm` 直接使用算力站文件夹协议。路径在客户端先按相对路径清洗，根目录不能移动或删除。`rm -r` 才能删除文件夹，`rm -f` 只忽略站端返回的缺失项，不会忽略权限、忙碌或路径错误。加 `--json` 时返回原始结构化回执。全局 `--json` 可以放在命令前，也可以与 `--站 N` 一起放在一次性站点选择之前。
 
@@ -78,12 +82,12 @@ pc toolchain apt --组 基础
 | `vm`、`port`、`toolchain`、`tasks` | 直接 `pc` CLI | 已实现受控请求和回执校验，真实 VM、工具链和跨机环境仍待实机验收 |
 | `run`、`wait`、`cancel` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受固定任务并依赖当前工作区套接字。客户端拒绝空编号、控制字符、未知状态、任务类型不一致和 VM 范围编号。助手入口额外核对本轮联系人、入件和站点授权 |
 | `sync` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只读取本地项目目录并依赖当前工作区套接字。真实客机、跨机断点和工作区授权仍待实机验收 |
-| `exec` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受无项目、无环境的固定本地检查。助手入口可在本轮授权下核验项目文件。两者都禁止通用 Shell |
+| `exec` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受无项目的固定检查和客机环境查询，禁止环境注入。助手入口可在本轮授权下核验项目文件。两者都禁止通用 Shell |
 | `script` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 支持单程序、`--bg`、`--并行 N` 和 `:::` 批次，仍只提交固定任务并核对回执。助手入口额外核对本轮文件、联系人和站点授权 |
 | `vm connect` | 受控启动 `pc-agent` | `pc` 先核对已安装的 gate.sock 路由，再以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，轮询 `status.stream_connected` 最多约 70 秒。连接仍由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
-仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
+需要操作合成状态目录时使用 [`workspace-ctl --offline-root`](ISOLATION-PARITY.md)。仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
 
 ## 边界
 
-当前命令已经覆盖状态、站点选择、作业查询、固定任务生命周期、受控 `exec`、项目同步、文件夹管理、`put/get` 文件传输、虚拟机开关机与单文件复制、端口控制和工具链请求。项目文件核验和脚本批次仍通过三区助手入口与协议测试覆盖。直接 `exec` 只允许固定本地检查，通用 Shell 执行不会开放。真实 Unix 套接字、真实账号和跨机器配对需要按 [TODO](../TODO.md) 的实机项目验收。`pc-agent` 在连接前还会核对 gate 套接字为 0660 单链接，并要求套接字与运行目录属主属组一致。
+当前命令已经覆盖状态、站点选择、作业查询、固定任务生命周期、受控 `exec`、项目同步、文件夹管理、`put/get` 文件传输、虚拟机开关机与单文件复制、端口控制和工具链请求。项目文件核验由三区助手入口授权，固定脚本批次另有直接 CLI 与协议测试。直接 `exec` 只允许固定本地检查，通用 Shell 执行不会开放。真实 Unix 套接字、真实账号和跨机器配对需要按 [TODO](../TODO.md) 的实机项目验收。`pc-agent` 在连接前还会核对 gate 套接字为 0660 单链接，并要求套接字与运行目录属主属组一致。

@@ -1,229 +1,228 @@
-"""Verify the Linux pc-agent deployment boundary inside a disposable no-NIC guest.
+"""Exercise the rebuilt Linux pc-agent and compute-gate in a no-NIC guest.
 
-The guest creates a root-owned gate directory whose socket is owned by a
-different non-root UID, starts a tiny in-guest stream.pc responder, and runs
-the rebuilt pc-agent as UID 1000. It checks the peer UID, PID lease, stream
-handshake and SIGTERM cancellation. No host socket, service or network route
-is used. The script skips when the recovered QEMU runtime is unavailable.
+Only this disposable initramfs creates a deployment-shaped /run/compute.
+The PC and gate run under distinct non-root UIDs. All interprocess links
+are local sockets and pipes. A missing QEMU runtime yields a skip.
 """
 
 from __future__ import annotations
 
 import argparse
-import gzip
-import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
-import struct
 import subprocess
 import sys
-import tempfile
-import time
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RUNTIME = Path(os.environ.get("REPRO_QEMU", "")) if os.environ.get("REPRO_QEMU") else None
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qemu_lab import ROOT, find_runtime, run_guest
+
+
 MARK = "PC_AGENT_QEMU_SMOKE "
+PROGRAMS = ("pc-agent", "pc", "compute-gate", "station", "vm-agent")
+CHECKS = ("stream_handshake", "pid_lock", "wrong_path_rejected", "cancel_exit", "non_root_agent",
+          "no_nic", "gate_peer_verified", "identity_mismatch_rejected", "root_rejected",
+          "reconnected", "port_reset", "port_round_trip", "stream_detached", "pid_released", "jobs_forwarded",
+          "environment_forwarded", "tool_files_configured")
 
 
-def cpio_entry(name: str, data: bytes, mode: int, uid: int = 0, gid: int = 0, ino: int = 1) -> bytes:
-    raw_name = name.encode("utf-8") + b"\0"
-    fields = [
-        0x070701, ino, mode, uid, gid, 1, 0, len(data), 0, 1, 0, 0,
-        len(raw_name), 0,
-    ]
-    header = b"070701" + b"".join(f"{value:08x}".encode("ascii") for value in fields[1:])
-    out = bytearray(header)
-    out.extend(raw_name)
-    out.extend(b"\0" * ((-len(out)) % 4))
-    out.extend(data)
-    out.extend(b"\0" * ((-len(out)) % 4))
-    return bytes(out)
+GUEST_RUNNER = r'''import fcntl, hashlib, json, os, signal, socket, stat, struct, subprocess, sys, time
+from pathlib import Path
 
+LAB = Path("/lab")
+sys.path.insert(0, str(LAB))
+import four_process_smoke as wiring
 
-def strip_cpio_trailer(data: bytes) -> bytes:
-    """Drop the first newc TRAILER!!! record so more entries can follow."""
-    offset = 0
-    while offset + 110 <= len(data) and data[offset:offset + 6] == b"070701":
-        namesize = int(data[offset + 94:offset + 102], 16)
-        filesize = int(data[offset + 54:offset + 62], 16)
-        name_start = offset + 110
-        name_end = name_start + namesize
-        if name_end > len(data):
-            break
-        name = data[name_start:name_end].rstrip(b"\0")
-        if name == b"TRAILER!!!":
-            return data[:offset]
-        offset = (name_end + 3) & ~3
-        offset = (offset + filesize + 3) & ~3
-    return data
+SOCKET = Path("/run/compute/gate.sock")
+PID = Path("/tmp/pc-agent.pid")
+IDENTITY = Path("/tmp/pc-agent-identity.json")
+PC = dict(user=1000, group=1000, extra_groups=[])
+GATE = dict(user=1001, group=1001, extra_groups=[1000])
+BINARIES = {name.replace("-", "_"): LAB / name
+            for name in ("pc-agent", "pc", "compute-gate", "station", "vm-agent")}
 
+def check(condition, detail):
+    if not condition:
+        raise RuntimeError(detail)
 
-def guest_init() -> bytes:
-    text = r'''#!/usr/bin/python3.12 -IB
-import ctypes, os, subprocess, sys, traceback
+def temporary_probe():
+    args = [sys.executable, "-IB", str(LAB / "four_process_smoke.py")]
+    for key, binary in BINARIES.items():
+        args.extend(["--" + key.replace("_", "-"), str(binary)])
+    response = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=45, **PC)
+    check(response.returncode == 0, response.stderr.decode("utf-8", "replace"))
+    result = json.loads(response.stdout)
+    guard = result["pc_agent_guard"]
+    check(not result["skipped"] and result["station_connected"] and result["vm_connected"]
+          and guard["guard"] == "temporary_path" and guard["exit_code"] == 1, result)
+    return result["cleanup"], guard["rejected"]
 
-libc = ctypes.CDLL(None, use_errno=True)
-try:
-    for fs, target in [(b"devtmpfs", b"/dev"), (b"proc", b"/proc"), (b"sysfs", b"/sys")]:
-        os.makedirs(target, exist_ok=True)
-        libc.mount(fs, target, fs, ctypes.c_ulong(0), None)
-    os.makedirs("/tmp", exist_ok=True)
-    os.chmod("/tmp", 0o1777)
-    result = subprocess.run(["/usr/bin/python3.12", "-IB", "-X", "utf8", "/lab/pc_agent_guest.py"],
-                            cwd="/tmp", stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            env=dict(HOME="/tmp", PATH="/usr/bin:/bin", LANG="C.UTF-8"))
-    sys.stdout.buffer.write(result.stdout)
-    print("PC_AGENT_QEMU_EXIT", result.returncode, flush=True)
-except BaseException:
-    traceback.print_exc()
-finally:
-    sys.stdout.flush()
-    sys.stderr.flush()
-    libc.reboot(0x4321fedc)
-    libc.reboot(0x01234567)
-'''
-    return text.encode()
+def process_uid(process, account):
+    fields = dict(line.split(":", 1) for line in Path(f"/proc/{process.pid}/status").read_text().splitlines())
+    uid = int(fields["Uid"].split()[0])
+    check(list(map(int, fields["Uid"].split())) == [account["user"]] * 4
+          and list(map(int, fields["Gid"].split())) == [account["group"]] * 4
+          and list(map(int, fields["Groups"].split())) == account["extra_groups"]
+          and int(fields["CapEff"], 16) == 0, f"unexpected credentials on pid {process.pid}")
+    return uid
 
+def check_gate(gate):
+    owner = process_uid(gate, GATE)
+    for path, kind, mode in [(SOCKET.parent, stat.S_ISDIR, 0o750), (SOCKET, stat.S_ISSOCK, 0o660)]:
+        entry = path.lstat()
+        check(kind(entry.st_mode) and stat.S_IMODE(entry.st_mode) == mode
+              and (entry.st_uid, entry.st_gid) == (owner, PC["group"]), (path, entry))
+    check(SOCKET.lstat().st_nlink == 1, "gate socket link count")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(5)
+        probe.connect(str(SOCKET))
+        peer = struct.unpack("3i", probe.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        check(peer == (gate.pid, owner, GATE["group"]), ("gate peer", peer))
+    return owner
 
-GUEST_RUNNER = r'''import ctypes, json, os, signal, socket, struct, subprocess, time
+def pc(*args):
+    response = subprocess.run([BINARIES["pc"], "--json", *args], env=dict(os.environ, PC_SOCKET=str(SOCKET)),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=10, **PC)
+    check(response.returncode == 0, (args, response.stderr.decode("utf-8", "replace")))
+    return json.loads(response.stdout)
 
-SOCKET = "/run/compute/gate.sock"
-PID = "/tmp/pc-agent.pid"
-EVENT = "/tmp/stream.ok"
-result = {}
+def expect_stream(connected, agent=None):
+    deadline = time.monotonic() + 20
+    while True:
+        if agent is not None and agent.poll() is not None:
+            raise RuntimeError(("pc-agent exited", agent.returncode, agent.stderr.read().decode("utf-8", "replace")))
+        status = pc("status")
+        check(status.get("online") is True and status.get("stream_supported") is True
+              and status.get("vm_port_supported") is True and status.get("vm_state") == "running"
+              and "native" in status.get("effective", []), status)
+        if status.get("stream_connected", False) is connected:
+            return connected
+        check(time.monotonic() < deadline, ("stream_connected", connected, status))
+        time.sleep(.15)
 
-def drop(uid, gid):
-    os.setgroups([gid])
-    os.setgid(gid)
-    os.setuid(uid)
+def locked_by(agent):
+    check(agent.poll() is None and PID.read_text().strip() == str(agent.pid), "agent PID changed")
+    entry = PID.lstat()
+    check(stat.S_ISREG(entry.st_mode) and entry.st_uid == PC["user"]
+          and stat.S_IMODE(entry.st_mode) == 0o600, entry)
+    return pid_locked()
 
-def read_frame(conn):
-    header = conn.recv(4)
-    if len(header) != 4:
-        return {}
-    size = struct.unpack(">I", header)[0]
-    body = bytearray()
-    while len(body) < size:
-        chunk = conn.recv(size - len(body))
-        if not chunk:
-            return {}
-        body.extend(chunk)
-    return json.loads(body)
+def pid_locked():
+    with PID.open("rb") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
-def write_frame(conn, body):
-    raw = json.dumps(body, separators=(",", ":")).encode()
-    conn.sendall(struct.pack(">I", len(raw)) + raw)
+def agent_args(route=SOCKET):
+    return [BINARIES["pc_agent"], "--socket", route, "--pid-file", PID, "--identity-file", IDENTITY]
 
-def gate_child():
-    os.makedirs("/run/compute", 0o755, exist_ok=True)
-    os.chown("/run/compute", 1001, 1000)
-    os.chmod("/run/compute", 0o750)
+def agent_code(expected, route=SOCKET, account=PC):
+    response = subprocess.run(agent_args(route), stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=10, **account)
+    check(response.returncode == expected, ("pc-agent code", response.returncode, expected))
+    return response.returncode
+
+def exercise():
+    interfaces = sorted(os.listdir("/sys/class/net"))
+    check(interfaces == ["lo"], interfaces)
+    temporary, wrong_path_rejected = temporary_probe()
+    SOCKET.parent.mkdir(parents=True, mode=0o750)
+    os.chown(SOCKET.parent, GATE["user"], PC["group"])
+    os.chmod(SOCKET.parent, 0o750)
+    # This synthetic metadata exercises local route preflight only. It is
+    # never used to issue credentials, modify policy or make a network call.
+    IDENTITY.write_text(json.dumps(dict(v=1, socket=str(SOCKET), pairId="0123456789abcdef",
+                    keyFingerprint="SHA256:local-guest-fixture",
+                    tokenSha256=hashlib.sha256(b"offline-test-fixture").hexdigest())))
+    os.chmod(IDENTITY, 0o600)
+    os.chown(IDENTITY, PC["user"], PC["group"])
+    root = agent_code(2, account={})
+    wrong_identity = agent_code(2, SOCKET.with_name("gate-2.sock"))
+    check(not PID.exists(), "preflight rejection touched PID file")
+
+    agent = None
+    gate_pids, streams, audit_ids, shutdowns = [], [], [], []
+    ports, jobs, query_ids = [], [], []
     try:
-        os.unlink(SOCKET)
-    except FileNotFoundError:
-        pass
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(SOCKET)
-    os.chown(SOCKET, 1001, 1000)
-    os.chmod(SOCKET, 0o660)
-    listener.listen(4)
-    conn, _ = listener.accept()
-    with conn:
-        request = read_frame(conn)
-        if request.get("t") != "stream.pc" or request.get("id") != 1:
-            return 31
-        write_frame(conn, {"t": "reply", "id": 1, "body": {}})
-        open(EVENT, "w").write("ok\n")
-        while True:
-            time.sleep(1)
+        for attempt in (1, 2):
+            work = Path(f"/tmp/stack-{attempt}")
+            work.mkdir(mode=0o700)
+            os.chown(work, GATE["user"], GATE["group"])
+            with wiring.running_stack(work, BINARIES, SOCKET, account=GATE) as (vm, station, gate, shutdown):
+                gate_uid = check_gate(gate)
+                gate_pids.append(gate.pid)
+                if attempt == 1:
+                    streams.append(expect_stream(False))
+                    agent = subprocess.Popen(agent_args(), stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **PC)
+                streams.append(expect_stream(True, agent))
+                uid = process_uid(agent, PC)
+                check(locked_by(agent), "PID lease lost")
+                jobs.append(pc("jobs"))
+                check(jobs[-1] == wiring.VM_JOBS, ("missing VM-only job", jobs[-1]))
+                env = pc("exec", "--", "printenv", "HOME", "USER", "TZ", "LANG", "LANGUAGE", "HTTP_PROXY")
+                check(env["code"] == 0 and env["state"] == "done" and env["stdout"] ==
+                      "/home/dev\ndev\nAsia/Shanghai\nzh_CN.UTF-8\nzh_CN:zh\nhttp://127.0.0.1:3128\n",
+                      ("unexpected guest environment", env))
+                query_ids.append(env["id"])
+                for name, token in ((".m2/settings.xml", b"<id>wscompute-https</id>"),
+                                    (".gradle/gradle.properties", b"systemProp.http.proxyPort=3128")):
+                    target = work / "vm-home" / name
+                    info = target.lstat()
+                    check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+                          and info.st_uid == GATE["user"] and token in target.read_bytes(), ("guest setup", name))
+                ports.append(pc("port", "list")["ports"])
+                check(ports[-1] == [], "stale port after attachment")
+                ports.append(pc("port", "open", "18080")["ports"])
+                check(ports[-1] == [18080], "mux Open/Accepted failed")
+                if attempt == 1:
+                    second = agent_code(4)
+                    check(locked_by(agent), "duplicate process disturbed PID lease")
+                    # Leave the reservation open. Stopping the gate must drop
+                    # it and trigger a new stream from this same agent.
+                else:
+                    ports.append(pc("port", "close", "18080")["ports"])
+                    check(ports[-1] == [], "mux Fin failed")
+                    agent.send_signal(signal.SIGTERM)
+                    check(agent.wait(timeout=10) == 0, "SIGTERM did not cancel the agent cleanly")
+                    streams.append(expect_stream(False))
+                    released = not pid_locked()
+                    check(released, "PID lock not released on SIGTERM")
+                check(vm.poll() is None and station.poll() is None and gate.poll() is None, "stack exited early")
+            shutdowns.append(shutdown)
+            records = [json.loads(line) for line in (work / "gate-audit.jsonl").read_text().splitlines()]
+            accepted = [(row.get("id"), row.get("response")) for row in records if row.get("request") == "stream.pc"]
+            check(accepted == [(1, "reply")], ("stream.pc audit", accepted))
+            audit_ids.append(accepted[0][0])
+            if attempt == 1:
+                # Leave the route absent beyond the first one-second retry.
+                time.sleep(1.25)
+                check(not SOCKET.exists() and locked_by(agent), "agent did not survive the outage")
+        return dict(temporary=temporary, shutdowns=shutdowns, gate_pids=gate_pids, agent_pid=agent.pid,
+                    interfaces=[name for name in interfaces if name != "lo"], no_nic=interfaces == ["lo"],
+                    uid=uid, gate_uid=gate_uid, non_root_agent=uid == 1000, gate_peer_verified=gate_uid == 1001,
+                    stream_connected=streams, stream_request_ids=audit_ids, stream_handshake=audit_ids == [1, 1],
+                    reconnected=gate_pids[0] != gate_pids[1] and streams == [False, True, True, False],
+                    cancel_exit=agent.returncode == 0, stream_detached=not streams[-1],
+                    identity_mismatch_rejected=wrong_identity == 2, root_rejected=root == 2,
+                    wrong_path_rejected=wrong_path_rejected, pid_lock=second == 4, pid_released=released,
+                    jobs_forwarded=jobs == [wiring.VM_JOBS, wiring.VM_JOBS],
+                    environment_forwarded=len(set(query_ids)) == 2, tool_files_configured=True,
+                    port_states=ports, port_reset=ports[1:3] == [[18080], []],
+                    port_round_trip=ports[2:] == [[], [18080], []])
+    finally:
+        if agent is not None:
+            if agent.poll() is None:
+                agent.kill()
+                agent.wait(timeout=5)
+            agent.stderr.close()
 
-gate_pid = os.fork()
-if gate_pid == 0:
-    drop(1001, 1000)
-    os._exit(gate_child())
-
-def run_agent(extra):
-    return subprocess.Popen(["/lab/pc-agent", "-socket", SOCKET, "-pid-file", PID] + extra,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, preexec_fn=lambda: drop(1000, 1000))
-
-agent = run_agent([])
-deadline = time.time() + 15
-while time.time() < deadline and not os.path.exists(EVENT):
-    if agent.poll() is not None:
-        break
-    time.sleep(.05)
-result["stream_handshake"] = os.path.exists(EVENT)
-if not result["stream_handshake"]:
-    result["agent_output"] = agent.stderr.read().decode("utf-8", "replace")[-600:]
-
-second = run_agent([])
-try:
-    second.wait(timeout=5)
-except subprocess.TimeoutExpired:
-    second.kill()
-    second.wait(timeout=5)
-result["pid_lock"] = second.returncode == 4
-
-bad = subprocess.run(["/lab/pc-agent", "-socket", "/tmp/wrong.sock", "-pid-file", "/tmp/wrong.pid"],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                     preexec_fn=lambda: drop(1000, 1000), timeout=5)
-result["wrong_path_rejected"] = bad.returncode != 0
-
-agent.send_signal(signal.SIGTERM)
-try:
-    agent.wait(timeout=5)
-except subprocess.TimeoutExpired:
-    agent.kill()
-    agent.wait(timeout=5)
-result["cancel_exit"] = agent.returncode == 0
-os.kill(gate_pid, signal.SIGTERM)
-try:
-    os.waitpid(gate_pid, 0)
-except ChildProcessError:
-    pass
-result["non_root_agent"] = True
-result["uid"] = 1000
-result["interfaces"] = sorted(p for p in os.listdir("/sys/class/net") if p != "lo")
-result["no_nic"] = not result["interfaces"]
-print("PC_AGENT_QEMU_SMOKE " + json.dumps(result, separators=(",", ":")), flush=True)
-raise SystemExit(0 if all(result.get(k) is True for k in ("stream_handshake", "pid_lock", "wrong_path_rejected", "cancel_exit", "non_root_agent", "no_nic")) else 1)
+print("PC_AGENT_QEMU_SMOKE " + json.dumps(exercise(), separators=(",", ":")), flush=True)
 '''.encode()
-
-
-def build_image(runtime: Path, output: Path, pc_agent: Path) -> None:
-    # Extend the decompressed cpio stream before recompressing it. Appending
-    # records after the gzip stream leaves them invisible to the kernel.
-    with output.open("wb") as stream:
-        base = strip_cpio_trailer(gzip.decompress((runtime / "base.cpio.gz").read_bytes()))
-        stream.write(base)
-        stream.write(b"\0" * ((-len(base)) % 4))
-        entries = [
-            ("init", guest_init(), 0o100755),
-            ("lab", b"", 0o040755),
-            ("lab/pc-agent", pc_agent.read_bytes(), 0o100755),
-            ("lab/pc_agent_guest.py", GUEST_RUNNER, 0o100755),
-            ("TRAILER!!!", b"", 0),
-        ]
-        for index, (name, data, mode) in enumerate(entries, 1):
-            stream.write(cpio_entry(name, data, mode, ino=index))
-
-
-def find_runtime(value: str | None) -> Path | None:
-    candidates = []
-    if value:
-        candidates.append(Path(value))
-    if DEFAULT_RUNTIME:
-        candidates.append(DEFAULT_RUNTIME)
-    candidates.append(ROOT.parent / "outputs" / "EnvBuilder-算力站研究" / "原版复原" / ".build" / "linux")
-    for path in candidates:
-        if all((path / name).is_file() for name in ("qemu-system-x86_64.exe", "kernel", "base.cpio.gz")):
-            return path
-    return None
 
 
 def main() -> int:
@@ -235,43 +234,11 @@ def main() -> int:
     if runtime is None:
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}, ensure_ascii=False))
         return 0
-    if os.name != "nt" and os.name != "posix":
-        return 0
-    with tempfile.TemporaryDirectory(prefix="wscompute-pc-agent-qemu-") as raw:
-        work = Path(raw)
-        binary = work / "pc-agent"
-        env = dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="0", GOENV="off",
-                   GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off",
-                   GOFLAGS="-buildvcs=false -trimpath -mod=readonly")
-        subprocess.run([args.go, "build", "-o", str(binary), "./cmd/pc-agent"], cwd=ROOT, env=env, check=True)
-        image = work / "pc-agent.cpio"
-        build_image(runtime, image, binary)
-        for name in ("kernel", "bios-256k.bin", "linuxboot_dma.bin", "kvmvapic.bin"):
-            source = runtime / name
-            if source.is_file():
-                shutil.copyfile(source, work / name)
-        console = work / "console.txt"
-        qemu = runtime / "qemu-system-x86_64.exe"
-        command = [str(qemu), "-L", ".", "-nodefaults", "-no-user-config", "-display", "none",
-                   "-monitor", "none", "-no-reboot", "-machine", "pc,accel=tcg", "-cpu", "max",
-                   "-smp", "1", "-m", "512", "-nic", "none", "-serial", "file:console.txt",
-                   "-kernel", "kernel", "-initrd", image.name,
-                   "-append", "console=ttyS0 noapic quiet loglevel=3 panic=-1 rdinit=/init"]
-        proc = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=120,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        text = console.read_text("utf-8", "replace") if console.exists() else ""
-        lines = [line[len(MARK):] for line in text.splitlines() if line.startswith(MARK)]
-        if proc.returncode or len(lines) != 1:
-            raise RuntimeError((proc.stderr + text.encode())[-3000:].decode("utf-8", "replace"))
-        result = json.loads(lines[0])
-        result.update({"skipped": False, "qemu_exit": proc.returncode,
-                       "pc_agent_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-                       "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest()})
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        if not all(result.get(key) is True for key in ("stream_handshake", "pid_lock", "wrong_path_rejected", "cancel_exit", "non_root_agent", "no_nic")):
-            return 1
-    return 0
+    result = run_guest(runtime, args.go, PROGRAMS, GUEST_RUNNER, MARK,
+                       files={"four_process_smoke.py": (ROOT / "scripts/four_process_smoke.py").read_bytes()})
+    result["pc_agent_sha256"] = result["binaries_sha256"]["pc-agent"]
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if all(result.get(key) is True for key in CHECKS) else 1
 
 
 if __name__ == "__main__":

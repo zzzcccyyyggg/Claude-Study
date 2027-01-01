@@ -88,7 +88,7 @@ func (z *zoneSession) pcExec(ctx context.Context, q zoneInput) (row, error) {
 		return nil, errNoTurn
 	}
 	c, ok := parsePCExec(q.Params)
-	if !ok {
+	if !ok || z.legacyV34 && station.EnvironmentQuery(c.Argv) {
 		return nil, errNoTurn
 	}
 	// A miss must not boot another station in search of the project.

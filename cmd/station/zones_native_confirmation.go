@@ -37,10 +37,10 @@ func (z *zoneSession) validConfirmation(c nativeConfirmation, item nativeReply, 
 		return wxbridge.MatchesConfirmation(c.Kind, item.Text, "", "")
 	}
 	if !to.Primary || c.To != z.wechat.PrimaryContact() || c.Member == "" || c.Agent == "" ||
-		!z.manager.StoredPeer(z.comm, z.work, c.Peer, c.Member) {
+		!z.chatRoutes().StoredPeer(z.comm, z.work, c.Peer, c.Member) {
 		return false
 	}
-	record, ok := z.manager.Get(z.comm)
+	record, ok := z.chatRoutes().Get(z.comm)
 	if !ok {
 		return false
 	}

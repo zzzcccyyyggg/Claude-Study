@@ -141,13 +141,10 @@ func controlAction(dir, action string) error {
 	}
 	var state controlState
 	if data, err := os.ReadFile(filepath.Join(dir, "control.json")); err == nil {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&state); err != nil {
-			return errors.New("invalid control state")
-		}
-		var extra any
-		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		// The deployed loadControl accepts unknown members and projects
+		// only the two booleans on the next save. Unmarshal still rejects
+		// trailing documents and invalid types for recognized fields.
+		if err := json.Unmarshal(data, &state); err != nil {
 			return errors.New("invalid control state")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -206,20 +203,18 @@ func appendAudit(dir, action string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
 		return err
 	}
-	entry := struct {
-		At     string `json:"at"`
-		Action string `json:"action"`
-	}{At: time.Now().UTC().Format(time.RFC3339Nano), Action: action}
+	// Match humanAudit's sorted map keys and whole-second UTC timestamps.
+	// Repeated actions each produce an entry, even within the same second.
+	entry := map[string]string{"at": time.Now().UTC().Format(time.RFC3339), "action": action}
 	data, err := json.Marshal(entry)
-	if err != nil {
-		return err
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
 	}
-	_, err = f.Write(append(data, '\n'))
-	return err
+	return errors.Join(err, f.Close())
 }
 
 func ensureMCPDir(dir string) (string, error) {

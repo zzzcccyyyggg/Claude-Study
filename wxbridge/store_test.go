@@ -26,6 +26,72 @@ func requireStore(t *testing.T, dir string) *Store {
 	return s
 }
 
+func TestPauseStoreCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	s := requireStore(t, dir)
+	if err := s.Save("modeseq.json", map[string]int{"seq": 74}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("pause.json", map[string]bool{"manual": true}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		if paused, err := s.Paused(); err != nil || paused != want {
+			t.Fatal("unexpected pause state", paused, err)
+		}
+	}
+	check(true)
+	if err := s.SetPaused(false); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := s.SetPaused(true); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	marker := filepath.Join(dir, "pause")
+	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPaused(true); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := s.ReadBytes("pause"); err != nil || string(raw) != "keep" {
+		t.Fatal("repeated flag creation changed the file", string(raw), err)
+	}
+	if err := s.Save("pause.json", map[string]bool{"manual": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPaused(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPaused(true); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("closed store changed", err)
+	}
+	s = requireStore(t, dir)
+	check(false)
+	if raw, err := s.ReadBytes("modeseq.json"); err != nil || string(raw) != `{"seq":74}` {
+		t.Fatal("lost the administrator sequence", string(raw), err)
+	}
+}
+
+func TestPauseStoreRefusesWrongRecord(t *testing.T) {
+	s := requireStore(t, t.TempDir())
+	if err := s.Save("pause", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPaused(false); !errors.Is(err, ErrStoreUnsafe) {
+		t.Fatal("removed a JSON record as a pause flag", err)
+	}
+	if raw, err := s.ReadBytes("pause"); err != nil || string(raw) != "true" {
+		t.Fatal(raw, err)
+	}
+}
+
 func TestStoreRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "synthetic", "private")
 	s := requireStore(t, dir)

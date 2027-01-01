@@ -1,10 +1,59 @@
 package workspace
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestGroupNicknameRoutingView(t *testing.T) {
+	m := New()
+	w := create(t, m, CreateRequest{})
+	c := pair(t, m, w, "")
+	people := []Contact{{Name: "@主控"}}
+	groups := []Group{{Name: "＠项目组", Self: "@＠助手", Members: []string{"@张三", "＠李四", "助手"}, Agent: "codex"}}
+	must(t, m.SetContacts(c.ID, people, groups))
+	before, err := m.ControlJSON(c.ID)
+	must(t, err)
+	view := m.ChatRoutes(false)
+	record, ok := view.Get(c.ID)
+	if !ok || record.Groups[0].Self != "助手" || record.Groups[0].Members[0] != "张三" || record.Contacts[0].Name != "@主控" {
+		t.Fatal("wrong routing view")
+	}
+	record.Groups[0].Members[0] = "陌生人"
+	for _, tc := range []struct {
+		chat, sender string
+		allowed      bool
+	}{
+		{"@主控", "", true}, {"主控", "", false}, {"@主控", "张三", false},
+		{"＠项目组", "张三", true}, {"＠项目组", "李四", true}, {"项目组", "张三", false},
+		{"＠项目组", "@张三", false}, {"＠项目组", "＠李四", false}, {"＠项目组", "助手", false},
+		{"＠项目组", "陌生人", false},
+	} {
+		r, err := m.Resolve(c.ID, tc.chat, tc.sender)
+		if (err == nil) != tc.allowed || m.StoredPeer(c.ID, w.ID, tc.chat, tc.sender) != tc.allowed ||
+			tc.allowed && (r.WorkID != w.ID || r.CommID != c.ID) {
+			t.Fatal(tc, r, err)
+		}
+	}
+	old := m.ChatRoutes(true)
+	if !old.StoredPeer(c.ID, w.ID, "＠项目组", "@张三") || old.StoredPeer(c.ID, w.ID, "＠项目组", "张三") {
+		t.Fatal("old queue owner reinterpreted")
+	}
+	after, err := m.ControlJSON(c.ID)
+	if err != nil || !bytes.Equal(before, after) || !bytes.Contains(after, []byte("@＠助手")) || !bytes.Contains(after, []byte("＠李四")) {
+		t.Fatal("management spelling changed", string(after))
+	}
+	for _, names := range [][]string{{"张三", "@张三"}, {"＠A", "a"}, {"张三", "@"}} {
+		groups[0].Members = names
+		must(t, m.SetContacts(c.ID, people, groups))
+		if _, err := m.Resolve(c.ID, "＠项目组", "张三"); err == nil || m.StoredPeer(c.ID, w.ID, "＠项目组", "a") ||
+			!m.StoredPeer(c.ID, w.ID, "@主控", "") {
+			t.Fatal("bad group altered another grant", names)
+		}
+	}
+}
 
 func TestRouteIsolationAndWithdrawal(t *testing.T) {
 	m := NewWithLimits(Limits{MaxShared: 2})

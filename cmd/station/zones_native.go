@@ -172,6 +172,11 @@ func (z *zoneSession) routeSnapshot(host, includeFiles, backup bool) (wxbridge.B
 }
 
 func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
+	// Only a transcript can restore the old spelling of an installed
+	// group. A bare native tree would assign a different member on load.
+	if !backup && z.needsGroupUpgrade() {
+		return nil, errNative
+	}
 	// A failed probe cannot be materialized as a healthy connection.
 	if x := z.loop.connection; x != nil && (!x.active.Ready || !includeTargets && x.customTargets) {
 		return nil, errNative
@@ -300,7 +305,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			return errNative
 		}
 	}
-	b, e := wxbridge.NewFromControlWithSlots([]byte(z.roster), wxbridge.PeerSlotFiles{Peers: tree[nativeRoot+"peers.json"], Groups: tree[nativeRoot+"group-slots.json"]})
+	b, e := z.controlReader().NewWithSlots([]byte(z.roster), wxbridge.PeerSlotFiles{Peers: tree[nativeRoot+"peers.json"], Groups: tree[nativeRoot+"group-slots.json"]})
 	if e != nil {
 		return errNative
 	}
@@ -316,6 +321,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 		z.collectSource = digestFile(nativeJSON([]string{z.collectSource, seed.ImportID}))
 	}
 	z.wechat = b
+	z.literalNames = z.legacyV34
 	var cfg bridgeConfig
 	if data, ok := tree[nativeRoot+"config.json"]; ok && station.DecodeStrict(data, &cfg) != nil {
 		return errNative

@@ -52,11 +52,11 @@ func TestBuildToolProxyFilesMatchesRecoveredValues(t *testing.T) {
 
 func TestEnvironmentWithAPTConfigUsesExplicitAbsolutePath(t *testing.T) {
 	f := BuildToolProxyFiles()
-	got, err := f.EnvironmentWithAPTConfig("/home/dev/.wscompute-setup-123/apt.conf")
+	got, err := f.EnvironmentWithAPTConfig("/run/wscompute/apt-policy-123/apt.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(got, "APT_CONFIG=/home/dev/.wscompute-setup-123/apt.conf\n") {
+	if !strings.HasSuffix(got, "APT_CONFIG=/run/wscompute/apt-policy-123/apt.conf\n") {
 		t.Fatalf("environment=%q", got)
 	}
 	for _, bad := range []string{"apt.conf", "/home/dev/../apt.conf", "/home/dev/apt\nconf", "/home/dev/apt\x00conf"} {
@@ -174,24 +174,38 @@ func TestMergeMavenProxySettingsPreservesDocument(t *testing.T) {
 	if !strings.Contains(got, "<id>wscompute-http</id>") || !strings.Contains(got, "<id>wscompute-https</id>") || !strings.Contains(got, "<port>3128</port>") {
 		t.Fatalf("proxy was not inserted: %q", got)
 	}
-	if !strings.Contains(got, "\n  </proxies>\n</settings>") {
-		t.Fatalf("Maven closing indentation was not preserved: %q", got)
+	want := strings.Replace(existing, "<active>true</active>", "<active>false</active>", 1)
+	want = strings.Replace(want, "</proxies>", MavenProxyXML("")+"</proxies>", 1)
+	if got != want {
+		t.Fatalf("unexpected edit outside proxy block or different insertion point: %q", got)
 	}
 	if strings.Count(got, "<id>wscompute-http</id>") != 1 || strings.Count(got, "<id>wscompute-https</id>") != 1 {
 		t.Fatalf("proxy was duplicated: %q", got)
 	}
 }
 
-func TestMergeMavenProxySettingsReplacesStaleProxy(t *testing.T) {
+func TestMergeMavenProxySettingsRetainsUnmanagedInactiveProxy(t *testing.T) {
 	existing := "<settings><proxies><proxy><id>vm-agent</id><active>false</active><host>old</host><port>8080</port></proxy></proxies></settings>"
 	got, err := MergeMavenProxySettings(existing)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got, "8080") || strings.Contains(got, "<active>false</active>") ||
-		!strings.Contains(got, "<id>wscompute-http</id>") || !strings.Contains(got, "<id>wscompute-https</id>") ||
-		!strings.Contains(got, "127.0.0.1") {
-		t.Fatalf("stale proxy survived: %q", got)
+	if want := strings.Replace(existing, "</proxies>", MavenProxyXML("")+"</proxies>", 1); got != want {
+		t.Fatalf("inactive user proxy should survive: %q", got)
+	}
+}
+
+func TestMergeMavenProxySettingsReplacesManagedProxyOnly(t *testing.T) {
+	existing := "<settings><proxies><proxy><id>wscompute-http</id><host>old</host></proxy><!--keep--></proxies></settings>"
+	want := "<settings><proxies><proxy><id>wscompute-http</id><active>true</active><protocol>http</protocol><host>127.0.0.1</host><port>3128</port><nonProxyHosts>localhost|127.*|[::1]</nonProxyHosts></proxy><!--keep-->" +
+		"<proxy><id>wscompute-https</id><active>true</active><protocol>https</protocol><host>127.0.0.1</host><port>3128</port><nonProxyHosts>localhost|127.*|[::1]</nonProxyHosts></proxy>\n</proxies></settings>"
+	got, replaced, err := mergeMaven([]byte(existing))
+	if err != nil || !replaced || string(got) != want {
+		t.Fatalf("first edit %q replaced=%t, %v", got, replaced, err)
+	}
+	got, replaced, err = mergeMaven(got)
+	if err != nil || replaced || string(got) != want {
+		t.Fatalf("second edit %q replaced=%t, %v", got, replaced, err)
 	}
 }
 

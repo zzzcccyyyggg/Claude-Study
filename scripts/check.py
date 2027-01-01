@@ -8,12 +8,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = "cmd gate internal mux pcagent proto station vmagent vmproto workspace wxbridge orca xfer".split()
-PORTABLE = ("compute-gate", "station", "vm-agent")
+PACKAGES = "cmd gate internal mux pcagent policy proto station vmagent vmproto workspace wxbridge orca xfer".split()
+PORTABLE = ("compute-gate", "compute-gate-live", "compute-station", "compute-station-live",
+            "pc", "station", "vm-agent", "workspace-ctl", "workspace-proxy", "wxbridge")
 TARGETS = {
     ("windows", "amd64"): PORTABLE,
-    ("linux", "amd64"): (*PORTABLE, "pc-agent", "pc"),
-    ("linux", "arm64"): (*PORTABLE, "pc-agent", "pc"),
+    ("linux", "amd64"): (*PORTABLE, "pc-agent"),
+    ("linux", "arm64"): (*PORTABLE, "pc-agent"),
 }
 
 
@@ -41,8 +42,10 @@ def main():
     if pending:
         raise SystemExit("Run gofmt on these files\n" + os.fsdecode(pending))
     run(sys.executable, "-B", "scripts/orca_tool_test.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_source_compare.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_source_compare.py")
     run("go", "test", "-count=1", "./...")
-    run("go", "vet", "./...", "./scripts/testdata/orca")
+    run("go", "vet", "./...", "./scripts/testdata/orca", "./wxbridge/testdata/source_compare")
     if not args.quick:
         with tempfile.TemporaryDirectory(prefix="wscompute-build-") as tmp:
             for (system, arch), names in TARGETS.items():
@@ -50,6 +53,9 @@ def main():
                 output.mkdir()
                 run("go", "build", "-o", str(output), *(f"./cmd/{n}" for n in names),
                     GOOS=system, GOARCH=arch)
+                suffix = ".exe" if system == "windows" else ""
+                if {p.name for p in output.iterdir() if p.is_file() and p.stat().st_size} != {n + suffix for n in names}:
+                    raise SystemExit(f"Incomplete build for {system}/{arch}")
     print("Checks passed.")
 
 

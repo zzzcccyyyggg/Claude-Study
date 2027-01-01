@@ -10,6 +10,10 @@ import (
 
 var envName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
+// ValidEnvironmentName checks the name alone. Reserved names can be read
+// from the guest environment, but they cannot be assigned in ExecStart.
+func ValidEnvironmentName(name string) bool { return envName.MatchString(name) }
+
 func noNUL(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 func reservedEnv(s string) bool {
 	switch s {
@@ -48,7 +52,7 @@ func (q ExecStart) Validate() error {
 	seen := map[string]bool{}
 	for _, item := range q.Env {
 		k, v, ok := strings.Cut(item, "=")
-		if !ok || !envName.MatchString(k) || reservedEnv(k) || seen[k] {
+		if !ok || !ValidEnvironmentName(k) || reservedEnv(k) || seen[k] {
 			return bad(fmt.Sprintf("env %q", k))
 		}
 		if len(v) > 32<<10 || !noNUL(v) {

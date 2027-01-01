@@ -217,6 +217,78 @@ func TestMessageIngressRetry(t *testing.T) {
 	}
 }
 
+func TestMissingCopyRetriesOnSameBubble(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		ev                         Event
+		next, action, reason, body string
+		wait                       int
+	}{
+		{"private", direct(""), "@codex 核对附件", "forward", "", "核对附件", 1000},
+		{"private-media", retryBubble("a"), "@codex 核对附件", "forward", "", "核对附件", 1500},
+		{"private-empty", direct(""), "", "reply", "pending", "", 1000},
+		{"private-media-empty", retryBubble("a"), "", "reply", "not-fetched", "", 1500},
+		{"private-conflict", direct(""), "另一个气泡的正文", "retry", "", "", 1000},
+		{"group", room(""), "@助手 核对附件", "forward", "", "张三：核对附件", 1000},
+		{"group-media", Event{Title: "项目组(3)", Side: "L", Sender: "张三", Media: true}, "@助手 核对附件", "forward", "", "张三：核对附件", 1000},
+		{"group-media-empty", Event{Title: "项目组(3)", Side: "L", Sender: "张三", Media: true}, "", "drop", "group-media", "", 1000},
+		{"group-empty", room(""), "", "reply", "pending", "", 1000},
+		{"group-unknown", Event{Title: "项目组(3)", Side: "L", Sender: "陌生人"}, "@助手 核对附件", "drop", "unknown-peer", "", 0},
+		{"own", Event{Title: "主控", Side: "R"}, "@codex 核对附件", "drop", "own", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := testBridge(t)
+			s := &syntheticIntake{now: epoch}
+			b.SetIntake(s)
+			e := tc.ev
+			e.ID, e.OCR, e.RetryCopy = "a", "@codex 核对附件", &tc.next
+			if e.Sender != "" {
+				e.OCR = "@助手 核对附件"
+			}
+			got := b.HandleSelected(epoch, e)
+			if got.Action != tc.action || got.Reason != tc.reason || got.Body != tc.body ||
+				s.now.Sub(epoch) != time.Duration(tc.wait)*time.Millisecond || len(s.put) != 0 {
+				t.Fatal(got, s.now.Sub(epoch), len(s.put))
+			}
+			if tc.action == "forward" {
+				if got.Agent != "codex" || b.HandleSelected(s.now, e).Reason != "duplicate" {
+					t.Fatal("misrouted or repeated", got)
+				}
+			}
+			if tc.reason == "pending" && got.ReplyTo != "主控" {
+				t.Fatal("confirmation went to the wrong chat", got)
+			}
+			if tc.action == "retry" {
+				e.RetryCopy, e.Copied, e.Retried = nil, e.OCR, true
+				if r := b.HandleSelected(s.now, e); r.Action != "forward" || r.Body != "核对附件" {
+					t.Fatal("copy conflict consumed the message", r)
+				}
+			}
+		})
+	}
+}
+
+func TestMissingCopyCannotBypassPauseOrReadiness(t *testing.T) {
+	b := testBridge(t)
+	s := &syntheticIntake{now: epoch}
+	b.SetIntake(s)
+	copy := "/继续"
+	e := Event{Title: "主控", Side: "L", OCR: "不应处理", RetryCopy: &copy}
+	b.SetMode("manual", 1)
+	if got := b.HandleSelected(epoch, e); got.Reason != "paused" || b.Mode() != "manual" || !s.now.Equal(epoch) {
+		t.Fatal(got)
+	}
+	b.SetMode("auto", 2)
+	b.SetReady(false)
+	if got := b.HandleSelected(epoch, e); got.Reason != "not-ready" || !s.now.Equal(epoch) {
+		t.Fatal(got)
+	}
+	e.OCR = ""
+	if e.ValidTextEvidence() {
+		t.Fatal("accepted a retry with no bubble")
+	}
+}
+
 func TestMessageGateLostFrame(t *testing.T) {
 	b := testBridge(t)
 	b.ObserveSelected(epoch, "项目组（3）", []Event{room("旧内容")}, true)

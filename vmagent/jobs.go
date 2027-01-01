@@ -120,6 +120,10 @@ func timeoutFor(q vmproto.ExecStart) time.Duration {
 	return time.Duration(q.TimeoutSec) * time.Second
 }
 func (j *LocalJobs) execStart(q vmproto.ExecStart) (proto.ActiveJob, error) {
+	return j.execStartForSetup(q, vmproto.Setup{})
+}
+
+func (j *LocalJobs) execStartForSetup(q vmproto.ExecStart, setup vmproto.Setup) (proto.ActiveJob, error) {
 	empty := proto.ActiveJob{}
 	if err := q.Validate(); err != nil {
 		return empty, &vmproto.Error{Code: "bad_request", Msg: err.Error()}
@@ -148,7 +152,7 @@ func (j *LocalJobs) execStart(q vmproto.ExecStart) (proto.ActiveJob, error) {
 	if err != nil {
 		return empty, err
 	}
-	input, err := j.store.workerInput(q)
+	input, err := j.store.workerInput(q, setup)
 	if err != nil {
 		return empty, err
 	}
@@ -166,7 +170,11 @@ func (j *LocalJobs) execStart(q vmproto.ExecStart) (proto.ActiveJob, error) {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
 	cmd := exec.CommandContext(ctx, executable, "-offline-worker", input.mode)
-	cmd.Env, err = BuildOfflineEnvironment(q)
+	// Request assignments can be rendered by a query. Never pass them to
+	// the worker process, even when the request names a loader variable.
+	worker := q
+	worker.Env = nil
+	cmd.Env, err = BuildOfflineEnvironment(worker)
 	if err != nil {
 		cancel()
 		j.history.discard(q.ID)

@@ -1,35 +1,34 @@
-# vm-agent 执行环境边界
+# vm-agent 的执行环境和只读查询
 
-当前 `vmagent.LocalJobs` 是离线复原入口。它启动固定的 `-offline-worker` 子进程，不继承当前桌面进程的环境，也不启用真实代理、包管理器或网络访问。
+[返回首页](../README.md) · [环境生成器](../vmagent/environment.go) · [客机查询](../vmagent/guest_environment.go) · [配置文件复测](VM-TOOL-PROXIES.md) · [APT 策略](VM-AGENT-APT.md)
 
-## 对照证据
+`pc exec -- printenv TZ LANG LANGUAGE` 可以通过网关和站端查询当前客机的区域配置。`pc exec -- env` 返回完整的客机环境预览。两条命令只处理复原的变量，不会运行系统的 `env` 或 `printenv`，也不会从电脑读取同名变量。
 
-IDA 阅读记录中，原始 `vm-agent-linux-amd64` 的 `Agent.execStart` 调用了 `Agent.environ`，启动路径中还出现了固定的 `PATH`、`HOME`、`LANG` 和 `GOMAXPROCS` 字段。二进制中同时出现了 `HTTP_PROXY=http://127.0.0.1:3128`、`http_proxy`、`no_proxy=localhost,127.0.0.1,::1` 等 guest loopback 代理配置。它们属于原始 live guest 的运行时环境，不能直接写入默认离线进程。
+## 客机逻辑
 
-复核材料的 SHA-256 如下。
+1. `BuildRecoveredEnvironment` 先填入 `HOME=/home/dev`、`USER=dev`、`LOGNAME=dev`、`SHELL=/bin/bash`、`TERM=dumb`，以及时区、语言、路径、HTTP 代理、`NO_PROXY` 和 `JAVA_TOOL_OPTIONS`。时区和语言取最近一次有效的 `setup`。无区域时默认为 `America/Los_Angeles` 与 `C.UTF-8`。
+2. 原版按字节排序 `/opt/tools/*/bin` 的匹配项，最后追加 `/usr/local/bin:/usr/bin:/bin`。显式的 `RecoveredToolPath` 会展开给定的绝对路径模式。离线查询只按当前站已校验的工具安装记录构造逻辑路径，不读取宿主 `/opt`。
+3. 原生 `exec.start` 在填好默认值后应用通过 `vmproto.ExecStart.Validate` 的请求赋值。普通键可以覆盖默认值。重复键、非法键名、超长值和 NUL 字节均被拒绝。保留键包括 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY`、四者的小写形式以及 `JAVA_TOOL_OPTIONS`。
+4. 仅在没有 `LANGUAGE` 这个键时，按 `LC_ALL`、`LC_MESSAGES`、`LANG` 找第一个非空值。以大写 C 开头即停止且不生成偏好。`zh_CN.UTF-8` 生成 `zh_CN:zh`，显式 `LANGUAGE=` 保留空值。
+5. 排序对象是完整的 `KEY=VALUE` 字符串，例如 `A0=1` 排在 `A=1` 前。指定变量名时按请求顺序输出，保留重复项，空值占一行。缺少任一键时仍输出其他已找到的值，任务退出码为 1。
+
+## 进程和权限边界
+
+直接 `pc exec` 仍不允许注入环境或指定项目目录。`env` 不接受参数，`printenv` 最多接收 64 个规范变量名，两者都不能启动其他命令。查询输出超过 512 KiB 会在启动固定工作进程前拒绝。原生请求中的环境赋值仅在合成查询结果中使用。
+
+`LocalJobs` 使用当前程序的固定 `-offline-worker` 入口。工作进程只收到经 `BuildOfflineEnvironment` 生成的基础环境和标准输入中的结果。客机代理、请求赋值和宿主环境都不传入该进程。客机配置文件只在专用回放根下合并，既不修改主机代理，也不创建转发连接。
+
+## 证据和复跑
 
 | 材料 | SHA-256 |
 | --- | --- |
-| `vm-agent-linux-amd64.elf` | `0030d25611c6e98ace983f7324b072bd8faa6b7b6e5467ed4907662eb4f64ea4` |
+| `vm-agent-installed.elf`，本轮执行环境与工具配置的对照样本 | `187ec6eb33b6f85371c5b75d4effefee4e0ea1a1beda59c2091c8b84f25485f0` |
+| `vm-agent-linux-amd64.elf`，早期调用图样本 | `0030d25611c6e98ace983f7324b072bd8faa6b7b6e5467ed4907662eb4f64ea4` |
 | `vm-agent-linux-amd64.reading.json` | `23b851c65841e1234b3d1fed890cd11a3ead1fa4a706ee8a29ac193ac350a75e` |
 
-## 当前接线
-
-`vmagent.BuildOfflineEnvironment` 以固定的 `HOME=/home/dev`、`LANG=C.UTF-8`、`GOMAXPROCS=1` 和系统工具 `PATH` 为基线，再合并经过 `vmproto.ExecStart.Validate` 检查的请求环境。结果按变量名排序，方便回执和测试复核。
-
-根据 `Agent.environ` 的静态调用证据，源码还提供了显式的 `vmagent.BuildRecoveredEnvironment` 适配器。它恢复了 live guest 中确认过的 `USER=dev`、`LOGNAME=dev`、`SHELL=/bin/bash`、`TERM=dumb`、`TZ`、四种 HTTP 代理变量、两种 `NO_PROXY` 变量和完整的 `JAVA_TOOL_OPTIONS`。当 `LANGUAGE` 没有显式提供时，它按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序调用原版语言回退逻辑。原版还会对 `/opt/tools/*/bin` 做 glob 并排序，然后追加 `/usr/local/bin`、`/usr/bin`、`/bin`。`vmagent.RecoveredToolPath` 和 `RecoveredEnvironmentOptions.ToolGlob` 已恢复这一规则，调用方仍可用 `Path` 显式覆盖。这个适配器不继承宿主环境，也不启动进程。默认离线入口仍然使用 `BuildOfflineEnvironment`。
-
-以下变量仍被固定拒绝。
-
-- `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和小写变体
-- `NO_PROXY` 和小写变体
-- `JAVA_TOOL_OPTIONS`
-- 重复变量名、非法变量名、NUL 字节和超长值
-
-默认入口不会把原始 guest 的 loopback 代理地址注入离线任务。需要复现 live guest 时才调用 `BuildRecoveredEnvironment`，并且仍需在一次性 guest 中由原版 `StartProxy`、`proxyRequest` 和 `streamTCP` 接线完成，再单独验证访问范围、空闲回收和撤销行为。本次改动只恢复执行环境合并边界，没有发起连接。
-
-## 复测
-
 ```sh
-go test ./vmagent -run 'TestBuildOfflineEnvironment|TestWorkerLifecycle'
+go test -count=1 ./vmagent ./station -run 'Environment|LocalCheck|WorkerLifecycle'
+python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 ```
+
+[五进程测试](PC-AGENT-LAB.md)在网关重启前后分别查一次环境，核对时区、语言、代理、独立任务编号及回放目录的文件。这里运行的是重建程序。原版二进制的动态对照范围限于[独立工具配置命令](VM-TOOL-PROXIES.md)。

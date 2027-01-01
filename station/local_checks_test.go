@@ -14,6 +14,7 @@ func TestLocalCheckAdmission(t *testing.T) {
 		{Project: project, Argv: []string{"pwd"}},
 		{Argv: []string{"pwd"}}, {Argv: []string{"true"}}, {Argv: []string{"false"}},
 		{Argv: []string{"sleep", "0"}}, {Argv: []string{"sleep", "30"}, TimeoutSec: 28800},
+		{Argv: []string{"env"}}, {Argv: []string{"printenv"}}, {Argv: []string{"printenv", "LANG", "HTTP_PROXY"}},
 		{Argv: []string{"echo"}}, {Argv: []string{"echo", "甲", "乙"}},
 		{Argv: []string{"echo", strings.Repeat("A", 4096)}},
 		{Argv: append([]string{"echo"}, slices.Repeat([]string{"a"}, 64)...)},
@@ -27,6 +28,7 @@ func TestLocalCheckAdmission(t *testing.T) {
 		}
 	}
 	for _, argv := range [][]string{
+		{"env", "true"}, {"env", "MODE=demo"}, {"printenv", "-0"}, {"printenv", "bad-key"}, {"printenv", "1"},
 		nil, {}, {"unknown"}, {"true", "extra"}, {"false", "extra"}, {"pwd", "extra"},
 		{"sha256sum", "sample.txt"}, {"wc", "-c", "sample.txt"},
 		{"sleep"}, {"sleep", "+1"}, {"sleep", "-0"}, {"sleep", "31"}, {"sleep", "１"}, {"sleep", "0.1"},
@@ -38,7 +40,7 @@ func TestLocalCheckAdmission(t *testing.T) {
 		}
 	}
 	for _, argv := range [][]string{
-		{"unknown"}, {"true"}, {"false"}, {"echo", "text"}, {"sleep", "0"}, {"pwd", "file"},
+		{"env"}, {"printenv", "PATH"}, {"unknown"}, {"true"}, {"false"}, {"echo", "text"}, {"sleep", "0"}, {"pwd", "file"},
 		{"sha256sum"}, {"sha256sum", "a", "b"}, {"wc", "file"}, {"wc", "-l", "file"}, {"wc", "-c", "a", "b"},
 	} {
 		if ValidLocalCheck(NativeCommand{Project: project, Argv: argv}) {

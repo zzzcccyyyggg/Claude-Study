@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"wscompute/station"
 	"wscompute/vmproto"
 )
 
@@ -22,8 +23,11 @@ func OfflineWorker(mode string, in io.Reader, out io.Writer) int {
 		return 0
 	case "failure":
 		return 1
-	case "text":
+	case "text", "text-missing":
 		_, err = io.Copy(out, io.LimitReader(in, 512<<10))
+		if err == nil && mode == "text-missing" {
+			return 1
+		}
 	case "pause":
 		b, e := io.ReadAll(io.LimitReader(in, 8))
 		n, e2 := strconv.Atoi(string(b))
@@ -71,8 +75,11 @@ func (p workerInput) close() {
 	}
 }
 
-func (d *DiskProjects) workerInput(q vmproto.ExecStart) (workerInput, error) {
-	deny := &vmproto.Error{Code: "unsupported", Msg: "离线验收仅支持固定的文件校验、计数及生命周期测试"}
+func (d *DiskProjects) workerInput(q vmproto.ExecStart, setup vmproto.Setup) (workerInput, error) {
+	deny := &vmproto.Error{Code: "unsupported", Msg: "离线验收仅支持固定的环境查询、文件校验、计数及生命周期测试"}
+	if station.EnvironmentQuery(q.Argv) && (q.Dir == "" || q.Dir == recoveredDefaultHome) {
+		return d.environmentInput(q, setup)
+	}
 	if len(q.Env) != 0 {
 		return workerInput{}, deny
 	}

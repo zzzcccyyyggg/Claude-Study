@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 
 	"wscompute/workspace"
+	"wscompute/wxbridge"
 )
 
 // Control events are issued by the local operator. The chat path never
@@ -82,13 +85,42 @@ func (z *zoneSession) control(q zoneInput) (row, error) {
 	return row{"action": action, "id": id, "zone": q.Zone, "state": rec.State, "linked": linked, "station_mode": mode}, nil
 }
 
+// Historical queue owners keep their original spelling until this route
+// installs a roster. Compare the old and new grants under their respective
+// rules so that a pending request never changes its sender on upgrade.
+func (z *zoneSession) chatRoutes() workspace.ChatRoutes {
+	return z.manager.ChatRoutes(z.legacyV34 || z.literalNames)
+}
+
+func (z *zoneSession) controlReader() wxbridge.ControlReader {
+	return wxbridge.ControlReader{LiteralGroupNames: z.legacyV34}
+}
+
+// Inspect the installed roster, including only enabled groups. An old
+// literal nickname is changed only by an explicit roster installation.
+func (z *zoneSession) needsGroupUpgrade() bool {
+	if !z.literalNames || z.legacyV34 {
+		return false
+	}
+	var installed workspace.Record
+	if json.Unmarshal([]byte(z.roster), &installed) != nil {
+		return true
+	}
+	return !reflect.DeepEqual(installed.Groups, z.manager.ChatRoutes(false).Project(installed).Groups)
+}
+
 func (z *zoneSession) reloadRoster(raw []byte) error {
 	if z.legacyMode {
-		return z.wechat.ReloadControlLegacy(raw)
+		if err := z.wechat.ReloadControlLegacy(raw); err != nil {
+			return err
+		}
+		z.literalNames = true
+		return nil
 	}
-	if err := z.wechat.ReloadControl(raw); err != nil {
+	if err := z.controlReader().Reload(z.wechat, raw); err != nil {
 		return err
 	}
+	z.literalNames = z.legacyV34
 	// All profiles now come from the new roster. A later cold start must
 	// not journal a second recovery for overrides already discarded here.
 	z.modelsChanged = false
@@ -115,11 +147,12 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 	if err := z.manager.SetContactsJSON(z.comm, data); err != nil {
 		return nil, err
 	}
+	previous := z.chatRoutes().Project(prev)
 	raw, err := z.manager.ControlJSON(z.comm)
 	if err == nil {
 		// The bridge watches the rendered control file. Saving an equivalent
 		// payload must not restart it or clear temporary chat preferences.
-		if !z.legacyMode && string(raw) == z.roster {
+		if !z.legacyMode && string(raw) == z.roster && !z.needsGroupUpgrade() {
 			z.rosterSynced(z.comm)
 			return row{"action": "roster", "contacts": len(prev.Contacts), "groups": len(prev.Groups), "discarded": 0, "removed_files": 0}, nil
 		}
@@ -135,7 +168,7 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 		z.wechat.SetConnection(x.active)
 	}
 	next, _ := z.manager.Get(z.comm)
-	grants := next
+	grants := z.chatRoutes().Project(next)
 	if _, pending := z.hostContacts[z.comm]; pending {
 		// An operator save can repair the same failed installation write
 		// as the timer. Hidden management entries grant no delivery rights.
@@ -147,8 +180,8 @@ func (z *zoneSession) replaceRoster(data []byte) (row, error) {
 			grants.Groups = nil
 		}
 	}
-	z.revokeProgress(prev, grants)
-	discarded, files := z.discardWithdrawn(prev, grants)
+	z.revokeProgress(previous, grants)
+	discarded, files := z.discardWithdrawn(previous, grants)
 	z.rosterSynced(z.comm)
 	return row{"action": "roster", "contacts": len(next.Contacts), "groups": len(next.Groups), "discarded": discarded, "removed_files": files}, nil
 }

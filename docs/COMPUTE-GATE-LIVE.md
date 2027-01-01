@@ -22,8 +22,10 @@
 
 | 材料 | SHA-256 |
 | --- | --- |
-| 原始 `netns-egress-infra/compute-station/cmd/compute-gate/main.go` | `4292fd93bb3eae80fb5050be911488c6418fb0f59fed2ae96debb2ce6413216` |
-| 本端口 `cmd/compute-gate-live/main.go` | `102842513593a77586cba8f9b5276482b389c153ac1eac2a19545de7ca5865e8` |
+| 原始 `netns-egress-infra/compute-station/cmd/compute-gate/main.go` | `4292fd93bb3eaef80efb5050be911488c6418fb0f59fed2ae96deb2ce6413216` |
+| 本端口 `cmd/compute-gate-live/main.go` | `e7d8694bc7e5c80fc2c46a6b6d33d0ea5c81b6d5d23a4a770e30032e78bec9d2` |
+
+移植版另外增加 Ed25519 公钥格式、站端额度和权限档位校验。两份源码并非逐字节相同。以上哈希均从对应文件重算。
 
 ## 复测
 

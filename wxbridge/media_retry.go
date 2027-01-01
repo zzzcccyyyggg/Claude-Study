@@ -11,12 +11,13 @@ const mediaCopyWaitMS = 1500
 // bound the lifetime of the one unresolved copy to a minute of lab time.
 // The marker contains neither clipboard bytes nor readable OCR.
 type mediaCopyRetry struct {
-	peer  *route
-	id    string
-	index int
-	ocr   [sha256.Size]byte
-	since time.Time
-	tail  []mediaArrival
+	peer    *route
+	id      string
+	index   int
+	ocr     [sha256.Size]byte
+	since   time.Time
+	arrived time.Time
+	tail    []mediaArrival
 }
 
 // Only visible, uncommitted rows can inherit a caption timestamp. Copy
@@ -102,7 +103,7 @@ func (m *mediaCopyRetry) matches(p *route, e Event, index int, now time.Time) bo
 // copyMedia runs only for an active private conversation. A file snapshot
 // (including a damaged file or a download error) is already a copy result.
 // A missing copy and a failed download have different retry policies.
-func (b *Bridge) copyMedia(at time.Time, p *route, e Event, r Result, index int, previous *mediaCopyRetry) (Result, bool) {
+func (b *Bridge) copyMedia(at, captionAt time.Time, p *route, e Event, r Result, index int, previous *mediaCopyRetry) (Result, bool) {
 	if previous == nil && !e.Media {
 		return r, false
 	}
@@ -125,18 +126,31 @@ func (b *Bridge) copyMedia(at time.Time, p *route, e Event, r Result, index int,
 				now = sampled
 			}
 		}
-		if !e.Retried {
+		if !e.Retried && e.RetryCopy == nil {
 			b.mediaRetry = &mediaCopyRetry{peer: p, id: e.ID, index: index,
-				ocr: sha256.Sum256([]byte(e.OCR)), since: now}
+				ocr: sha256.Sum256([]byte(e.OCR)), since: now, arrived: captionAt}
 			r.Action, r.Reason = "retry", "media-copy"
 			r.Inbound = &Receipt{Copies: 1, CopyWaitMS: wait}
 			return r, true
 		}
 	}
 	// A second observation can be supplied together with the first miss
-	// (Retried) or as the next matching event. Never interpret image OCR.
+	// (Retried) or as the next matching event. The copied type wins over
+	// the visual media guess. Never send image OCR on a missing copy.
+	if e.Copied == "" && e.RetryCopy != nil {
+		e.Copied, e.RetryCopy = *e.RetryCopy, nil
+	}
 	if e.hasFile() {
 		r = b.receiveFile(now, p, r, e)
+	} else if e.Copied != "" && !b.legacyCopyEvidence {
+		// A delayed text copy may itself be the first caption of an
+		// earlier attachment. Only inherit its original arrival time for
+		// the ordinary caption window, never for commands or confirmations.
+		if second && !b.legacyMediaArrival && (b.intake == nil || b.intake.Configured()) &&
+			previous.arrived.Before(captionAt) && now.Sub(previous.arrived) < time.Minute {
+			captionAt = previous.arrived
+		}
+		r = b.processText(now, captionAt, p, e, r)
 	} else {
 		r.Reason = "not-fetched"
 		r = r.reply(p.name, "这个图片或文件没取到，没有转过去，请重发")

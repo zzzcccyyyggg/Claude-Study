@@ -18,6 +18,7 @@ func (z *zoneSession) bindIntake() {
 	// Bind per operation so upgraded sessions use the live copy policy.
 	z.wechat.SetLegacyMediaRetry(z.legacyV25)
 	z.wechat.SetLegacyMediaArrival(z.legacyV26)
+	z.wechat.SetLegacyCopyEvidence(z.legacyV34)
 	if z.legacyInbound {
 		z.wechat.SetIntake(nil)
 		return
@@ -153,6 +154,37 @@ func (q zoneInput) carriesFile() bool {
 	if panel != nil {
 		for _, v := range panel.Evidence {
 			if v.Fetch != nil && len(v.Fetch.Data) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Through v34 retry_copy could only resolve a conflict with a nonempty
+// first copy. Reject a newly supplied second observation under an old
+// revision even if its bubble would be ignored during screen alignment.
+func (q zoneInput) retriesMissingCopy() bool {
+	if e := q.Message; e != nil && e.RetryCopy != nil && e.Copied == "" {
+		return true
+	}
+	panel, tick := q.Panel, q.Tick
+	if i := q.Interrupted; i != nil {
+		panel, tick = i.Panel, i.Tick
+	}
+	if tick != nil {
+		panel = tick.Panel
+		if screen := tick.Screen; screen != nil {
+			for _, e := range screen.Rows {
+				if e.RetryCopy != nil && e.Copied == "" {
+					return true
+				}
+			}
+		}
+	}
+	if panel != nil {
+		for _, e := range panel.Evidence {
+			if e.RetryCopy != nil && e.Copied == "" {
 				return true
 			}
 		}

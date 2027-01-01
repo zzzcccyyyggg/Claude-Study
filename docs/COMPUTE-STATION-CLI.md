@@ -14,7 +14,31 @@ compute-station mcp-check <server> <tool>
 compute-station pair --dry-run --pair-file <absolute-pair-file>
 ```
 
-状态目录默认使用系统缓存目录下的 `compute-station`，也可以通过 `COMPUTE_STATION_STATE_DIR` 指定绝对路径。`pause`、`resume` 和 `stop` 会原子替换 `control.json`，并把固定动作和 UTC 时间追加到 `audit-human.jsonl`。路径祖先含符号链接时拒绝操作。`resume` 只清除暂停标记，保留原版 `stop` 状态。
+状态目录默认使用系统缓存目录下的 `compute-station`。离线入口要求 `COMPUTE_STATION_STATE_DIR` 为规范的绝对路径，并检查状态目录及其祖先中的符号链接。原版会先对指定路径调用 `filepath.Abs`。Windows 上两个入口都能替换已有控制文件，离线入口还会同步临时文件并请求 `MOVEFILE_WRITE_THROUGH`。复测请使用下方的临时目录脚本，避免影响正在运行的工作站。
+
+### 本地控制和审计
+
+原版 `cmd/compute-station/main.go` 中的 `loadControl`、`controlAction` 和 `humanAudit` 定义了以下行为。文件不存在时两个标记均为 `false`。
+
+| 命令 | `paused` | `stopped` |
+| --- | --- | --- |
+| `pause` | 设为 `true` | 保留 |
+| `resume` | 设为 `false` | 保留 |
+| `stop` | 保留 | 设为 `true` |
+
+例如，依次执行 `pause`、`stop`、`resume` 后，`control.json` 最终只有一行 `{"paused":false,"stopped":true}`，末尾为 LF。重复执行同一动作时，标记不变，每次仍会替换状态文件并追加一行审计。成功退出码为 0，无控制台输出。下面是 `audit-human.jsonl` 的示例，时间精确到 UTC 秒，同一秒可以有多条记录。
+
+```jsonl
+{"action":"pause","at":"2026-01-01T00:00:00Z"}
+{"action":"stop","at":"2026-01-01T00:00:00Z"}
+{"action":"resume","at":"2026-01-01T00:00:01Z"}
+```
+
+读取 `control.json` 时使用 Go 的 `json.Unmarshal`。额外字段被忽略，下一次保存只写两个布尔字段。空文件、多段 JSON 或布尔字段类型错误会在写入前失败，原文件保持不变，也不会追加审计。离线入口用固定的 `invalid control state` 提示替代底层解析错误。审计在状态替换后写入，审计失败会返回退出码 1，已经写入的控制动作仍然生效。修复审计目录后可以重试。
+
+在仓库根目录运行 `python -B scripts/compute_station_control_compare.py` 即可用两套入口复测。脚本只传入三个本地动作，为每个场景单独设置临时状态目录。原版源码覆盖范围和带源码的复测命令见[电脑端源码核查](COMPUTE-STATION-LIVE.md#源码覆盖与复测)。
+
+### 授权和离线配对材料
 
 `mcp-init` 创建权限为 0700 的 `mcp-auth` 目录。`mcp-check` 读取同一状态目录下的 `mcp-policy.json`，仅允许列出的服务器和工具，并拒绝 token、credential、secret 的导出或读取类工具。它不会读取或输出任何 token。
 

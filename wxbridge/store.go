@@ -130,6 +130,11 @@ func (s *Store) write(name, kind string, raw []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.writeLocked(name, kind, raw)
+}
+
+// The caller holds mu and has already validated the key and payload size.
+func (s *Store) writeLocked(name, kind string, raw []byte) error {
 	manifest, err := s.inspect(false)
 	if err != nil {
 		return err

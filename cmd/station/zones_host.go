@@ -37,7 +37,7 @@ func (z *zoneSession) routeWithControl(id string, c workspace.Record) (*zoneRout
 	if err != nil {
 		return nil, err
 	}
-	w, err := wxbridge.NewFromControl(raw)
+	w, err := z.controlReader().New(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +47,9 @@ func (z *zoneSession) routeWithControl(id string, c workspace.Record) (*zoneRout
 	}
 	mode, _, _ := z.manager.StationInventory(c.Target)
 	r := &zoneRoute{
-		allocation: z.serial,
-		comm:       id, work: c.Target, wechat: w, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}, stationMode: mode,
+		literalNames: z.legacyV34,
+		allocation:   z.serial,
+		comm:         id, work: c.Target, wechat: w, roster: string(raw), slots: map[int]*localSlot{}, turns: map[string]*zoneTurn{}, stationMode: mode,
 		outbound: wxbridge.NewOutbound(true), queue: orca.NewForAllocation(func() time.Time { return z.now }, z.serial),
 	}
 	if z.legacyClock {

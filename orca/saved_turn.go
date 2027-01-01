@@ -22,6 +22,19 @@ func (t *Turn) SavedScreen() (SavedScreen, bool) {
 	return SavedScreen{t.handle, append([]string{}, t.baseline...), t.receipt.Text}, true
 }
 
+// ScreenInput projects the accepted text for a simulated terminal read.
+// A restored prompt is already in the saved terminal's input dialect.
+// Reapplying the current transformation could change an old raw echo.
+func (t *Turn) ScreenInput(p Receipt, n Transition) (Receipt, string, error) {
+	if t == nil || t.submitted.IsZero() || t.binding == nil || t.handle == "" || t.binding.handle != t.handle ||
+		n.Handle != t.handle || n.Next != t.phase || n.Next != "wait" && n.Next != "probe" && n.Next != "after" ||
+		p.ID != t.receipt.ID || p.Session != t.receipt.Session || p.route() != t.receipt.route() {
+		return Receipt{}, "", ErrConflict
+	}
+	p.Text = t.receipt.Text
+	return p, promptAnchor(p.Text), nil
+}
+
 // RestoreAccepted reconstructs an already confirmed local observation.
 // It never asks the backend to launch a terminal or send an instruction.
 // Only a fresh queue head can acquire a previously unused binding.
@@ -47,7 +60,14 @@ func (b *Backend) RestoreAccepted(q *Bridge, fixture *Fixture, id string, turn *
 		return ErrNotReady
 	}
 	r := q.data.Queue[i].Receipt
-	if r.Text != before.Text && cliMessage(r.Agent, r.Text) != before.Text || b.bindings[r.Session] != nil {
+	engine := r.Agent
+	if turn.engine != "" && !b.legacySubmittedText {
+		if !validChatEngine(r, turn.engine) {
+			return ErrConflict
+		}
+		engine = turn.engine
+	}
+	if r.Text != before.Text && cliMessage(engine, r.Text) != before.Text || b.bindings[r.Session] != nil {
 		return ErrConflict
 	}
 	for session, pane := range fixture.panes {
@@ -76,7 +96,10 @@ func (b *Backend) RestoreAccepted(q *Bridge, fixture *Fixture, id string, turn *
 	fixture.panes[r.Session] = fixturePane{owner: r.route(), current: before.Handle}
 	binding := &terminalBinding{handle: before.Handle, mode: "own", owned: map[string]bool{before.Handle: true}}
 	b.bindings[r.Session] = binding
-	*turn = Turn{receipt: r, binding: binding, mode: "own", phase: "wait", handle: before.Handle, baseline: slices.Clone(before.Lines), submitted: sent}
+	if !b.legacySubmittedText {
+		r.Text = before.Text
+	}
+	*turn = Turn{receipt: r, engine: turn.engine, binding: binding, mode: "own", phase: "wait", handle: before.Handle, baseline: slices.Clone(before.Lines), submitted: sent}
 	q.data.Queue[i].Phase = "sent"
 	q.data.Queue[i].Sent = sent
 	return nil

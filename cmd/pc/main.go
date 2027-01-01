@@ -112,23 +112,22 @@ func socketPath() string {
 
 func parseStationSelector(args []string) ([]string, int, error) {
 	if len(args) > 0 && args[0] == "--站" {
-		if len(args) < 3 {
+		if len(args) < 3 || !validStationNumber(args[1]) {
 			return nil, 0, errors.New("用法：pc --站 编号 命令…（编号 1、2、3）")
 		}
-		slot, err := strconv.Atoi(args[1])
-		if err != nil || slot < 1 || slot > 3 {
-			return nil, 0, errors.New("用法：pc --站 编号 命令…（编号 1、2、3）")
-		}
-		return args[2:], slot, nil
+		return args[2:], int(args[1][0] - '0'), nil
 	}
 	if raw := os.Getenv("PC_STATION"); raw != "" {
-		slot, err := strconv.Atoi(raw)
-		if err != nil || slot < 1 || slot > 3 {
+		if !validStationNumber(raw) {
 			return nil, 0, errors.New("环境变量 PC_STATION 只能是 1、2、3")
 		}
-		return args, slot, nil
+		return args, int(raw[0] - '0'), nil
 	}
 	return args, 0, nil
+}
+
+func validStationNumber(raw string) bool {
+	return raw == "1" || raw == "2" || raw == "3"
 }
 
 // selectedStation reads the last explicit `pc 用 N` choice.  An absent or
@@ -139,11 +138,11 @@ func selectedStation() int {
 	if err != nil {
 		return 1
 	}
-	slot, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || slot < 1 || slot > 3 {
+	raw := strings.TrimSpace(string(b))
+	if !validStationNumber(raw) {
 		return 1
 	}
-	return slot
+	return int(raw[0] - '0')
 }
 
 // stationSocketPath maps the selected slot onto the gate naming convention.
@@ -165,42 +164,6 @@ func stationSocketPath(base string, slot int) string {
 		return base
 	}
 	return dir + "gate-" + strconv.Itoa(slot) + ".sock"
-}
-
-func statusText(s proto.PcStatus) string {
-	if !s.Online {
-		return "本地算力站不在线"
-	}
-	lines := []string{"本地算力站：在线"}
-	if s.Paused {
-		lines[0] += "（已暂停）"
-	}
-	if s.Version != "" {
-		lines = append(lines, "  版本："+s.Version)
-	}
-	for _, item := range []struct {
-		name string
-		on   bool
-	}{{"固定任务", contains(s.Effective, "task")}, {"受控程序", contains(s.Effective, "script")}, {"原生运行", contains(s.Effective, "native")}} {
-		state := "没开"
-		if item.on {
-			state = "开着"
-		}
-		lines = append(lines, "  "+item.name+"："+state)
-	}
-	if s.Queue > 0 {
-		lines = append(lines, fmt.Sprintf("  排队的活：%d", s.Queue))
-	}
-	if s.LimitMB > 0 {
-		lines = append(lines, fmt.Sprintf("  文件夹：已用 %d MB，上限 %d MB", s.UsedMB, s.LimitMB))
-	}
-	if s.VMState != "" {
-		lines = append(lines, "  Linux 虚拟机："+s.VMState)
-	}
-	if s.Reason != "" {
-		lines = append(lines, "  说明："+s.Reason)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func contains(a []string, s string) bool {
@@ -356,6 +319,10 @@ func parseGlobalJSON(args []string) ([]string, bool) {
 }
 
 func run(args []string) error {
+	return runWithDial(args, connect)
+}
+
+func runWithDial(args []string, dial func(string) (*client, error)) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
 	args, jsonOut := parseGlobalJSON(args)
@@ -367,26 +334,31 @@ func run(args []string) error {
 	if station != 0 {
 		oneShotStation.Store(int32(station))
 	}
-	if len(args) == 0 {
-		return errors.New("用法：pc [--json] status|站|用|jobs|run|script|exec|wait|cancel|ls|du|mv|rm|put|get|sync|port|toolchain|vm|tasks")
-	}
-	if args[0] == "用" {
-		if len(args) != 2 {
-			return errors.New("用法：pc 用 1")
-		}
-		n, err := strconv.Atoi(args[1])
-		if err != nil {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		if _, err := fmt.Fprintln(os.Stdout, pcHelp); err != nil {
 			return err
 		}
-		return selectStation(n)
+		if len(args) == 0 {
+			return reportedExit(2)
+		}
+		return nil
+	}
+	if args[0] == "用" {
+		if len(args) != 2 || !validStationNumber(args[1]) {
+			return errors.New("用法：pc 用 编号（1、2、3；pc 站 看有哪几台）")
+		}
+		return selectStation(int(args[1][0] - '0'))
 	}
 	if args[0] == "站" {
+		if len(args) != 1 {
+			return errors.New("用法：pc 站 [--json]")
+		}
 		rows, err := stations(socketPath())
 		if err != nil {
 			return err
 		}
 		if jsonOut {
-			return json.NewEncoder(os.Stdout).Encode(rows)
+			return printJSON(rows)
 		}
 		for _, row := range rows {
 			fmt.Printf("%v\t%v\n", row["slot"], row["label"])
@@ -398,7 +370,7 @@ func run(args []string) error {
 			return errors.New("用法：pc tasks")
 		}
 		if jsonOut {
-			return json.NewEncoder(os.Stdout).Encode(fixedTasks)
+			return printJSON(fixedTasks)
 		}
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
@@ -409,35 +381,33 @@ func run(args []string) error {
 	if args[0] == "vm" && args[1] == "connect" {
 		return runVMConnect()
 	}
-	c, err := connect(socketPath())
+	switch args[0] {
+	case "status":
+		if len(args) != 1 {
+			return errors.New("用法：pc status [--json]")
+		}
+	case "jobs":
+		if len(args) != 1 {
+			return errors.New("用法：pc jobs")
+		}
+	case "run", "script", "exec", "wait", "cancel", "ls", "du", "mv", "rm", "put", "get", "sync", "port", "toolchain", "vm":
+	default:
+		return fmt.Errorf("pc：不认识的命令「%s」（pc --help 看有哪些）", pcDisplay(args[0], 40))
+	}
+	c, err := dial(socketPath())
 	if err != nil {
+		var op *net.OpError
+		if args[0] == "status" && errors.As(err, &op) && op.Op == "dial" {
+			return printUnavailableStatus(jsonOut)
+		}
 		return err
 	}
 	defer c.close()
 	switch args[0] {
 	case "status":
-		var out proto.PcStatus
-		if err = c.call("status", struct{}{}, &out); err == nil {
-			if jsonOut {
-				err = json.NewEncoder(os.Stdout).Encode(out)
-			} else {
-				_, err = fmt.Fprintln(os.Stdout, statusText(out))
-			}
-		}
+		return runStatus(c, jsonOut)
 	case "jobs":
-		var out struct {
-			Jobs []proto.ActiveJob `json:"jobs"`
-		}
-		err = c.call("jobs", struct{}{}, &out)
-		if err == nil {
-			if jsonOut {
-				err = json.NewEncoder(os.Stdout).Encode(out.Jobs)
-			} else {
-				for _, j := range out.Jobs {
-					fmt.Printf("%s\t%s\t%s\n", j.ID, j.State, j.Task)
-				}
-			}
-		}
+		return runJobs(c, jsonOut)
 	case "run":
 		err = runFixedJob(c, args[1:], jsonOut)
 	case "script":
@@ -532,7 +502,7 @@ func run(args []string) error {
 		}
 		if err == nil {
 			if jsonOut {
-				err = json.NewEncoder(os.Stdout).Encode(out)
+				err = printJSON(out)
 			} else {
 				fmt.Println(strings.Trim(fmt.Sprint(out.Ports), "[]"))
 			}
@@ -569,7 +539,7 @@ func run(args []string) error {
 			if e != nil {
 				err = e
 			} else if jsonOut {
-				err = json.NewEncoder(os.Stdout).Encode(out)
+				err = printJSON(out)
 			} else if args[1] == "stop" {
 				_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机已关机")
 			} else {
@@ -583,11 +553,21 @@ func run(args []string) error {
 }
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(pcExitCode(err))
-	}
+	os.Exit(reportPCResult(run(os.Args[1:])))
 }
+
+func reportPCResult(err error) int {
+	var reported reportedExit
+	if err != nil && !errors.As(err, &reported) {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return pcExitCode(err)
+}
+
+// reportedExit marks a nonzero status whose output has already been written.
+type reportedExit int
+
+func (e reportedExit) Error() string { return fmt.Sprintf("pc exit %d", e) }
 
 // pcExitCode keeps the original user-facing distinction between malformed
 // invocations, an offline local gate and other failures. The command helpers
@@ -598,9 +578,16 @@ func pcExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
+	var reported reportedExit
+	if errors.As(err, &reported) {
+		return int(reported)
+	}
 	var remote *remoteError
-	if errors.As(err, &remote) && remote.Code == "offline" {
-		return 3
+	if errors.As(err, &remote) {
+		if remote.Code == "offline" {
+			return 3
+		}
+		return 1
 	}
 	message := err.Error()
 	if strings.HasPrefix(message, "本地算力站不在线") || strings.HasPrefix(message, "算力站不在线") {
@@ -610,6 +597,7 @@ func pcExitCode(err error) int {
 	if errors.As(err, &numberError) ||
 		strings.HasPrefix(message, "strconv.") ||
 		strings.HasPrefix(message, "用法") ||
+		strings.HasPrefix(message, "pc：不认识的命令") ||
 		strings.HasPrefix(message, "环境变量 PC_STATION") ||
 		strings.HasPrefix(message, "站号必须") ||
 		strings.HasPrefix(message, "需要端口") ||
