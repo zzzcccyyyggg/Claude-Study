@@ -44,15 +44,9 @@ python -B scripts/three_zones.py --all --json
 
 ### 打包产物
 
-使用同一份 Go 1.26.11 工具链重新生成：
-
-```text
-dist/Claude-Study-source.zip       1640 files
-SHA-256 8832961f0399065fd4644ab190632be38a225b4cc2a0b7bda7d9e0e6398e5c07
-
-dist/Claude-Study-Windows-x64.zip  19 files
-SHA-256 97c8b6454836c3afc42294e3fc978d11c96ba5e176d74ded3fe8a68b8a970486
-```
+使用同一份 Go 1.26.11 工具链重新生成了 1,640 文件的源码包和 19 文件的
+Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
+避免把归档自身的摘要写回归档造成自引用。
 
 ## 运行条件和限制
 
