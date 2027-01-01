@@ -55,6 +55,16 @@ python -B scripts/three_zones.py --all --json
 Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
 避免把归档自身的摘要写回归档造成自引用。
 
+### pc-agent QEMU 现场边界
+
+```text
+python -B scripts/pc_agent_qemu_smoke.py --go <Go-1.26.11>/go.exe
+```
+
+在留存的无网客机中通过：`stream_handshake`、`pid_lock`、`wrong_path_rejected`、
+`cancel_exit`、`non_root_agent` 和 `no_nic` 均为 `true`，guest UID 为 1000，
+QEMU 退出码为 0。该检查仍是留存客机现场，不等于真实部署目录或跨机 SSH 验收。
+
 ## 运行条件和限制
 
 - 本机系统 `PATH` 没有可用的 Go 1.26。复测时显式使用仓库外的 Go 1.26.11
