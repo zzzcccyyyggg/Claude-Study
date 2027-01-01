@@ -207,7 +207,49 @@ func TestGuestToolchainCancellationReleasesGuestLock(t *testing.T) {
 		t.Fatal("toolchain request did not finish after guest close")
 	}
 	text, exit := readAll(t, j, q.ID)
-	if exit.Code == 0 || !strings.Contains(text, "工具包安装失败") {
+	if exit.Code == 0 || !strings.Contains(text, "工具链操作已取消") {
+		t.Fatalf("text=%q exit=%+v", text, exit)
+	}
+}
+
+func TestGuestToolchainCallerCancellationStopsRunner(t *testing.T) {
+	j := testJobs(t)
+	g := j.AttachGuest()
+	defer g.Close()
+	configure(t, g)
+	pins, err := vmproto.Catalog(runtime.GOARCH)
+	if err != nil || len(pins) == 0 {
+		t.Fatal(err)
+	}
+	runner := blockingToolRunner{started: make(chan struct{})}
+	j.SetToolchainRunner(runner)
+	q := vmproto.ToolchainStart{ID: "vm-caller-cancel", ToolchainRequest: vmproto.ToolchainRequest{Op: "add", Tool: pins[0].ID, SHA256: pins[0].SHA256}}
+	m, err := vmproto.NewMsg("toolchain.start", 49, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, e := g.Handle(call, m)
+		done <- e
+	}()
+	select {
+	case <-runner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolchain runner did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolchain request did not finish after caller cancellation")
+	}
+	text, exit := readAll(t, j, q.ID)
+	if exit.Code == 0 || !strings.Contains(text, "工具链操作已取消") {
 		t.Fatalf("text=%q exit=%+v", text, exit)
 	}
 }

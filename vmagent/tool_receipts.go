@@ -189,6 +189,9 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 			return "工具链校验值不匹配", 1
 		}
 		if err := runner.InstallArchive(ctx, r, pins[pinIndex]); err != nil {
+			if ctx.Err() != nil {
+				return "工具链操作已取消", 1
+			}
 			return "工具包安装失败: " + err.Error(), 1
 		}
 		if err := ctx.Err(); err != nil {
@@ -217,6 +220,9 @@ func (j *LocalJobs) toolsWithRunner(ctx context.Context, runner ToolchainRunner,
 			return "离线环境缺少系统包，未安装 " + strings.Join(missing, " "), 1
 		}
 		if err := runner.InstallApt(ctx, missing); err != nil {
+			if ctx.Err() != nil {
+				return "工具链操作已取消", 1
+			}
 			return "系统包安装失败: " + err.Error(), 1
 		}
 		if err := ctx.Err(); err != nil {
