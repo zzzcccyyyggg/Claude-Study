@@ -16,9 +16,9 @@
 | 检查 | 结果 |
 | --- | --- |
 | `go test -count=1 ./gate ./internal/hostinstall ./vmagent` | 通过 |
-| `python -I -B -X utf8 scripts/check.py --quick` | 待本版最终复跑 |
-| `python -B -X utf8 scripts/three_zones.py --all --json` | 待本版最终复跑 |
-| `python scripts/package_windows.py` | 待本版最终复跑 |
+| `python -I -B -X utf8 scripts/check.py --quick` | 通过，含 13 项 Orca 测试、全量 Go 单测和 `go vet` |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 通过，79 组、5,990 次交互、279 个会话 |
+| `python scripts/package_windows.py` | 通过，源码包 SHA-256 为 `369ccf8191ec96ea0d301435421afacec8c885fb905c159a63d11aa8dd59e4de`，Windows x64 包 SHA-256 为 `fda0f2c5fa1b4356ac59f3692967cefdf4f7ebc16280eb5ab44cd16746c7ea7e` |
 | `python scripts/four_process_smoke.py` | Windows 按设计跳过 POSIX Unix socket 实跑 |
 
 ## 仍不能宣称完成
