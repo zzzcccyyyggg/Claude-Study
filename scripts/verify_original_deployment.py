@@ -39,6 +39,18 @@ def verify(tree: Path, manifest: Path, compare: Path | None, syntax: bool) -> di
     mismatches: list[str] = []
     rows = manifest_rows(manifest)
     prefix = "recovered/original-deployment/"
+    expected = {name.removeprefix(prefix) for name, _size, _sha in rows}
+    if len(expected) != len(rows):
+        return {"files": len(rows), "checked": 0, "pythonFiles": 0, "mismatches": ["duplicate-manifest-entry"]}
+    actual = {path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file()}
+    extras = sorted(actual - expected)
+    missing = sorted(expected - actual)
+    mismatches.extend(f"extra:{name}" for name in extras)
+    mismatches.extend(f"missing:{name}" for name in missing)
+    for path in tree.rglob("*"):
+        if path.is_symlink():
+            mismatches.append(f"symlink:{path.relative_to(tree).as_posix()}")
+    prefix = "recovered/original-deployment/"
     for archive_name, expected_size, expected_sha in rows:
         rel = archive_name.removeprefix(prefix)
         archived = tree / rel
