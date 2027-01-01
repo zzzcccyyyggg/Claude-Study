@@ -1,12 +1,12 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.64-offline**　[本轮变化](docs/RELEASE-0.1.64.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.64.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.65-offline**　[本轮变化](docs/RELEASE-0.1.65.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.65.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
-本轮补上[多站连接和端口登记](docs/PC-ROUTING.md)、[隔离区的算力站状态查询](docs/ISOLATION-PARITY.md)和[旧答复复核](docs/ASSISTANT-REVIEW.md)。想看三个区域怎样交付文件，可以先跑[三段答复和 ZIP 领取](docs/ASSISTANT-RESUME-REPLY.md)。需要核对中断后是否会重复收取时，再跑第 81 组。
+本轮补上[算力站工具链查询和断点续读](docs/PC-TOOLCHAIN.md)、[隔离区状态查询](docs/WORKSPACE-RECORD-STATUS.md)和[微信答复发送失败后的原文归档](docs/ASSISTANT-REVIEW.md#待发正文连续失败)。想看一条消息怎样走完三区，可以先跑[三段答复和 ZIP 领取](docs/ASSISTANT-RESUME-REPLY.md)。第 81、82 组分别演示中断复核和失败处理。
 
 ## 哪些来自原版
 
@@ -54,7 +54,7 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 81 组，6,281 次交互，311 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 82 组，6,385 次交互，335 个外层会话 |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 核对文件、关机与桌面命令 | `python -I -B -X utf8 scripts/pc_vm_compare.py` | [95 组原版 VM 命令](docs/PC-VM-FILE.md)与合成回复对照 |
 | 核对多站连接与端口登记 | `python -I -B -X utf8 scripts/pc_routing_compare.py` | [115 组路由和回执](docs/PC-ROUTING.md)，其中两处纠正报错站号 |
@@ -65,7 +65,7 @@ flowchart LR
 | 核对服务器明文 | `python -I -B -X utf8 scripts/verify_original_deployment.py --syntax` | 验证 129 个文件的清单及 84 份 Python 语法 |
 | 检查断网 Linux 客机 | [五进程联调](docs/PC-AGENT-LAB.md) · [三站常驻](docs/PC-AGENT-KEEP.md) · [VM 配置对照](docs/VM-TOOL-PROXIES.md) | 自备 QEMU 运行时，检查非 root 代理、重新连接及临时工作树 |
 
-[81 组场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
+[82 组场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
 
 ## 如何看待覆盖范围
 

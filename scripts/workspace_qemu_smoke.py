@@ -7,16 +7,18 @@ provides reference parsers and renderers inside the guest, never a host CLI.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qemu_lab import ROOT, find_runtime, run_guest
+from qemu_lab import ROOT, build_environment, find_runtime, run_guest
 
 
 MARK = "WORKSPACE_QEMU_SMOKE "
@@ -43,6 +45,7 @@ from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestOfflineRootRecordStatus"]
 
 def check(condition, reason):
     if not condition:
@@ -50,7 +53,7 @@ def check(condition, reason):
 
 if len(sys.argv) == 1:
     # qemu_lab runs init as root. The complete exercise, including creation
-    # of fixtures, reference calculations and both Go programs, runs as 1000.
+    # of fixtures, reference calculations and the Go binaries, runs as 1000.
     child = subprocess.run([sys.executable, "-IB", "-X", "utf8", __file__, "exercise"],
                            stdin=subprocess.DEVNULL, user=1000, group=1000, extra_groups=[],
                            umask=0o077, env=dict(os.environ, GOMAXPROCS="1"))
@@ -66,7 +69,8 @@ def restrict(event, args):
     if event == "subprocess.Popen":
         executable, argv = args[:2]
         allowed = ((executable == CTL and argv[1] == "--offline-root") or
-                   (executable == STATION and argv[1] in ("-offline-host-import", "-offline-host-export")))
+                   (executable == STATION and argv[1] in ("-offline-host-import", "-offline-host-export")) or
+                   (executable == RECORD_TEST[0] and argv == RECORD_TEST))
         check(allowed, "unexpected guest program")
     if event in ("os.system", "os.exec", "os.spawn", "socket.connect", "socket.bind"):
         raise RuntimeError("unexpected host operation")
@@ -74,7 +78,7 @@ def restrict(event, args):
 sys.addaudithook(restrict)
 sys.path.insert(0, "/lab/reference.zip")
 import workspace_ctl
-from workspace_ctl import compat, compute, config, contacts, errors, features, homefile, render, resources, role, state
+from workspace_ctl import compat, compute, config, contacts, errors, features, homefile, lifecycle, render, resources, role, state
 
 BASE = Path("/tmp/copy")
 STATE = "var/lib/workspace-ctl/state.json"
@@ -496,6 +500,123 @@ def resize():
     check((row["cpus"], row["memoryMB"], row["state"]) == (cpus, memory, "stopped"), "resource commit")
     return sorted(expected)
 
+def record_status():
+    # Keep every path inside a private guest fixture, never the guest's own
+    # cgroup filesystem. The original parser receives in-memory bytes only.
+    def query(root, ws_id, memory=None):
+        rec = state._public(state._normalize(ws_id, load(root / STATE)["workspaces"][ws_id]))
+        info = state.derive(ws_id)
+        expected = dict(scope="offline-record-only", id=ws_id, state=rec["state"], port=rec["port"],
+                        cpus=resources.cpus_of(rec), memoryMB=resources.memory_of(rec), memoryNow=memory,
+                        failedStep=rec["failedStep"], setupVersion=rec["setupVersion"], setupMissing=rec["setupMissing"],
+                        rdpPort=info["rdpPort"], novncPort=info["novncPort"],
+                        components=lifecycle.components_view(rec), link=rec.get("link"), xfer=rec.get("xfer"))
+        got = ctl("status", ws_id, root=root)
+        check(got == expected, ("record status differs", ws_id, got, expected))
+        return got
+
+    def snapshot(root):
+        return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                for p in (root, *root.rglob("*"))}
+
+    indexed = Path("/tmp/restored")
+    before = snapshot(indexed)
+    index = (indexed / "study/host.json").read_bytes()
+    query(indexed, "ws01")
+    query(indexed, "ws02")
+    again = station("import", indexed, Path("/tmp/status-imported"))
+    check(index and again == counts[1] and snapshot(indexed) == before
+          and (indexed / "study/host.json").read_bytes() == index, "record query changed indexed backup")
+    saved = query(Path("/tmp/resize"), "ws01")
+    check((saved["state"], saved["cpus"], saved["memoryMB"]) == ("stopped", 4, 6144), "saved resize missing")
+
+    root = Path("/tmp/status-sample")
+    inventory(root)
+    path = "/sys/fs/cgroup/ws01.slice/"
+    folder = root / path.lstrip("/")
+    high = folder / "memory.high"
+    full = b"full avg10=0.00 avg60=2.35 avg300=8.01 "
+    prefix = b"x" * (511 - len(full)) + b"\n" + full
+    data = {"memory.current":b"10485761".ljust(64) + b"ignored",
+            "memory.high":b"max".ljust(64) + b"ignored",
+            "memory.pressure":prefix + b"total=42\n"}
+    for name, value in data.items():
+        write(folder / name, value)
+
+    def expected():
+        reads = []
+        def read(name, limit):
+            check(name.startswith(path), "unexpected original memory path")
+            leaf = name[len(path):]
+            reads.append((leaf, limit))
+            return data[leaf][:limit].decode()
+        got = resources.memory_now(SimpleNamespace(read_text=read), "ws01")
+        check(reads == [("memory.current",64), ("memory.high",64), ("memory.pressure",512)],
+              "unexpected sample limits")
+        return got
+
+    sample = expected()
+    check(sample == dict(usedMB=10, highMB=None, fullAvg60=2.35, fullAvg300=8.01), "wrong prefix fixture")
+    query(root, "ws01", sample)
+    query(root, "ws02")
+    data["memory.pressure"] = b"x" + prefix
+    write(folder / "memory.pressure", data["memory.pressure"])
+    check(expected() is None, "reference overread")
+    query(root, "ws01")
+    data["memory.pressure"] = prefix
+    write(folder / "memory.pressure", prefix)
+    outside = Path("/tmp/status-other-limit")
+    high.rename(outside)
+    refused = []
+    for kind in ("symlink", "hardlink", "fifo"):
+        if kind == "symlink":
+            high.symlink_to(outside)
+        elif kind == "hardlink":
+            os.link(outside, high)
+        else:
+            os.mkfifo(high)
+        inode = high.lstat().st_ino
+        query(root, "ws01")
+        check(high.lstat().st_ino == inode and outside.read_bytes() == data["memory.high"], ("altered", kind))
+        refused.append(kind)
+        high.unlink()
+    outside.rename(high)
+    moved = Path("/tmp/status-other-slice")
+    folder.rename(moved)
+    folder.symlink_to(moved)
+    query(root, "ws01")
+    check(folder.is_symlink() and (moved / "memory.high").read_bytes() == data["memory.high"], "altered linked slice")
+    refused.append("linked-slice")
+    folder.unlink()
+    moved.rename(folder)
+    data["memory.high"] = b"5242880\n"
+    write(high, data["memory.high"])
+    check(query(root, "ws01", expected())["memoryNow"]["highMB"] == 5, "memory read did not recover")
+    return dict(index_unchanged=True, reimported=again, prefix_limits=[64,64,512],
+                refused=refused, recovered=True, resized=True)
+
+def run_record_tests():
+    home = Path("/tmp/status-go")
+    work = home / "workspace"
+    work.mkdir(parents=True)
+    # TestOfflineRootRecordStatusAfterResize reads these archived templates
+    # relative to the package working directory, just like go test.
+    templates = home / "recovered/original-deployment/usr/local/lib/workspace-mgr/templates"
+    for name in ("wsNN.service", "wsNN.slice", "wsNN-files.service"):
+        write(templates / name, (LAB / name).read_bytes())
+    env = dict(os.environ, HOME=str(home), TMPDIR=str(home), GOMAXPROCS="1")
+    p = subprocess.run(RECORD_TEST, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=100)
+    text = p.stdout.decode("utf-8", "replace")
+    passed = [line.split()[2] for line in text.splitlines() if line.strip().startswith("--- PASS: ")]
+    skipped = [line for line in text.splitlines() if line.strip().startswith("--- SKIP: ")]
+    names = ["TestOfflineRootRecordStatus" + key for key in
+             ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
+    links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
+    check(p.returncode == 0 and not skipped and text.rstrip().endswith("PASS")
+          and set(names + links).issubset(passed), ("record Go tests", p.returncode, text[-1600:]))
+    return dict(passed=sum("/" not in name for name in passed), links=links, skipped=skipped)
+
 roster, mode, limited_counts = communication()
 refresh_counts = multiple_rosters()
 published = workstations()
@@ -503,10 +624,15 @@ counts = round_trip(roster, mode, published)
 station_history = compute_history()
 rejections = guards()
 restored = resize()
+check(COUNTS == {"workspace-ctl":46, "station":5}, ("changed original coverage", COUNTS))
+baseline = dict(COUNTS)
+records = record_status()
+go_tests = run_record_tests()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
       import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
       rejected=rejections, rollback_units=restored, compute_history=station_history,
+      baseline=baseline, record_status=records, record_tests=go_tests,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -520,14 +646,26 @@ def main() -> int:
     if runtime is None:
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}))
         return 1 if args.runtime else 0
-    result = run_guest(runtime, args.go, PROGRAMS, GUEST, MARK, files=reference_files(), timeout=240)
+    with tempfile.TemporaryDirectory(prefix="workspace-tests-") as temp:
+        binary = Path(temp) / "workspace.test"
+        subprocess.run([args.go, "test", "-c", "-o", str(binary), "./workspace"], cwd=ROOT,
+                       check=True, env=build_environment())
+        payload = binary.read_bytes()
+    result = run_guest(runtime, args.go, PROGRAMS, GUEST, MARK, files=reference_files(),
+                       executables={"workspace.test": payload}, timeout=300)
+    result["workspace_test_sha256"] = hashlib.sha256(payload).hexdigest()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if (result["uid"] == 1000 and result["no_nic"] and result["reference_match"]
                  and len(result["rollback_units"]) == 3 and len(result["rejected"]) == 6
                  and result["sync_retry"] and result["linked_heartbeat_filtered"]
                  and result["comm_refresh"] == [2, 1, 3, 3, 3, 0]
                  and result["compute_history"] == {"indexed":True, "links_rejected":2, "recovered":True}
-                 and result["resize_committed"] and result["checks"] == {"workspace-ctl":46, "station":5}) else 1
+                 and result["resize_committed"] and result["baseline"] == {"workspace-ctl":46, "station":5}
+                 and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
+                 and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
+                 and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
+                 and result["record_tests"]["passed"] >= 5 and not result["record_tests"]["skipped"]
+                 and result["checks"] == {"workspace-ctl":57, "station":6}) else 1
 
 
 if __name__ == "__main__":

@@ -44,4 +44,20 @@ go test -count=1 ./cmd/station -run TestBridgeReview
 
 第二条使用仓库里的 Go 源码构建临时 `station`，将每对共有的三份原版 JSON 和一份合成名单交给通信目录导入器。第一次会话查看两遍，保存前后整个会话目录字节不变。随后导出、核对索引和群聊成员、重新导入，逐段模拟确认并拒绝重复确认。最后一次重启仍可看到原请求，候选数归零。共 192 次交互、24 个外层会话。
 
-原生输入只有四份文件。新导出会生成离线索引和补充文件，并给原先未写 `kind` 的待发行标明 `notice` 或 `answer`。测试逐项核对其余字段和所有段落，不能将新导出视作旧目录的逐字节副本。整个演练不使用真实微信、网络、外部助手或生产目录。
+原生输入只有四份文件。普通导出会生成离线索引和补充文件。v37 保留原生待发正文省略 `kind` 的写法。测试逐项核对每段的所有字段，包含未写类型这一点。整个演练不使用真实微信、网络、外部助手或生产目录。
+
+## 待发正文连续失败
+
+[原版派发器](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L421)写入普通答复时不指定 `kind`。[发送失败处理](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1168)在两次失败后保存这一段的原文，追加一条简短说明。私聊说明发给原联系人。[群聊说明](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L271)发给主控，带群名，不含失败正文。
+
+- v37 保留了 `dispatch-peek` 的预览标签。即使预览显示 `notice`，原记录未指定 `kind` 时仍按普通文字处理。离线分段记录的显式 `answer` 也按正文处理。一次失败后重启，下一次失败仍可完成归档。其余分段保持原顺序。
+- 显式 `ack` 和 `notice` 失败时不存原文，不追加说明。说明自身失败不会再生成一条。收到 `unsure` 时沿用原版的处理，移除该段，不重发，也不将其列作确定失败。
+- [未送达存档](ARCHIVES.md)可通过 `unsent` 或 `archive-list`、`archive-read` 查询。撤销原联系人或群成员的权限后不可再读取。要保留存档应使用含历史备份。
+- 历史中的 v36 操作仍按旧规则验证。旧备份的历史若保留了无类型的原始记录，升级后尚未结束的投递可以继续按正文处理。旧版普通导出已经补写了 `kind: "notice"` 时，无法区分其来源，继续按显式提示处理，不从目标或正文推断。
+
+```powershell
+python -I -B -X utf8 scripts/wechat_failure_compare.py
+go test -count=1 ./cmd/station -run "^TestNativeFailure"
+```
+
+[失败对照脚本](../scripts/wechat_failure_compare.py)只从归档中提取 `_send_failed`、`_tell` 和重试次数。16 组原版内存用例中，8 组与离线站端配对，覆盖私聊、群聊各四种记录。对照结果包括重试、归档原文、收件人及提示内容。提示中的存档位置按离线相对路径和本地序号核对。另 8 组只在原版内存存储中设置写入错误。实测站端 104 次交互、24 个会话。[Go 测试](../cmd/station/zones_native_failure_test.go)另行核对不确定送达、撤权、分段、主机备份和 v36 的五条旧回执摘要。

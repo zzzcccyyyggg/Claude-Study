@@ -91,6 +91,10 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part = drainPart{reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
+		} else if !z.legacyV36 && n.nativeID != "" && (n.nativePlainText || n.kind == "answer") {
+			// Dispatcher.answer omits kind. The preview may label the row
+			// as a notice, but only an explicit notice suppresses archiving.
+			part.kind = "text"
 		} else if !z.legacyV24 && (n.reply != nil || isConfirmation(n.kind) || n.kind == "queue-full") {
 			// These are plain messages in sendq. A failed text must be
 			// archived once. A warning about that failure stays a notice.

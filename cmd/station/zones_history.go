@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 36
+const zoneRevision = 37
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -218,6 +218,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV33 = h.SeedRevision < 34
 	z.legacyV34 = h.SeedRevision < 35
 	z.legacyV35 = h.SeedRevision < 36
+	z.legacyV36 = h.SeedRevision < 37
 	if h.Bridge != nil {
 		z.legacyConnection = h.SeedRevision < 10
 		z.legacyMode = h.SeedRevision < 15
@@ -248,6 +249,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV34 := h.SeedRevision >= 34
 	currentV35 := h.SeedRevision >= 35
 	currentV36 := h.SeedRevision >= 36
+	currentV37 := h.SeedRevision >= 37
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -287,7 +289,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV30 && rec.Revision < 30 || currentV31 && rec.Revision < 31 ||
 			currentV32 && rec.Revision < 32 || currentV33 && rec.Revision < 33 ||
 			currentV34 && rec.Revision < 34 || currentV35 && rec.Revision < 35 ||
-			currentV36 && rec.Revision < 36 ||
+			currentV36 && rec.Revision < 36 || currentV37 && rec.Revision < 37 ||
 			rec.Revision < 35 && rec.Request.retriesMissingCopy() || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
@@ -352,6 +354,8 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.legacyV34 = !currentV35
 		currentV36 = rec.Revision >= 36
 		z.legacyV35 = !currentV36
+		currentV37 = rec.Revision >= 37
+		z.legacyV36 = !currentV37
 		if currentV29 {
 			upgradeOrca()
 		}
@@ -502,6 +506,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV33 = false
 	z.legacyV34 = false
 	z.legacyV35 = false
+	z.legacyV36 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

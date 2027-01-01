@@ -35,7 +35,8 @@ func TestValidateGateSocketRejectsWrongMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Close()
+	// Closing a Unix listener unlinks the socket name by default.
+	defer l.Close()
 	if err := os.Chmod(name, 0660); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,16 @@ func TestValidateGateSocketRejectsWrongMode(t *testing.T) {
 	}
 	if err := validateGateSocket(socket, dir); err != nil {
 		t.Fatalf("valid socket rejected: %v", err)
+	}
+	alias := filepath.Join(root, "other.sock")
+	if err := os.Link(name, alias); err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := os.Lstat(name); err != nil || !errors.Is(validateGateSocket(linked, dir), ErrRefused) {
+		t.Fatalf("socket with two names: %v %v", linked, err)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Chmod(name, 0600); err != nil {
 		t.Fatal(err)
@@ -97,8 +108,12 @@ func TestValidateGatePathAllowsStickyAncestor(t *testing.T) {
 	if err := os.Mkdir(shared, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(shared, 01777); err != nil {
+	// Go exposes the sticky bit as ModeSticky, outside FileMode.Perm.
+	if err := os.Chmod(shared, os.ModeSticky|0777); err != nil {
 		t.Fatal(err)
+	}
+	if st, err := os.Lstat(shared); err != nil || st.Mode()&os.ModeSticky == 0 || st.Mode().Perm() != 0777 {
+		t.Fatalf("sticky directory was not created: %v %v", st, err)
 	}
 	name := filepath.Join(shared, "workspace", "gate.sock")
 	if err := os.Mkdir(filepath.Dir(name), 0700); err != nil {

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,19 +19,22 @@ import (
 )
 
 type sourceCase struct {
-	Kind        string
-	Args        []string
-	Station     string
-	Reply       proto.Msg
-	Replies     []proto.Msg
-	Catalog     json.RawMessage
-	Choice      int
-	Unavailable bool
-	Folder      bool
-	VM          bool
-	Route       bool
-	AgentExit   *int
-	LaunchError bool
+	Kind          string
+	Args          []string
+	Station       string
+	Reply         proto.Msg
+	Replies       []proto.Msg
+	Catalog       json.RawMessage
+	Choice        int
+	Unavailable   bool
+	Folder        bool
+	VM            bool
+	Tool          bool
+	Resume        string
+	InitialOffset *int64
+	Route         bool
+	AgentExit     *int
+	LaunchError   bool
 }
 
 func TestPCSourceCompare(t *testing.T) {
@@ -84,6 +89,10 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	if err == nil && len(args) > 0 {
 		switch args[0] {
 		case "status", "jobs", "-h", "--help", "help":
+		case "toolchain":
+			if !tc.Route || !tc.Tool || tc.Kind != "scenario" {
+				t.Fatal("toolchain requires a synthetic gate")
+			}
 		case "port":
 			if !tc.Route || tc.Kind != "scenario" {
 				t.Fatal("port is restricted to the synthetic route recorder")
@@ -109,7 +118,7 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 					}
 				}
 			}
-			if (args[0] == "wait" || args[0] == "cancel") && len(args) > 1 && strings.HasPrefix(args[1], "vm-") {
+			if (args[0] == "wait" || args[0] == "cancel") && len(args) > 1 && strings.HasPrefix(args[1], "vm-") && !(args[0] == "wait" && len(args) == 2 && tc.Tool && tc.Route && tc.Resume == args[1] && validSafeVMJobID(tc.Resume)) {
 				t.Fatal("VM operation outside the fixture")
 			}
 		default:
@@ -162,6 +171,30 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	if tc.Kind == "scenario" {
 		dial = fixture.dial
 	}
+	cursorFile := ""
+	if tc.Resume != "" {
+		if !tc.Tool || !tc.Route || !validSafeVMJobID(tc.Resume) || tc.Kind != "scenario" {
+			t.Fatal("invalid cursor fixture")
+		}
+		cache := t.TempDir()
+		cursorFile = filepath.Join(cache, "pc", "exec", tc.Resume+".json")
+		if tc.InitialOffset != nil {
+			if err := os.MkdirAll(filepath.Dir(cursorFile), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cursorFile, []byte(`{"offset":`+strconv.FormatInt(*tc.InitialOffset, 10)+"}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dial = func(target string) (*client, error) {
+			if target != defaultGate {
+				t.Fatal("cross-station cursor")
+			}
+			c, err := fixture.dial(target)
+			c.outputRoot = cache
+			return c, err
+		}
+	}
 	loader := func(string) *stationCatalog { return parseStationCatalog(tc.Catalog) }
 	links := vmConnectDeps{}
 	launches := []string{}
@@ -170,12 +203,15 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	if tc.Route {
 		// Always use the injected fixture. No OS socket, agent process
 		// or actual port exists during either half of this comparison.
-		if tc.Kind != "scenario" || len(args) == 0 || (args[0] != "vm" && args[0] != "port") {
+		if tc.Kind != "scenario" || len(args) == 0 || (args[0] != "vm" && args[0] != "port" && (!tc.Tool || args[0] != "toolchain" && (args[0] != "wait" || tc.Resume == ""))) {
 			t.Fatal("route fixture required")
 		}
 		links = vmConnectDeps{now: now, sleep: sleep,
 			status: func(target string) (bool, error) { return vmStatusFor(fixture.dial, target) },
 			launch: func(target string) (vmAgentProcess, error) {
+				if tc.Tool {
+					t.Fatal("toolchain launched an agent")
+				}
 				launches = append(launches, target)
 				if tc.LaunchError {
 					return nil, errors.New("fixture: not installed")
@@ -217,6 +253,23 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 		if tc.Route {
 			result["launches"] = launches
 			result["elapsed_ms"] = now().Sub(start).Milliseconds()
+		}
+		if cursorFile != "" {
+			result["cursor"] = nil
+			data, err := os.ReadFile(cursorFile)
+			if err == nil {
+				var progress map[string]int64
+				if json.Unmarshal(data, &progress) != nil || len(progress) != 1 {
+					t.Fatal("malformed cursor")
+				}
+				n, exists := progress["offset"]
+				if !exists || n < 0 {
+					t.Fatal("invalid cursor")
+				}
+				result["cursor"] = n
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
 		}
 		return result
 	}

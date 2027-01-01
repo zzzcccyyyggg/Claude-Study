@@ -31,10 +31,11 @@ const maxToolReadSegments = maxToolReadBytes / maxRead
 var oneShotStation atomic.Int32
 
 type client struct {
-	conn     net.Conn
-	next     uint64
-	openLane func(string, int) (net.Conn, error)
-	route    string
+	conn       net.Conn
+	next       uint64
+	openLane   func(string, int) (net.Conn, error)
+	route      string
+	outputRoot string
 }
 
 type remoteError struct {
@@ -104,7 +105,11 @@ func connectWithin(path string, timeout time.Duration) (*client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("本地算力站不在线（%w）", err)
 	}
-	return &client{conn: c, route: path}, nil
+	cl := &client{conn: c, route: path}
+	if validVMConnectSocket(path) {
+		cl.outputRoot = syncStorageFor(cl).root
+	}
+	return cl, nil
 }
 
 const defaultGate = "/run/compute/gate.sock"
@@ -235,76 +240,6 @@ func selectStation(slot int) error {
 
 var fixedTasks = []string{"自检", "工具自检", "文件校验", "ZIP打包", "ZIP解包", "表格概览", "表格统计", "表格转Excel", "表格查询", "图片改尺寸", "图片转格式", "图片裁剪", "图片放大", "图片批量", "OCR文字识别", "文档转Word", "文档转PDF", "PDF合并", "PDF拆分", "PDF转图片", "视频信息", "视频抽帧", "视频截取", "视频转码", "视频预览", "视频缩略图", "视频拼接", "提取音频", "按剪辑单渲染", "字幕直显", "加字幕", "响度统一", "音频切分", "语音转文字"}
 
-func toolRequest(args []string) (vmproto.ToolchainRequest, error) {
-	if len(args) == 0 {
-		return vmproto.ToolchainRequest{}, errors.New("toolchain 需要子命令")
-	}
-	q := vmproto.ToolchainRequest{Op: args[0]}
-	switch {
-	case q.Op == "list" && len(args) == 1:
-	case q.Op == "rm" && len(args) == 2:
-		q.Tool = args[1]
-	case q.Op == "add" && len(args) == 2:
-		pins, err := vmproto.ClientCatalog()
-		if err != nil {
-			return q, err
-		}
-		for _, p := range pins {
-			if p.ID == args[1] {
-				q.Tool, q.SHA256 = p.ID, p.SHA256
-				break
-			}
-		}
-	case q.Op == "apt" && len(args) >= 2:
-		if len(args) == 3 && args[1] == "--组" {
-			switch args[2] {
-			case "基础":
-				q.Packages = strings.Fields("jq rsync bc wget zstd sqlite3 openssh-client cmake netcat-openbsd strace lsof htop")
-			case "浏览器":
-				q.Packages = []string{"chromium"}
-			default:
-				return q, errors.New("未知系统包组")
-			}
-		} else {
-			q.Packages = append([]string(nil), args[1:]...)
-		}
-	default:
-		return q, errors.New("工具链参数无效")
-	}
-	if err := q.ValidateClient(); err != nil {
-		return q, errors.New("工具链参数无效")
-	}
-	return q, nil
-}
-
-func readTool(c *client, job proto.ActiveJob) (string, int, error) {
-	var text strings.Builder
-	var off int64
-	for i := 0; i < maxToolReadSegments; i++ {
-		var out vmproto.ExecOutput
-		err := c.call("exec.read", vmproto.ExecRead{ID: job.ID, Offset: off, Max: maxRead, WaitMs: 10000}, &out)
-		if err != nil {
-			return "", 1, err
-		}
-		if out.Offset != off || out.Offset < 0 || out.Next < out.Offset ||
-			out.Next-out.Offset != int64(len(out.Data)) || out.Next-off > int64(maxRead) {
-			return "", 1, errors.New("工具链分段偏移无效")
-		}
-		text.Write(out.Data)
-		off = out.Next
-		if out.Done {
-			if out.Exit == nil {
-				return "", 1, errors.New("工具链结束回复缺少退出信息")
-			}
-			if out.Exit.ID != job.ID {
-				return "", 1, errors.New("工具链结束回执编号不一致")
-			}
-			return text.String(), out.Exit.Code, nil
-		}
-	}
-	return "", 1, errors.New("工具链输出超时")
-}
-
 func requestVMPower(c *client, op string) (map[string]any, error) {
 	if op != "ensure" && op != "stop" {
 		return nil, errors.New("虚拟机操作无效")
@@ -408,6 +343,9 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
+	if args[0] == "toolchain" {
+		return runPCToolchain(route, args[1:], jsonOut)
+	}
 	if args[0] == "port" {
 		return runPCPort(route, args[1:], jsonOut)
 	}
@@ -477,25 +415,6 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 		err = runGet(c, args[1:], jsonOut)
 	case "sync":
 		err = runSync(c, args[1:], jsonOut)
-	case "toolchain":
-		q, e := toolRequest(args[1:])
-		if e != nil {
-			return e
-		}
-		var job proto.ActiveJob
-		if err = c.call("toolchain", q, &job); err == nil {
-			var output string
-			output, code, readErr := readTool(c, job)
-			if readErr != nil {
-				return readErr
-			}
-			if output != "" {
-				fmt.Fprint(os.Stdout, output)
-			}
-			if code != 0 {
-				return fmt.Errorf("工具链退出码 %d", code)
-			}
-		}
 	case "vm":
 		return vm.run(c, route, jsonOut)
 	default:

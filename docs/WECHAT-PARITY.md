@@ -102,6 +102,8 @@ go test -count=1 ./cmd/station -run "^TestBridgeReview"
 
 [第 81 组离线验收](../scripts/assistant_review.py)将每对轨迹共同产生的三份数据连同合成名单导入站端。实测 192 次交互、24 个会话。查询前后目录内容一致，导出后重新导入，逐段确认只会减少候选行数。所有待发文字确认后再重启，原请求仍可复核。该脚本没有收取可能重复的答复。
 
+[第 82 组](ASSISTANT-REVIEW.md#待发正文连续失败)复现普通正文连续两次失败后的留存和一次提示。8 组配对测试共 104 次交互、24 个会话。另 8 组写入异常只在原版内存模型中验证。这里的结果独立于原有 124 组对照。
+
 ### 已撤销收件人的待发文字
 
 [原版 _drain_one](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1035)在切换会话前检查明确收件人。收件人被移除时，原版丢弃该条并记下 `send-dropped`。即使只剩一位联系人，也不会转发给他。[固定槽号表](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L296)可以保留已经撤下的私聊名和群名。

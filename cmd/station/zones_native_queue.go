@@ -235,6 +235,11 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			id = allocate(n.id)
 		}
 		item := nativeReply{ID: id, Text: n.text, To: n.to, Kind: n.kind, Target: n.agent, Times: nativeMarks(n.marks)}
+		// Keep the missing kind across cold imports. Older full backups
+		// compare a normalized projection against their original history.
+		if n.nativePlainText && !z.legacyV36 && (!backup || z.history != nil && z.history.SeedRevision >= 37) {
+			item.Kind = ""
+		}
 		if confirmation {
 			if n.request != "" || n.partial != nil || item.Times != nil {
 				return errNative
@@ -726,6 +731,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			return errNative
 		}
 		member := owners[item.ID]
+		plain := item.Kind == "" && !full
 		switch item.Kind {
 		case "":
 			item.Kind = "notice"
@@ -778,6 +784,7 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		n := &z.dispatch.notes[len(z.dispatch.notes)-1]
 		n.nativeID, n.thread, n.partial = item.ID, thread, linked[item.ID]
 		n.marks, n.unaddressed = marks, unaddressed
+		n.nativePlainText = plain
 		// An answer can belong to an earlier, now completed request.
 		if head := heads[thread]; item.Kind == "ack" && head != nil && head.member == member {
 			n.request = head.id

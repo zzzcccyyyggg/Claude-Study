@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import builtins
+import codecs
 import datetime
 import hashlib
 import io
@@ -53,15 +55,19 @@ class Failed(Exception):
         self.code = code
 
 
-def source_functions(*, vm=False, routing=False):
+def source_functions(*, vm=False, routing=False, toolchain=False):
     raw = SOURCE.read_bytes()
     if SOURCE.is_symlink() or hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected pc source, refusing to compile it")
     functions, constants = set(FUNCTIONS.split()), set(CONSTANTS.split())
-    if routing:
+    if routing or toolchain:
         functions.update(("cmd_vm", "cmd_port", "native_check", "native_status", "native_request",
                           "vm_stream_status", "ensure_vm_stream", "other_native_slots", "connect_all"))
         constants.update(("PC_AGENT", "PORT_USAGE"))
+    if toolchain:
+        functions.update(("cmd_toolchain", "native_job", "native_wait", "print_tracked_changes",
+                          "sync_path_ok", "valid_sync_text"))
+        constants.update(("TOOLCHAIN_USAGE", "TOOLCHAIN_PINS", "APT_GROUPS", "PRIVATE_NAMES"))
     if vm:
         functions.update(("cmd_vm", "cmd_vm_file", "vm_guest_path", "native_check", "native_status",
                           "native_request", "valid_sync_text"))
@@ -165,6 +171,8 @@ def scenario_reference(env, case, out, err):
                    if case.get("vm") else ("status", "jobs", "run", "wait", "cancel", "ls", "du", "mv", "rm"))
         if case.get("route"):
             allowed = ("status", "vm.ensure", "port")
+        if case.get("tool"):
+            allowed = ("status", "vm.ensure", "toolchain", "exec.read")
         if msg["t"] not in allowed or msg["id"] != 1:
             raise ValueError("unexpected request")
         if path not in [env["slot_socket"](n) for n in (1, 2, 3)]:
@@ -207,6 +215,10 @@ def scenario_reference(env, case, out, err):
     )
     if case.get("route"):
         route = install_route_fixture(env, case)
+    if case.get("tool"):
+        if not case.get("route") or "cmd_toolchain" not in env:
+            raise ValueError("requires the synthetic toolchain recorder")
+        cursors = install_toolchain_fixture(env, out, case)
     if case.get("vm"):
         if case["args"][:2] == ["vm", "connect"]:
             raise ValueError("no agent launch in this fixture")
@@ -234,6 +246,8 @@ def scenario_reference(env, case, out, err):
     outcome = dict(exit=status, out=out.getvalue(), err=err.getvalue(), calls=calls, choice=choice)
     if case.get("route"):
         outcome.update(launches=route.launches, elapsed_ms=route.elapsed_ms)
+    if case.get("resume"):
+        outcome["cursor"] = cursors.get(case["resume"], {}).get("offset")
     return outcome
 
 
@@ -271,6 +285,42 @@ def install_route_fixture(env, case):
                subprocess=SimpleNamespace(Popen=model_process, DEVNULL=devnull),
                time=SimpleNamespace(monotonic=lambda: state.elapsed_ms / 1000, sleep=delay))
     return state
+
+
+def install_toolchain_fixture(env, out, case):
+    # native_wait can consult a read cursor, save it on failure or forget
+    # it when complete. Model these in memory; never touch the user's cache.
+    cursors = {}
+
+    def cache(kind, number):
+        if kind != "exec" or not re.fullmatch("vm-[A-Za-z0-9_-]{1,61}", number):
+            raise ValueError("unexpected receipt")
+        return number
+
+    def save(slot, value):
+        if set(value) != {"offset"} or type(value["offset"]) is not int or value["offset"] < 0:
+            raise ValueError("invalid output cursor")
+        cursors[slot] = value
+
+    def no_process(*args, **kwargs):
+        raise ValueError("toolchain comparison cannot start an agent")
+
+    def wait(args):
+        if args != [case.get("resume")] or not re.fullmatch("vm-[a-z2-7]{26}", args[0]):
+            raise ValueError("invalid replay job")
+        return env["job_action"]("wait", args)
+
+    if case.get("resume") and "initialOffset" in case:
+        save(cache("exec", case["resume"]), {"offset": case["initialOffset"]})
+    env["os"].unlink = lambda slot: cursors.pop(slot, None)
+    env["sys"].stdout = out
+    env["sys"].stdin = SimpleNamespace(isatty=lambda: False)
+    env["subprocess"].Popen = no_process
+    env.update(sum=sum, COMMANDS={"toolchain": env["cmd_toolchain"], "wait": wait}, KeyboardInterrupt=KeyboardInterrupt,
+               native_cache=cache, read_cache=lambda slot: cursors.get(slot, {}), save_cache=save,
+               base64=SimpleNamespace(b64decode=base64.b64decode),
+               codecs=SimpleNamespace(getincrementaldecoder=codecs.getincrementaldecoder))
+    return cursors
 
 
 def cases():

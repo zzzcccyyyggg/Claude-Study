@@ -24,6 +24,8 @@ python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 4. 通过 `pc --json status` 观察连接状态。两轮都通过 `pc --json exec -- printenv HOME USER TZ LANG LANGUAGE HTTP_PROXY` 核对客机变量和独立任务编号，并检查回放家目录内两份[工具配置](VM-TOOL-PROXIES.md)的内容、属主和 0600 权限。首次握手后，用 `pc --json jobs` 核对 VM 专有记录，用 `pc --json port open 18080` 触发 mux 登记。保留这项登记，关闭网关的标准输入，等三个服务全部退出。套接字至少消失 1.25 秒，期间同一代理仍持有原 PID 锁。
 5. 在同一路径重启三个服务。代理应自行重连，两个网关各自的审计文件都应只有一条 `stream.pc` 请求，编号 1，回执为 `reply`。再次查单并验证旧端口登记已消失，再次登记并关闭同一端口。向代理发送 SIGTERM 后，`pc` 应看到流断开，代理退出码为 0，PID 文件可以重新加锁。PID 文件允许保留，锁随进程退出释放。
 
+两轮启动后还会执行 [`pc --json toolchain list`](PC-TOOLCHAIN.md)，从实际客机进程核对十条版本信息。每轮只提交一次查询。脚本随后为这个已结束的任务写入原版格式的私有进度文件，分别从第 31 字节和第 304 字节读取。前者读取剩余九行，后者恰好到达文件末尾。Go 客户端和从归档中提取的 `native_wait` 在同一个临时客机读同一条任务，逐字节比较标准输出、退出信息和缓存清理结果。每一对读取都使用相同的起始偏移。原版片段不含主动选站、下载或安装入口。
+
 ## 判读结果
 
 | JSON 字段 | 通过条件 |
@@ -32,6 +34,8 @@ python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 | `uid`、`gate_uid`、`gate_peer_verified` | 1000、1001、`true` |
 | `stream_request_ids` | 两次均为 1 |
 | `environment_forwarded` 与 `tool_files_configured` | 两次客机区域查询和各自配置文件核验通过 |
+| `toolchain_list`、`toolchain_audit` | 两次查询各自使用新编号，审计顺序都是 `status 1 → toolchain 2 → exec.read 3` |
+| `toolchain_resume`、`original_wait_equal` | 重启前后各两个偏移，原版读取函数和复原客户端各执行四次。每次审计只有一条编号 1 的 `exec.read` |
 | `stream_connected` | `[false,true,true,false]`，依次为启动前、首次连通、重连后、代理退出后。网关停机时没有状态应答 |
 | `port_states` | `[[],[18080],[],[18080],[]]` |
 | `jobs_forwarded` | 两轮由 `pc` 查到相同的 VM 专有记录 |
@@ -39,7 +43,7 @@ python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 
 脚本还会报告构建产物和临时 initramfs 的 SHA-256。检查项失败、客机退出标记缺失或重复、QEMU 超时均会使脚本失败。
 
-这项复测覆盖同一客机中的重建程序、合成部署清单和离线回放协议。端口操作只交换 mux 控制帧，不建立 TCP 监听，也没有实际运行任务。真实 SSH 配对、root 登记、systemd、跨机传输与撤权、桌面接线仍需单独实测。
+这项复测覆盖同一客机中的重建程序、合成部署清单和离线回放协议。端口操作只交换 mux 控制帧，不建立 TCP 监听，环境查询和清单任务均在内存客机内完成，不下载软件。真实 SSH 配对、root 登记、systemd、跨机传输与撤权、桌面接线仍需单独实测。
 
 ## 中文端口命令
 

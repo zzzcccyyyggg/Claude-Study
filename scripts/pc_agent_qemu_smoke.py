@@ -8,6 +8,8 @@ are local sockets and pipes. A missing QEMU runtime yields a skip.
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qemu_lab import ROOT, find_runtime, run_guest
+from pc_source_compare import DIGEST, SOURCE
 
 
 MARK = "PC_AGENT_QEMU_SMOKE "
@@ -26,10 +29,45 @@ CHECKS = ("stream_handshake", "pid_lock", "wrong_path_rejected", "cancel_exit", 
           "no_nic", "gate_peer_verified", "identity_mismatch_rejected", "root_rejected",
           "reconnected", "port_reset", "port_round_trip", "stream_detached", "pid_released", "jobs_forwarded",
           "environment_forwarded", "tool_files_configured", "port_not_ready_rejected",
-          "native_port_cli", "port_audit")
+          "native_port_cli", "port_audit", "toolchain_list", "toolchain_audit", "toolchain_resume",
+          "original_wait_equal")
 
 
-GUEST_RUNNER = r'''import fcntl, hashlib, json, os, signal, socket, stat, struct, subprocess, sys, time
+def archived_wait() -> bytes:
+    """Extract just the archived output reader and its local dependencies."""
+    raw = SOURCE.read_bytes()
+    if SOURCE.is_symlink() or hashlib.sha256(raw).hexdigest() != DIGEST:
+        raise ValueError("unexpected archived pc source")
+    wanted = set("""
+        ProtoError Offline Failed safe safe_json encode _read_exact read_msg ask MAX_FRAME
+        FILE_TIMEOUT NO_COMPUTE NOT_ONLINE _UNSAFE program_output native_cache read_cache
+        save_cache native_request native_wait print_tracked_changes sync_path_ok
+        valid_sync_text PRIVATE_NAMES
+    """.split())
+    parts = [b"import base64, codecs, json, os, re, socket, struct, sys, tempfile, time"]
+    lines = raw.splitlines(keepends=True)
+    for node in ast.parse(raw).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        else:
+            continue
+        if name not in wanted:
+            continue
+        wanted.remove(name)
+        if getattr(node, "decorator_list", None) or any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in ast.walk(node)):
+            raise ValueError("unexpected code in " + name)
+        parts.append(b"".join(lines[node.lineno - 1:node.end_lineno]))
+    if wanted:
+        raise ValueError("missing reader definitions " + str(sorted(wanted)))
+    parts.extend([b'SOCKET = "/run/compute/gate.sock"',
+                  b'if os.getuid() != 1000 or len(sys.argv) != 2 or not re.fullmatch("vm-[a-z2-7]{26}", sys.argv[1]):',
+                  b'    raise SystemExit(2)', b'raise SystemExit(native_wait(sys.argv[1]))'])
+    return b"\n".join(parts) + b"\n"
+
+
+GUEST_RUNNER = r'''import fcntl, hashlib, json, os, re, signal, socket, stat, struct, subprocess, sys, time
 from pathlib import Path
 
 LAB = Path("/lab")
@@ -88,6 +126,39 @@ def pc(*args):
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10, **PC)
     check(response.returncode == 0, (args, response.stderr.decode("utf-8", "replace")))
     return json.loads(response.stdout)
+
+def resume_inventory(attempt, number, expected, elapsed):
+    # Simulate a stopped reader by planting the archived client's private
+    # progress file. The worker, gate, client and cached job are real.
+    check(re.fullmatch("vm-[a-z2-7]{26}", number), "invalid inventory job")
+    cache = Path(f"/tmp/inventory-{attempt}")
+    for parent in (cache, cache / "pc", cache / "pc/exec"):
+        parent.mkdir(mode=0o700)
+        os.chown(parent, PC["user"], PC["group"])
+    cursor = cache / "pc/exec" / (number + ".json")
+    content = expected.encode("utf-8")
+    offsets = (content.index(b"\n") + 1, len(content))
+    env = dict(HOME="/tmp", XDG_CACHE_HOME=str(cache), PC_SOCKET=str(SOCKET), PATH="/usr/bin:/bin", LANG="C.UTF-8")
+    for offset in offsets:
+        outputs = []
+        for args in ([BINARIES["pc"], "wait", number], [sys.executable, "-IB", LAB / "original_wait.py", number]):
+            with cursor.open("x", encoding="ascii") as stream:
+                json.dump({"offset": offset}, stream, separators=(",", ":"))
+            cursor.chmod(0o600)
+            os.chown(cursor, PC["user"], PC["group"])
+            # The archived request itself allows 45 seconds. Include that
+            # whole window plus interpreter startup in the outer guard.
+            started = time.monotonic()
+            result = subprocess.run(args, **PC, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=60)
+            elapsed.append(round((time.monotonic() - started) * 1000))
+            check(result.returncode == 0 and result.stdout == content[offset:]
+                  and f"任务 {number} 退出码 0".encode("utf-8") in result.stderr
+                  and not list(cursor.parent.iterdir()),
+                  ("inventory resume", offset, result.returncode, result.stdout[:150], result.stderr[-320:]))
+            outputs.append((result.stdout, result.stderr))
+        check(outputs[0] == outputs[1], ("archived output", offset, outputs))
+    return list(offsets)
 
 def port_text(*args, code=0):
     # Only the rebuilt CLI and the fixture's anonymous mux reservations
@@ -166,6 +237,10 @@ def exercise():
     agent = None
     gate_pids, streams, audit_ids, shutdowns = [], [], [], []
     ports, jobs, query_ids, port_ops = [], [], [], []
+    listings, tool_ops, resumed, elapsed = [], [], [], []
+    catalog = json.loads((LAB / "tool-versions.json").read_text())
+    expected = "".join(row["id"] + "  可安装 " + row["version"] + "\n" for row in catalog)
+    check(len(catalog) == 10 and len(set(row["id"] for row in catalog)) == len(catalog), "fixture catalog")
     try:
         for attempt in (1, 2):
             work = Path(f"/tmp/stack-{attempt}")
@@ -191,6 +266,15 @@ def exercise():
                       "/home/dev\ndev\nAsia/Shanghai\nzh_CN.UTF-8\nzh_CN:zh\nhttp://127.0.0.1:3128\n",
                       ("unexpected guest environment", env))
                 query_ids.append(env["id"])
+                # Read the VM's inventory, not the larger CLI pin list.
+                # No installation or download is requested in this test.
+                listed = pc("toolchain", "list")
+                check(listed["task"] == "虚拟机工具链" and listed["id"].startswith("vm-")
+                      and listed["state"] == "done" and listed["code"] == 0 and listed["durationMs"] >= 0
+                      and listed["timedOut"] is False and listed["cancelled"] is False
+                      and listed["stdout"] == expected, ("guest tools", listed))
+                listings.append(listed["id"])
+                resumed.append(resume_inventory(attempt, listed["id"], expected, elapsed))
                 for name, token in ((".m2/settings.xml", b"<id>wscompute-https</id>"),
                                     (".gradle/gradle.properties", b"systemProp.http.proxyPort=3128")):
                     target = work / "vm-home" / name
@@ -223,6 +307,17 @@ def exercise():
             check(all(row.get("response") == "reply" and row.get("id") == 2 for row in requests),
                   ("port command bypassed status or failed", requests))
             port_ops.append([row.get("op") for row in requests])
+            indices = [i for i, row in enumerate(records) if row.get("request") == "toolchain"]
+            check(len(indices) == 1 and indices[0] > 0, "unexpected toolchain job count")
+            pos = indices[0]
+            sequence = records[pos-1:pos+2]
+            check(records[pos].get("op") == "list" and len(sequence) == 3
+                  and all(row.get("response") == "reply" for row in sequence),
+                  ("unexpected inventory replies", sequence))
+            tool_ops.append([[row["request"], row["id"]] for row in sequence])
+            follow = records[pos+2:pos+6]
+            check([(row.get("request"), row.get("id"), row.get("response")) for row in follow]
+                  == [("exec.read", 1, "reply")] * 4, ("unexpected wait resubmission", follow))
             accepted = [(row.get("id"), row.get("response")) for row in records if row.get("request") == "stream.pc"]
             check(accepted == [(1, "reply")], ("stream.pc audit", accepted))
             audit_ids.append(accepted[0][0])
@@ -240,6 +335,11 @@ def exercise():
                     wrong_path_rejected=wrong_path_rejected, pid_lock=second == 4, pid_released=released,
                     jobs_forwarded=jobs == [wiring.VM_JOBS, wiring.VM_JOBS],
                     environment_forwarded=len(set(query_ids)) == 2, tool_files_configured=True,
+                    toolchain_list=len(set(listings + query_ids)) == 4, guest_versions=len(catalog),
+                    toolchain_sequences=tool_ops, toolchain_offsets=resumed,
+                    toolchain_resume=len(resumed) == 2 and resumed[0] == resumed[1],
+                    original_wait_equal=len(resumed) == 2 and len(elapsed) == 8, reader_elapsed_ms=elapsed,
+                    toolchain_audit=tool_ops == [[["status", 1], ["toolchain", 2], ["exec.read", 3]]] * 2,
                     port_states=ports, port_reset=ports[1:3] == [[18080], []],
                     port_round_trip=ports[2:] == [[], [18080], []],
                     port_not_ready_rejected=refused == "流连接尚未就绪，请先运行 pc vm connect\n",
@@ -269,8 +369,12 @@ def main() -> int:
             parser.error("the explicitly requested QEMU runtime is unavailable or incomplete")
         print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}, ensure_ascii=False))
         return 0
-    result = run_guest(runtime, args.go, PROGRAMS, GUEST_RUNNER, MARK,
-                       files={"four_process_smoke.py": (ROOT / "scripts/four_process_smoke.py").read_bytes()})
+    catalog = json.loads((ROOT / "vmproto/catalog/amd64.json").read_bytes())
+    labels = [dict(id=row["id"], version=row["version"]) for row in catalog]
+    result = run_guest(runtime, args.go, PROGRAMS, GUEST_RUNNER, MARK, timeout=300,
+                       files={"original_wait.py": archived_wait(),
+                              "four_process_smoke.py": (ROOT / "scripts/four_process_smoke.py").read_bytes(),
+                              "tool-versions.json": json.dumps(labels).encode()})
     result["pc_agent_sha256"] = result["binaries_sha256"]["pc-agent"]
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if all(result.get(key) is True for key in CHECKS) else 1

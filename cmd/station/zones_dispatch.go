@@ -28,6 +28,7 @@ type dispatchNote struct {
 	presented                   bool
 	unaddressed                 bool
 	unverifiedGroupSender       bool
+	nativePlainText             bool
 }
 
 const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"

@@ -123,6 +123,7 @@ type zoneSession struct {
 	legacyV33                    bool
 	legacyV34                    bool
 	legacyV35                    bool
+	legacyV36                    bool
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool

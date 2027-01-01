@@ -1,10 +1,12 @@
 # pc 命令行的离线源码对照
 
+[工具链与续读](PC-TOOLCHAIN.md)另有 243 组独立对照。它们不计入这里的 241 组基础命令。
+
 [归档入口](../recovered/original-deployment/usr/local/bin/pc) · [对照脚本](../scripts/pc_source_compare.py) · [Go 测试适配器](../cmd/pc/testdata/source_compare_test.go) · [命令入口](../cmd/pc/main.go)
 
 本次核对 `pc` 的命令入口、站点清单与选择、状态与任务查询、固定任务参数、图片批量提交、任务终态和共享文件夹命令。归档文件为 Python 明文，SHA-256 为 `3d293c4f3c3117c23e1e98bfb4618f84d483e108ade7a7440a3ebc1c14099e65`。
 
-另有[多站连接与端口登记](PC-ROUTING.md)的 115 组独立测试和[虚拟机命令](PC-VM-FILE.md)的 95 组独立测试。三个脚本共用经校验的明文来源和受限适配器，分开报告。
+另有[多站连接与端口登记](PC-ROUTING.md)的 115 组独立测试和[虚拟机命令](PC-VM-FILE.md)的 95 组独立测试。四个脚本共用经校验的明文来源和受限适配器，分开报告。
 
 ## 复跑
 

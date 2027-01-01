@@ -111,9 +111,9 @@ func TestReadToolOutput(t *testing.T) {
 	}()
 	c := &client{conn: a}
 	defer c.close()
-	text, code, err := readTool(c, proto.ActiveJob{ID: "vm-job", Task: "虚拟机工具链", State: "done"})
-	if err != nil || text != "hello" || code != 0 || calls != 1 {
-		t.Fatal(text, code, err, calls)
+	result, err := readTool(c, proto.ActiveJob{ID: "vm-job", Task: "虚拟机工具链", State: "done"})
+	if err != nil || result.Stdout != "hello" || result.Code != 0 || result.State != "done" || result.DurationMs != 1 || calls != 1 {
+		t.Fatal(result, err, calls)
 	}
 }
 
@@ -139,9 +139,9 @@ func TestReadToolAllowsMoreThanFortySegments(t *testing.T) {
 	}()
 	c := &client{conn: a}
 	defer c.close()
-	text, code, err := readTool(c, proto.ActiveJob{ID: "vm-job"})
-	if err != nil || text != strings.Repeat("x", 41) || code != 0 {
-		t.Fatal(text, code, err)
+	result, err := readTool(c, proto.ActiveJob{ID: "vm-job"})
+	if err != nil || result.Stdout != strings.Repeat("x", 41) || result.Code != 0 || result.State != "done" {
+		t.Fatal(result, err)
 	}
 }
 
@@ -160,7 +160,7 @@ func TestReadToolRejectsOffsetDrift(t *testing.T) {
 	}()
 	c := &client{conn: a}
 	defer c.close()
-	if _, _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
+	if _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
 		t.Fatal("accepted a shifted tool output")
 	}
 }
@@ -172,7 +172,7 @@ func TestReadToolRejectsWrongExitID(t *testing.T) {
 		return r
 	})
 	defer c.close()
-	if _, _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
+	if _, err := readTool(c, proto.ActiveJob{ID: "vm-job"}); err == nil {
 		t.Fatal("accepted an exit receipt for a different job")
 	}
 }

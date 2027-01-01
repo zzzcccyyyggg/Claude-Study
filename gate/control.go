@@ -306,7 +306,7 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 	defer stop()
 	slots := make(chan struct{}, pcInFlight)
 	var writes sync.Mutex
-	respond := func(m, resp proto.Msg, err error) bool {
+	respond := func(m, resp proto.Msg, err error, waited bool) bool {
 		writes.Lock()
 		defer writes.Unlock()
 		if ctx.Err() != nil {
@@ -315,16 +315,22 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		if err == nil {
 			c.emitTraffic(summarize(m, resp))
 		}
+		// A synchronous copy, plan or commit can outlive the five-minute
+		// idle deadline. Give its reply a fresh, bounded write window
+		// under the writer lock. The next read restores the idle budget.
+		if err == nil && waited {
+			err = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		}
 		if err != nil || proto.WriteMsg(conn, resp) != nil {
 			cancel()
 			return false
 		}
 		return true
 	}
-	run := func(m proto.Msg) {
+	run := func(m proto.Msg, waited bool) {
 		defer func() { <-slots }()
 		resp, err := c.replay.dispatch(ctx, m)
-		respond(m, resp, err)
+		respond(m, resp, err, waited)
 	}
 	for first := true; ; first = false {
 		if conn.SetDeadline(time.Now().Add(5*time.Minute)) != nil {
@@ -336,7 +342,7 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		}
 		if !c.replay.window.allow() {
 			resp, err := tooManyRequests(m)
-			if !respond(m, resp, err) || first && (m.T == "stream.pc" || m.T == "stream.station" || m.T == "xfer.pc" || m.T == "xfer.station") {
+			if !respond(m, resp, err, false) || first && (m.T == "stream.pc" || m.T == "stream.station" || m.T == "xfer.pc" || m.T == "xfer.station") {
 				return
 			}
 			continue
@@ -354,7 +360,7 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		// Status is local and never consumes a forwarding slot.
 		if m.T == "status" {
 			resp, err := c.replay.dispatch(ctx, m)
-			if !respond(m, resp, err) {
+			if !respond(m, resp, err, false) {
 				return
 			}
 			continue
@@ -362,14 +368,14 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		select {
 		case slots <- struct{}{}:
 			if longProjectSync(m) || m.T == "vm.files.put" || m.T == "vm.files.get" {
-				run(m)
+				run(m, true)
 				continue
 			}
 			workers.Add(1)
-			go func() { defer workers.Done(); run(m) }()
+			go func() { defer workers.Done(); run(m, false) }()
 		default:
 			resp, err := proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "busy", Msg: "同时在途的请求太多"})
-			if !respond(m, resp, err) {
+			if !respond(m, resp, err, false) {
 				return
 			}
 		}

@@ -40,6 +40,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, err
 	}
 	readCompute := cmd.Name == "compute" && cmd.Option == "status"
+	readOnly := readCompute || cmd.Name == "status" || cmd.Name == "wxbridge-status"
 	var limit int
 	switch {
 	case cmd.Name == "set-contacts":
@@ -48,7 +49,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		limit = 512
 	case cmd.Name == "compute" && cmd.Option == "stations":
 		limit = 4096
-	case readCompute, cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode", cmd.Name == "wxbridge-status",
+	case readOnly, cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode",
 		cmd.Name == "set-component" && cmd.Component == "wxbridge":
 	default:
 		return nil, &SetupError{2, "离线目录", "该命令不支持离线目录"}
@@ -63,7 +64,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, &SetupError{3, "状态目录", "状态目录不存在或不可用"}
 	}
 	defer stateDir.Close()
-	if cmd.Name != "wxbridge-status" && !readCompute {
+	if !readOnly {
 		// Indexed exports bind their contents to digests or a replay log.
 		// Editing individual files would invalidate that backup.
 		if !offlineMutable(root) {
@@ -92,6 +93,11 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		if !ok || rec.State == "destroyed" && (cmd.Name == "wxbridge-status" || cmd.Name == "wxbridge-mode") {
 			return nil, &SetupError{7, "状态", "编号不存在"}
 		}
+	}
+	if cmd.Name == "status" {
+		// The inventory belongs only to this command. No live observation
+		// or host profile is needed to project the recorded fields.
+		return offlineRecordStatus(root, rec, m.records[cmd.ID].setup), nil
 	}
 	if cmd.Name == "wxbridge-status" {
 		if rec.Role != Comm {

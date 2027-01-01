@@ -77,11 +77,17 @@ type offlineFile struct {
 }
 
 func offlineRead(dir *os.Root, name string, limit int) (offlineFile, error) {
+	return offlineBoundedRead(dir, name, limit, false)
+}
+
+// The default read requires a complete file. Only the three optional cgroup
+// samples use a bounded prefix, like the original Files.read_text(limit=...).
+func offlineBoundedRead(dir *os.Root, name string, limit int, prefix bool) (offlineFile, error) {
 	info, err := dir.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return offlineFile{}, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || bridgeHomeLink(info) || info.Size() > int64(limit) {
+	if err != nil || !info.Mode().IsRegular() || bridgeHomeLink(info) || !prefix && info.Size() > int64(limit) {
 		return offlineFile{}, ErrManagedIO
 	}
 	file, err := dir.OpenFile(name, offlineReadFlags, 0)
@@ -94,7 +100,11 @@ func offlineRead(dir *os.Root, name string, limit int) (offlineFile, error) {
 		!os.SameFile(info, opened) || !offlineSingleLink(file, opened) {
 		return offlineFile{}, ErrManagedIO
 	}
-	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	bound := int64(limit)
+	if !prefix {
+		bound++
+	}
+	data, err := io.ReadAll(io.LimitReader(file, bound))
 	if err != nil || len(data) > limit {
 		return offlineFile{}, ErrManagedIO
 	}

@@ -105,6 +105,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("host_two_pending", "恢复两个通信区的同名待办，分别由原站处理和原私聊确认", 71, 6, 1))
         cases.append(("assistant_resume_reply", "首段待送时迁移三段答复，原私聊逐段确认并领取二号站 ZIP", 99, 8, 1))
         cases.append(("assistant_review", "复核原版私聊和群聊中断窗口，核对候选答复和待收取请求", 192, 24, 1))
+        cases.append(("wechat_failure_compare", "私聊和群聊连续发送失败，核对原文归档与一次提示", 104, 24, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:
@@ -137,7 +138,7 @@ def exercise(binary, root, *, include_all=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="在九组三区流程之后运行十二组本地助手联调、工作区重启、微信桥重连、双站点验收、助手选站和目标配置迁移")
+    parser.add_argument("--all", action="store_true", help="运行全部三区场景，包含助手、迁移、断点恢复、发送失败和多站验收")
     parser.add_argument("--json", action="store_true", help="向标准输出写入汇总 JSON，过程写入标准错误")
     args = parser.parse_args()
     with redirect_stdout(sys.stderr if args.json else sys.stdout):

@@ -59,10 +59,8 @@ def exported(files, source, group, parts):
             continue
         expected = json.loads(raw)
         if path == ".wxbridge/sendq.json":
-            # Native rows omit kind. The offline export makes the inferred
-            # value explicit. All other fields must survive unchanged.
-            kind = "answer" if group and parts == 3 else "notice"
-            expected = [dict(row, kind=kind) for row in expected]
+            # An explicit notice is exempt from failed-text archiving.
+            check(all("kind" not in row for row in expected), "原版待发正文不应带提示类型")
         check(json.loads(files[path]) == expected, "待收取请求、原答复或会话时间改变")
     rows = json.loads(source[".wxbridge/sendq.json"])
     labels = [dict(id=row["id"], slot="g1", peer="合成组", member="甲", target="codex",

@@ -1,4 +1,4 @@
-"""Exercise the complete Linux pc test binary and disk-folder tests as UID 1000."""
+"""Exercise Linux pc, gate, agent lifecycle and disk-folder tests as UID 1000."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qemu_lab import ROOT, build_environment, find_runtime, run_guest
 
 MARK = "PC_GUEST_TESTS "
-PROGRAMS = {"pc": "./cmd/pc", "station": "./station", "vmagent": "./vmagent", "gate": "./gate"}
+PROGRAMS = {"pc": "./cmd/pc", "station": "./station", "vmagent": "./vmagent", "gate": "./gate", "pcagent": "./pcagent"}
 GUEST = r'''import ctypes, json, os, subprocess
 from pathlib import Path
 
@@ -38,12 +38,25 @@ env = dict(HOME="/tmp",TMPDIR="/tmp",PATH="/usr/bin:/bin",GOMAXPROCS="2",
            LANG="C.UTF-8",GOMEMLIMIT="128MiB",PC_SYNC_RAM_TEST="1")
 tests = [
     ("station","^Test(FolderSizeInListings|StationRelAndRanges)$",{"TestFolderSizeInListings","TestStationRelAndRanges"}),
-    ("gate","^Test(FolderCheckDeadlines|FolderProgressDoesNotConsumeFinalReply|LocalFolderExchangeConsumesProgress)$",
-        {"TestFolderCheckDeadlines","TestFolderProgressDoesNotConsumeFinalReply","TestLocalFolderExchangeConsumesProgress"}),
+    ("gate","^Test",
+        {"TestFolderCheckDeadlines","TestFolderProgressDoesNotConsumeFinalReply","TestLocalFolderExchangeConsumesProgress",
+         "TestPCLongControlReply","TestPCLongControlDisconnect","TestPCControlIdleDeadline",
+         "TestValidatePairRecordPathRejectsSymlinkAncestor","TestSocketOldClosePreservesNewListener",
+         "TestSocketSlotLock","TestSocketLockValidation","TestSocketRefusesUnexpectedPath"}),
+    ("pcagent","^Test(Active|Activity|Agent|Blocked|Cancelled|Deployment|Dial|ELF|Handshake|Independent|Listener|LoadDeployment|LocalPort|Missing|Offline|ParseListen|Reservation|Retry|RunWith|Slot|Stream|Unix|Valid)",
+        {"TestListenerHoldsProcessAcrossIdle","TestReservationExpiresDuringPartialFrame",
+         "TestListenerBadDataDoesNotEndOtherStreams","TestRetryCapAndSuccessfulReconnect",
+         "TestBlockedHandshakeAndReplyCancellation","TestUnixGateStreamIntegration",
+         "TestDeploymentIdentityRejectsInsecureFile","TestValidateGatePathRejectsSymlinkedAncestor",
+         "TestValidateGateSocketRejectsWrongMode"}),
     ("vmagent","^TestFolder",{"TestFolderRestartAndChecksum","TestFolderResumePrivateFiles",
                              "TestFolderRetryAfterLostAck", "TestFolderSameRechecksCurrentName",
                              "TestFolderCheckReportsActualReadCounts","TestFolderCheckDropPreventsPublication"}),
     ("pc","^Test",{"TestPCFolderRejectsBeforeDial","TestPCFolderReceipts","TestPCFolderDiskLifecycle",
+        "TestPCToolchainAdmission","TestPCToolchainBootAndStream","TestPCToolchainStationTypes",
+        "TestPCToolchainNeverResubmit","TestPCToolchainInterruptStopsReadOnly","TestPCToolchainMalformedExit",
+        "TestPCOutputCursorRestart","TestPCOutputCursorScopeAndStaleReader","TestPCOutputCursorRejectsInvalidFiles",
+        "TestPCOutputCursorInterrupt","TestSafeExecRejectsIncompleteExitAndOutput","TestSafeExecFailureIsNotSuccessWithJSON",
         "TestPCVMConnectSelection","TestPCVMConnectFreshStatus","TestPCVMConnectRejectsWrongRoute",
         "TestPCVMConnectDeadline","TestPCPortOwnerBeforeTarget","TestPCPortOnlyOwnerQueriesMayChangeStation",
         "TestPCPortDoesNotExpandUntrustedRoutes","TestPCPortSkipsExpiredAndUnpairedStations","TestPCPortRejectsWrongControlRoute",
