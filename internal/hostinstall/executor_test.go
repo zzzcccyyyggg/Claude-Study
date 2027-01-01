@@ -3,6 +3,7 @@ package hostinstall
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -89,6 +90,7 @@ func TestExecutorRefusesMutationWithoutExplicitOptIn(t *testing.T) {
 func TestExecutorAllowsReadOnlyPlanWithInjectedRunner(t *testing.T) {
 	runner := &recordingStepRunner{}
 	plan := testExecutorPlan(t, "host-status")
+	t.Logf("target=%q output=%q", plan.Target, runner.output["scan-managed-residue"])
 	options := testExecutorOptions()
 	options.AllowMutation = false
 	report, err := (Executor{Runner: runner, Options: options}).Execute(context.Background(), plan)
@@ -103,7 +105,7 @@ func TestExecutorAllowsReadOnlyPlanWithInjectedRunner(t *testing.T) {
 func TestExecutorReportsFixedReadOnlyEntriesRelativeToTarget(t *testing.T) {
 	plan := testExecutorPlan(t, "host-clean")
 	runner := &recordingOutputStepRunner{output: map[string][]byte{
-		"scan-managed-residue": []byte(plan.Target + "/old-cache\n" + plan.Target + "/file with spaces\n"),
+		"scan-managed-residue": []byte(filepath.Join(plan.Target, "old-cache") + "\n" + filepath.Join(plan.Target, "file with spaces") + "\n"),
 	}}
 	options := testExecutorOptions()
 	options.AllowMutation = false

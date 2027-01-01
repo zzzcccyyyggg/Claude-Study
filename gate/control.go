@@ -149,9 +149,6 @@ var auditMessageName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 // fixed local paths. Keeping one final sanitizer prevents a future path from
 // accidentally turning a request field into a log sink.
 func sanitizeTraffic(t Traffic) Traffic {
-	// Sequence numbers are assigned only by emitTraffic after this boundary.
-	// Do not let a manually constructed event choose its audit position.
-	t.Seq = 0
 	if !auditMessageName.MatchString(t.Request) {
 		t.Request = "unknown"
 	}
