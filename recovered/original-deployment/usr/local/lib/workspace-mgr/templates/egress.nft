@@ -1,0 +1,67 @@
+# managed-by: workspace-mgr
+# 一套工作区的代理出口规则（断网保护）。设计见 docs/02-设计/11-代理出口设计.md 第三节、「2026-11-23 补充」和第十节。
+#
+# 这是**模板**：workspace-ctl 按每套的配置生成 /etc/workspace-mgr/egress/wsNN.nft（把通道的占位和版本标记换掉），
+# 在这一套自己的网络命名空间里用 `nft -f` 整体装入。模板本身也是能装的规则。
+#
+# 谁能连哪里：
+# - uid 0：workspace-ctl 在命名空间里做的隔离自检。不重定向（否则自检会被骗过），但只能连本机和内网（chain root_out），
+#          公网当场拒绝。工作区里没有任何进程以 root 运行（NoNewPrivileges、空能力集）。
+# - 去往 @channels 的（只有通讯区有：Orca 通道、文件通道连目标工作区的那一两个地址:端口，都在这台服务器里面，
+#   不出服务器）：不重定向、放行。
+# - 其余任何进程：TCP 被重定向到 127.0.0.1:15001，UDP 53 被重定向到 127.0.0.1:15053，别的一律丢弃。
+# 这两个端口是 wsNN-egress.socket 在这个命名空间里建的监听套接字，交给转发程序；转发程序本身在服务器的网络里，
+# 连上游代理的连接不在这个命名空间里（2026-12-11 起）。所以这里**没有任何直连的例外**：以前给转发程序（uid 64800）
+# 留的那条「只能连代理」的路删掉了，命名空间里谁都连不到代理。
+# 最后那条 drop 的 comment 是版本标记（每套的文件里还带编号和内容的摘要）：workspace-ctl 每 30 秒看一眼，
+# 不在、是旧版、和现在的配置对不上就重新装。
+
+# 先确保表存在再删掉，再整体重建：重复装入是原子替换，不会留下旧规则。
+table inet wsegress
+delete table inet wsegress
+# 5.1.4 那一版另有一张 wsegress_pin，现在合进了这张表：顺手删掉
+table inet wsegress_pin
+delete table inet wsegress_pin
+
+table inet wsegress {
+	set channels {
+		type ipv4_addr . inet_service
+		# @CHANNELS@
+	}
+
+	chain nat_out {
+		type nat hook output priority -100; policy accept;
+		meta skuid 0 return
+		# 去往本命名空间自己的地址（回环、这一套自己的 veth 地址）：留在本机，不转给代理
+		fib daddr type local return
+		ip daddr 127.0.0.0/8 return
+		ip daddr . tcp dport @channels return
+		meta l4proto udp udp dport 53 redirect to :15053
+		meta l4proto tcp redirect to :15001
+	}
+
+	chain filter_out {
+		type filter hook output priority 0; policy accept;
+		meta skuid 0 jump root_out
+		fib daddr type local accept
+		# 回环：本机内部的连接，以及被重定向到转发程序的连接（还有转发程序经交过来的套接字回给应用的包）。
+		# 不能用 oifname "lo"：OUTPUT 钩子里 oifname 是重定向之前选好的网卡，重定向后的包它不等于 lo。
+		ip daddr 127.0.0.0/8 accept
+		ip6 daddr ::1 accept
+		ip daddr . tcp dport @channels accept
+		# 管理员经转发程序连进来的回包。
+		ct state established,related accept
+		# 直连、UDP、ICMP、IPv6……一律丢弃：代理不可用时这一套就是断网，不会走服务器自己的地址。
+		drop comment "wsegress-v4"
+	}
+
+	# root（只有 workspace-ctl 的自检）：本机、内网放行，公网当场拒绝（不等超时）。
+	chain root_out {
+		ip daddr 127.0.0.0/8 accept
+		ip6 daddr ::1 accept
+		fib daddr type local accept
+		ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } accept
+		meta l4proto tcp reject with tcp reset
+		reject with icmpx admin-prohibited
+	}
+}

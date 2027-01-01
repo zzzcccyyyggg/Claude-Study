@@ -1,0 +1,27 @@
+# managed-by: workspace-mgr
+# 白名单端口（设计 34）：管理员给这一套设的端口，把主机的 127.0.0.1:OPENTCP 转到这一套自己的 10.200.N.2:OPENTCP，
+# 管理员电脑经隧道接到这里，再用这一套的专用浏览器打开。和 wsNN-proxy 是同一个转发程序、同一套沙箱；
+# 目标永远是这一套自己的命名空间地址，不接受别的目标。只有 workspace-ctl set-open-ports 写这个单元，删掉端口时一起删。
+[Unit]
+Description=Forward 127.0.0.1:OPENTCP to workspace wsNN (admin whitelist)
+After=wsNN.service
+Requires=wsNN.service
+PartOf=wsNN.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/workspace-mgr/workspace-proxy --listen 127.0.0.1:OPENTCP --target 10.200.N.2:OPENTCP
+Restart=on-failure
+RestartSec=1
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+MemoryMax=64M
+
+[Install]
+WantedBy=wsNN.service

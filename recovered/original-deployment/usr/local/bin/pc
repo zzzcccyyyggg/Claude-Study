@@ -1,0 +1,3361 @@
+#!/usr/bin/python3 -I
+# managed-by: workspace-mgr
+"""pc：隔离区里用本地算力站的命令（设计 29 第七节）。支持状态查询、文件收发、任务和 Linux 虚拟机。
+
+它连 Unix 套接字 /run/compute/gate.sock（主机上的网关 compute-gate 在线时才有），发请求，把回复讲给人听。
+第一次准备任务工具时，按内置清单从固定发布地址或服务器安装包取工具，核对后传给算力站。
+档没开时直接说是哪一层没开（服务器安装时 / 这一套 / 电脑上），Claude 和人都知道该找谁。
+文件请求只在电脑上的算力站文件夹里做，路径是那里面的相对路径，检查都在电脑上（station/files.go），这里只把话讲清楚。
+电脑那头发回来的文字（文件名、出错的说明）当外来的看：控制字符和改变文字方向的字符换掉再显示（设计 29 十二·2）。
+
+退出码：0 成功；1 失败（电脑上说的原因原样显示）；2 用法不对；3 本地算力站不在线（或这一套没有算力站）。
+
+帧格式（和主机上的 Go 网关、workspace-ctl 一致）：4 字节大端长度 + JSON，最大 1 MiB。
+"""
+
+import base64
+import codecs
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.request
+import zipfile
+import zlib
+
+COMPUTE_DIR = "/run/compute"           # 这一套的单元把主机上自己那一套的目录只读绑定到这里
+HOST_DIR = "/run/workspace-compute"    # 主机上的原路径：每套一个 wsNN，属主 wsNNc、组是那一套、0750
+
+
+def find_socket():
+    """网关的套接字在哪。先看 /run/compute 里有没有套接字（单元里绑定了这一套的目录、网关在线）；没有的话用主机上的原路径：
+    找组是自己的那个 wsNN 目录（别的套的目录组不是自己，进不去，也不会选到）。
+    为什么不能只看 /run/compute 这个目录在不在：算力站装上之前建的套，有的单元重启时按新模板重写了（带绑定），
+    有的没有（ws01.service 一直是旧的）；带绑定的单元一启动，systemd 就在共享的 /run 上建出空的 /run/compute 当挂载点，
+    没有绑定的单元里也看得到这个空目录（测试机 2026-11-25 重启 ws01 后实测）。"""
+    if os.environ.get("PC_SOCKET"):
+        return os.environ["PC_SOCKET"]
+    default = os.path.join(COMPUTE_DIR, "gate.sock")
+    if os.path.exists(default):
+        return default
+    try:
+        names = sorted(os.listdir(HOST_DIR))
+    except OSError:
+        return default
+    mine = set(os.getgroups()) | {os.getgid()}
+    for name in names:
+        if not re.fullmatch(r"ws0[1-9]", name):
+            continue
+        try:
+            st = os.lstat(os.path.join(HOST_DIR, name))
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode) and st.st_gid in mine:
+            return os.path.join(HOST_DIR, name, "gate.sock")
+    return default
+
+
+SOCKET = find_socket()
+BASE_SOCKET = SOCKET  # 1 号的套接字；2、3 号在同一个目录里（设计 29 十六）
+STATION = 1           # 这次命令发给几号：main 里按 --站、PC_STATION、上次 pc 用 定
+CURRENT = 1           # pc 用 选的当前那台（--站、PC_STATION 只改这一条，不改它）
+PICKED = False        # 这一条用 --站 / PC_STATION 指定了台
+MAX_SLOTS = 3
+MAX_FRAME = 1 << 20
+TIMEOUT = 10.0
+FILE_TIMEOUT = 45.0  # 网关等电脑最多 30 秒（du 在电脑上最多统计 10 秒），这里多留一些
+NO_COMPUTE = "这一套没有本地算力站（服务器安装时没选，或这一套还没配对）"
+NOT_ONLINE = "本地算力站不在线（电脑没开机、没联网，或还没配对）"
+TIER_NAMES = (("task", "① 固定任务"), ("script", "② 受控程序"), ("native", "③ 原生运行"))
+
+
+class ProtoError(Exception):
+    pass
+
+
+class Offline(Exception):
+    """连不上网关、或者网关说电脑不在线：退出码 3。"""
+
+
+class Failed(Exception):
+    """网关或电脑回答「做不了」：退出码 1。code 是对方给的错误代码。"""
+
+    def __init__(self, msg, code=""):
+        super().__init__(msg)
+        self.code = code
+
+
+# 电脑发回来的文字里不能原样显示的：控制字符（含 C1）、改变文字方向的字符（能把文件名伪装成别的样子）
+_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def safe(text):
+    """给人看的文字：不安全的字符换成 ?。"""
+    return _UNSAFE.sub("?", str(text))
+
+
+def safe_json(obj):
+    """--json 的输出：中文照常显示；json 不转义的那几类字符（DEL、C1、方向字符）也转义掉。"""
+    return _UNSAFE.sub(lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, ensure_ascii=False))
+
+
+def encode(msg):
+    data = json.dumps(msg, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(data) > MAX_FRAME:
+        raise ProtoError("frame too large")
+    return struct.pack(">I", len(data)) + data
+
+
+def _read_exact(sock, n):
+    chunks = []
+    while n:
+        part = sock.recv(n)
+        if not part:
+            raise ProtoError("connection closed")
+        chunks.append(part)
+        n -= len(part)
+    return b"".join(chunks)
+
+
+def read_msg(sock):
+    (n,) = struct.unpack(">I", _read_exact(sock, 4))
+    if n == 0 or n > MAX_FRAME:
+        raise ProtoError("bad length")
+    try:
+        msg = json.loads(_read_exact(sock, n).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise ProtoError("bad json")
+    if not isinstance(msg, dict) or not isinstance(msg.get("t"), str) or not msg["t"]:
+        raise ProtoError("bad message")
+    return msg
+
+
+def request(path, msg, timeout=TIMEOUT):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(path)
+        s.sendall(encode(msg))
+        return read_msg(s)
+    finally:
+        s.close()
+
+
+def tier_line(key, label, st):
+    """一档的一行：开了写「开着」，没开写是哪一层没开。"""
+    if key in (st.get("effective") or []):
+        return "  %s：开着" % label
+    if key not in (st.get("server") or []):
+        why = "这台服务器安装时没开"
+    elif key not in (st.get("set") or []):
+        why = "这一套没开"
+    elif key not in (st.get("station") or []):
+        why = "电脑上没同意"
+    else:
+        why = "暂停中" if st.get("paused") else "没开"
+    return "  %s：没开（%s）" % (label, why)
+
+
+def describe(st):
+    lines = ["本地算力站：在线" + ("（已暂停）" if st.get("paused") else "")]
+    if st.get("version"):
+        lines.append("  版本：%s" % safe(st["version"]))
+    for key, label in TIER_NAMES:
+        lines.append(tier_line(key, label, st))
+    if st.get("queue"):
+        lines.append("  排队的活：%d" % st["queue"])
+    if st.get("limit_mb"):
+        lines.append("  文件夹：已用 %d MB，上限 %d MB" % (st.get("used_mb", 0), st["limit_mb"]))
+    work = st.get("workload")
+    if isinstance(work, dict):
+        bounds = (("max_jobs", 1, 16), ("cpu_percent", 10, 100), ("memory_mb", 512, 1 << 20))
+        if all(type(work.get(k)) is int and lo <= work[k] <= hi for k, lo, hi in bounds):
+            lines.append("  资源上限：同时 %d 个任务，CPU %d%%，内存 %d MiB"
+                         % (work["max_jobs"], work["cpu_percent"], work["memory_mb"]))
+    vm_labels = {"off": "已关机", "starting": "正在开机", "configuring": "正在同步隔离区设置",
+                 "running": "运行中", "stopping": "正在关机", "error": "出错，请查看算力站设置页面"}
+    vm_state = st.get("vm_state")
+    if isinstance(vm_state, str) and vm_state in vm_labels:
+        lines.append("  Linux 虚拟机：" + vm_labels[vm_state])
+    if type(st.get("vm_desktop_connected")) is bool:
+        lines.append("  虚拟机桌面：" + ("已连接桌面" if st["vm_desktop_connected"] else "无桌面连接"))
+    if type(st.get("vm_web_sharing")) is bool:
+        lines.append("  经 VPS 访问虚拟机网页服务：" + ("主人已允许" if st["vm_web_sharing"] else "主人已关闭"))
+    lines.extend(quality_lines(st))
+    if st.get("reason"):
+        lines.append("  说明：%s" % safe(st["reason"]))
+    return "\n".join(lines)
+
+
+# ---- 一套多台算力站（设计 29 十六）：编号、当前用哪台、单 / 多模式 ----
+
+
+def sock_name(slot):
+    return "gate.sock" if slot == 1 else "gate-%d.sock" % slot
+
+
+def slot_socket(slot):
+    return os.path.join(os.path.dirname(BASE_SOCKET), sock_name(slot))
+
+
+def read_stations():
+    """网关目录里 root 投的那份 stations.json：{"mode", "max", "stations": [{slot, label, expires, expired}]}。
+    读不到或读不懂返回 None（老服务器、只配过 1 号）：按只有 1 号处理。"""
+    try:
+        with open(os.path.join(os.path.dirname(BASE_SOCKET), "stations.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("mode") not in ("single", "multi") or type(data.get("max")) is not int:
+        return None
+    rows = []
+    for row in data.get("stations") if isinstance(data.get("stations"), list) else []:
+        if not isinstance(row, dict) or type(row.get("slot")) is not int or not 1 <= row["slot"] <= MAX_SLOTS:
+            continue
+        label = row.get("label") if isinstance(row.get("label"), str) else ""
+        expires = row.get("expires") if isinstance(row.get("expires"), str) and re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row["expires"]) else None
+        rows.append({"slot": row["slot"], "label": safe(label[:16]), "expires": expires, "expired": row.get("expired") is True})
+    return {"mode": data["mode"], "max": max(1, min(MAX_SLOTS, data["max"])), "stations": sorted(rows, key=lambda r: r["slot"])}
+
+
+def paired_slots(info):
+    return [r["slot"] for r in info["stations"]] if info else [1]
+
+
+def choice_path():
+    base = os.environ.get("XDG_STATE_HOME", "")
+    if not os.path.isabs(base):
+        base = os.path.expanduser("~/.local/state")
+    return os.path.join(base, "pc", "station")
+
+
+def read_choice():
+    try:
+        with open(choice_path(), encoding="utf-8") as f:
+            text = f.read(8).strip()
+    except OSError:
+        return None
+    return int(text) if text in ("1", "2", "3") else None
+
+
+def save_choice(slot):
+    path = choice_path()
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        tmp = path + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("%d\n" % slot)
+        os.replace(tmp, path)
+    except OSError:
+        raise Failed("没能记下当前用哪台（%s 写不进去）" % safe(path))
+
+
+def current_slot(info):
+    """上次 pc 用 选的那台（还配着的话）；没选过或那台断开了，用已配对的最小编号。"""
+    paired = paired_slots(info)
+    chosen = read_choice()
+    if chosen in paired:
+        return chosen
+    return min(paired) if paired else 1
+
+
+def station_name(slot, info=None):
+    row = next((r for r in (info or {}).get("stations", []) if r["slot"] == slot), None)
+    return "%d 号算力站" % slot + ("（%s）" % row["label"] if row and row["label"] else "")
+
+
+def quick_status(slot):
+    """问某一号的网关在不在线（2 秒）；连不上返回 None。"""
+    try:
+        reply = request(slot_socket(slot), {"t": "status", "id": 1}, timeout=2.0)
+    except (OSError, ProtoError):
+        return None
+    body = reply.get("body")
+    return body if reply.get("t") == "reply" and isinstance(body, dict) else None
+
+
+def on_slot(slot, fn):
+    """临时把请求发给某一号，做完换回来。"""
+    global SOCKET
+    old = SOCKET
+    SOCKET = slot_socket(slot)
+    try:
+        return fn()
+    finally:
+        SOCKET = old
+
+
+def unfinished_jobs(slot):
+    try:
+        jobs = on_slot(slot, lambda: ask("jobs", {})).get("jobs")
+    except (Offline, Failed):
+        return []
+    return [j for j in jobs if isinstance(j, dict) and j.get("state") in ("queued", "running", "cancelling")] if isinstance(jobs, list) else []
+
+
+def cmd_stations(args):
+    as_json = args == ["--json"]
+    if args and not as_json:
+        return fail_usage("pc 站 [--json]")
+    info = read_stations()
+    cur = current_slot(info)
+    limit = info["max"] if info else 1
+    rows = []
+    for slot in range(1, max(limit, max(paired_slots(info) or [1])) + 1):
+        row = next((r for r in info["stations"] if r["slot"] == slot), None) if info else ({"slot": 1, "label": "", "expires": None,
+                                                                                            "expired": False})
+        st = quick_status(slot) if row else None
+        rows.append({"slot": slot, "paired": row is not None, "label": row["label"] if row else "",
+                     "expires": row["expires"] if row else None, "expired": bool(row and row["expired"]),
+                     "online": bool(st and st.get("online")), "paused": bool(st and st.get("paused")), "current": slot == cur})
+    if as_json:
+        print(safe_json({"mode": info["mode"] if info else "single", "max": limit, "current": cur, "stations": rows}))
+        return 0
+    mode = "多算力站模式：可以用 pc --站 N 指定，几台同时干活" if info and info["mode"] == "multi" else "单算力站模式：同一时间只用一台"
+    print("本地算力站（%s；这一套最多 %d 台）" % (mode, limit))
+    for r in rows:
+        if not r["paired"]:
+            print("  %d 号  （没有配对的电脑）" % r["slot"])
+            continue
+        state = "已到期，请联系管理员续期" if r["expired"] else ("在线" + ("（已暂停）" if r["paused"] else "") if r["online"] else "不在线")
+        extra = ""
+        if r["expires"] and not r["expired"]:
+            extra = "  到期 %s" % r["expires"][:10]
+        print("  %d 号  %s%s%s%s" % (r["slot"], (r["label"] + "  ") if r["label"] else "", state, extra, "  ← 当前" if r["current"] else ""))
+    if len([r for r in rows if r["paired"]]) > 1:
+        print("切换：pc 用 编号。切换后别的照常在线，切回来不用重新配置。")
+    return 0
+
+
+def cmd_use(args):
+    if len(args) != 1 or args[0] not in ("1", "2", "3"):
+        return fail_usage("pc 用 编号（1、2、3；pc 站 看有哪几台）")
+    slot = int(args[0])
+    info = read_stations()
+    if slot not in paired_slots(info):
+        print("%d 号还没有配对的电脑（pc 站 看有哪几台）" % slot, file=sys.stderr)
+        return 1
+    cur = current_slot(info)
+    if slot == cur:
+        save_choice(slot)
+        print("现在用的就是%s" % station_name(slot, info))
+        return 0
+    if info and info["mode"] == "single":
+        busy = unfinished_jobs(cur)
+        if busy:
+            ids = "、".join(safe(j.get("id", "?")) for j in busy[:5])
+            print("这一套是单算力站模式：%s还有 %d 件活没做完（%s）。等做完（pc wait 编号）或取消（pc cancel 编号）后再切换。"
+                  % (station_name(cur, info), len(busy), ids), file=sys.stderr)
+            return 1
+    try:
+        save_choice(slot)
+    except Failed as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print("已切换到%s，之后的命令都发给它；%d 号照常在线，切回来用 pc 用 %d。" % (station_name(slot, info), cur, cur))
+    st = quick_status(slot)
+    if not (st and st.get("online")):
+        print("提醒：%d 号现在不在线（电脑没开机、没联网，或主人断开了）" % slot)
+    return 0
+
+
+def other_native_slots():
+    """别的已配对、在线、开了 ③ 的号。电脑设置页复制的「pc vm connect」不带编号（电脑不知道自己是几号），
+    配了几台时要连别的台一起接上，不然只有当前那台的通道接得上（2026-12-02 真机验收时 2 号一直等不到）。"""
+    out = []
+    for slot in other_online_slots():
+        st = quick_status(slot)
+        if st and st.get("online") and "native" in (st.get("effective") or []) and st.get("stream_supported"):
+            out.append(slot)
+    return out
+
+
+def connect_all(slots):
+    """pc vm connect 不带编号、配了几台时：每号接一次，一号一行；接上一台就算成功。"""
+    info = read_stations()
+    done, first_error = 0, None
+    for slot in slots:
+        name = station_name(slot, info)
+        try:
+            on_slot(slot, lambda: ensure_vm_stream(allow_preboot=True))
+        except (Offline, Failed) as e:
+            print("%s：%s" % (name, e), file=sys.stderr)
+            first_error = first_error or e
+            continue
+        done += 1
+        print("%s：Linux 虚拟机的隔离区流连接已就绪" % name)
+    if done:
+        return 0
+    return 3 if isinstance(first_error, Offline) else 1
+
+
+def other_online_slots():
+    info = read_stations()
+    return [n for n in paired_slots(info) if n != STATION]
+
+
+def across_stations(fn):
+    """先在当前这台找；算力站说「没有这个任务」时到别的已配对的台上找（pc wait / cancel 编号不用记是哪台的）。"""
+    global SOCKET
+    try:
+        return fn()
+    except Failed as first:
+        if first.code != "notfound":
+            raise
+        for slot in other_online_slots():
+            try:
+                return on_slot(slot, fn)
+            except Offline:
+                continue
+            except Failed as again:
+                if again.code != "notfound":
+                    raise
+        raise first
+
+
+def cmd_status(args):
+    as_json = "--json" in args
+    unknown = [a for a in args if a != "--json"]
+    if unknown:
+        print("用法：pc status [--json]", file=sys.stderr)
+        return 2
+    if not os.path.isdir(os.path.dirname(SOCKET)):
+        msg = NO_COMPUTE
+        print(json.dumps({"online": False, "reason": msg}, ensure_ascii=False) if as_json else msg)
+        return 3
+    try:
+        reply = request(SOCKET, {"t": "status", "id": 1})
+    except (OSError, ProtoError):
+        msg = NOT_ONLINE
+        print(json.dumps({"online": False, "reason": msg}, ensure_ascii=False) if as_json else msg)
+        return 3
+    body = reply.get("body")
+    if reply.get("t") == "error" and isinstance(body, dict) and body.get("code") == "busy":
+        message = safe(body["msg"][:200]) if isinstance(body.get("msg"), str) and body["msg"] else "网关正忙，请稍后再试"
+        if as_json:
+            print(json.dumps({"error": "busy", "reason": message}, ensure_ascii=False))
+        else:
+            print(message, file=sys.stderr)
+        return 1
+    if reply.get("t") != "reply" or not isinstance(body, dict):
+        print("本地算力站回复不对，稍后再试", file=sys.stderr)
+        return 1
+    info = read_stations()
+    if as_json:
+        if info:
+            body = dict(body, slot=STATION, mode=info["mode"])
+        print(safe_json(body))
+    else:
+        if info and len(info["stations"]) > 1:
+            if STATION != CURRENT:  # --站 / PC_STATION 指定的：只这一条发给它，当前那台没变
+                print("这一条发给：%s（当前用的还是 %d 号；pc 站 看全部）" % (station_name(STATION, info), CURRENT))
+            else:
+                others = ["%d 号" % n for n in paired_slots(info) if n != STATION]
+                print("当前：%s（另有 %s 已配对；pc 站 看全部，pc 用 编号 切换）" % (station_name(STATION, info), "、".join(others)))
+        print(describe(body))
+    return 0 if body.get("online") else 3
+
+
+# ---- 文件：ls、du、rm、mv（电脑上算力站文件夹里的相对路径） ----
+
+
+def ask(t, body):
+    """发一个请求，返回回复的内容（dict）。连不上 → Offline；对方回答 error → Failed（带原话）。"""
+    if not os.path.isdir(os.path.dirname(SOCKET)):
+        raise Offline(NO_COMPUTE)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    if t == "vm.ensure":
+        s.settimeout(255)
+    elif t in ("vm.files.put", "vm.files.get") or (t == "sync.project" and body.get("op") in ("plan", "commit")):
+        s.settimeout(31 * 60)
+    else:
+        s.settimeout(80 if t == "vm.stop" else FILE_TIMEOUT)
+    try:
+        try:
+            s.connect(SOCKET)
+        except OSError:
+            raise Offline(NOT_ONLINE)
+        try:
+            s.sendall(encode({"t": t, "id": 1, "body": body}))
+            reply = read_msg(s)
+        except socket.timeout:
+            raise Failed("本地算力站没有及时回复，稍后再试", "timeout")
+        except (OSError, ProtoError):
+            hint = "pc ls"
+            if t in ("sync.project", "sync.put"):
+                hint = "pc status"
+            elif t == "port":
+                hint = "pc port"
+            elif t in ("script", "run", "jobs", "wait", "cancel", "exec", "exec.read"):
+                hint = "pc jobs"
+            raise Offline("本地算力站断开了（这一步不知道做完没有，连上以后用 %s 看一下）" % hint)
+    finally:
+        s.close()
+    rbody = reply.get("body")
+    if reply.get("t") == "error":
+        rbody = rbody if isinstance(rbody, dict) else {}
+        code, msg = safe(rbody.get("code") or "")[:40], safe(rbody.get("msg") or "")[:500]
+        if code == "offline":
+            raise Offline(msg or NOT_ONLINE)
+        raise Failed(msg or "本地算力站说做不了（%s）" % (code or "没说原因"), code)
+    if reply.get("t") != "reply" or not isinstance(rbody, dict):
+        raise Failed("本地算力站回复不对，稍后再试")
+    return rbody
+
+
+def norm(path):
+    """Claude 常写的样子也认：开头的 / 和 ./ 去掉（都是从算力站文件夹算起），「.」就是最上面一层。"""
+    while path.startswith("./"):
+        path = path[2:]
+    path = path.lstrip("/")
+    return "" if path == "." else path
+
+
+def show(path):
+    return "「%s」" % safe(path) if path else "算力站文件夹"
+
+
+def human_size(n):
+    if not isinstance(n, int) or n < 0:
+        return "?"
+    if n < 1024:
+        return "%d B" % n
+    x = float(n)
+    for unit in ("KB", "MB", "GB", "TB"):
+        x /= 1024
+        if x < 1024 or unit == "TB":
+            return "%.1f %s" % (x, unit)
+
+
+_TIME = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$")
+
+
+def parse_time(text):
+    """RFC 3339 的时间 → 带时区的 datetime；看不懂返回 None。"""
+    m = _TIME.match(text) if isinstance(text, str) else None
+    if not m:
+        return None
+    tz = m.group(7)
+    off = 0 if tz == "Z" else (1 if tz[0] == "+" else -1) * (int(tz[1:3]) * 60 + int(tz[4:6]))
+    try:
+        return datetime.datetime(*map(int, m.groups()[:6]), tzinfo=datetime.timezone(datetime.timedelta(minutes=off)))
+    except (ValueError, OverflowError):
+        return None
+
+
+def local_time(text):
+    """电脑报的修改时间（RFC 3339，UTC）换成这里的时区，精确到分。"""
+    dt = parse_time(text)
+    if dt is None:
+        return "????-??-?? ??:??"
+    try:
+        return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError):
+        return "????-??-?? ??:??"
+
+
+def _seconds_since(text, now=None):
+    dt = parse_time(text)
+    if dt is None:
+        return None
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return max(0, int((now - dt).total_seconds()))
+
+
+def span(secs):
+    """一段时间说成「3 分钟」「2 小时 5 分钟」「3 天 4 小时」。"""
+    if secs < 60:
+        return "不到 1 分钟"
+    mins = secs // 60
+    if mins < 60:
+        return "%d 分钟" % mins
+    hours, mins = divmod(mins, 60)
+    if hours < 24:
+        return "%d 小时" % hours + (" %d 分钟" % mins if mins else "")
+    days, hours = divmod(hours, 24)
+    return "%d 天" % days + (" %d 小时" % hours if hours else "")
+
+
+def ago(text, now=None):
+    secs = _seconds_since(text, now)
+    if secs is None:
+        return "时间不明"
+    return "刚才" if secs < 60 else span(secs) + "前"
+
+
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+XFER_KIND = {"put": "放到电脑上", "get": "从电脑取回"}
+
+
+def quality_lines(st, now=None):
+    """连接质量（设计 29 十一·2.10）：往返延迟、这次连上多久、最近一次大文件传输的速度。网关量的，没有就不写。"""
+    lines, parts = [], []
+    if _count(st.get("rtt_ms")):
+        parts.append("往返 %d 毫秒" % st["rtt_ms"])
+    secs = _seconds_since(st.get("since"), now)
+    if secs is not None:
+        parts.append("刚连上" if secs < 60 else "这次连上 %s" % span(secs))
+    if parts:
+        lines.append("  连接：" + "，".join(parts))
+    x = st.get("last_xfer")
+    if isinstance(x, dict) and x.get("kind") in XFER_KIND and _count(x.get("bytes")) and _count(x.get("ms")):
+        lines.append("  最近一次大文件：%s %s，%s/秒（%s）" % (XFER_KIND[x["kind"]], human_size(x["bytes"]),
+                                                           human_size(x["bytes"] * 1000 // x["ms"]), ago(x.get("at"), now)))
+    return lines
+
+
+def parse(args, flags, nargs):
+    """很小的参数解析：flags 是认的开关；「--」以后的都是路径。返回 (开关集合, 路径列表)，不对就 None。"""
+    on, rest, more = set(), [], True
+    for a in args:
+        if more and a == "--":
+            more = False
+        elif more and a.startswith("-") and a != "-":
+            names = [a] if a.startswith("--") else ["-" + c for c in a[1:]]
+            if any(n not in flags for n in names):
+                return None
+            on.update(flags[n] for n in names)
+        else:
+            rest.append(a)
+    if not nargs(len(rest)):
+        return None
+    return on, rest
+
+
+def fail_usage(usage):
+    print("用法：" + usage, file=sys.stderr)
+    return 2
+
+
+def run_file(fn):
+    try:
+        return fn()
+    except Offline as e:
+        print(str(e), file=sys.stderr)
+        return 3
+    except Failed as e:
+        print(str(e), file=sys.stderr)
+        return 1
+
+
+def cmd_ls(args):
+    usage = "pc ls [路径] [--json]"
+    p = parse(args, {"--json": "json"}, lambda n: n <= 1)
+    if p is None:
+        return fail_usage(usage)
+    on, rest = p
+    path = norm(rest[0]) if rest else ""
+
+    def go():
+        body = ask("ls", {"path": path})
+        if "json" in on:
+            print(safe_json(body))
+            return 0
+        entries = body.get("entries") if isinstance(body.get("entries"), list) else []
+        if not entries and body.get("dir", True):
+            print("（空文件夹）")
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            name = safe(e.get("name", "?"))
+            when = local_time(e.get("mtime"))
+            if e.get("other"):
+                print("%s  %10s  %s  （链接或特殊文件，不处理）" % (when, "-", name))
+            elif e.get("dir"):
+                print("%s  %10s  %s/" % (when, "-", name))
+            else:
+                print("%s  %10s  %s" % (when, human_size(e.get("size", 0)), name))
+        if body.get("truncated"):
+            print("……只列出了前 %d 个（文件太多）" % len(entries))
+        return 0
+
+    return run_file(go)
+
+
+PC_AGENT = "/usr/local/bin/pc-agent"
+
+
+def vm_stream_status(allow_preboot=False):
+    st = ask("status", {})
+    if st.get("online") is not True:
+        raise Offline(NOT_ONLINE)
+    if st.get("paused"):
+        raise Failed("本地算力站已暂停")
+    if "native" not in (st.get("effective") or []):
+        raise Failed(tier_line("native", "③ 原生运行", st).strip())
+    if st.get("stream_supported") is not True:
+        raise Failed("当前网关或算力站版本不支持虚拟机流连接")
+    # An explicit connect can prepare the owner's pinned image before the
+    # first boot. Guest commands and port forwarding still require running.
+    state = st.get("vm_state")
+    if state != "running" and not (allow_preboot and state in ("off", "error", "starting", "configuring")):
+        raise Failed("请先在算力站设置里启动 Linux 虚拟机")
+    return st.get("stream_connected") is True
+
+
+def ensure_vm_stream(*, allow_preboot=False):
+    if vm_stream_status(allow_preboot):
+        return
+    env = {"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"}
+    if os.path.isabs(os.environ.get("XDG_CACHE_HOME", "")):
+        env["XDG_CACHE_HOME"] = os.environ["XDG_CACHE_HOME"]
+    try:
+        child = subprocess.Popen([PC_AGENT, "--socket", SOCKET], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/",
+                                 start_new_session=True, close_fds=True, env=env)
+    except OSError:
+        raise Failed("无法启动 pc-agent，请检查服务器上的算力站安装")
+    # The gate confirms readiness only after both sides of this pairing have joined.
+    deadline = time.monotonic() + 70
+    while time.monotonic() < deadline:
+        if vm_stream_status(allow_preboot):
+            return
+        if child.poll() not in (None, 4):  # 4 = another process owns this workspace's lock
+            raise Failed("pc-agent 未能连接到本工作区的算力站网关")
+        time.sleep(0.5)
+    raise Failed("等待虚拟机流连接超时")
+
+
+def vm_guest_path(value, write):
+    p = value if value.startswith("/") else "/home/dev/" + value
+    prefix = "/home/dev/"
+    if not p.startswith(prefix):
+        return None
+    parts = p[len(prefix):].split("/")
+    if any(x in ("", ".", "..") or not valid_sync_text(x, 255) for x in parts):
+        return None
+    if parts[0] == ".pc" and (write or len(parts) < 4 or parts[1:3] != ["sync", "盖掉之前"]):
+        return None
+    return p
+
+
+def cmd_vm_file(args):
+    put = args[0] == "放"
+    parsed = parse(args[1:], {"--yes": "yes"}, lambda n: n == (2 if put else 1))
+    usage = "pc vm 放 [--yes] 素材/文件 虚拟机文件或目录/ | pc vm 取 [--yes] 虚拟机文件"
+    if parsed is None:
+        return fail_usage(usage)
+    flags, paths = parsed
+    value = paths[-1]
+    body = {}
+    if put:
+        shared = paths[0]
+        comps = shared.split("/")
+        if len(comps) < 2 or comps[0] not in ("素材", "成果", "项目", "工具箱") or not windows_file_ok(shared, ""):
+            return fail_usage(usage)
+        body["path"] = shared
+        if value.endswith("/"):
+            value += comps[-1]
+    guest = vm_guest_path(value, put)
+    if not guest or not valid_sync_text(guest, 1024 - len("put.atomic:8589934592:" if put else "get.sized:")):
+        return fail_usage(usage)
+    body["guest"] = guest
+    if "yes" in flags:
+        body["yes"] = True
+
+    def copy():
+        native_check("vm_files_supported")
+        body["id"] = secrets.token_hex(16)
+        try:
+            result = native_request("vm.files.put" if put else "vm.files.get", body)
+        except KeyboardInterrupt:
+            try:
+                stopped = native_request("vm.files.cancel", {"id": body["id"]})
+                if stopped.get("found") is True:
+                    print("已请求取消复制", file=sys.stderr)
+                else:
+                    print("任务已结束或尚未启动，请核对目标文件", file=sys.stderr)
+            except (Offline, Failed):
+                print("连接已断开，取消未确认，请核对目标文件", file=sys.stderr)
+            return 130
+        dest, size = result.get("path"), result.get("bytes")
+        if (type(size) is not int or not 0 <= size <= 8 << 30 or ("yes" not in flags and size > GET_MAX)
+                or not isinstance(dest, str) or (put and dest != guest)
+                or (not put and (not dest.startswith("成果/") or dest.count("/") != 1 or not windows_file_ok(dest, "")))):
+            raise Failed("算力站回复的虚拟机文件结果不对")
+        print("已放到 " + safe(dest) if put else "已保存到 " + safe(dest))
+        print(human_size(size) + ("（已使用新的安全文件名）" if result.get("renamed") else ""))
+        return 0
+
+    return run_file(copy)
+
+
+def cmd_vm(args):
+    if args and args[0] == "打开":
+        usage = "pc vm 打开 http(s)://127.0.0.1[:端口][/路径]（也可用 localhost 或 [::1]）"
+        if len(args) != 2:
+            return fail_usage(usage)
+        url = args[1]
+        m = re.fullmatch(r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::([1-9][0-9]{0,4}))?(?:[/?#][^\\]*)?", url)
+        if (not m or (m[1] and int(m[1]) > 65535) or len(url.encode("utf-8", "surrogatepass")) >= 4096
+                or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cs") for c in url)):
+            return fail_usage(usage)
+
+        def open_page():
+            st = native_status("vm_desktop_open_supported")
+            if st.get("vm_state") != "running":
+                raise Failed("虚拟机没有开机：请电脑主人在设置页面的「Linux 虚拟机」卡片点「开机」，开好后点「打开桌面」")
+            native_request("vm.desktop.open", {"url": url})
+            print("网址已送到虚拟机桌面的 Chromium")
+            return 0
+
+        return run_file(open_page)
+    if args and args[0] in ("放", "取"):
+        return cmd_vm_file(args)
+    if args == ["connect"]:
+        others = [] if PICKED else other_native_slots()
+        if not others:
+            def connect():
+                ensure_vm_stream(allow_preboot=True)
+                print("Linux 虚拟机的隔离区流连接已就绪")
+                return 0
+            return run_file(connect)
+        return connect_all([STATION] + others)
+    if args != ["stop"]:
+        return fail_usage("pc vm connect | pc vm stop | pc vm 打开 网址 | pc vm 放 [--yes] 素材/文件 虚拟机路径 | pc vm 取 [--yes] 虚拟机文件")
+
+    def stop():
+        ask("vm.stop", {})
+        print("Linux 虚拟机已关机")
+        return 0
+
+    return run_file(stop)
+
+# ---- ③ Linux 虚拟机命令与增量同步 ----
+
+EXEC_USAGE = "pc exec [--在 项目] [--bg] [--超时 分钟] [-e 名=值]… -- 命令 [参数…]"
+SYNC_USAGE = "pc sync [--带git] [--试运行] 项目目录"
+PRIVATE_NAMES = {".claude", ".codex", ".ssh", ".config", ".aws", ".gnupg", ".azure", ".kube", ".credentials.json"}
+PROXY_ENV = {"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
+             "no_proxy", "all_proxy", "JAVA_TOOL_OPTIONS"}
+
+
+def project_name_ok(name):
+    return (bool(name) and len(os.fsencode(name)) <= 255 and name.casefold() not in PRIVATE_NAMES | {".", "..", ".pc"}
+            and all(re.fullmatch(r"[A-Za-z0-9._-]", c) or unicodedata.name(c, "").startswith(
+                    ("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-")) or c == "〇" for c in name))
+
+
+def exec_params(args):
+    """选项只认到命令开始；后面的空串、横线、引号都属于 argv。"""
+    body = {}
+    env = {}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            i += 1
+            break
+        if not arg.startswith("-"):
+            break
+        i += 1
+        if arg == "--bg" and "bg" not in body:
+            body["bg"] = True
+            continue
+        if i == len(args) or arg not in ("--在", "--超时", "-e"):
+            return None
+        val = args[i]
+        i += 1
+        if arg == "--在" and "project" not in body and project_name_ok(val):
+            body["project"] = val
+        elif arg == "--超时" and "timeoutSec" not in body and re.fullmatch(r"[0-9]{1,3}", val) and 1 <= int(val) <= 480:
+            body["timeoutSec"] = int(val) * 60
+        elif arg == "-e":
+            key, sep, value = val.partition("=")
+            if (not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key) or key in env or key in PROXY_ENV
+                    or len(env) == 32 or len(os.fsencode(value)) > 32 << 10 or "\0" in value):
+                return None
+            env[key] = val
+        else:
+            return None
+    argv = args[i:]
+    if (not argv or not argv[0] or len(argv) > 4096 or any("\0" in a for a in argv)
+            or sum(len(os.fsencode(a)) + 1 for a in argv) > 512 << 10):
+        return None
+    body["argv"] = argv
+    if env:
+        body["env"] = list(env.values())
+    try:
+        encode({"t": "exec", "id": 1, "body": body})
+    except (ProtoError, UnicodeEncodeError):
+        return None
+    return body
+
+
+def native_cache(kind, key):
+    base = os.environ.get("XDG_CACHE_HOME", "")
+    if not os.path.isabs(base):
+        base = os.path.expanduser("~/.cache")
+    return os.path.join(base, "pc", kind, key + ".json")
+
+
+def read_cache(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def save_cache(path, obj):
+    # 临时文件 + replace，多进程同时操作时读者只能看到整份，缓存不可写也不影响执行。
+    tmp = None
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(path), delete=False) as f:
+            tmp = f.name
+            json.dump(obj, f, ensure_ascii=True, separators=(",", ":"))
+        os.replace(tmp, path)
+        tmp = None
+    except OSError:
+        pass
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def native_request(t, body):
+    # 网关在转发之前执行每秒限流。只有明确没有转发的这个回复才可重试。
+    for attempt in range(3):
+        try:
+            return ask(t, body)
+        except Failed as exc:
+            if attempt == 2 or exc.code != "busy" or str(exc) != "每秒请求过多，请稍后再试":
+                raise
+            time.sleep(1)
+
+
+def native_status(cap):
+    st = ask("status", {})
+    if st.get("online") is not True:
+        raise Offline(NOT_ONLINE)
+    if st.get("paused"):
+        raise Failed("本地算力站已暂停")
+    if "native" not in (st.get("effective") or []):
+        raise Failed(tier_line("native", "③ 原生运行", st).strip())
+    if cap == "vm_port_supported" and st.get("vm_web_sharing") is False:
+        raise Failed("电脑主人没有打开「允许经 VPS 访问虚拟机里的网页服务」")
+    if st.get(cap) is not True:
+        raise Failed("网关或电脑上的算力站版本过旧，请升级")
+    return st
+
+
+def native_check(cap, *, needs_stream=False):
+    st = native_status(cap)
+    waiting = ("off", "starting", "configuring")
+    if st.get("vm_state") in waiting:
+        # ensure 同时核对电脑主人的开机策略和资源；等任务结果时不会开机。
+        native_request("vm.ensure", {})
+        if not needs_stream or not st.get("stream_supported"):
+            return st
+        # 网关接收状态更新与开机回复是两条并行消息；接通代理前给状态留出更新时间。
+        deadline = time.monotonic() + 12
+        st = native_status(cap)
+        while st.get("vm_state") in waiting and time.monotonic() < deadline:
+            time.sleep(0.5)
+            st = native_status(cap)
+    if st.get("vm_state") == "stopping":
+        raise Failed("Linux 虚拟机正在关机，等关机完成后再运行")
+    if st.get("vm_state") != "running":
+        raise Failed("Linux 虚拟机尚未就绪，请查看算力站设置里的虚拟机状态")
+    return st
+
+
+def print_tracked_changes(report):
+    if report is None:
+        return
+    paths = report.get("paths", []) if isinstance(report, dict) else None
+    if (not isinstance(paths, list) or len(paths) > 128
+            or type(report.get("incomplete", False)) is not bool
+            or any(not isinstance(p, str) or not sync_path_ok(p) for p in paths)
+            or sum(len(p.encode("utf-8", "surrogatepass")) for p in paths) > 24 << 10
+            or paths != sorted(set(paths))):
+        print("未能核对项目变更清单", file=sys.stderr)
+        return
+    if paths:
+        print("命令运行期间有变化的同步文件：", file=sys.stderr)
+        for path in paths:
+            print("  " + safe_json(path), file=sys.stderr)
+    if report.get("incomplete"):
+        print("部分同步文件未能核对，变更清单可能不完整", file=sys.stderr)
+
+
+def native_wait(number, prompt_cancel=False):
+    path = native_cache("exec", number)
+    offset = read_cache(path).get("offset", 0)
+    if type(offset) is not int or not 0 <= offset < 2**63:
+        offset = 0
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    try:
+        while True:
+            out = native_request("exec.read", {"id": number, "offset": offset, "max": 256 << 10, "waitMs": 10000})
+            start, end, done = out.get("offset"), out.get("next"), out.get("done", False)
+            payload = out.get("data", "")
+            if (type(start) is not int or type(end) is not int or not offset <= start <= end < 2**63
+                    or end - start > 256 << 10 or type(done) is not bool or not isinstance(payload, str)):
+                raise Failed("算力站回复的命令输出范围不对")
+            try:
+                data = base64.b64decode(payload, validate=True)
+            except ValueError:
+                raise Failed("算力站回复的命令输出编码不对")
+            if len(data) > end - start:
+                raise Failed("算力站回复的命令输出长度不对")
+            if start > offset:
+                decoder.reset()
+                print("较早的 %d 字节输出已轮换" % (start - offset), file=sys.stderr)
+            sys.stdout.write(program_output(decoder.decode(data, final=done)))
+            sys.stdout.flush()
+            offset = end
+            if done:
+                result = out.get("exit")
+                if (not isinstance(result, dict) or result.get("id") != number or type(result.get("code")) is not int
+                        or not -1 <= result["code"] <= 255 or type(result.get("durationMs")) is not int
+                        or result["durationMs"] < 0 or type(result.get("timedOut", False)) is not bool
+                        or type(result.get("cancelled", False)) is not bool):
+                    raise Failed("算力站回复的退出状态不对")
+                reason = "（超时）" if result.get("timedOut") else "（已取消）" if result.get("cancelled") else ""
+                print("任务 %s 退出码 %d%s，用时 %.2f 秒" %
+                      (number, result["code"], reason, result["durationMs"] / 1000), file=sys.stderr)
+                print_tracked_changes(result.get("trackedChanges"))
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                return int(result["code"] != 0 or bool(reason))
+    except (KeyboardInterrupt, Offline, Failed) as exc:
+        # UTF-8 解码器里未显示的字符前缀也需重取。
+        save_cache(path, {"offset": max(0, offset - len(decoder.getstate()[0]))})
+        if isinstance(exc, KeyboardInterrupt) and prompt_cancel and sys.stdin.isatty():
+            try:
+                if input("要取消这条命令吗？[y/N] ").strip().lower() in ("y", "yes", "是"):
+                    print(job_line(ask("cancel", {"id": number}), number))
+                    return 1
+            except (EOFError, KeyboardInterrupt):
+                pass
+        print("可用 pc jobs 查看，pc wait %s 接着取输出" % number, file=sys.stderr)
+        if isinstance(exc, KeyboardInterrupt):
+            return 130
+        raise
+
+
+def cmd_exec(args):
+    body = exec_params(args)
+    if body is None:
+        return fail_usage(EXEC_USAGE)
+
+    return native_job("exec", body, "vm_exec_supported", "虚拟机命令", needs_stream=True)
+
+
+def native_job(kind, body, capability, task, *, needs_stream):
+    def start():
+        st = native_check(capability, needs_stream=needs_stream)
+        if needs_stream and st.get("stream_supported") is True and st.get("stream_connected") is not True:
+            ensure_vm_stream()
+        job = ask(kind, body)
+        line = job_line(job)
+        number = job["id"]
+        if not number.startswith("vm-") or job["task"] != task:
+            raise Failed("算力站回复的虚拟机任务不对")
+        if body.get("bg"):
+            print(line)
+            return 0
+        print(line, file=sys.stderr)
+        return native_wait(number, prompt_cancel=True)
+
+    return run_file(start)
+
+
+PORT_USAGE = "pc port [--列出] | pc port 端口 [--关]（端口为 1 至 65535）"
+
+
+def cmd_port(args):
+    if not args or args == ["--列出"]:
+        body = {"op": "list"}
+    else:
+        if args[1:] not in ([], ["--关"]) or not re.fullmatch(r"[1-9][0-9]{0,4}", args[0]):
+            return fail_usage(PORT_USAGE)
+        port = int(args[0])
+        if port > 65535:
+            return fail_usage(PORT_USAGE)
+        body = {"op": "close" if args[1:] else "open", "port": port}
+
+    def port_owner(port):
+        """另一台已经登记了这个端口：隔离区里同一个端口只能一台占着，后来的报冲突（设计 29 十六）。"""
+        for slot in other_online_slots():
+            try:
+                ports = on_slot(slot, lambda: ask("port", {"op": "list"})).get("ports")
+            except (Offline, Failed):
+                continue
+            if isinstance(ports, list) and port in ports:
+                return slot
+        return None
+
+    def go():
+        if body["op"] == "open":
+            owner = port_owner(body["port"])
+            if owner is not None:
+                info = read_stations()
+                how = ("pc --站 %d port %d --关" % (owner, body["port"]) if info and info["mode"] == "multi"
+                       else "pc 用 %d 后 pc port %d --关" % (owner, body["port"]))
+                raise Failed("端口 %d 已被 %d 号算力站占用：换一个端口，或先关掉那边的（%s）" % (body["port"], owner, how))
+            st = native_check("vm_port_supported", needs_stream=True)
+            if st.get("stream_connected") is not True:
+                ensure_vm_stream()
+        else:
+            native_status("vm_port_supported")
+        ports = ask("port", body).get("ports")
+        if (not isinstance(ports, list) or len(ports) > 8
+                or any(type(n) is not int or not 1 <= n <= 65535 for n in ports)
+                or ports != sorted(set(ports))):
+            raise Failed("算力站回复的端口清单无效")
+        port = body.get("port")
+        if body["op"] == "open":
+            if port not in ports:
+                raise Failed("算力站未确认开启端口，请用 pc port 查看")
+            print("已开启 TCP 转发 127.0.0.1:%d。HTTP 服务可在隔离区访问 http://127.0.0.1:%d/" % (port, port))
+        elif body["op"] == "close":
+            if port in ports:
+                raise Failed("算力站未确认关闭端口，请用 pc port 查看")
+            print("端口 %d 的转发已关闭" % port)
+        elif ports:
+            for number in ports:
+                print("127.0.0.1:%d" % number)
+        else:
+            print("当前没有已登记的虚拟机端口")
+        return 0
+
+    return run_file(go)
+
+
+# BEGIN GENERATED TOOLCHAIN PINS
+TOOLCHAIN_PINS = {
+    "java@17": (
+        "17.0.21.1+2",
+        "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+        "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+    ),
+    "java@21": (
+        "21.0.13.1+2",
+        "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+        "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e",
+    ),
+    "node@20": (
+        "20.20.2",
+        "https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-x64.tar.xz",
+        "df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d",
+    ),
+    "node@22": (
+        "22.23.5",
+        "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz",
+        "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8",
+    ),
+    "node@24": (
+        "24.22.2",
+        "https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-x64.tar.xz",
+        "48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75",
+    ),
+    "python@3.10": (
+        "3.10.22+20261009",
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.10.22%2B20261009-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "1780de9ddda04e956d2a4a0ad09b7f5667d92f4f12cd0881ec939de5d542903f",
+    ),
+    "python@3.11": (
+        "3.11.18+20261124",
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.11.18%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "ef0764e884b5e123692281b91bf388f8ebfd0afb41d6a212bb4f2779e51abf0e",
+    ),
+    "python@3.12": (
+        "3.12.16+20261124",
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461",
+    ),
+    "python@3.13": (
+        "3.13.18+20261124",
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "86ed5fcc8f99d3d85dad7336af68e914d9ce3559dc760dd6cf1f2d06df6601d5",
+    ),
+    "go@1.26": (
+        "1.26.11",
+        "https://go.dev/dl/go1.26.11.linux-amd64.tar.gz",
+        "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec",
+    ),
+    "go@1.27": (
+        "1.27.4",
+        "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+        "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    ),
+    "maven@3.9": (
+        "3.9.16",
+        "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.tar.gz",
+        "80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb",
+    ),
+    "gradle@8": (
+        "8.14.8",
+        "https://services.gradle.org/distributions/gradle-8.14.8-bin.zip",
+        "94da89692fc3ca6d2d0ce6bb48548762ea0f1897ba444286f5c7f3759c7af651",
+    ),
+}
+# END GENERATED TOOLCHAIN PINS
+
+# 常用系统包的预设组。只是把组名展开成包名，之后走同一条 apt 通道、同样的校验，
+# 所以不用改电脑端和虚拟机。这些包在虚拟机里都实际装过（Debian 13）。
+APT_GROUPS = {
+    "基础": ("jq", "rsync", "bc", "wget", "zstd", "sqlite3", "openssh-client", "cmake",
+             "netcat-openbsd", "strace", "lsof", "htop"),
+    "浏览器": ("chromium",),
+}
+
+TOOLCHAIN_USAGE = ("pc toolchain list | pc toolchain add 工具@版本 | pc toolchain rm 工具@版本 | "
+                   "pc toolchain apt 包名…（1 至 32 个） | pc toolchain apt --组 " + "|".join(APT_GROUPS))
+
+
+def cmd_toolchain(args):
+    if args == ["list"]:
+        body = {"op": "list"}
+    elif len(args) == 2 and args[0] == "add" and args[1] in TOOLCHAIN_PINS:
+        body = {"op": "add", "tool": args[1], "sha256": TOOLCHAIN_PINS[args[1]][2]}
+    elif len(args) == 2 and args[0] == "rm" and re.fullmatch(
+            r"(java|node|python|go|maven|gradle)@[0-9]{1,4}(\.[0-9]{1,4}){0,2}", args[1]):
+        # The guest receipt identifies an installation, including retired pins.
+        body = {"op": "rm", "tool": args[1]}
+    elif len(args) == 3 and args[0] == "apt" and args[1] == "--组" and args[2] in APT_GROUPS:
+        body = {"op": "apt", "packages": list(APT_GROUPS[args[2]])}
+    elif (2 <= len(args) <= 33 and args[0] == "apt"
+            and len(set(args[1:])) == len(args) - 1
+            and all(re.fullmatch(r"[a-z0-9][a-z0-9+.\-]{1,127}", name) for name in args[1:])):
+        body = {"op": "apt", "packages": args[1:]}
+    else:
+        return fail_usage(TOOLCHAIN_USAGE + "\n可选工具：" + "、".join(TOOLCHAIN_PINS))
+    return native_job("toolchain", body, "vm_toolchain_supported", "虚拟机工具链",
+                      needs_stream=body["op"] in ("add", "apt"))
+
+
+SYNC_ENTRIES, SYNC_TOTAL, SYNC_FILE = 200000, 10 << 30, 2 << 30
+SYNC_INLINE = 192 << 10
+SYNC_PAGE = 24  # vmproto.MaxSyncPage
+SYNC_EXCLUDE = {"node_modules", "target", "build", "dist", ".gradle", ".venv", "venv", "__pycache__", ".next", ".cache"}
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def sync_path_ok(rel):
+    if not isinstance(rel, str) or not rel or not valid_sync_text(rel, 4096):
+        return False
+    return all(part not in ("", ".", "..") and part.casefold() not in PRIVATE_NAMES and valid_sync_text(part, 255)
+               for part in rel.split("/"))
+
+
+def valid_sync_text(value, limit):
+    try:
+        return "\x00" not in value and len(value.encode("utf-8")) <= limit
+    except UnicodeEncodeError:
+        return False
+
+
+@contextlib.contextmanager
+def sync_dir(root_fd, rel):
+    fd = os.dup(root_fd)
+    try:
+        for part in rel.split("/") if rel else ():
+            child = os.open(part, DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def sync_stamp(st):
+    return [st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size, st.st_mode, st.st_nlink]
+
+
+@contextlib.contextmanager
+def sync_file(root_fd, rel):
+    # 每一级目录及文件本身都不跟随链接；即便源树在传输时被替换，也不能越过项目根。
+    with sync_dir(root_fd, os.path.dirname(rel)) as parent:
+        fd = os.open(os.path.basename(rel), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+    with os.fdopen(fd, "rb") as source:
+        st = os.fstat(source.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > SYNC_FILE:
+            raise Failed("不是普通文件或超过 2 GiB：" + safe(rel))
+        prefix = source.read(1024).lstrip(b"\xef\xbb\xbf \t\r\n")
+        if prefix.startswith(b"-----BEGIN"):
+            # 证书和私钥可以装在同一份 PEM 里；密钥头也可能跨块。
+            data = prefix
+            while data:
+                if b"PRIVATE KEY" in data:
+                    raise Failed("检测到私钥，已停止同步：" + safe(rel))
+                chunk = source.read(1 << 20)
+                if source.tell() > st.st_size:
+                    raise Failed("文件在扫描时改变：" + safe(rel))
+                if not chunk:
+                    break
+                data = data[-10:] + chunk
+        source.seek(0)
+        yield source, sync_stamp(st)
+
+
+def digest_blocks(source, block, keep=False):
+    digest = hashlib.sha256()
+    blocks = []
+    end = os.fstat(source.fileno()).st_size
+    while True:
+        raw = source.read(block)
+        if source.tell() > end or source.tell() > SYNC_FILE:
+            raise Failed("文件在校验时改变")
+        if not raw:
+            break
+        digest.update(raw)
+        if keep:
+            blocks.append(hashlib.sha256(raw).digest())
+    return digest.hexdigest(), blocks
+
+
+def sync_ignore(root_fd):
+    try:
+        with sync_file(root_fd, ".pcignore") as (source, _):
+            raw = source.read(256 * 1024 + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > 256 * 1024:
+        raise Failed(".pcignore 超过 256 KiB，已停止同步")
+    rules = []
+    for raw_line in raw.decode("utf-8-sig").splitlines():
+        line = raw_line.rstrip()
+        if not line or line.startswith("#"):
+            continue
+        include = line.startswith("!")
+        if include:
+            line = line[1:]
+        if line.startswith(("\\!", "\\#")):
+            line = line[1:]
+        only_dir = line.endswith("/")
+        line = line.rstrip("/")
+        anchored = "/" in line
+        line = line.lstrip("/")
+        if not line or any(c in line for c in "[]\\"):
+            raise Failed(".pcignore 规则暂不支持，已停止同步：" + safe(raw_line))
+        regex = re.escape(line).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*")
+        regex = regex.replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+        rules.append((re.compile(regex), anchored, only_dir, include))
+    return rules
+
+
+def scan_project(root, root_fd, project, with_git):
+    cache_path = native_cache("sync", project)
+    cache = read_cache(cache_path)
+    old = cache.get("files") if cache.get("root") == root else {}
+    if not isinstance(old, dict):
+        old = {}
+    files, hashes, entries, links = {}, {}, [], {}
+    rules = sync_ignore(root_fd)
+    dirs = [""]
+    total = 0
+    while dirs:
+        directory = dirs.pop()
+        with sync_dir(root_fd, directory) as folder:
+            # Scandir's iterator avoids allocating an unbounded list before enforcing the limit.
+            with os.scandir(folder) as children:
+                for child in children:
+                    name = child.name
+                    rel = os.path.join(directory, name)
+                    if name.casefold() in PRIVATE_NAMES:
+                        raise Failed("检测到登录信息，已停止同步：" + safe(rel))
+                    if not sync_path_ok(rel):
+                        raise Failed("项目路径无效或过长：" + safe(rel))
+                    st = child.stat(follow_symlinks=False)
+                    isdir = stat.S_ISDIR(st.st_mode)
+                    if (name == ".git" and not with_git) or (isdir and name in SYNC_EXCLUDE):
+                        continue
+                    include = True
+                    for pattern, anchored, only_dir, keep in rules:
+                        if (not only_dir or isdir) and pattern.fullmatch(rel if anchored else name):
+                            include = keep
+                    if not include:
+                        continue
+                    item = {"path": rel}
+                    if isdir:
+                        item["kind"] = "dir"
+                        dirs.append(rel)
+                    elif stat.S_ISLNK(st.st_mode):
+                        target = os.readlink(name, dir_fd=folder)
+                        if any(p.casefold() in PRIVATE_NAMES for p in target.split("/")):
+                            raise Failed("链接涉及登录信息，已停止同步：" + safe(rel))
+                        dest = os.path.normpath(os.path.join(directory, target))
+                        resolved = os.path.realpath(os.path.join(root, directory, target))
+                        if (os.path.isabs(target) or not valid_sync_text(target, 4096)
+                                or (dest != "." and not sync_path_ok(dest))
+                                or os.path.commonpath([root, resolved]) != root):
+                            print("跳过指向项目外或路径无效的链接：" + safe(rel), file=sys.stderr)
+                            continue
+                        if any(p.casefold() in PRIVATE_NAMES for p in os.path.relpath(resolved, root).split("/")):
+                            raise Failed("链接涉及登录信息，已停止同步：" + safe(rel))
+                        item.update(kind="link", target=target)
+                    elif stat.S_ISREG(st.st_mode):
+                        with sync_file(root_fd, rel) as (source, stamp):
+                            if stamp != sync_stamp(st):
+                                raise Failed("文件在扫描时改变：" + safe(rel))
+                            total += st.st_size
+                            if total > SYNC_TOTAL:
+                                raise Failed("项目合计超过 10 GiB")
+                            cached = old.get(rel)
+                            if (isinstance(cached, list) and len(cached) == 2 and stamp == cached[0]
+                                    and isinstance(cached[1], str) and re.fullmatch("[a-f0-9]{64}", cached[1])):
+                                digest = cached[1]
+                            else:
+                                digest, _ = digest_blocks(source, 1 << 20)
+                            if sync_stamp(os.fstat(source.fileno())) != stamp:
+                                raise Failed("文件在扫描时改变：" + safe(rel))
+                        item.update(kind="file", size=st.st_size, hash=digest, exec=bool(st.st_mode & 0o111))
+                        files[rel] = [stamp, digest]
+                        hashes.setdefault(digest, rel)
+                        if st.st_nlink > 1:
+                            linked = links.setdefault((st.st_dev, st.st_ino), [st.st_nlink, 0, rel])
+                            linked[1] += 1
+                    else:
+                        raise Failed("不支持同步此类文件：" + safe(rel))
+                    entries.append(item)
+                    if len(entries) > SYNC_ENTRIES:
+                        raise Failed("项目超过 20 万个条目")
+    for count, seen, rel in links.values():
+        if count != seen:
+            raise Failed("硬链接还有文件名在同步范围以外：" + safe(rel))
+    save_cache(cache_path, {"root": root, "files": files})
+    return entries, hashes, files
+
+
+def sync_blob(root_fd, rel, stamp, digest, session):
+    with sync_file(root_fd, rel) as (source, now):
+        if now != stamp:
+            raise Failed("文件在同步时改变：" + safe(rel))
+        size = now[4]
+        if size <= SYNC_INLINE:
+            data = source.read(SYNC_INLINE + 1)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                raise Failed("文件在同步时改变：" + safe(rel))
+            native_request("sync.project", dict(session, op="blob", hash=digest, offset=0,
+                                     data=base64.b64encode(data).decode("ascii"), final=True))
+            return
+        # 在申请传输连接前检查公用的 8 MiB 块，避免慢磁盘占用连接的接入期限。
+        actual, blocks = digest_blocks(source, CHUNK_MAX, keep=True)
+        if actual != digest or now != sync_stamp(os.fstat(source.fileno())):
+            raise Failed("文件在同步时改变：" + safe(rel))
+        response = native_request("sync.put", dict(session, sha256=digest, size=size))
+        if response.get("same") is True or response.get("done") is True:
+            return
+        chunk = response.get("chunk")
+        if type(chunk) is not int or not 64 << 10 <= chunk <= CHUNK_MAX:
+            raise Failed("算力站回复的文件块大小不对")
+        # 用整文件哈希锁定分块哈希。即便其他进程覆写已打开的文件，也不能把新内容传出去。
+        if chunk != CHUNK_MAX:
+            source.seek(0)
+            actual, blocks = digest_blocks(source, chunk, keep=True)
+            if actual != digest or now != sync_stamp(os.fstat(source.fileno())):
+                raise Failed("文件在同步时改变：" + safe(rel))
+        upload_chunks(response, source, rel, size, checked_blocks=blocks)
+
+
+def run_sync(root, root_fd, project, with_git, dry_run):
+    entries, hashes, files = scan_project(root, root_fd, project, with_git)
+    native_check("vm_sync_supported")
+    # 同项目至多一个本机提交者；若进程被终止，下一次先释放自己遗留的 guest 会话。
+    lock = native_cache("sync-tx", project if STATION == 1 else "%s@%d" % (project, STATION))
+    os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "r+b") as tx:
+        info = os.fstat(tx.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise Failed("同步会话缓存的权限不对")
+        try:
+            fcntl.flock(tx, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failed("这个项目正在同步，请等待当前同步结束")
+        return send_project(root_fd, project, entries, hashes, files, tx, dry_run)
+
+
+def manifest_pages(entries):
+    page = []
+    page_bytes = 0
+    for entry in entries:
+        # 每个路径字节在各跳 JSON 中最多占 6 字节（含 Go 的 HTML 转义）。
+        # 每项另留 256 字节给哈希、大小、键名和分隔符，帧头和会话字段共预留 4 KiB。
+        path_bytes = len(entry["path"].encode("utf-8")) + len(entry.get("target", "").encode("utf-8"))
+        entry_bytes = 256 + 6 * path_bytes
+        if len(page) == SYNC_PAGE or page_bytes + entry_bytes > MAX_FRAME - 4096:
+            yield page
+            page = []
+            page_bytes = 0
+        page.append(entry)
+        page_bytes += entry_bytes
+    if page:
+        yield page
+
+
+def send_project(root_fd, project, entries, hashes, files, tx, dry_run):
+    session = {"project": project, "id": secrets.token_hex(16)}
+
+    def call(op, **kwargs):
+        return native_request("sync.project", dict(session, op=op, **kwargs))
+
+    tx.seek(0)
+    previous = tx.read(33)
+    if re.fullmatch(rb"[0-9a-f]{32}", previous):
+        try:
+            native_request("sync.project", {"op": "abort", "project": project, "id": previous.decode("ascii")})
+        except Failed as exc:
+            # 已提交、过期或已重启时，guest 可能已忘掉上一次会话。
+            if exc.code != "sync_expired":
+                raise
+    tx.seek(0)
+    tx.write(session["id"].encode("ascii"))
+    tx.truncate()
+    tx.flush()
+    os.fsync(tx.fileno())
+    call("begin")
+    finishing = False
+    try:
+        offset = 0
+        for page in manifest_pages(entries):
+            call("manifest", offset=offset, entries=page)
+            offset += len(page)
+        offset, needs, backups, deletes = 0, set(), set(), set()
+        while True:
+            plan = call("plan", offset=offset)
+            items, end, done = plan.get("items", []), plan.get("next", 0), plan.get("done", False)
+            if (not isinstance(items, list) or len(items) > SYNC_PAGE or type(end) is not int
+                    or end != offset + len(items) or end > 3 * SYNC_ENTRIES
+                    or type(done) is not bool or (not done and not items)):
+                raise Failed("算力站回复的同步分页不对")
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("value"), str):
+                    raise Failed("同步计划条目无效")
+                kind, val = item.get("kind"), item["value"]
+                if kind == "need" and val in hashes and val not in needs:
+                    needs.add(val)
+                elif kind == "delete" and sync_path_ok(val) and val not in deletes:
+                    deletes.add(val)
+                elif kind == "backup" and sync_path_ok(val) and val not in backups:
+                    backups.add(val)
+                else:
+                    raise Failed("算力站回复的同步计划无效")
+            offset = end
+            if done:
+                break
+        if dry_run:
+            finishing = True
+            call("abort")
+            tx.truncate(0)
+            # hashes 为每个 SHA-256 只保留一个源路径，sync_stamp 的第 5 项是文件大小。
+            needed_bytes = sum(files[hashes[digest]][0][4] for digest in needs)
+            print("试运行：清单 %d 项，预计传输 %d 份不同内容（%d 字节），删除 %d 项，备份 %d 项" %
+                  (len(entries), len(needs), needed_bytes, len(deletes), len(backups)))
+            return 0
+        for digest in sorted(needs):
+            rel = hashes[digest]
+            sync_blob(root_fd, rel, files[rel][0], digest, session)
+        finishing = True
+        result = call("commit")
+        tx.truncate(0)
+    except (Failed, OSError, KeyboardInterrupt):
+        if not finishing:
+            try:
+                call("abort")
+                tx.truncate(0)
+            except (Failed, Offline):
+                pass
+        raise
+    backup_dir = result.get("backup_dir", "")
+    if backup_dir and (not isinstance(backup_dir, str) or not backup_dir.startswith("/home/dev/.pc/sync/盖掉之前/")
+                       or not sync_path_ok(backup_dir[len("/home/dev/"):])):
+        raise Failed("算力站回复的备份目录不对")
+    print("已同步到 /home/dev/项目/%s，清单 %d 项，传输 %d 份内容，删除 %d 项" %
+          (project, len(entries), len(needs), len(deletes)))
+    if backups:
+        print("虚拟机里改过的文件已备份" + ("到 " + safe(backup_dir) if backup_dir else ""))
+        for rel in sorted(backups):
+            print("  " + safe(rel))
+    return 0
+
+
+def cmd_sync(args):
+    parsed = parse(args, {"--带git": "git", "--试运行": "dry_run"}, lambda n: n == 1)
+    if parsed is None:
+        return fail_usage(SYNC_USAGE)
+    flags, paths = parsed
+    root = os.path.realpath(paths[0])
+    project = os.path.basename(root)
+    home = os.path.realpath(os.path.expanduser("~"))
+    if not project_name_ok(project) or os.path.commonpath([home, root]) == root or any(
+            part.casefold() in PRIVATE_NAMES for part in root.split("/")):
+        print("不能同步家目录、登录信息目录或无效项目名：" + safe(paths[0]), file=sys.stderr)
+        return 1
+
+    def sync():
+        try:
+            with contextlib.ExitStack() as stack:
+                fd = os.open("/", DIR_FLAGS)
+                stack.callback(os.close, fd)
+                root_fd = stack.enter_context(sync_dir(fd, root.lstrip("/")))
+                return run_sync(root, root_fd, project, "git" in flags, "dry_run" in flags)
+        except (OSError, UnicodeError) as exc:
+            raise Failed("读取同步项目失败：" + safe(exc)[:350]) from exc
+        except KeyboardInterrupt:
+            print("同步中断，可重跑同一条 pc sync 命令", file=sys.stderr)
+            return 130
+
+    return run_file(sync)
+
+
+def cmd_du(args):
+    usage = "pc du [路径] [--json]"
+    p = parse(args, {"--json": "json"}, lambda n: n <= 1)
+    if p is None:
+        return fail_usage(usage)
+    on, rest = p
+    path = norm(rest[0]) if rest else ""
+
+    def go():
+        body = ask("du", {"path": path})
+        if "json" in on:
+            print(safe_json(body))
+            return 0
+        n = body.get("bytes", 0)
+        print("%s：%s 个文件，%s 个文件夹，共 %s（%s 字节）" % (
+            show(path), body.get("files", 0), body.get("dirs", 0), human_size(n), n))
+        if body.get("truncated"):
+            print("（文件太多或统计太久，只统计了一部分）")
+        return 0
+
+    return run_file(go)
+
+
+def cmd_rm(args):
+    usage = "pc rm [-r] [-f] 路径…    （删文件夹要加 -r；-f：不在也不算错）"
+    p = parse(args, {"-r": "r", "-R": "r", "--recursive": "r", "-f": "f", "--force": "f"}, lambda n: n >= 1)
+    if p is None:
+        return fail_usage(usage)
+    on, rest = p
+    worst = 0
+    for raw in rest:
+        path = norm(raw)
+        req = {"path": path}
+        if "r" in on:
+            req["recursive"] = True
+
+        def go(path=path, req=req):
+            try:
+                body = ask("rm", req)
+            except Failed as e:
+                if e.code == "notfound" and "f" in on:
+                    return 0
+                print("%s 没删：%s" % (show(path), e), file=sys.stderr)
+                return 1
+            n = body.get("removed", 1)
+            extra = "（连同里面的 %d 项）" % (n - 1) if isinstance(n, int) and n > 1 else ""
+            print("已删除 %s%s" % (show(path), extra))
+            return 0
+
+        code = run_file(go)
+        if code == 3:
+            return 3
+        worst = max(worst, code)
+    return worst
+
+
+def cmd_mv(args):
+    usage = "pc mv 从 到    （目标已经存在时不覆盖；「到」以 / 结尾就是挪进那个文件夹）"
+    p = parse(args, {}, lambda n: n == 2)
+    if p is None:
+        return fail_usage(usage)
+    src, dst = norm(p[1][0]), norm(p[1][1])
+    if dst.endswith("/") or dst == "":
+        dst = dst + src.rstrip("/").rsplit("/", 1)[-1]
+
+    def go():
+        try:
+            ask("mv", {"from": src, "to": dst})
+        except Failed as e:
+            if e.code == "exists":
+                raise Failed("%s（要挪进这个文件夹，目标写成「%s/」）" % (e, safe(dst)), e.code)
+            raise
+        print("已挪好：%s → %s" % (show(src), show(dst)))
+        return 0
+
+    return run_file(go)
+
+
+# ---- 文件收发：put、get（设计 29 十一·3） ----
+#
+# 小文件（≤ INLINE_MAX）内容直接放在请求或回复里；大文件由电脑另开 1～4 条传输连接，pc 这边每条连接也连一次 gate.sock
+# （第一条消息 xfer.pc{令牌, 第几条}），之后在上面一块一块地传：帧（JSON 头）+ 紧跟的原始字节，8 MiB 一块，每块 sha256。
+
+INLINE_MAX = 256 << 10
+CHUNK_MAX = 8 << 20
+GET_MAX = 100 * 1000 * 1000     # pc get 超过这么大要加 --yes（「数据不动，计算动」）
+STREAM_IDLE = 120.0             # 传输连接上多久没动静算断了（电脑核对大文件时每 2 秒报一次进度）
+PROGRESS_EVERY = 5.0
+PART = ".传输中"
+
+
+def file_sha256(path, label=None):
+    h = hashlib.sha256()
+    size = os.path.getsize(path)
+    done, last = 0, time.monotonic()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+            done += len(b)
+            if label and time.monotonic() - last > PROGRESS_EVERY:
+                print("%s：%d%%" % (label, done * 100 // max(size, 1)), file=sys.stderr, flush=True)
+                last = time.monotonic()
+    return h.hexdigest()
+
+
+def n_chunks(size, chunk):
+    return (size + chunk - 1) // chunk if size > 0 else 0
+
+
+def chunk_len(size, chunk, i):
+    return min(chunk, size - i * chunk)
+
+
+def from_ranges(rs, n):
+    done = [False] * n
+    for r in rs or []:
+        if isinstance(r, list) and len(r) == 2 and all(isinstance(v, int) for v in r):
+            for i in range(max(r[0], 0), min(r[1], n - 1) + 1):
+                done[i] = True
+    return done
+
+
+def to_ranges(done):
+    out, i = [], 0
+    while i < len(done):
+        if done[i]:
+            j = i
+            while j + 1 < len(done) and done[j + 1]:
+                j += 1
+            out.append([i, j])
+            i = j
+        i += 1
+    return out
+
+
+class Progress:
+    """每 5 秒往标准错误写一行进度（Claude 看得到传到哪了）。"""
+
+    def __init__(self, verb, total, already=0):
+        self.verb, self.total, self.done, self.start_done = verb, total, already, already
+        self.t0 = self.last = time.monotonic()
+        self.lock = threading.Lock()
+        self.wire = 0  # 线路上实际传的字节（压缩过的块按压缩后的算）
+
+    def sent(self, n):
+        with self.lock:
+            self.wire += n
+
+    def add(self, n):
+        with self.lock:
+            self.done += n
+            now = time.monotonic()
+            if now - self.last < PROGRESS_EVERY:
+                return
+            self.last = now
+            speed = (self.done - self.start_done) / max(now - self.t0, 0.001)
+            print("已%s %s / %s（%d%%），%s/秒" % (self.verb, human_size(self.done), human_size(self.total),
+                                             self.done * 100 // max(self.total, 1), human_size(int(speed))), file=sys.stderr, flush=True)
+
+    def summary(self):
+        secs = max(time.monotonic() - self.t0, 0.001)
+        moved = self.done - self.start_done
+        text = "%s，用了 %.1f 秒（%s/秒）" % (human_size(moved), secs, human_size(int(moved / secs)))
+        if 0 < self.wire < moved * 0.95:
+            text += "；压缩后线路上只走了 %s" % human_size(self.wire)
+        return text
+
+
+def open_stream(token, n):
+    """接上一条传输连接。"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(STREAM_IDLE)
+    try:
+        s.connect(SOCKET)
+        s.sendall(encode({"t": "xfer.pc", "id": 0, "body": {"xfer": token, "n": n}}))
+    except OSError:
+        s.close()
+        raise Offline(NOT_ONLINE)
+    return s
+
+
+def stream_error(msg):
+    """传输连接上来的 error 帧 → Failed（原话）。"""
+    b = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    return Failed(safe(b.get("msg") or "")[:500] or "本地算力站说做不了（%s）" % safe(b.get("code") or "没说原因")[:40],
+                  safe(b.get("code") or "")[:40])
+
+
+def read_reply(s, on_progress=None):
+    """读到不是 progress 的消息。"""
+    while True:
+        m = read_msg(s)
+        if m.get("t") == "progress":
+            if on_progress:
+                on_progress(m.get("body") or {})
+            continue
+        if m.get("t") == "error":
+            raise stream_error(m)
+        return m
+
+
+def run_streams(token, conns, todo, work):
+    """开 conns 条传输连接，把 todo 里的块分给它们，每块调 work(sock, i)。一条断了，它手上的块回到队里给别的。
+    返回 (还活着的连接, 最先的 Failed)。"""
+    lock = threading.Lock()
+    queue = list(todo)
+    alive, fatal = [], []
+
+    def worker(n):
+        try:
+            s = open_stream(token, n)
+        except Offline:
+            return
+        with lock:
+            alive.append(s)
+        while True:
+            with lock:
+                if fatal or not queue:
+                    return
+                i = queue.pop(0)
+            try:
+                work(s, i)
+            except Failed as e:
+                with lock:
+                    fatal.append(e)
+                return
+            except (OSError, ProtoError):
+                with lock:
+                    queue.append(i)
+                    alive.remove(s)
+                s.close()
+                return
+
+    threads = [threading.Thread(target=worker, args=(n,), daemon=True) for n in range(conns)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if fatal:
+        for s in alive:
+            s.close()
+        return [], fatal[0]
+    if queue:
+        for s in alive:
+            s.close()
+        return [], Failed("传输连接断了（传了一部分，再运行一次同样的命令会接着传）", "broken")
+    return alive, None
+
+
+def many(items, one):
+    """几个文件一个一个做：有失败的照样做完别的，退出码给 1；不在线了就停（3）。"""
+    code = 0
+    for item in items:
+        try:
+            c = one(item)
+        except OSError as e:
+            print("%s：%s" % (show(item), safe(e.strerror or "本地读写失败")), file=sys.stderr)
+            c = 1
+        if c == 3:
+            return 3
+        code = max(code, c)
+    return code
+
+
+def cmd_put(args):
+    usage = ("pc put [-f] 本地文件 远端路径    （远端以 / 结尾就是放进那个文件夹；-f：远端已经有了就覆盖）\n"
+             "      pc put [-f] 本地文件1 本地文件2 … 远端文件夹/    （几个文件放进同一个文件夹）\n"
+             "      pc put -r [-f] 本地文件夹 远端路径    （整个文件夹一个文件一个文件地放）")
+    p = parse(args, {"-f": "f", "--force": "f", "-r": "r", "--recursive": "r"}, lambda n: n >= 2)
+    if p is None:
+        return fail_usage(usage)
+    on, rest = p
+    sources, remote = rest[:-1], norm(rest[-1])
+    if len(sources) > 1:
+        if not (remote.endswith("/") or remote == ""):
+            return fail_usage("放几个文件时，最后的远端要写成以 / 结尾的文件夹，例如 pc put a.csv b.csv 素材/数据/")
+        return many(sources, lambda local: put_single(local, remote, on))
+    return put_single(sources[0], remote, on)
+
+
+def put_single(local, remote, on):
+    if remote.endswith("/") or remote == "":
+        remote += os.path.basename(local.rstrip("/"))
+    if "r" in on:
+        return put_tree(local, remote, "f" in on)
+    try:
+        st = os.stat(local)
+    except OSError:
+        print("这里没有「%s」" % safe(local), file=sys.stderr)
+        return 1
+    if stat.S_ISDIR(st.st_mode):
+        print("「%s」是文件夹：整个文件夹要加 -r" % safe(local), file=sys.stderr)
+        return 1
+    if not stat.S_ISREG(st.st_mode):
+        print("「%s」不是文件" % safe(local), file=sys.stderr)
+        return 1
+
+    def go():
+        _kind, text = put_one(local, remote, st.st_size, "f" in on)
+        print(text)
+        return 0
+
+    return run_file(go)
+
+
+ZLIB_SAMPLE = 64 << 10
+
+
+def zlib_chunk(data):
+    """压得比原来小一成以上就返回压缩后的，不然 None（照原样传）。先压开头 64 KiB 试，压不小的（视频、压缩包）不白费力。"""
+    if len(data) > ZLIB_SAMPLE and len(zlib.compress(data[:ZLIB_SAMPLE], 1)) * 10 > ZLIB_SAMPLE * 9:
+        return None
+    z = zlib.compress(data, 1)
+    return z if len(z) * 10 <= len(data) * 9 else None
+
+
+def unzlib_chunk(comp, ln):
+    """解开一块：要正好 ln 字节、校验对、没有多余的（防压缩炸弹）。不对返回 None。"""
+    d = zlib.decompressobj()
+    try:
+        data = d.decompress(comp, ln + 1)
+    except zlib.error:
+        return None
+    return data if d.eof and len(data) == ln and not d.unused_data else None
+
+
+PRECHECK_MIN = 256 << 20  # 比这大的文件先看放不放得下，再算校验（2 GB 的文件算校验要半分钟）
+
+
+def precheck_room(remote, size):
+    """大文件先看算力站文件夹的上限还放不放得下，放不下就不白算校验。算力站最后还会再查一遍（连硬盘剩余一起）；
+    这里查不了（状态读不到、没有上限）就照常往下走。远端已有同样大小的文件时也照常走：内容可能一样，不用再放。"""
+    try:
+        reply = request(SOCKET, {"t": "status", "id": 1})
+    except (OSError, ProtoError):
+        return
+    st = reply.get("body") if reply.get("t") == "reply" else None
+    used, limit = (st.get("used_mb", 0), st.get("limit_mb")) if isinstance(st, dict) else (None, None)
+    if type(used) is not int or type(limit) is not int or limit <= 0:
+        return
+    if (used << 20) + size <= ((limit + 1) << 20):  # 报上来的 MB 是取整的：差 1 MB 以内交给算力站判断
+        return
+    try:
+        there = ask("ls", {"path": remote})
+        entries = there.get("entries") if not there.get("dir", True) else None
+        if isinstance(entries, list) and entries and isinstance(entries[0], dict) and entries[0].get("size") == size:
+            return
+    except (Failed, Offline):
+        pass
+    raise Failed("算力站文件夹满了：上限 %s，已经用了 %s，这个文件 %s。请用 pc rm 删掉不要的文件，或请电脑主人在设置页面调大上限"
+                 % (human_size(limit << 20), human_size(used << 20), human_size(size)), "quota")
+
+
+def put_one(local, remote, size, force, tool=None):
+    """放一个文件。返回 ("same" | "done", 给人看的一句)；失败抛 Failed / Offline。"""
+    if size >= PRECHECK_MIN and tool is None:
+        precheck_room(remote, size)
+    body = {"path": remote, "size": size, "force": force}
+    if tool is not None:
+        body["tool"] = tool
+    if size <= INLINE_MAX:
+        with open(local, "rb") as f:
+            data = f.read(INLINE_MAX + 1)
+        if len(data) != size:
+            raise Failed("「%s」在读的时候变了" % safe(local))
+        body["sha256"] = hashlib.sha256(data).hexdigest()
+        body["data"] = base64.b64encode(data).decode("ascii")
+    else:
+        body["sha256"] = file_sha256(local, "正在算校验" if size > (1 << 30) else None)
+    r = ask("put", body)
+    if r.get("same"):
+        return "same", "电脑上的 %s 已经是同样的内容，没有再传" % show(remote)
+    if r.get("done") and isinstance(r.get("from"), str):
+        return "same", "电脑上已有同样内容的 %s，在电脑上复制了一份放到 %s，没有再传" % (show(r["from"][:300]), show(remote))
+    if r.get("done"):
+        return "done", "已放好 %s（%s）" % (show(remote), human_size(size))
+    with open(local, "rb") as source:
+        summary = upload_chunks(r, source, local, size)
+    return "done", "已放好 %s（%s）" % (show(remote), summary)
+
+
+def upload_chunks(r, source, local, size, checked_blocks=None):
+    token, conns, chunk = r.get("xfer"), r.get("conns"), r.get("chunk")
+    if not (isinstance(token, str) and type(conns) is int and 0 < conns <= 4 and type(chunk) is int and 0 < chunk <= CHUNK_MAX):
+        raise Failed("本地算力站回复不对，稍后再试")
+    n = n_chunks(size, chunk)
+    have = from_ranges(r.get("have"), n)
+    prog = Progress("传", size, sum(chunk_len(size, chunk, i) for i in range(n) if have[i]))
+    can_zlib = isinstance(r.get("z"), list) and "zlib" in r["z"]  # 老的算力站不认，照原样传
+
+    def work(s, i):
+        ln = chunk_len(size, chunk, i)
+        data = os.pread(source.fileno(), ln, i * chunk)
+        digest = hashlib.sha256(data)
+        if len(data) != ln or (checked_blocks is not None and digest.digest() != checked_blocks[i]):
+            raise Failed("「%s」在传的时候变了" % safe(local))
+        hdr = {"i": i, "sha256": digest.hexdigest()}
+        z = zlib_chunk(data) if can_zlib else None
+        if z is not None:
+            hdr.update(z="zlib", n=len(z))
+        s.sendall(encode({"t": "chunk", "id": 0, "body": hdr}))
+        s.sendall(data if z is None else z)
+        prog.sent(len(data) if z is None else len(z))
+        m = read_reply(s)
+        if m.get("t") != "ok" or (m.get("body") or {}).get("i") != i:
+            raise Failed("本地算力站回复不对，稍后再试")
+        prog.add(ln)
+
+    alive, err = run_streams(token, conns, [i for i in range(n) if not have[i]], work)
+    if err:
+        raise err
+    try:
+        if not alive:
+            raise Failed("传输连接断了（再运行一次同样的命令会接着传）", "broken")
+        s = alive[0]
+        s.sendall(encode({"t": "commit", "id": 0, "body": {}}))
+        last = [time.monotonic()]
+
+        def checking(b):
+            if time.monotonic() - last[0] > PROGRESS_EVERY:
+                print("电脑上正在核对整个文件：%d%%" % (int(b.get("done", 0)) * 100 // max(size, 1)), file=sys.stderr, flush=True)
+                last[0] = time.monotonic()
+
+        try:
+            m = read_reply(s, checking)
+        except (OSError, ProtoError):
+            if checked_blocks is None:
+                raise Offline("本地算力站断开了（不知道放好没有，用 pc ls 看一下；再运行同样的命令会接着传）")
+            raise Offline("本地算力站断开了，重跑同一条 pc sync 命令可接着传")
+        if m.get("t") != "ok":
+            raise Failed("本地算力站回复不对，稍后再试")
+    finally:
+        for s in alive:
+            s.close()
+    return prog.summary()
+
+
+MAX_TREE = 10000  # -r 一次最多这么多个文件
+
+
+def walk_local(root):
+    """本地文件夹里的普通文件 [(相对路径（/ 分隔）, 大小)] 和跳过的（链接、特殊文件）。不跟随链接。"""
+    files, skipped = [], []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for d in list(dirnames):
+            if os.path.islink(os.path.join(dirpath, d)):
+                dirnames.remove(d)
+                skipped.append(os.path.relpath(os.path.join(dirpath, d), root))
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                skipped.append(rel)
+                continue
+            if stat.S_ISREG(st.st_mode):
+                files.append((rel.replace(os.sep, "/"), st.st_size))
+            else:
+                skipped.append(rel)
+            if len(files) > MAX_TREE:
+                raise Failed("「%s」里的文件超过 %d 个，一次放不了这么多（分几个子文件夹放，或者先打包成一个文件）" % (safe(root), MAX_TREE))
+    return files, skipped
+
+
+class Tally:
+    """-r 的结果：每个文件一行（同样内容的只计数），最后一行汇总。"""
+
+    def __init__(self, verb):
+        self.verb, self.done, self.same, self.skipped, self.kept, self.failed, self.bytes = verb, 0, 0, 0, 0, 0, 0
+
+    def report(self, offline=None):
+        parts = ["%s %d 个（%s）" % (self.verb, self.done, human_size(self.bytes))]
+        if self.same:
+            parts.append("同样内容没有再传 %d 个" % self.same)
+        if self.skipped:
+            parts.append("跳过 %d 个" % self.skipped)
+        if self.kept:
+            parts.append("本地已经有的没覆盖 %d 个（要覆盖加 -f）" % self.kept)
+        if self.failed:
+            parts.append("失败 %d 个" % self.failed)
+        print("共：" + "，".join(parts) + "。")
+        if offline is not None:
+            print(str(offline), file=sys.stderr)
+            print("没做完的再运行一次同样的命令会接着做（做好的不会重复传）。", file=sys.stderr)
+            return 3
+        return 1 if self.failed else 0
+
+
+def put_tree(local, remote, force):
+    """pc put -r：整个文件夹一个文件一个文件地放（每个都能续传、同样内容跳过）；空文件夹不建。"""
+    if not os.path.isdir(local) or os.path.islink(local):
+        print("「%s」不是文件夹" % safe(local), file=sys.stderr)
+        return 1
+    try:
+        files, skipped = walk_local(local)
+    except Failed as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    t = Tally("放好")
+    for rel in skipped:
+        print("跳过 %s（链接或特殊文件）" % safe(rel))
+        t.skipped += 1
+    if not files:
+        print("「%s」里没有文件（空文件夹不会建）" % safe(local))
+    for rel, size in files:
+        target = remote.rstrip("/") + "/" + rel
+        try:
+            kind, text = put_one(os.path.join(local, rel), target, size, force)
+        except Offline as e:
+            return t.report(e)
+        except Failed as e:
+            print("没放好 %s：%s" % (show(target), e))
+            t.failed += 1
+            continue
+        if kind == "same":
+            t.same += 1
+        else:
+            print(text)
+            t.done += 1
+            t.bytes += size
+    return t.report()
+
+
+def cmd_get(args):
+    usage = ("pc get [-f] [--yes] 远端路径 [本地路径]    （超过 100 MB 要加 --yes；-f：本地已经有了就覆盖）\n"
+             "      pc get [-f] [--yes] 远端路径1 远端路径2 … 本地文件夹/    （几个文件取到同一个文件夹，合起来超过 100 MB 要加 --yes）\n"
+             "      pc get -r [-f] [--yes] 远端文件夹 [本地路径]    （整个文件夹；本地路径以 / 结尾是放进那个文件夹；合起来超过 100 MB 要加 --yes）")
+    p = parse(args, {"-f": "f", "--force": "f", "--yes": "y", "-y": "y", "-r": "r", "--recursive": "r"}, lambda n: n >= 1)
+    if p is None:
+        return fail_usage(usage)
+    on, rest = p
+    budget = GetBudget("y" in on)
+    if len(rest) > 2:
+        dest = rest[-1]
+        if not dest.endswith("/") and not os.path.isdir(dest):
+            return fail_usage("取几个文件时，最后写本地文件夹（以 / 结尾或已经存在），例如 pc get 成果/a.csv 成果/b.csv ./结果/")
+        if not os.path.isdir(dest):
+            print("这里没有文件夹「%s」" % safe(dest), file=sys.stderr)
+            return 1
+        return many(rest[:-1], lambda r: get_single(r, os.path.join(dest, ""), on, usage, budget))
+    return get_single(rest[0], rest[1] if len(rest) > 1 else None, on, usage, budget)
+
+
+def get_single(remote, local, on, usage, budget):
+    remote = norm(remote)
+    base = remote.rstrip("/").rsplit("/", 1)[-1]
+    if not base:
+        return fail_usage(usage)
+    local = local if local is not None else base
+    if "r" in on:
+        # 文件夹：不写本地路径就是 ./名字；以 / 结尾是放进那个文件夹；不带 / 就是它本身（已经有就接着往里取，断了再运行能续上）
+        if local.endswith("/"):
+            local = os.path.join(local, base)
+        return get_tree(remote.rstrip("/"), os.path.abspath(local), "f" in on, budget)
+    if local.endswith("/") or os.path.isdir(local):
+        local = os.path.join(local, base)
+    local = os.path.abspath(local)
+    if os.path.exists(local) and "f" not in on:
+        print("这里已经有「%s」（要覆盖加 -f）" % safe(local), file=sys.stderr)
+        return 1
+    if not os.path.isdir(os.path.dirname(local)):
+        print("这里没有文件夹「%s」" % safe(os.path.dirname(local)), file=sys.stderr)
+        return 1
+
+    def go():
+        print(get_one(remote, local, budget))
+        return 0
+
+    return run_file(go)
+
+
+class GetBudget:
+    """单次 get 命令共用的下载额度。按未压缩文件大小计算，目录和多个来源也共用。"""
+
+    def __init__(self, yes):
+        self.remaining = None if yes else GET_MAX
+
+    def check(self, size, label):
+        if self.remaining is not None and size > self.remaining:
+            raise Failed("%s 有 %s，本次还可取 %s。确定要取到这台服务器上就加 --yes" %
+                         (label, human_size(size), human_size(self.remaining)), "toolarge")
+
+    def reserve(self, size, label):
+        self.check(size, label)
+        if self.remaining is not None:
+            self.remaining -= size
+
+
+def get_one(remote, local, budget):
+    """取一个文件到 local（覆盖）。返回给人看的一句；失败抛 Failed / Offline。"""
+    try:
+        free = shutil.disk_usage(os.path.dirname(local)).free
+    except OSError:
+        raise Failed("这里没有文件夹「%s」" % safe(os.path.dirname(local)))
+    part, side = local + PART, local + PART + ".json"
+    body = {"path": remote, "free": max(free - (200 << 20), 1)}
+    if budget.remaining is not None:
+        body["max"] = max(1, budget.remaining)  # 协议中的 0 表示不限制；本地仍按实际余额检查
+    try:
+        r = ask("get", body)
+    except Failed as e:
+        if e.code == "toolarge":
+            raise Failed("%s：%s。大文件留在电脑上处理更快；确定要取到这台服务器上就加 --yes" % (show(remote), e), e.code)
+        raise
+    size, mtime = r.get("size"), r.get("mtime")
+    if type(size) is not int or size < 0:
+        raise Failed("本地算力站回复不对，稍后再试")
+    if size > body["free"]:
+        raise Failed("这台服务器剩的空间不够放 %s（%s）" % (show(remote), human_size(size)), "nospace")
+    budget.reserve(size, show(remote))
+    if "data" in r:
+        try:
+            data = base64.b64decode(r.get("data") or "", validate=True)
+        except (ValueError, TypeError):
+            raise Failed("本地算力站回复不对，稍后再试")
+        if len(data) != size or hashlib.sha256(data).hexdigest() != r.get("sha256"):
+            raise Failed("收到的内容和校验对不上，再试一次")
+        with open(part, "wb") as f:
+            f.write(data)
+        os.replace(part, local)
+        return "已取到 %s（%s）" % (safe(local), human_size(size))
+    token, conns, chunk = r.get("xfer"), r.get("conns"), r.get("chunk")
+    if not (isinstance(token, str) and type(conns) is int and 0 < conns <= 4 and type(chunk) is int and 0 < chunk <= CHUNK_MAX):
+        raise Failed("本地算力站回复不对，稍后再试")
+    n = n_chunks(size, chunk)
+    meta = {"path": remote, "size": size, "mtime": mtime, "chunk": chunk}
+    done = [False] * n
+    try:
+        with open(side, encoding="utf-8") as f:
+            old = json.load(f)
+        if isinstance(old, dict) and {k: old.get(k) for k in meta} == meta and os.path.isfile(part):
+            done = from_ranges(old.get("done"), n)
+    except (OSError, ValueError):
+        pass
+    if not any(done):
+        open(part, "wb").close()
+    fd = os.open(part, os.O_RDWR)
+    lock = threading.Lock()
+    prog = Progress("取", size, sum(chunk_len(size, chunk, i) for i in range(n) if done[i]))
+
+    def save():
+        with open(side + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(dict(meta, done=to_ranges(done)), f)
+        os.replace(side + ".tmp", side)
+
+    can_zlib = isinstance(r.get("z"), list) and "zlib" in r["z"]
+
+    def work(s, i):
+        ln = chunk_len(size, chunk, i)
+        want = {"i": i}
+        if can_zlib:
+            want["z"] = "zlib"
+        s.sendall(encode({"t": "want", "id": 0, "body": want}))
+        m = read_reply(s)
+        b = m.get("body") if isinstance(m.get("body"), dict) else {}
+        if m.get("t") != "chunk" or b.get("i") != i:
+            raise Failed("本地算力站回复不对，稍后再试")
+        if b.get("z") is None and "n" not in b:
+            data = _read_exact(s, ln)
+            prog.sent(ln)
+        elif can_zlib and b.get("z") == "zlib" and type(b.get("n")) is int and 0 < b["n"] <= ln:
+            data = unzlib_chunk(_read_exact(s, b["n"]), ln)
+            prog.sent(b["n"])
+            if data is None:
+                raise Failed("收到的压缩数据块解不开（线路上出错了？），再运行一次同样的命令")
+        else:
+            raise Failed("本地算力站回复不对，稍后再试")
+        if hashlib.sha256(data).hexdigest() != b.get("sha256"):
+            raise Failed("收到的数据块和校验对不上（线路上出错了？），再运行一次同样的命令")
+        os.pwrite(fd, data, i * chunk)
+        with lock:
+            done[i] = True
+            save()
+        prog.add(ln)
+
+    try:
+        alive, err = run_streams(token, conns, [i for i in range(n) if not done[i]], work)
+        if err:
+            raise err
+        try:
+            if not alive:
+                raise Failed("传输连接断了（再运行一次同样的命令会接着取）", "broken")
+            s = alive[0]
+            s.sendall(encode({"t": "sum", "id": 0, "body": {}}))
+            m = read_reply(s)
+            want = (m.get("body") or {}).get("sha256") if m.get("t") == "ok" else None
+        except (OSError, ProtoError):
+            raise Offline("本地算力站断开了（再运行一次同样的命令会接着取）")
+        finally:
+            for s in alive:
+                s.close()
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if os.path.getsize(part) != size or file_sha256(part) != want:
+        os.remove(part)
+        os.remove(side)
+        raise Failed("整个文件校验不对，已经删掉，请重新取")
+    os.replace(part, local)
+    os.remove(side)
+    return "已取到 %s（%s）" % (safe(local), prog.summary())
+
+
+# 电脑发来的名字当外来的看（设计 29 十二·2：VPS 也不信任算力站）：拼本地路径之前逐个检查，不能有 / \0 和 . ..
+_BAD_NAME = re.compile(r"[/\x00-\x1f\x7f]")
+
+
+def name_ok(name):
+    return isinstance(name, str) and 0 < len(name) <= 255 and name not in (".", "..") and not _BAD_NAME.search(name)
+
+
+def walk_remote(root):
+    """电脑上的文件夹里的文件 [(相对路径, 大小)] 和跳过的（链接、特殊文件、名字不对的）。一层一层 ls。"""
+    files, skipped, dirs, total = [], [], [""], 0
+    first = True
+    while dirs:
+        rel = dirs.pop(0)
+        path = root + ("/" + rel if rel else "")
+        body = ask("ls", {"path": path})
+        if first and body.get("dir") is False:
+            raise Failed("%s 是文件，不是文件夹（取一个文件不用加 -r）" % show(root))
+        first = False
+        if body.get("truncated"):
+            raise Failed("%s 里的东西太多，一次列不全（分几次取子文件夹）" % show(path))
+        for e in body.get("entries") if isinstance(body.get("entries"), list) else []:
+            if not isinstance(e, dict):
+                continue
+            name = e.get("name")
+            sub = (rel + "/" if rel else "") + (name if isinstance(name, str) else "?")
+            if not name_ok(name) or e.get("other"):
+                skipped.append(sub)
+            elif e.get("dir"):
+                dirs.append(sub)
+            else:
+                size = e.get("size")
+                if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                    skipped.append(sub)
+                    continue
+                files.append((sub, size))
+                total += size
+                if len(files) > MAX_TREE:
+                    raise Failed("%s 里的文件超过 %d 个，一次取不了这么多（分几次取子文件夹）" % (show(root), MAX_TREE))
+    return files, skipped, total
+
+
+def get_tree(remote, local, force, budget):
+    """pc get -r：整个文件夹一个文件一个文件地取（每个都能续传）。本地已经有的不覆盖、跳过（中途断了再运行就接着取），-f 覆盖。"""
+    if os.path.exists(local) and not os.path.isdir(local):
+        print("这里已经有「%s」，而且不是文件夹" % safe(local), file=sys.stderr)
+        return 1
+    if not os.path.isdir(os.path.dirname(local)):
+        print("这里没有文件夹「%s」" % safe(os.path.dirname(local)), file=sys.stderr)
+        return 1
+    try:
+        files, skipped, total = walk_remote(remote)
+        budget.check(total, "%s（%d 个文件）" % (show(remote), len(files)))
+    except Offline as e:
+        print(str(e), file=sys.stderr)
+        return 3
+    except Failed as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    t = Tally("取到")
+    for rel in skipped:
+        print("跳过 %s（链接、特殊文件或名字这里放不了）" % safe(rel))
+        t.skipped += 1
+    for rel, size in files:
+        target = os.path.join(local, *rel.split("/"))
+        if os.path.lexists(target) and not force:
+            t.kept += 1
+            continue
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if os.path.islink(target) or os.path.isdir(target):
+                raise Failed("这里的「%s」是链接或文件夹，不覆盖" % safe(target))
+            print(get_one(remote + "/" + rel, target, budget))
+        except Offline as e:
+            return t.report(e)
+        except (Failed, OSError) as e:
+            print("没取到 %s：%s" % (show(remote + "/" + rel), e if isinstance(e, Failed) else "这里写不了"))
+            t.failed += 1
+            continue
+        t.done += 1
+        t.bytes += size
+    return t.report()
+
+
+JOB_STATES = {"queued": "排队中", "running": "运行中", "cancelling": "正在取消",
+              "done": "已完成", "cancelled": "已取消", "failed": "失败"}
+
+# 只有本地清单说了算：算力站不能指定下载地址、归档成员或本地路径。
+# ID -> (固定发布地址，None 表示服务器随包提供的 ZIP、包字节数、包 SHA256、成员、工具字节数)
+BUNDLED_TOOL_DIR = ("/usr/local/share/workspace-compute/tools" if os.path.realpath(__file__) == "/usr/local/bin/pc"
+                    else os.path.join(os.path.dirname(os.path.realpath(__file__)), "tools"))
+_DUCKDB_RELEASE = "https://github.com/duckdb/duckdb/releases/download/v2.0.1/"
+_MEDIAINFO_RELEASE = "https://mediaarea.net/download/binary/mediainfo/26.10/MediaInfo_CLI_26.10_Windows_"
+_FFMPEG_RELEASE = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/"
+_MAC_TOOLS_RELEASE = "https://github.com/Arras9005/wscompute-vm/releases/download/mac-tools-v20261205.1/"
+_FFMPEG_AMD64 = "ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-8.1"
+_FFMPEG_ARM64 = "ffmpeg-n8.1.3-27-g8dca1586f4-winarm64-lgpl-8.1"
+TOOL_PACKAGES = {
+    "whisper-1.8.2-darwin-amd64": (None, 811341, "744ba5f2380d42889df730834b4e4059b006a4f60d5a3a16f0c0e52922f2db76",
+                                   "whisper-cli", 2016500),
+    "whisper-1.8.2-darwin-arm64": (None, 760335, "2da659a01d5080e300de7907a375f13a95ffe62d689d0c99ee96b8c6391a1fc0",
+                                   "whisper-cli", 1963496),
+    "whisper-1.8.2-windows-amd64": (None, 1197702, "79005efccf25b4965e51b34424543961852cc2bde8c99f5d43372638fa980590",
+                                    "whisper-cli.exe", 2923008),
+    "whisper-1.8.2-avx2-windows-amd64": (None, 1287065, "00d23fef3c53436ed3e2807c57c01c5533dc9c8bdc8733b714ccacf5b155e279",
+                                         "whisper-cli.exe", 3116032),
+    "whisper-1.8.2-windows-arm64": (None, 1142645, "eb6c14020e4c2737c62817dc110d52869cc289c5314d32cd960978b6afc7a565",
+                                    "whisper-cli.exe", 2676736),
+    "whisper-small-q5_1-5359861": ("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", 190085487,
+        "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", "ggml-small-q5_1.bin", 190085487),
+    "tessdata-fast-chi-sim-8741641": ("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/chi_sim.traineddata", 2469156,
+        "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730", "chi_sim.traineddata", 2469156),
+    "onnx-espcn-3x-395472c": ("https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx", 240078,
+        "85f36ff88cc504a24af5e0602148bc56a8aa09a58eca8c0da2756f3e8186035e", "super-resolution-10.onnx", 240078),
+    "duckdb-2.0.1-darwin-amd64": (_DUCKDB_RELEASE + "duckdb-cli-osx-amd64.tar.gz", 21684907,
+                                  "f63131b6e1e69ded1a55e0b96f2f1d77658e4cf5b666346487c927820a4d53c5", "duckdb", 68885776),
+    "duckdb-2.0.1-darwin-arm64": (_DUCKDB_RELEASE + "duckdb-cli-osx-arm64.tar.gz", 19349951,
+                                  "7809dc1ea9215db53f76bdd539e38186c2310b6a3b5800581bf65876048556aa", "duckdb", 66039328),
+    "duckdb-2.0.1-windows-amd64": (_DUCKDB_RELEASE + "duckdb-cli-windows-amd64.zip", 19890817,
+                                  "9df372514a06e9edbdca294cc43fdfbfc4e80799c8292d0964239cfcbb8718cf", "duckdb.exe", 62862632),
+    "duckdb-2.0.1-windows-arm64": (_DUCKDB_RELEASE + "duckdb-cli-windows-arm64.zip", 18511260,
+                                  "484f1c0df9949f33c30dd81288ac28bbf751a01c61045e8ad2c03527d33e3634", "duckdb.exe", 57543984),
+    "mediainfo-26.10-darwin-amd64": (None, 7237281, "b356d93ceac1f416373798bc9b0af9de35bb29b88d9abc8808aa4dce227e6506",
+                                    "mediainfo", 17077920),
+    "ffmpeg-9.1-darwin-amd64": ("https://evermeet.cx/pub/ffmpeg/ffmpeg-9.1.zip", 26555632,
+                               "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a", "ffmpeg", 81778888),
+    # 苹果芯片：Martin Riedl 构建站签名的 9.1 正式版（evermeet 只有 Intel），同样带 OpenH264 和 libass。
+    "ffmpeg-9.1-darwin-arm64": ("https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip", 28623086,
+                               "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1", "ffmpeg", 66848272),
+    "mediainfo-26.10-windows-amd64": (_MEDIAINFO_RELEASE + "x64.zip", 4186111,
+                                    "4cc94bd272903914c04f4f9a9f53a6c94b5ea6c6454cf738d29fa182c41e8a29", "MediaInfo.exe", 9407896),
+    "mediainfo-26.10-windows-arm64": (_MEDIAINFO_RELEASE + "ARM64.zip", 4247327,
+                                    "0667b568d96f098c3f23ef111dafa7d66f10e078ccb568b589975191131f8a0d", "MediaInfo.exe", 10420120),
+    "ffmpeg-8.1.3-27-windows-amd64": (_FFMPEG_RELEASE + _FFMPEG_AMD64 + ".zip", 167778744,
+                                     "d4c2a42673917b4a97104a3e9f082729a9730796b98664e37c0b7eba6c6c613d",
+                                     _FFMPEG_AMD64 + "/bin/ffmpeg.exe", 131782656),
+    "ffmpeg-8.1.3-27-windows-arm64": (_FFMPEG_RELEASE + _FFMPEG_ARM64 + ".zip", 115921422,
+                                     "c918142d3920f6b15282739dd523885be0586cbd8684f400acea9d4a8c97002f",
+                                     _FFMPEG_ARM64 + "/bin/ffmpeg.exe", 80028672),
+    # x64 使用上游发行包，ARM64 使用服务器随包提供的同版原生构建。
+    "mutool-1.28.5-darwin-amd64": (None, 31801061, "0c0e93f7816420912a70b5e464e50c52bb37608f66a18f4125ab092083f5c6ef",
+                                  "mutool", 45772354),
+    # 苹果芯片版同一配方编出，放在公开仓库的发布里：服务器包已近 GitHub 单文件 100 MB 的上限。
+    "mutool-1.28.5-darwin-arm64": (_MAC_TOOLS_RELEASE + "mutool-1.28.5-darwin-arm64.zip", 31714878,
+                                  "1be239d08fe0309cfd97928e309ddda9d0f0c91cb9942980eb2fe720f002a701", "mutool", 45984792),
+    "mutool-1.28.5-windows-arm64": (None, 31409183, "d3ff6fd556fbb5bab665ee7a6f63d141742f3c1aa9edb14c85107ea30b978d99",
+                                    "mutool.exe", 44403200),
+    "mutool-1.28.5-windows-x64": ("https://mupdf.com/downloads/archive/mupdf-1.28.5-windows.zip", 94292330,
+                                  "13476a53e84f5527983158acb6442c7853b3cdc022f3b24880780dcfba1fcc99",
+                                  "mupdf-1.28.5-windows/mutool.exe", 46476800),
+    # Native ARM64 station hosts the pinned Pandoc reactor in the task's Windows LPAC.
+    "pandoc-3.14-wasi-reactor": ("https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-wasm.zip", 17052352,
+                                "84e1023db1892cfdeb9ee518b8d95e6f6c667bbde7c99f24ec889a2099367ee5",
+                                "pandoc-3.14-wasm/pandoc.wasm", 62515002),
+    "pandoc-3.14-darwin-amd64": ("https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-x86_64-macOS.zip",
+                                 27490795, "891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270",
+                                 "pandoc-3.14-x86_64/bin/pandoc", 126325344),
+    "pandoc-3.14-darwin-arm64": ("https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-arm64-macOS.zip",
+                                 43712865, "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304",
+                                 "pandoc-3.14-arm64/bin/pandoc", 196964448),
+    "pandoc-3.14-windows-x86_64": ("https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip",
+                                   43614099, "0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b",
+                                   "pandoc-3.14/pandoc.exe", 240978696),
+    "quickjs-ng-0.18.0-wasi": ("https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-wasi.wasm",
+                              1571399, "2c218412cb8b17e46ee91bea7556ec38f5b9b6bd6312fddd3ceeed14aa71eaaa",
+                              "qjs.wasm", 1571399),
+    # WebAssembly 版 Python（② 受控程序跑 .py 用，标准库打包在里面）：单个文件，不是压缩包；和电脑的架构无关
+    "python-3.12.0-wasi": ("https://github.com/vmware-labs/webassembly-language-runtimes/releases/download/"
+                           "python%2F3.12.0%2B20231211-040d5a6/python-3.12.0.wasm", 26267204,
+                           "e5dc5a398b07b54ea8fdb503bf68fb583d533f10ec3f930963e02b9505f7a763", "python.wasm", 26267204),
+}
+
+
+def download_tool(tool, required, directory):
+    """下载到调用者的私有临时目录。只解包清单指定的文件，全部核对后才返回路径。"""
+    if not isinstance(tool, str) or tool not in TOOL_PACKAGES:
+        raise Failed("本版 pc 不认识算力站需要的工具，请核对服务器和算力站版本")
+    url, size, digest, member_name, exe_size = TOOL_PACKAGES[tool]
+    if member_name.rsplit("/", 1)[-1] != required:
+        raise Failed("算力站请求的工具与当前任务不符，没有下载")
+    action = "读取服务器随包工具" if url is None else "下载工具包"
+    print("首次准备 %s：正在%s并核对（%s）" % (tool, action, human_size(size)), file=sys.stderr, flush=True)
+    exe = os.path.join(directory, required)
+    with tempfile.TemporaryFile(dir=directory) as archive:
+        if url is None:
+            try:
+                source = open(os.path.join(BUNDLED_TOOL_DIR, tool + ".zip"), "rb")
+            except OSError as e:
+                raise Failed("无法读取服务器随包工具 %s，请核对算力站服务器安装包" % tool) from e
+        else:
+            # 有的发布站拒绝 Python 默认的 User-Agent。
+            req = urllib.request.Request(url, headers={"User-Agent": "wscompute-pc/1"})
+            source = urllib.request.urlopen(req, timeout=30)
+        with source as src:
+            h = hashlib.sha256()
+            while True:
+                buf = src.read(1 << 20)
+                if not buf:
+                    break
+                if archive.tell() + len(buf) > size:
+                    raise Failed("工具包超过清单大小，没有上传")
+                archive.write(buf)
+                h.update(buf)
+        if archive.tell() != size or h.hexdigest() != digest:
+            raise Failed("工具包大小或 SHA256 和清单不符，没有上传")
+        if url is not None and url.lower().endswith(".tar.gz"):
+            archive.seek(0)
+            with tarfile.open(fileobj=archive, mode="r|gz") as tar:
+                for member in tar:
+                    if member.name != member_name:
+                        continue
+                    if not member.isfile() or member.size != exe_size:
+                        raise Failed("工具文件类型或大小和清单不符，没有上传")
+                    with tar.extractfile(member) as src, open(exe, "xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    break
+                else:
+                    raise Failed("工具包缺少清单中的文件，没有上传")
+        elif url is not None and not url.lower().endswith(".zip"):
+            # 单个文件（python.wasm）：下载的就是工具本身，上面已经按清单核对过
+            if size != exe_size:
+                raise Failed("工具文件大小和清单不符，没有上传")
+            archive.seek(0)
+            with open(exe, "xb") as dst:
+                shutil.copyfileobj(archive, dst)
+        else:
+            with zipfile.ZipFile(archive) as z:
+                member = z.getinfo(member_name)
+                if member.file_size != exe_size:
+                    raise Failed("工具文件大小和清单不符，没有上传")
+                with z.open(member) as src, open(exe, "xb") as dst:
+                    shutil.copyfileobj(src, dst)
+    if os.path.getsize(exe) != exe_size:
+        raise Failed("工具文件不完整，没有上传")
+    return exe
+
+
+def send_tool(tool, required):
+    try:
+        with tempfile.TemporaryDirectory(prefix="pc-tool-") as tmp:
+            exe = download_tool(tool, required, tmp)
+            print("工具包核对通过，正在传给算力站", file=sys.stderr, flush=True)
+            put_one(exe, required, os.path.getsize(exe), False, tool=tool)
+    except (OSError, http.client.HTTPException, zipfile.BadZipFile, tarfile.TarError, EOFError, KeyError) as e:
+        raise Failed("准备工具失败：%s。检查隔离区网络和可用空间后重试" % safe(e)[:200]) from e
+
+
+def job_line(job, expected=None):
+    if not isinstance(job, dict):
+        raise Failed("算力站返回的任务信息不完整")
+    number, state = job.get("id"), job.get("state")
+    if (not isinstance(number, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number)
+            or (expected is not None and number != expected)
+            or not isinstance(state, str) or state not in JOB_STATES or not isinstance(job.get("task"), str)):
+        raise Failed("算力站返回的任务编号或状态不对")
+    line = "%s  %s  %s" % (number, safe(job["task"][:80]), JOB_STATES[state])
+    if job.get("step"):
+        line += "  " + safe(job["step"])[:120]
+    if job.get("message"):
+        line += "  " + safe(job["message"])[:300]
+    return line
+
+
+def csv_summary(result):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回表格概览")
+    rows, cols = result.get("rows"), result.get("columns")
+    if (type(rows) is not int or not 0 <= rows <= 32 << 20 or not isinstance(cols, list)
+            or not 1 <= len(cols) <= 64 or any(not isinstance(c, str) or len(c) > 128 for c in cols)):
+        raise Failed("算力站返回的表格行数或列名不正确")
+    # JSON 引号区分含逗号的列名；不可打印的字符不能改变终端里的行或文字方向。
+    names = "".join(ch if ch.isprintable() else json.dumps(ch)[1:-1] for ch in json.dumps(cols, ensure_ascii=False))
+    return "数据行数：%d\n列名：%s" % (rows, names)
+
+
+def printable(v):
+    """JSON 引号区分空串和逗号；不可打印的字符不能改变终端里的行或文字方向。"""
+    return "".join(ch if ch.isprintable() else json.dumps(ch)[1:-1] for ch in json.dumps(v, ensure_ascii=False))
+
+
+def query_summary(result):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回查询结果")
+    rows, cols, preview = result.get("rows"), result.get("columns"), result.get("preview")
+    if (type(rows) is not int or rows < 0 or not isinstance(cols, list) or not 1 <= len(cols) <= 64
+            or any(not isinstance(c, str) or not 1 <= len(c) <= 128 for c in cols)
+            or not isinstance(preview, list) or len(preview) != min(rows, 20)
+            or any(not isinstance(r, list) or len(r) != len(cols)
+                   or any(v is not None and (not isinstance(v, str) or len(v) > 64) for v in r) for r in preview)):
+        raise Failed("算力站返回的查询结果不正确")
+    lines = ["结果行数：%d" % rows, "列名：%s" % printable(cols)]
+    lines += ["  " + "  ".join("NULL" if v is None else printable(v) for v in r) for r in preview]
+    if rows > len(preview):
+        lines.append("（只显示前 %d 行，全部结果在上面的 CSV 里，需要时用 pc get 取回）" % len(preview))
+    return "\n".join(lines)
+
+
+def stats_summary(result):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回表格统计")
+    rows, cols = result.get("rows"), result.get("columns")
+    if type(rows) is not int or not 0 <= rows <= 32 << 20 or not isinstance(cols, list) or not 1 <= len(cols) <= 64:
+        raise Failed("算力站返回的表格统计不正确")
+    lines = ["数据行数：%d" % rows]
+    for c in cols:
+        if (not isinstance(c, dict) or not isinstance(c.get("name"), str) or not 1 <= len(c["name"]) <= 128
+                or not isinstance(c.get("type"), str) or not re.fullmatch(r"[A-Z][A-Z0-9_ (),]{0,31}", c["type"])
+                or type(c.get("distinct")) is not int or not 0 <= c["distinct"] <= 32 << 20
+                or any(c.get(k) is not None and (not isinstance(c[k], str) or len(c[k]) > 64)
+                       for k in ("nulls", "min", "max", "avg"))):
+            raise Failed("算力站返回的表格统计不正确")
+        line = "%s（%s）：不同值约 %d" % (printable(c["name"]), c["type"], c["distinct"])
+        if c.get("nulls") is not None:
+            line += "，空值 %s%%" % printable(c["nulls"])[1:-1]
+        for key, label in (("min", "最小"), ("max", "最大"), ("avg", "平均")):
+            if c.get(key) is not None:
+                line += "，%s %s" % (label, printable(c[key]))
+        lines.append("  " + line)
+    return "\n".join(lines)
+
+
+def video_summary(result):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回视频信息")
+    ms, width, height, codec = (result.get(k) for k in ("duration_ms", "width", "height", "codec"))
+    if (type(ms) is not int or not 0 <= ms < 1 << 63
+            or any(type(n) is not int or not 1 <= n <= 65535 for n in (width, height))
+            or not isinstance(codec, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,63}", codec)):
+        raise Failed("算力站返回的视频信息不正确")
+    seconds, millis = divmod(ms, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return "时长：%02d:%02d:%02d.%03d\n分辨率：%d × %d\n视频编码：%s" % (hours, minutes, seconds, millis, width, height, codec)
+
+
+def frame_summary(result, number):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回抽帧结果")
+    path, width, height = (result.get(k) for k in ("path", "width", "height"))
+    if (path != "成果/frame-%s.png" % number
+            or any(type(n) is not int or not 1 <= n <= 8192 for n in (width, height))
+            or width * height > 16777216):
+        raise Failed("算力站返回的图片路径或尺寸不正确")
+    return "图片：%s\n分辨率：%d × %d" % (path, width, height)
+
+
+def seconds_millis(value):
+    """解析固定任务的十进制秒数。负值表示格式或范围不正确。"""
+    m = re.fullmatch(r"(0|[1-9][0-9]{0,4})(?:\.([0-9]{1,3}))?", value)
+    if not m or int(m.group(1)) >= 86400:
+        return -1
+    return int(m.group(1)) * 1000 + int((m.group(2) or "").ljust(3, "0"))
+
+
+def frame_time_ok(value):
+    return seconds_millis(value) >= 0
+
+
+def query_sql_ok(sql):
+    try:
+        size = len(sql.encode("utf-8"))  # 命令行里不是 UTF-8 的字节会变成代理字符，这里编码失败
+    except UnicodeEncodeError:
+        return False
+    return 0 < size <= 8 << 10 and all(ch in "\t\n\r" or unicodedata.category(ch) != "Cc" for ch in sql)
+
+
+def rel_ok(path, suffixes):
+    """电脑算力站文件夹里的相对路径，扩展名在 suffixes 里（不分大小写）。"""
+    return (path.lower().endswith(suffixes) and "\\" not in path and ":" not in path
+            and all(name_ok(part) for part in path.split("/")))
+
+
+def clip_length_ok(value):
+    return 0 < seconds_millis(value) <= 600000
+
+
+def pdf_image_pages_ok(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,4}(?:-[1-9][0-9]{0,4})?(?:,[1-9][0-9]{0,4}(?:-[1-9][0-9]{0,4})?){0,19}", value):
+        return False
+    count = 0
+    for part in value.split(","):
+        first, _, last = part.partition("-")
+        count += abs(int(last or first) - int(first)) + 1
+    return count <= 20
+
+
+def split_points_ok(values):
+    if not 1 <= len(values) <= 19:
+        return False
+    previous = 0
+    for value in values:
+        millis = seconds_millis(value)
+        if millis <= previous:
+            return False
+        previous = millis
+    return True
+
+
+# 写进「成果」的新文件：任务 -> (显示的名称, 文件名前缀, 扩展名)
+OUTPUT_TASKS = {"PDF转图片": ("图片包", "pdf-images", "zip"), "字幕直显": ("视频", "burned", "mp4"),
+                "语音转文字": ("文字", "transcript", "txt"), "OCR文字识别": ("文字", "ocr", "txt"), "图片放大": ("图片", "upscale", "png"),
+                "ZIP打包": ("ZIP", "packed", "zip"), "视频截取": ("视频", "clip", "mp4"), "视频转码": ("视频", "convert", "mp4"), "文档转Word": ("Word", "doc", "docx"),
+                "表格查询": ("结果", "query", "csv"), "表格转Excel": ("Excel", "sheet", "xlsx"),
+                "PDF合并": ("PDF", "merged", "pdf"), "PDF拆分": ("PDF", "pages", "pdf"), "文档转PDF": ("PDF", "doc", "pdf"),
+                "视频预览": ("视频", "preview", "mp4"), "视频拼接": ("视频", "joined", "mp4"), "提取音频": ("音频", "audio", "m4a"),
+                "按剪辑单渲染": ("视频", "edit", "mp4"), "加字幕": ("视频", "subtitle", "mp4"),
+                "响度统一": ("成果", "loudness", ("mp4", "m4a")), "音频切分": ("成果", "split", "zip"),
+                "视频缩略图": ("图片", "thumbs", "jpg"), "图片改尺寸": ("图片", "image", ("jpg", "png")),
+                "图片转格式": ("图片", "image", ("jpg", "png")), "图片裁剪": ("图片", "image", ("jpg", "png"))}
+
+
+def output_summary(result, task, number):
+    if not isinstance(result, dict):
+        raise Failed("算力站没有返回结果文件")
+    label, prefix, exts = OUTPUT_TASKS[task]
+    path, size = result.get("path"), result.get("bytes")
+    exts = exts if isinstance(exts, tuple) else (exts,)
+    if path not in ["成果/%s-%s.%s" % (prefix, number, ext) for ext in exts] or type(size) is not int or not 0 < size < 4 << 30:
+        raise Failed("算力站返回的文件路径或大小不正确")
+    return "%s：%s\n大小：%s" % (label, path, human_size(size))
+
+
+def archive_summary(job):
+    if job["task"] == "文件校验":
+        digest = job.get("checksum")
+        if (not isinstance(digest, dict) or not isinstance(digest.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest["sha256"])
+                or type(digest.get("bytes")) is not int or not 0 <= digest["bytes"] <= 4 << 30):
+            raise Failed("算力站返回的 SHA-256 或文件大小不正确")
+        return "SHA-256：%s\n大小：%d 字节" % (digest["sha256"], digest["bytes"])
+    result = job.get("unpacked")
+    if (not isinstance(result, dict) or result.get("path") != "成果/unpacked-" + job["id"]
+            or type(result.get("files")) is not int or not 0 <= result["files"] <= 2048
+            or type(result.get("bytes")) is not int or not 0 <= result["bytes"] <= 1 << 30):
+        raise Failed("算力站返回的解包目录或文件数、大小不正确")
+    return "目录：%s\n文件：%d 个，%s" % (result["path"], result["files"], human_size(result["bytes"]))
+
+
+def loudness_summary(stats):
+    fields = ("input_lufs", "output_lufs", "input_dbtp", "output_dbtp")
+    if not isinstance(stats, dict) or any(type(stats.get(k)) not in (int, float)
+                                         or not -200 <= stats[k] <= 100 for k in fields):
+        raise Failed("算力站返回的响度测量结果不完整或超出范围")
+    return ("整段响度：%.2f → %.2f LUFS\n真峰值：%.2f → %.2f dBTP"
+            % tuple(stats[k] for k in fields))
+
+
+def program_output(text):
+    """受控程序的输出：保留换行和 Tab，别的控制字符、改方向的字符换成 ?。"""
+    return "\n".join(safe(part.replace("\t", "    ")) for part in text.split("\n"))
+
+
+def script_summary(result):
+    if (not isinstance(result, dict) or type(result.get("exit")) is not int or not isinstance(result.get("stdout"), str)
+            or not isinstance(result.get("stderr"), str)):
+        raise Failed("算力站返回的受控程序结果不完整")
+    lines = []
+    if result["stdout"]:
+        lines.append("—— 程序的标准输出 ——\n" + program_output(result["stdout"]).rstrip("\n"))
+    if result["stderr"]:
+        lines.append("—— 程序的标准错误 ——\n" + program_output(result["stderr"]).rstrip("\n"))
+    tail = "退出码 %d" % result["exit"]
+    if isinstance(result.get("error"), str) and result["error"]:
+        tail += "（%s）" % safe(result["error"])[:200]
+    if type(result.get("written")) is int and result["written"] > 0:
+        tail += "，往文件夹里写了 " + human_size(result["written"])
+    if isinstance(result.get("seconds"), (int, float)):
+        tail += "，用时 %.1f 秒" % result["seconds"]
+    if result.get("truncated"):
+        tail += "（输出太长，只显示前面的部分）"
+    lines.append(tail)
+    return "\n".join(lines)
+
+
+def script_failed(job):
+    """受控程序跑完了，但退出码不是 0 或有错：pc 的退出码给 1。"""
+    r = job.get("script")
+    return job["task"] == "受控程序" and job["state"] == "done" and isinstance(r, dict) and (r.get("exit") != 0 or bool(r.get("error")))
+
+
+def follow_job(job, wait, expected=None, source=None, expected_task=None, expected_digest=None):
+    last = None
+    while True:
+        line = job_line(job, expected)
+        if expected_task is not None and job["task"] != expected_task:
+            raise Failed("算力站返回的任务名称不对")
+        if source is not None:
+            line = "%s → %s" % (show(source), line)
+        if job["task"] == "表格概览" and job["state"] == "done":
+            line += "\n" + csv_summary(job.get("csv"))
+        if job["task"] == "表格统计" and job["state"] == "done":
+            line += "\n" + stats_summary(job.get("stats"))
+        if job["task"] == "视频信息" and job["state"] == "done":
+            line += "\n" + video_summary(job.get("video"))
+        if job["task"] == "视频抽帧" and job["state"] == "done":
+            line += "\n" + frame_summary(job.get("frame"), job["id"])
+        if job["task"] in ("文件校验", "ZIP解包") and job["state"] == "done":
+            line += "\n" + archive_summary(job)
+            if expected_digest is not None and job["checksum"]["sha256"] != expected_digest.lower():
+                raise Failed("算力站返回的 SHA-256 与指定值不一致：" + job["checksum"]["sha256"])
+        if job["task"] in OUTPUT_TASKS and job["state"] == "done":
+            line += "\n" + output_summary(job.get("output"), job["task"], job["id"])
+        if job["task"] == "响度统一" and job["state"] == "done":
+            line += "\n" + loudness_summary(job.get("loudness"))
+        if job["task"] == "表格查询" and job["state"] == "done":
+            line += "\n" + query_summary(job.get("query"))
+        if job["task"] == "受控程序" and job["state"] == "done":
+            line += "\n" + script_summary(job.get("script"))
+        if line != last:
+            print(line, flush=True)
+            last = line
+        if not wait or job["state"] in ("done", "failed", "cancelled"):
+            return int(wait and (job["state"] != "done" or script_failed(job)))
+        expected = job["id"]
+        time.sleep(1)
+        job = ask("wait", {"id": expected})
+
+
+# 每个固定任务可能要的工具（文件名）
+TASK_TOOLS = {"PDF转图片": ("mutool.exe",), "字幕直显": ("ffmpeg.exe",),
+              "语音转文字": ("ffmpeg.exe", "whisper-cli.exe", "ggml-small-q5_1.bin"),
+              "OCR文字识别": ("mutool.exe", "chi_sim.traineddata"), "图片放大": ("super-resolution-10.onnx",),
+              "表格概览": ("duckdb.exe",), "表格统计": ("duckdb.exe",), "表格查询": ("duckdb.exe",),
+              "表格转Excel": ("duckdb.exe",), "视频信息": ("MediaInfo.exe",),
+              "视频抽帧": ("ffmpeg.exe",), "视频截取": ("ffmpeg.exe",), "视频转码": ("ffmpeg.exe",), "文档转Word": ("pandoc.exe", "pandoc.wasm"),
+              "文档转PDF": ("pandoc.exe", "pandoc.wasm", "mutool.exe"), "PDF合并": ("mutool.exe",), "PDF拆分": ("mutool.exe",),
+              "视频预览": ("ffmpeg.exe",), "提取音频": ("ffmpeg.exe",), "视频缩略图": ("MediaInfo.exe", "ffmpeg.exe"),
+              "视频拼接": ("MediaInfo.exe", "ffmpeg.exe"), "按剪辑单渲染": ("MediaInfo.exe", "ffmpeg.exe"),
+              "加字幕": ("ffmpeg.exe",), "响度统一": ("ffmpeg.exe",), "音频切分": ("ffmpeg.exe",),
+              "图片改尺寸": ("ffmpeg.exe",), "图片转格式": ("ffmpeg.exe",),
+              "图片裁剪": ("ffmpeg.exe",)}
+
+
+# Same fixed tool, native executable names on macOS.
+MAC_TASK_TOOL_NAMES = {"duckdb": "duckdb.exe", "pandoc": "pandoc.exe",
+                       "ffmpeg": "ffmpeg.exe", "mediainfo": "MediaInfo.exe",
+                       "mutool": "mutool.exe", "whisper-cli": "whisper-cli.exe"}
+
+
+def submit_fixed_task(task, args, sent):
+    body = {"task": task, "args": args}
+    job = ask("run", body)
+    while "needtool" in job:
+        # 每个任务只能要清单里属于它的工具，每个最多送一次
+        allowed = ("duckdb.exe",) if task == "工具自检" and not args else TASK_TOOLS.get(task, ())
+        tool = job["needtool"]
+        entry = TOOL_PACKAGES.get(tool) if isinstance(tool, str) else None
+        name = entry[3].rsplit("/", 1)[-1] if entry else None
+        if not allowed:
+            raise Failed("这个任务不需要下载工具，已停止")
+        if MAC_TASK_TOOL_NAMES.get(name, name) not in allowed:
+            raise Failed("算力站请求的工具与当前任务不符，没有下载")
+        if tool in sent:
+            raise Failed("工具传送后算力站仍报告缺少工具，请核对版本后重试")
+        send_tool(tool, name)
+        sent.add(tool)
+        job = ask("run", body)
+    return job
+
+
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+IMAGE_PARAMS = {"图片改尺寸": 1, "图片转格式": 1, "图片裁剪": 4}
+IMAGE_USAGE = ("pc run 图片改尺寸 图片 长边像素（16 至 8192） | pc run 图片转格式 图片 jpg|png | "
+               "pc run 图片裁剪 图片 x y 宽 高 [--bg]（JPG、PNG、WebP、BMP）")
+IMAGE_BATCH_USAGE = ("pc run 图片批量 改尺寸 长边像素 | 转格式 jpg|png | 裁剪 x y 宽 高，"
+                     "参数后列出 2 至 20 个图片路径 [--bg]")
+
+
+def windows_file_ok(path, suffixes):
+    # 提交前检查文件名，包括 Windows 不接受的通配符和设备名。
+    if not rel_ok(path, suffixes) or re.search(r'[<>"|?*]', path):
+        return False
+    try:
+        encoded = path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    parts = encoded.split(b"/")
+    if len(encoded) > 1024 or len(parts) > 32 or any(len(part) > 255 for part in parts):
+        return False
+    for part in path.split("/"):
+        base = part.partition(".")[0].rstrip(" ").upper()
+        if part.endswith((" ", ".")) or re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", base):
+            return False
+    return True
+
+
+def image_params_ok(task, params):
+    if len(params) != IMAGE_PARAMS[task]:
+        return False
+    if task == "图片改尺寸":
+        return re.fullmatch(r"[1-9][0-9]{1,3}", params[0]) and 16 <= int(params[0]) <= 8192
+    if task == "图片转格式":
+        return params[0].lower() in ("jpg", "jpeg", "png")
+    return (all(re.fullmatch(r"0|[1-9][0-9]{0,7}", value) and int(value) <= 16777216 for value in params)
+            and "0" not in params[2:])
+
+
+def run_image_batch(task, params, paths, background):
+    """先逐张交给电脑的任务队列，电脑按主人设置的并发数处理。每个编号始终对应一张原图。"""
+    pending = []
+    sent_tools = set()
+    code = 0
+
+    def wait_first():
+        source, number = pending.pop(0)
+        try:
+            return follow_job(ask("wait", {"id": number}), True, number, source, task)
+        except Failed as e:
+            if e.code in ("timeout", "disabled", "paused"):
+                raise Failed("%s → %s：%s。稍后可用 pc wait %s 查看" % (show(source), number, e, number), e.code) from e
+            print("%s → %s：%s" % (show(source), number, e), file=sys.stderr)
+            return 1
+
+    for i, source in enumerate(paths):
+        while True:
+            try:
+                job = submit_fixed_task(task, [source, *params], sent_tools)
+            except Offline as e:
+                raise Offline("%s：%s；连回后先用 pc jobs 核对提交状态" % (show(source), e)) from e
+            except Failed as e:
+                if e.code == "busy" and pending and not background:
+                    code |= wait_first()
+                    continue  # 队列明确拒收了这一张，已有一张处理完再交
+                print("%s：%s" % (show(source), e), file=sys.stderr)
+                if e.code in ("notfound", "badpath", "badimage"):
+                    code = 1
+                    break
+                print("已停止提交，余下 %d 张未提交；可用 pc jobs 查看已交任务" % (len(paths) - i - 1), file=sys.stderr)
+                return 1
+            try:
+                follow_job(job, False, source=source, expected_task=task)
+            except Failed as e:
+                print("%s：%s，可用 pc jobs 核对已交任务" % (show(source), e), file=sys.stderr)
+                code = 1
+                break
+            if job["state"] in ("failed", "cancelled"):
+                code = 1
+            elif not background and job["state"] != "done":
+                pending.append((source, job["id"]))
+            break
+    while pending:
+        code |= wait_first()
+    return code
+
+
+def cmd_run(args):
+    parsed = parse(args, {"--bg": "bg"}, lambda n: n >= 1)
+    if parsed is None:
+        return fail_usage("pc run 任务 [参数…] [--bg]")
+    flags, rest = parsed
+    task = rest[0]
+    if task in ("ZIP打包", "ZIP解包", "文件校验"):
+        files = rest[1:] if task == "ZIP打包" else rest[1:2]
+        suffixes = (".zip",) if task == "ZIP解包" else ("",)
+        if (not 1 <= len(files) <= 64 or len({f.upper() for f in files}) != len(files)
+                or any("/" not in f or not windows_file_ok(f, suffixes) for f in files)
+                or task == "ZIP解包" and len(rest) != 2
+                or task == "文件校验" and (len(rest) not in (2, 3)
+                                    or len(rest) == 3 and not re.fullmatch(r"[A-Fa-f0-9]{64}", rest[2]))):
+            return fail_usage("pc run ZIP打包 文件1 [文件2 …] | pc run ZIP解包 文件.zip | pc run 文件校验 文件 [SHA-256] [--bg]")
+    if task in ("PDF合并", "PDF拆分"):
+        files = rest[1:] if task == "PDF合并" else rest[1:2]
+        if (not (2 <= len(files) <= 20 if task == "PDF合并" else len(rest) == 3)
+                or any(not f.lower().endswith(".pdf") or "\\" in f or ":" in f or not all(name_ok(x) for x in f.split("/"))
+                       for f in files)
+                or (task == "PDF拆分" and not re.fullmatch(r"[1-9][0-9]{0,4}(-[1-9][0-9]{0,4})?(,[1-9][0-9]{0,4}(-[1-9][0-9]{0,4})?){0,49}", rest[2]))):
+            return fail_usage("pc run PDF合并 素材/a.pdf 素材/b.pdf …（2 至 20 个） 或 pc run PDF拆分 素材/a.pdf 1-3,5 [--bg]")
+    if task == "PDF转图片":
+        if (len(rest) not in (2, 3) or not windows_file_ok(rest[1], (".pdf",))
+                or len(rest) == 3 and not pdf_image_pages_ok(rest[2])):
+            return fail_usage("pc run PDF转图片 素材/文件.pdf [页码范围] [--bg]（最多 20 页，如 3,1-2）")
+    if task == "字幕直显" and (len(rest) != 3 or not windows_file_ok(rest[1], (".mp4",))
+                           or not windows_file_ok(rest[2], (".srt",))):
+        return fail_usage("pc run 字幕直显 素材/视频.mp4 素材/字幕.srt [--bg]")
+    if task in ("OCR文字识别", "图片放大") and (len(rest) != 2 or not windows_file_ok(rest[1], (".jpg", ".jpeg", ".png"))):
+        return fail_usage("pc run %s 素材/图片.png [--bg]（PNG 或 JPEG）" % task)
+    videos = (".mp4", ".mov", ".mkv", ".webm")
+    if task == "视频拼接":
+        files = rest[1:]
+        if not 2 <= len(files) <= 10 or any(not rel_ok(f, videos) for f in files):
+            return fail_usage("pc run 视频拼接 素材/a.mp4 素材/b.mov …（2 至 10 段，MP4、MOV、MKV、WebM） [--bg]")
+    if task == "按剪辑单渲染" and (len(rest) != 2 or not windows_file_ok(rest[1], (".csv",))):
+        return fail_usage("pc run 按剪辑单渲染 项目/剪辑单.csv [--bg]（UTF-8 CSV，表头为 源视频,起点,时长）")
+    if task == "加字幕" and (len(rest) not in (3, 4) or not windows_file_ok(rest[1], (".mp4",))
+                          or not windows_file_ok(rest[2], (".srt",))
+                          or len(rest) == 4 and rest[3] not in ("eng", "zho", "und")):
+        return fail_usage("pc run 加字幕 素材/短片.mp4 素材/字幕.srt [eng|zho|und] [--bg]")
+    audio_inputs = (".mp4", ".m4a", ".wav", ".mp3", ".flac")
+    if task == "语音转文字" and (len(rest) not in (2, 3) or not windows_file_ok(rest[1], audio_inputs)
+                          or len(rest) == 3 and rest[2] not in ("zh", "en", "auto")):
+        return fail_usage("pc run 语音转文字 素材/旁白.wav [zh|en|auto] [--bg]（WAV、MP3、FLAC、M4A、MP4，至多 10 分钟）")
+    if task == "响度统一" and (len(rest) != 2 or not windows_file_ok(rest[1], audio_inputs)):
+        return fail_usage("pc run 响度统一 素材/讲解.mp4 [--bg]（MP4、M4A、WAV、MP3 或 FLAC）")
+    if task == "音频切分" and (len(rest) < 3 or not windows_file_ok(rest[1], audio_inputs) or not split_points_ok(rest[2:])):
+        return fail_usage("pc run 音频切分 素材/旁白.wav 切点秒数… [--bg]（1 至 19 个，严格递增，0.001 至 86399.999 秒，须早于音轨结尾）")
+    if task == "图片批量":
+        action = "图片" + rest[1] if len(rest) >= 2 else ""
+        if action not in IMAGE_PARAMS:
+            return fail_usage(IMAGE_BATCH_USAGE)
+        end = 2 + IMAGE_PARAMS[action]
+        params, paths = rest[2:end], rest[end:]
+        if (not image_params_ok(action, params) or not 2 <= len(paths) <= 20
+                or not all(windows_file_ok(path, IMAGE_SUFFIXES) for path in paths)):
+            return fail_usage(IMAGE_BATCH_USAGE)
+        return run_file(lambda: run_image_batch(action, params, paths, "bg" in flags))
+    if task in IMAGE_PARAMS:
+        if len(rest) < 2 or not windows_file_ok(rest[1], IMAGE_SUFFIXES) or not image_params_ok(task, rest[2:]):
+            return fail_usage(IMAGE_USAGE)
+    if task == "表格查询":
+        files, sql = rest[1:-1], rest[-1]
+        suffixes = (".csv", ".parquet", ".json", ".jsonl", ".ndjson")
+        if (not 1 <= len(files) <= 8 or not all(windows_file_ok(f, suffixes) for f in files)
+                or not query_sql_ok(sql)):
+            return fail_usage('pc run 表格查询 文件1 [文件2 …] "一条 SELECT" [--bg]（1 至 8 份 CSV、Parquet 或 JSON，每份至多 32 MiB）')
+    times = {"视频抽帧": " 秒数（0 至 86399.999）", "视频截取": " 起点秒数 时长秒数（时长 0.001 至 600）"}.get(task, "")
+    if task in ("表格概览", "表格统计", "表格转Excel", "视频信息", "视频抽帧", "视频截取", "视频转码", "文档转Word", "文档转PDF",
+                "视频预览", "视频缩略图", "提取音频"):
+        suffixes = (".csv",) if task.startswith("表格") else (".md",) if task.startswith("文档") else videos
+        count = {"视频抽帧": 3, "视频截取": 4}.get(task, 2)
+        if (len(rest) != count or not rest[1].lower().endswith(suffixes) or "\\" in rest[1]
+                or ":" in rest[1] or not all(name_ok(part) for part in rest[1].split("/"))
+                or (task == "视频抽帧" and not frame_time_ok(rest[2]))
+                or (task == "视频截取" and not (frame_time_ok(rest[2]) and clip_length_ok(rest[3])))):
+            return fail_usage("pc run %s 素材/文件%s%s [--bg]（填电脑算力站里的相对路径）" % (task, suffixes[0], times))
+
+    digest = rest[2] if task == "文件校验" and len(rest) == 3 else None
+    return run_file(lambda: follow_job(submit_fixed_task(task, rest[1:], set()), "bg" not in flags,
+                                       expected_task=task, expected_digest=digest))
+
+
+SCRIPT_USAGE = ("pc script [--bg] 项目/子文件夹/程序.py|.js|.wasm [参数…]，或 "
+                "pc script [--bg] --并行 N 程序1 [参数…] ::: 程序2 [参数…]（N 为 1 至 16）")
+
+
+def script_program_ok(program):
+    return program.count("/") >= 2 and windows_file_ok(program, (".py", ".js", ".wasm"))
+
+
+def script_groups(args):
+    # 没有程序参数时，可直接列各程序的路径。
+    if ":::" not in args:
+        return [[arg] for arg in args]
+    groups = [[]]
+    for arg in args:
+        if arg == ":::":
+            groups.append([])
+        else:
+            groups[-1].append(arg)
+    return groups
+
+
+def submit_scripts(body, commands):
+    runtimes = {".py": "python.wasm", ".js": "qjs.wasm"}
+    allowed = {runtimes.get(os.path.splitext(cmd["program"])[1].lower()) for cmd in commands}
+    sent = set()
+    job = ask("script", body)
+    while "needtool" in job:
+        tool = job["needtool"]
+        entry = TOOL_PACKAGES.get(tool) if isinstance(tool, str) else None
+        name = entry[3].rsplit("/", 1)[-1] if entry else None
+        if not name or name not in allowed:
+            raise Failed("算力站请求的工具与当前任务不符，没有下载")
+        if name in sent:
+            raise Failed("工具传送后算力站仍报告缺少工具，请核对版本后重试")
+        send_tool(tool, name)
+        sent.add(name)
+        job = ask("script", body)
+    return job
+
+
+def cmd_script(args):
+    args = list(args)
+    bg, parallel = False, None
+    while args and args[0] in ("--bg", "--并行"):
+        if args.pop(0) == "--bg":
+            bg = True
+        elif not args or parallel is not None:
+            return fail_usage(SCRIPT_USAGE)
+        else:
+            parallel = args.pop(0)
+    if (parallel is None and len(args) >= 4 and args[-2] == "--并行"
+            and (":::" in args or all(script_program_ok(path) for path in args[:-2]))):
+        parallel = args[-1]
+        args = args[:-2]
+    if parallel is not None and parallel not in {str(n) for n in range(1, 17)}:
+        return fail_usage(SCRIPT_USAGE)
+    groups = script_groups(args) if parallel is not None else [args]
+    if parallel is not None and not 2 <= len(groups) <= 20:
+        return fail_usage(SCRIPT_USAGE)
+    commands, folders = [], []
+    for group in groups:
+        if not group or not script_program_ok(group[0]):
+            return fail_usage(SCRIPT_USAGE)
+        program, rest = group[0], group[1:]
+        if len(rest) > 64 or any(len(a.encode("utf-8", "surrogatepass")) > 4096
+                                or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", a) for a in rest):
+            return fail_usage("pc：给程序的参数最多 64 个，每个最长 4096 字节，不能有控制字符（含换行）")
+        folder = program.rsplit("/", 1)[0].casefold() + "/"
+        if any(folder.startswith(other) or other.startswith(folder) for other in folders):
+            return fail_usage("同一批次中的程序须放在各自独立的项目子目录中")
+        folders.append(folder)
+        commands.append({"program": program, "args": rest})
+    body = commands[0] if parallel is None else {"parallel": int(parallel), "programs": commands}
+    try:
+        encode({"t": "script", "id": 1, "body": body})
+    except ProtoError:
+        return fail_usage("本批程序参数合计超过 1 MiB，请分批提交")
+
+    def go():
+        reply = submit_scripts(body, commands)
+        if parallel is None:
+            return follow_job(reply, not bg, expected_task="受控程序")
+        jobs = reply.get("jobs")
+        if not isinstance(jobs, list) or len(jobs) != len(commands):
+            raise Failed("算力站返回的批次任务数量不对")
+        ids = set()
+        for job in jobs:
+            job_line(job)
+            if job["id"] in ids or job["task"] != "受控程序":
+                raise Failed("算力站返回的批次任务编号或名称不对")
+            ids.add(job["id"])
+        # 所有编号先显示。前台模式再逐个取结果；单个程序失败也要等完其余程序。
+        for job, cmd in zip(jobs, commands):
+            follow_job(job, False, source=cmd["program"], expected_task="受控程序")
+        status = 0
+        if not bg:
+            for job, cmd in zip(jobs, commands):
+                if job["state"] in ("done", "failed", "cancelled"):
+                    status |= int(job["state"] != "done" or script_failed(job))
+                    continue
+                latest = ask("wait", {"id": job["id"]})
+                status |= follow_job(latest, True, job["id"], cmd["program"], "受控程序")
+        return status
+
+    return run_file(go)
+
+
+def cmd_jobs(args):
+    if args:
+        return fail_usage("pc jobs")
+
+    def show_jobs():
+        jobs = ask("jobs", {}).get("jobs")
+        if not isinstance(jobs, list):
+            raise Failed("算力站返回的任务列表不对")
+        for job in jobs:
+            print(job_line(job))
+        if not jobs:
+            print("还没有任务")
+        return 0
+
+    return run_file(show_jobs)
+
+
+def job_action(action, args):
+    if len(args) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args[0]):
+        return fail_usage("pc %s 任务编号" % action)
+    if action == "wait" and args[0].startswith("vm-"):
+        return run_file(lambda: across_stations(lambda: native_wait(args[0])))
+    return run_file(lambda: across_stations(lambda: follow_job(ask(action, {"id": args[0]}), action == "wait", args[0])))
+
+
+TASK_HELP = """  pc run 任务 [参数…] [--bg]  交固定任务，显示进度；--bg 不等结果。可用：自检、工具自检、表格概览、表格统计、表格查询、表格转Excel、视频信息、视频抽帧、视频截取、视频转码、视频预览、视频缩略图、提取音频、视频拼接、按剪辑单渲染、加字幕、响度统一、音频切分、图片改尺寸、图片转格式、图片裁剪、图片批量、文档转Word、文档转PDF、PDF合并、PDF拆分、PDF转图片、字幕直显、语音转文字、OCR文字识别、图片放大、ZIP打包、ZIP解包、文件校验
+  pc run 自检                  检查任务沙箱
+  pc run 工具自检              核对固定版 DuckDB 的下载、传输和缓存
+  pc run ZIP打包 素材/a.txt 素材/b.csv [--bg]  把 1 至 64 个文件打成一个 ZIP，保留公共父目录下的相对路径，输入合计及输出各最多 1 GiB。
+  pc run PDF转图片 素材/报告.pdf [3,1-2] [--bg]  按所选顺序把每页转成 PNG，存为一个 ZIP。省略页码选全部，最多 20 页。
+  pc run 字幕直显 素材/短片.mp4 素材/英文.srt [--bg]  将字幕绘进新 MP4 的画面，打开即可看到。片中已有的画面文字会保留。
+  pc run 语音转文字 素材/旁白.wav [zh|en|auto] [--bg]  在电脑上用模型识别旁白，默认中文，可选英文或自动识别，另存 UTF-8 文本。支持 WAV、MP3、FLAC、M4A 和 MP4，最长 10 分钟。首次使用时准备约 181 MiB 的模型，之后复用。
+  pc run OCR文字识别 素材/扫描.png [--bg]  识别 PNG、JPEG 上的简体中文印刷文字，另存 UTF-8 文本。
+  pc run 图片放大 素材/照片.jpg [--bg]  用 ESPCN 模型在电脑上将 PNG 或 JPEG 的宽和高各放大三倍，另存为 PNG。输入至多 262144 像素、64 MiB。
+  pc run ZIP解包 素材/资料.zip [--bg]  在「成果」新建目录，保留子目录。单卷普通 ZIP，UTF-8 文件名，最多 2048 项，展开合计最多 1 GiB。
+  pc run 文件校验 素材/资料.zip [预期SHA-256] [--bg]  计算电脑上文件的 SHA-256（最多 4 GiB），可给 64 位十六进制值进行比对。
+  pc run 表格概览 素材/表.csv  查看电脑上 UTF-8 CSV 的数据行数和列名（首行为列名；最大 32 MiB、64 列）
+  pc run 表格统计 素材/表.csv  每列的类型、空值比例、不同值个数（近似）、最小、最大、平均（值最多 64 个字）
+  pc run 表格查询 素材/销量.csv "SELECT 地区, sum(销量) FROM 表 GROUP BY 1"  查询 1 至 8 份表，每份至多 32 MiB。
+                                       支持 CSV、Parquet、UTF-8 JSON 对象数组或逐行记录（.json、.jsonl、.ndjson）。
+                                       所有文件放在 SQL 前面；依次称为 表1、表2 等，首份也可用 表。只接受一条 SELECT（最长 8 KiB）。
+                                       例：pc run 表格查询 素材/订单.parquet 素材/地区.json "SELECT * FROM 表1 JOIN 表2 USING (地区)"
+                                       结果另存为「成果」里的 CSV，这里显示行数、列名和前 20 行（每个值最多 64 个字）
+  pc run 表格转Excel 素材/表.csv  转成「成果」里新的 .xlsx（一张表，首行表头；最多 1048576 行；「=…」只当文字）
+  pc run 视频信息 素材/视频.mp4  查看时长、分辨率和视频编码；不修改文件（MP4、MOV、MKV、WebM；最大 512 MiB）
+  pc run 视频抽帧 素材/视频.mp4 1  在指定秒数取一帧（0 至 86399.999，最多三位小数）；PNG 保存在「成果」，用 pc get 取回
+  pc run 视频截取 素材/视频.mp4 0 1  从起点（秒）截一段（时长秒数，0.001 至 600），另存为「成果」里新的 MP4（H.264 + AAC）
+  pc run 视频转码 素材/视频.mov  整段转成「成果」里新的 MP4（H.264 + AAC，保留第一条音轨；不可调参数，成片最大 4 GiB）
+  pc run 视频预览 素材/视频.mp4  整段转成「成果」里小的 MP4（长边不超过 854、每秒 15 帧、单声道；小视频不放大）
+  pc run 视频缩略图 素材/视频.mp4  按时长平均取 9 个画面排成 3×3 一张 JPG（每格长边 480），存在「成果」，pc get 取回就能看整段讲什么
+  pc run 提取音频 素材/视频.mp4  第一条音轨转成「成果」里的 .m4a（AAC）；视频没有声音会说明
+  pc run 视频拼接 素材/a.mp4 素材/b.mov …  按顺序接成「成果」里一段 MP4（2 至 10 段，合计最大 2 GiB）；尺寸照第一段，
+                                       别的等比缩放、补黑边，每秒 30 帧；没声音的那段补静音
+  pc run 按剪辑单渲染 项目/剪辑单.csv [--bg]  按行顺序生成一个 MP4。UTF-8 CSV 表头：源视频,起点,时长
+                                       列出 1 至 10 段，路径相对算力站文件夹；起点和时长按秒写，最多三位小数
+  pc run 加字幕 素材/短片.mp4 素材/字幕.srt [eng|zho|und] [--bg]  另存带可选字幕的 MP4，保留第一条画面和第一条声音。
+                                       MP4 至多 512 MiB，纯文字 UTF-8 SRT 至多 1 MiB。语言可选英文、中文或未指定（默认）。
+  pc run 响度统一 素材/讲解.mp4 [--bg]  将第一条音轨的整段响度调至约 -16 LUFS，并复测成品的响度和真峰值。
+                                       MP4 另存 MP4；M4A、WAV、MP3、FLAC 另存 M4A。输入至多 512 MiB。
+  pc run 音频切分 素材/旁白.wav 3.125 8 [--bg]  在第 3.125 秒和第 8 秒切开第一条音轨，另存到「成果」的一个 ZIP 中。
+                                       支持 MP4、M4A、WAV、MP3、FLAC，输入至多 512 MiB。切点 1 至 19 个，按先后列出。
+                                       每个切点须在音轨内，精确到毫秒。片段依次为 01.wav、02.wav 等，48 kHz、16 位、双声道。
+  pc run 图片改尺寸 素材/照片.jpg 1280  长边缩到不超过这个像素（16 至 8192，不放大）；JPG 出 JPG，PNG、WebP、BMP 出 PNG
+  pc run 图片转格式 素材/图.png jpg   转成 jpg 或 png（转 JPG 时透明的地方垫白底）；手机照片按拍摄方向摆正，不带 EXIF、GPS
+  pc run 图片裁剪 素材/照片.jpg 10 20 320 240   按照片摆正后的左上角算 x、y、宽、高（像素），越界时报错；JPG 出 JPG，其余出 PNG
+  pc run 图片批量 改尺寸 1280 素材/a.jpg 素材/b.png   2 至 20 张，同样可用「转格式 jpg|png」或「裁剪 x y 宽 高」
+                                       每张返回独立任务编号和成果；--bg 提交后返回，可用 pc wait 编号、pc cancel 编号
+  pc run 文档转Word 素材/说明.md  把 UTF-8 的 Markdown 转成「成果」里新的 .docx（最大 16 MiB；引用的图片和网址不嵌入，不认原始 HTML / Word 写法）
+  pc run 文档转PDF 素材/说明.md  把 UTF-8 的 Markdown 排成「成果」里新的 PDF（中文用电脑自带的字体、只嵌用到的字；图片显示为说明文字）
+  pc run PDF合并 素材/a.pdf 素材/b.pdf …  按顺序合成「成果」里新的一份 PDF（2 至 20 个，每个最大 256 MiB）
+  pc run PDF拆分 素材/a.pdf 1-3,5        取出这些页另存一份（页码从 1 开始，可以重排，例如 3,1）"""
+
+
+def cmd_tasks(args):
+    if args:
+        return fail_usage("pc tasks")
+    print(TASK_HELP)
+    return 0
+
+
+HELP = """用法：
+  pc 站 [--json]             一套隔离区最多配 3 台电脑：列出各台（编号、备注、在不在线、到期日、哪台是当前的）
+  pc 用 编号                 之后的命令都发给这一台；别的照常在线。单算力站模式下当前那台有活没做完时不让切
+  pc --站 编号 命令…          只这一条发给指定的那台（多算力站模式；单算力站模式下只能写当前那台）
+  pc exec [--在 项目] [--bg] [--超时 分钟] [-e 名=值]… -- 命令 [参数…]  在 Linux 虚拟机里按原样执行命令；电脑主人允许时可按需开机。
+  pc toolchain list          列出虚拟机工具链。
+  pc toolchain add java@21 / pc toolchain rm java@21   安装或移除固定版本；安装时核对 SHA-256。
+  pc toolchain apt 包名…      在虚拟机中从 Debian 官方源安装 1 至 32 个软件包。例如 pc toolchain apt jq。
+  pc toolchain apt --组 基础|浏览器   装一组常用软件包。基础：jq rsync bc wget zstd sqlite3 ssh 客户端 cmake nc strace lsof htop；浏览器：chromium。
+  pc sync [--带git] [--试运行] 项目目录   增量同步到 Linux 虚拟机。试运行与虚拟机核对清单，显示预计传输、删除和备份的数量，随后取消。
+  pc vm 打开 网址            在主人已打开的虚拟机桌面 Chromium 中打开回环 http(s) 地址。
+  pc vm 放 [--yes] 素材/文件 虚拟机文件或目录/  从算力站复制进虚拟机；写完后替换同名文件。
+  pc vm 取 [--yes] 虚拟机文件  复制到电脑「成果」并显示新路径，超过 100 MB 需 --yes。
+  pc port 端口 [--关]        电脑主人允许经 VPS 访问时，转发同一 TCP 端口。例如 pc port 3000 后可在隔离区访问 http://127.0.0.1:3000/；加 --关 关闭。
+  pc port [--列出]           列出本套隔离区已登记的端口，最多同时 8 个。
+  pc vm connect            接通③隔离区通道；首次下载系统文件可在开机前连接
+  pc vm stop               关闭已启用的 Linux 虚拟机
+  pc status [--json]       查看连接、档位、文件夹额度，以及电脑主人设置的并发、CPU 和内存上限
+  pc tasks                  查看固定任务、参数和用法
+""" + TASK_HELP + """
+  pc script [--bg] 项目/分析/main.py [参数…]  ② 受控程序：在电脑上跑你写的 Python（.py）、JavaScript（.js）或 WebAssembly（.wasm）程序。
+                                       程序所在的文件夹（至少是第二层，例如 项目/分析）挂成程序里的 /，用相对路径读写；
+                                       看不到别的文件，没有网络，不能起别的程序；时间是 UTC。Python 3.12，只能用标准库和纯 Python 的代码；
+                                       WebAssembly 里的 Python 比原生的慢约 10 倍，适合处理放在电脑上的文件、把计算挪到电脑上。
+                                       程序的标准输出、标准错误回到这里（各最多 256 KiB）；写进文件夹的总量受电脑主人设的上限限制；最长 60 分钟
+                                       JavaScript 用 QuickJS-NG，支持 ES 模块和 qjs:std 文件接口，脚本参数从 scriptArgs.slice(1) 读取。
+  pc script [--bg] --并行 N 程序1 [参数…] ::: 程序2 [参数…]  一批提交 2 至 20 个独立子目录中的程序，并发 1 至 16 个，同时受主人设的上限约束。
+                                       没有程序参数时，可直接列各程序路径。每个程序都有单独的任务编号；并行写文件时，各脚本按各自启动时的剩余额度检查。
+  pc jobs / pc wait 编号 / pc cancel 编号  查看最近的任务、等待结果或取消任务
+  pc ls [路径] [--json]     看电脑上算力站文件夹里有什么（不写路径是最上面一层）
+  pc du [路径] [--json]     统计文件数和大小
+  pc rm [-r] [-f] 路径…     删文件；删文件夹要加 -r（-f：不在也不算错）
+  pc mv 从 到               挪动或改名（目标已经存在时不覆盖；「到」以 / 结尾就是挪进那个文件夹）
+  pc put [-f] 本地文件 远端路径          把这里的文件放到电脑上（远端以 / 结尾就是放进那个文件夹；-f 覆盖）
+  pc put [-f] 文件1 文件2 … 远端文件夹/    几个文件放进同一个文件夹
+  pc put -r [-f] 本地文件夹 远端路径     整个文件夹放上去（空文件夹不建；同样内容的跳过）
+  pc get [-f] [--yes] 远端路径 [本地路径]  把电脑上的文件取到这里（超过 100 MB 要加 --yes；-f 覆盖）
+  pc get [-f] [--yes] 远端1 远端2 … 本地文件夹/  几个文件取到同一个文件夹（合起来超过 100 MB 要加 --yes）
+  pc get -r [-f] [--yes] 远端文件夹 [本地路径]  整个文件夹取回来（不写本地路径是 ./同名文件夹，以 / 结尾是放进那个文件夹；
+                                              本地已经有的跳过、断了再运行接着取，-f 覆盖；合起来超过 100 MB 要加 --yes）
+大文件分块传、每块核对，中途断了再运行同一条命令接着传；文字类的块（CSV、JSON 等）压缩了传；上传超过 256 KiB、至多 1 GiB 的文件时，电脑上已知的同样内容可以就地复制。
+大文件最好留在电脑上处理，只取结果回来。
+路径是电脑上算力站文件夹里的相对路径，用 / 分隔，例如 素材/视频.mp4；最上面一层是 素材、成果、项目、工具箱（这四个不能删、不能挪）。
+退出码：0 成功，1 失败，2 用法不对，3 本地算力站不在线"""
+
+COMMANDS = {"port": cmd_port, "toolchain": cmd_toolchain, "exec": cmd_exec, "sync": cmd_sync, "status": cmd_status, "vm": cmd_vm, "ls": cmd_ls, "du": cmd_du, "rm": cmd_rm, "mv": cmd_mv, "put": cmd_put, "get": cmd_get,
+            "tasks": cmd_tasks, "run": cmd_run, "script": cmd_script, "jobs": cmd_jobs, "wait": lambda a: job_action("wait", a),
+            "cancel": lambda a: job_action("cancel", a)}
+
+
+def select_station(explicit):
+    """定这次发给几号：--站 / PC_STATION 指定的，否则当前那台。返回出错时的退出码，没错返回 None。"""
+    global SOCKET, STATION, NOT_ONLINE, CURRENT, PICKED
+    info = read_stations()
+    cur = current_slot(info)
+    CURRENT, PICKED = cur, explicit is not None
+    slot = explicit or cur
+    if explicit and explicit != cur and info and info["mode"] == "single":
+        print("这一套是单算力站模式，同一时间只用一台（现在是 %d 号）。要用 %d 号，先 pc 用 %d" % (cur, explicit, explicit), file=sys.stderr)
+        return 2
+    if explicit and info and explicit not in paired_slots(info):
+        print("%d 号还没有配对的电脑（pc 站 看有哪几台）" % explicit, file=sys.stderr)
+        return 1
+    STATION, SOCKET = slot, slot_socket(slot)
+    row = next((r for r in info["stations"] if r["slot"] == slot), None) if info else None
+    if row and row["expired"]:
+        NOT_ONLINE = "%s已到期（%s），请联系管理员续期" % (station_name(slot, info), (row["expires"] or "")[:10])
+    elif info and len(info["stations"]) > 1:
+        NOT_ONLINE = "%s不在线（电脑没开机、没联网，或主人断开了；pc 站 看别的台）" % station_name(slot, info)
+    return None
+
+
+def main(argv):
+    args = list(argv[1:])
+    explicit = None
+    if args[:1] == ["--站"]:
+        if len(args) < 3 or args[1] not in ("1", "2", "3"):
+            return fail_usage("pc --站 编号 命令…（编号 1、2、3）")
+        explicit, args = int(args[1]), args[2:]
+    elif os.environ.get("PC_STATION"):
+        if os.environ["PC_STATION"] not in ("1", "2", "3"):
+            print("环境变量 PC_STATION 只能是 1、2、3", file=sys.stderr)
+            return 2
+        explicit = int(os.environ["PC_STATION"])
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(HELP)
+        return 0 if args else 2
+    if args[0] == "站":
+        return cmd_stations(args[1:])
+    if args[0] == "用":
+        return cmd_use(args[1:])
+    fn = COMMANDS.get(args[0])
+    if fn is None:
+        print("pc：不认识的命令「%s」（pc --help 看有哪些）" % safe(args[0][:40]), file=sys.stderr)
+        return 2
+    code = select_station(explicit)
+    if code is not None:
+        return code
+    return fn(args[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

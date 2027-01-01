@@ -1,0 +1,75 @@
+# managed-by: workspace-mgr
+# 一套工作区的代理出口转发程序：把这一套命名空间里被 nft 重定向过来的连接经上游代理转发出去。
+# 它在**服务器的网络**里运行（不是这一套的命名空间）：监听的两个套接字由 wsNN-egress.socket 建在这一套的命名空间里交过来，
+# 连上游代理的连接都在服务器这边，工作区里看不到、也连不到代理（2026-12-11）。设计见 docs/02-设计/11-代理出口设计.md 第十节。
+# 配置（含账号口令）在 root 专用的 /etc/workspace-mgr/egress/wsNN.conf，经 LoadCredential 只读地交给这个单元，别的套看不到。
+#
+# 以这一套专用的系统用户 wsNNe 运行（workspace-ctl 建；每套一个，各自的口令副本、进程互相碰不到）。它能连哪里钉了两道：
+# - 下面的 IPAddressAllow / IPAddressDeny（cgroup 的过滤，systemd 管）：只有这一套的代理（主机名代理：DNS 和公网地址）；
+# - 主机上的 nft 表 inet wsegress_host（/etc/workspace-mgr/egress/host.nft，按 uid）：同样只有这一套的代理，
+#   本机地址、回环（管理服务）、内网、别的套一律拒绝。
+# 交过来的监听套接字不受这两道限制（套接字激活的套接字不按这个单元过滤），它们只在工作区自己的 127.0.0.1 上。
+#
+# 可靠性：Restart=always 且不限次数（StartLimitIntervalSec=0）；Type=notify + WatchdogSec，转发程序挂住了 systemd 会重启它
+# （监听套接字由 systemd 拿着，重启时不关，排队的连接不丢）；它每分钟经上游测一次延迟，用 STATUS= 告诉 systemd
+# （root 用 systemctl show -p StatusText 读）。这个单元起不来、或上游代理挂了，都**不拦着**工作区启动：
+# 规则已经把联网堵死了，工作区只是上不了网，管理员照常进得去。
+# 单元包含上游 IP 白名单，文件只允许 root 读取。
+[Unit]
+Description=Workspace wsNN egress proxy forwarder
+After=wsNN-net.service wsNN-egress.socket
+Requires=wsNN-net.service wsNN-egress.socket
+Before=wsNN.service wsNN-desktop.service wsNN-setup.service
+# 上游是这一套的 Mihomo（设计 33）时 workspace-ctl 在这里填 Wants= 和 After= wsNN-mihomo.service；单套代理时这一行去掉
+# @UPSTREAM@
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=90
+User=wsNNe
+Group=wsNNe
+# 不放进 wsNN.slice：那是工作区自己的 CPU 配额。工作区忙起来（桌面、Chrome、编译）把配额用满时，整个 slice 一起被限流，
+# 转发程序也会被卡住，网速就时快时慢（2026-11-23）。它自己有下面的内存、任务数上限；Python 单线程最多用一个核。
+LoadCredential=egress:/etc/workspace-mgr/egress/wsNN.conf
+Environment=PATH=/usr/bin:/bin
+# 规则在命名空间一建好时（net-up.sh）就装了；这里再装一遍是幂等的，保证转发程序起来之前规则一定在。
+# 第一行是这一套命名空间里的断网保护，第二行是服务器这边钉死各套转发程序的那张表（开机后没人装过时，第一个起来的套装上）。
+# 都是 workspace-ctl 生成的；没有就起不来——宁可断网。
+ExecStartPre=+/usr/sbin/ip netns exec wsNN /usr/sbin/nft -f /etc/workspace-mgr/egress/wsNN.nft
+ExecStartPre=+/usr/sbin/nft -f /etc/workspace-mgr/egress/host.nft
+ExecStart=/usr/local/lib/workspace-mgr/workspace-egress --credential egress
+Restart=always
+RestartSec=1
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+# 只用 IPv4（代理的名字只解析 IPv4，服务器这边按 IPv4 钉死）；AF_UNIX 只给 sd_notify
+RestrictAddressFamilies=AF_INET AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# 能连哪里：workspace-ctl 按这一套的代理填（IP 代理只有它；主机名代理是 DNS 和公网地址），别的一律不行
+# @IPACCESS@
+LimitNOFILE=4096
+BindReadOnlyPaths=/etc/workspace-mgr/resolv.conf:/etc/resolv.conf
+InaccessiblePaths=/root /run/dbus/system_bus_socket /run/systemd/private /var/log -/run/utmp /run/log/journal /run/systemd/journal /var/lib/workspace-mgr /var/lib/workspace-ctl -/etc/ssh -/etc/pam.d/sshd -/usr/local/sbin/ssh-strip-client-ip -/var/lib/workspace-files -/var/lib/workspace-compute -/etc/workspace-compute
+MemoryMax=256M
+TasksMax=1100
+
+[Install]
+WantedBy=multi-user.target

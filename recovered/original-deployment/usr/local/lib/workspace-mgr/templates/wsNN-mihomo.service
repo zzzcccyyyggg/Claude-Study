@@ -1,0 +1,65 @@
+# managed-by: workspace-mgr
+# 一套工作区的 Mihomo（设计 33）：这一套代理出口转发程序（wsNN-egress.service）的上游，连管理员选的节点
+# （订阅、手动添加、Clash 文件）。只用来「说节点的协议」：没有分流规则、没有 DNS、没有 tun，入口直接交给选的节点或代理组。
+# 在服务器的网络里运行，以这一套专用的系统用户 wsNNm 运行（workspace-ctl 建）。配置（含节点的口令、入口的口令）在 root 专用的
+# /etc/workspace-mgr/egress/wsNN-mihomo.yaml，经 LoadCredential 只读地交给这个单元，别的套看不到。
+# 它能连哪里钉了两道：下面的 IPAddressAllow（选中节点的地址），和服务器这边的 nft 表 inet wsegress_host 里 wsNNm 那一段
+# （地址加端口，TCP 和 UDP）。订阅里藏着直连、配置写错，也走不出服务器自己的地址：没钉的地址一律当场拒绝。
+# 入口只在 127.0.0.1 上、有口令，只有这一套的转发程序（wsNNe）被允许连它；工作区（命名空间里）看不到、也连不到它。
+# 控制接口只开在 /run/wsNN-mihomo/ctl.sock（目录 0700，只有它自己和 root 进得去），workspace-ctl 用它读组里现在选中的节点。
+# 日志级别是 silent：Mihomo 的日志里会有目标地址，不写。起不来时转发程序连不上它，这一套只是上不了网（断网保护不变）。
+[Unit]
+Description=Workspace wsNN egress Mihomo
+After=network-online.target
+Wants=network-online.target
+Before=wsNN-egress.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=wsNNm
+Group=wsNNm
+LoadCredential=config:/etc/workspace-mgr/egress/wsNN-mihomo.yaml
+RuntimeDirectory=wsNN-mihomo
+RuntimeDirectoryMode=0700
+Environment=PATH=/usr/bin:/bin
+# 钉死表是 workspace-ctl 生成的；没有就起不来——宁可断网
+ExecStartPre=+/usr/local/sbin/workspace-ctl mihomo verify wsNN
+ExecStartPre=+/usr/sbin/nft -f /etc/workspace-mgr/egress/host.nft
+# $$ 让 systemd 原样交给 sh：两个目录都是 systemd 给这个单元建的（运行目录归 wsNNm，配置副本只读）
+ExecStart=/bin/sh -c 'exec /usr/local/lib/workspace-mgr/mihomo -d "$$RUNTIME_DIRECTORY" -f "$$CREDENTIALS_DIRECTORY/config"'
+# 控制套接字比 TCP 口先起来。核对本套账号和监听地址后再通知转发程序重新探测。
+ExecStartPost=+/usr/local/sbin/workspace-ctl mihomo ready wsNN
+StandardOutput=null
+StandardError=null
+Restart=always
+RestartSec=2
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# 能连哪里：workspace-ctl 按配置里节点的地址填（还有回环：入口回给转发程序的包），别的一律不行
+# @IPACCESS@
+LimitNOFILE=8192
+InaccessiblePaths=/root /run/dbus/system_bus_socket /run/systemd/private /var/log -/run/utmp /run/log/journal /run/systemd/journal /var/lib/workspace-mgr /var/lib/workspace-ctl -/etc/ssh -/etc/pam.d/sshd -/usr/local/sbin/ssh-strip-client-ip -/var/lib/workspace-files -/var/lib/workspace-compute -/etc/workspace-compute
+MemoryMax=256M
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

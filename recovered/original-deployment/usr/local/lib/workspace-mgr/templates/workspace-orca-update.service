@@ -1,0 +1,12 @@
+# managed-by: workspace-mgr
+# 管理页面上的「更新 Orca」（管理员 2026-12-07）：workspace-ctl orca-runtime update 写好要装的版本后起这个单元，马上返回。
+# 四步都在 workspace-ctl orca-runtime run 里：下载并核对新版 → 停运行中各套的 Orca → 装新版 → 再把它们起来。
+# 进度打进这个单元的日志，orca-runtime status 读最后几行给页面看。以 root 运行（要装 .deb、停起各套的服务）。
+[Unit]
+Description=Workspace Orca runtime update
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/workspace-ctl orca-runtime run
+TimeoutStartSec=7200

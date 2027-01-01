@@ -1,0 +1,29 @@
+# managed-by: workspace-mgr
+[Unit]
+Description=Workspace wsNN compute station VM relay
+Requisite=wsNN.service
+After=wsNN.service
+PartOf=wsNN.service
+ConditionFileIsExecutable=/usr/local/bin/pc-agent
+
+[Service]
+User=WSUSER
+Group=WSUSER
+Slice=wsNN.slice
+Environment=HOME=WSHOME
+NetworkNamespacePath=/run/netns/wsNN
+ExecStart=/usr/local/bin/pc-agent --keep --socket /run/workspace-compute/wsNN/gate.sock
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=WSHOME
+BindReadOnlyPaths=/etc/workspace-mgr/resolv.conf:/etc/resolv.conf
+InaccessiblePaths=/root /run/dbus/system_bus_socket /run/systemd/private /var/log -/run/utmp /run/log/journal /run/systemd/journal /var/lib/workspace-mgr /var/lib/workspace-ctl -/etc/ssh -/etc/pam.d/sshd -/usr/local/sbin/ssh-strip-client-ip -/var/lib/workspace-files -/var/lib/workspace-compute -/etc/workspace-compute
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateIPC=yes
+TemporaryFileSystem=/dev/shm:mode=1777
+CapabilityBoundingSet=
+LockPersonality=yes

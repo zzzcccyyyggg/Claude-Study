@@ -408,7 +408,7 @@ def sources(directory):
             raise SystemExit(f"Unexpected path {name}")
         top = rel.parts[0]
         if stat.S_ISDIR(info.st_mode):
-            if name in XIMAGE_DIRS or top in GO_DIRS or top == "docs" or name in {"scripts", "dist", "recovered", "recovered/workspace-mgr", "scripts/testdata", "scripts/testdata/orca"}:
+            if name in XIMAGE_DIRS or top in GO_DIRS or top == "docs" or top == "recovered" or name in {"scripts", "dist", "scripts/testdata", "scripts/testdata/orca"}:
                 yield from sources(path)
                 continue
         elif stat.S_ISREG(info.st_mode):
@@ -422,7 +422,14 @@ def sources(directory):
                 continue
             doc = top == "docs" and path.suffix == ".md"
             go = top in GO_DIRS and path.suffix == ".go" and not name.startswith("vmproto/catalog/")
-            recovered = top == "recovered" and path.suffix in {".py", ".md"}
+            # `recovered` also contains the byte-preserved deployment tree.
+            # It is source/config evidence, never a compiled artifact. Keep
+            # the explicit subtree boundary so an accidental binary elsewhere
+            # cannot silently enter the source archive.
+            recovered = top == "recovered" and (
+                path.suffix in {".py", ".md"}
+                or name.startswith("recovered/original-deployment/")
+            )
             if name in ALLOWED or doc or go or recovered:
                 yield name
                 continue

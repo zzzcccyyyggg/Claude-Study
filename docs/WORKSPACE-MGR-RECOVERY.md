@@ -19,6 +19,19 @@
 
 该脚本保留原始 Linux 依赖，仍需要 nft、套接字激活和专用上游代理才能在实机运行。仓库里的 Python 回归测试只导入模块并验证配置、健康状态和公网地址边界，不访问外网。真实 systemd、nft、SO_ORIGINAL_DST 和代理账号仍列在 H3 验收项中。
 
+## 其他明文辅助组件
+
+- `ws-home-owner.original.py` 以 `openat`、`O_NOFOLLOW` 和 inode 复核把 root 或文件通道用户写入的家目录对象交还给工作区用户。它依赖 Linux `pwd`、目录文件描述符和 root 权限，Windows 回归会跳过 POSIX 专属测试。
+- `ws-novnc-web.original.py` 在 websockify 的静态 HTTP 响应中追加 `Cache-Control: no-cache`，不改变 WebSocket 转发。
+- `xfer-server.original.py` 是 `authorized_keys` 强制命令的受限文件通道，只接受固定的 `ls`、`put`、`get`、`sweep` 词表，并拒绝路径、符号链接和覆盖写入。
+- `xrdp-front.original.py` 只接受 `10.200.0.2` 到 `10.200.7.2` 的工作区地址和受限 credential 路径，启动 `workspace-proxy` 后再交给 xrdp。
+
+## 原始部署源码树
+
+服务器快照中还保留了一整套明文目录，已按原相对路径归档到 [`recovered/original-deployment/`](../recovered/original-deployment/)。本次包含 `/usr/local/bin/pc`、`/usr/local/sbin/workspace-ctl`、`workspace_ctl`、`wxbridge`、`setup`、`orca`、`comm`、`novnc` 和 `templates`，共 128 个文件，涵盖 Python 模块、systemd 单元、网络配置和脚本。逐文件 SHA-256 见 [`ORIGINAL-DEPLOYMENT-ARCHIVE.md`](ORIGINAL-DEPLOYMENT-ARCHIVE.md)。
+
+这部分是原始逻辑的证据归档，与仓库现有的 Go/Python 独立重写分开保存。`pc-agent` 仍是 ELF 二进制，没有把反汇结果冒充成源码。
+
 ## 证据
 
 - 原始文件路径为 `原版复原/原始部署/usr/local/lib/workspace-mgr/workspace-proxy` 和 `workspace-egress`

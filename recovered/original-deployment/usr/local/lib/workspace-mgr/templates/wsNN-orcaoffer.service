@@ -1,0 +1,43 @@
+# managed-by: workspace-mgr
+# 现做 Orca 配对码（设计 25 第十四节）：以 wsNN 身份、在这一套自己的沙箱里，向这一套正在运行的 Orca 要一个给桌面版用的配对码。
+# 一次性单元，由 workspace-ctl pair-offer 启动，用完不留（没有 Install 段，不 enable）。
+# 为什么要现做：orca-ide 启动时打在日志里的配对码只能用一次，专用浏览器、通讯区的 Orca 通道也用它，谁先用谁拿走。
+# 执行的是 ws-orcaoffer.sh：orca pair --address 127.0.0.1 --grant-desktop-control --json。带授权是为了和启动时的码分开
+# （Orca 按授权分池子，同一个池子里还没用过的码会被原样再给出来）；授权只让配对上的 Orca 能操作这一套自己的桌面（2026-12-15 管理员定）。
+# 结果（一行配对链接）由 systemd 以 root 写进 root 专用目录里的 /run/workspace-ctl/offer-wsNN，workspace-ctl 读完即删、
+# 解码核对后才交出去；标准错误丢掉，配对链接不进日志。
+# 沙箱和 wsNN.service 一样（同样看不到主机、别的套、日志）；没有 NetworkNamespacePath 以外的网络权限。
+[Unit]
+Description=Workspace wsNN make an Orca pairing offer (one-shot)
+After=wsNN-net.service wsNN.service
+Requires=wsNN-net.service
+
+[Service]
+Type=oneshot
+User=WSUSER
+Group=WSUSER
+Slice=wsNN.slice
+WorkingDirectory=WSHOME
+NetworkNamespacePath=/run/netns/wsNN
+Environment=HOME=WSHOME
+Environment=ORCA_USER_DATA_PATH=WSHOME/.orca
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/workspace-mgr/setup/ws-orcaoffer.sh
+StandardOutput=file:/run/workspace-ctl/offer-wsNN
+StandardError=null
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=WSHOME
+BindReadOnlyPaths=/etc/workspace-mgr/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=-/etc/workspace-mgr/identity/wsNN/machine-id:/etc/machine-id
+InaccessiblePaths=/root /run/dbus/system_bus_socket /run/systemd/private /var/log -/run/utmp /run/log/journal /run/systemd/journal /var/lib/workspace-mgr /var/lib/workspace-ctl -/etc/ssh -/etc/pam.d/sshd -/usr/local/sbin/ssh-strip-client-ip -/var/lib/workspace-files -/var/lib/workspace-compute -/etc/workspace-compute
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateIPC=yes
+TemporaryFileSystem=/dev/shm:mode=1777
+CapabilityBoundingSet=
+LockPersonality=yes
+LimitNOFILE=65535
+MemoryMax=768M
+TasksMax=200

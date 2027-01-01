@@ -1,0 +1,27 @@
+# managed-by: workspace-mgr
+# 一套工作区代理出口的两个监听套接字：建在这一套自己的网络命名空间里（NetworkNamespacePath），只在 127.0.0.1 上，
+# 经套接字激活交给 wsNN-egress.service。转发程序本身在服务器的网络里运行，连上游代理的连接都在服务器这边：
+# 工作区里（智能体）用 ss、/proc/net/tcp 看不到代理的地址和端口，也没有能连到代理的路。设计见 docs/02-设计/11-代理出口设计.md 第十节。
+#
+# - 所有连接都交给同一个常驻的转发程序（不是 Accept=yes）。工作区里的 nft 把 TCP 重定向到 15001、UDP 53 重定向到 15053。
+# - DefaultDependencies=no：默认的 Before=sockets.target 和这里的 After=wsNN-net.service 在开机时会形成依赖环。
+# - BindsTo 网络单元：命名空间拆了、重建了，这两个套接字跟着停（它们属于旧的命名空间）；workspace-ctl 启动这一套时会再起来。
+# - TriggerLimitIntervalSec=0：转发程序起不来、systemd 一直在重启它时，工作区里的连接也会不断「激活」这个单元；
+#   默认 2 秒 20 次的上限一到，这个单元就进入失败、不再监听，要人工重启。关掉这个上限（转发程序自己 Restart=always）。
+[Unit]
+Description=Workspace wsNN egress listeners (inside the workspace network namespace)
+DefaultDependencies=no
+After=wsNN-net.service
+Requires=wsNN-net.service
+BindsTo=wsNN-net.service
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Socket]
+NetworkNamespacePath=/run/netns/wsNN
+ListenStream=127.0.0.1:15001
+ListenDatagram=127.0.0.1:15053
+# 网页、测速一下子开几十上百条连接：排队排不下的要等 1 秒重发 SYN，看起来就是时快时慢
+Backlog=1024
+# TCP_NODELAY 由转发程序在接受连接后设置。这里同时有 UDP 套接字，不能统一设置。
+TriggerLimitIntervalSec=0

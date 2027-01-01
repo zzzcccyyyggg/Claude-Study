@@ -1,0 +1,138 @@
+#!/bin/sh
+# 微信桥入口（设计 24 D3-5）。
+#
+# 不带参数，或者 watch：看守脚本。Xfce 自启动跑的就是它（隔离区没有 systemd --user）。
+# 组件开关关着（控制目录里有 off）时不启动微信桥，只隔几秒再看；打开之后才拉起 run。
+# run 自己退出码 3 表示运行中看到了 off，干净退出了：看守脚本不再紧接着拉起，等到 off 消失。
+# 别的退出隔 5 秒再拉起：4 是「没连上工作区的那段时间过去了，配置能用了」，要用新配置重来；
+# 5 是「让给诊断或校准了」，等它们放开锁（yield_held）再拉起；其他是崩溃。
+# （没连上工作区时 run 不退出，照样跑、在微信里回原因；以前是退出码 1、每 5 秒重试，什么提示都没有。）
+# 同一用户同时只留一个看守（flock）。
+#
+# run：真正的主循环（wxbridge_lib/run.py）。pause [on|off|status]：人工模式（不带参数是切换）。calibrate：人工校准。
+# diag：D0 诊断，只有点桌面图标才跑。
+# worktree [选择器]：看或设置「在目标工作区的哪个工作树里开专用终端」（设计 24 D3-6），只读写 ~/.wxbridge/config.json。
+# status：把 ~/.wxbridge/status.json 说成人话（在跑吗、什么状态、下一步做什么），只读。
+# start：在后台拉起看守脚本（桌面自启动没拉起来时用）；已经有看守在跑就什么也不做（watch.lock）。
+# version、worktree、status 不受组件开关影响。
+#
+# 组件开关（设计 19）：控制目录经桌面单元只读绑进这一套，是 /tmp/.wxbridge-control。
+# 没有这个目录时再看旧位置 /run/wxbridge-control（升级后、通讯区重启前）。
+# 目录不存在按开着处理。WXBRIDGE_CONTROL_DIR 只给测试换目录用。
+# WXBRIDGE_WATCH_ONCE、WXBRIDGE_WATCH_SLEEP 只给测试用。
+
+if [ -n "${WXBRIDGE_CONTROL_DIR:-}" ]; then
+    CONTROL_DIR=$WXBRIDGE_CONTROL_DIR
+elif [ -d /tmp/.wxbridge-control ]; then
+    CONTROL_DIR=/tmp/.wxbridge-control
+else
+    CONTROL_DIR=/run/wxbridge-control
+fi
+
+HERE=$(CDPATH= cd "$(dirname "$0")" && pwd) || exit 1
+
+py() {
+    # -I：不读 PYTHONPATH 和用户目录里的包；-B：这个目录是 root 的、只读，不写 .pyc
+    exec /usr/bin/python3 -I -B -c "$1" "$HERE"
+}
+
+closed() {
+    echo "微信桥已被管理员关闭（在管理页面的服务状态里可以重新打开）" >&2
+    exit 3
+}
+
+# 诊断或校准拿着 ~/.wxbridge/diag.lock（yieldlock.py）、持有它的进程还活着：微信桥先不起来（两套认字程序会把通讯区挤卡死）。
+# 锁里的进程已经不在（被直接杀掉，没来得及删锁），就当没有锁
+yield_held() {
+    lock="$HOME/.wxbridge/diag.lock"
+    [ -f "$lock" ] || return 1
+    pid=$(head -c 16 "$lock" 2>/dev/null | tr -cd '0-9')
+    [ -n "$pid" ] && grep -qa wxbridge_lib "/proc/$pid/cmdline" 2>/dev/null
+}
+
+watch_loop() {
+    mkdir -p "$HOME/.wxbridge" || exit 1
+    chmod 700 "$HOME/.wxbridge" || exit 1
+    # 已经有一个看守在跑（比如桌面登录了两次）：这个直接退出，不跟它抢
+    exec 9>"$HOME/.wxbridge/watch.lock"
+    flock -n 9 || exit 0
+    while true; do
+        code=0
+        while yield_held; do
+            sleep "${WXBRIDGE_WATCH_SLEEP:-5}"
+        done
+        if [ ! -e "$CONTROL_DIR/off" ]; then
+            "$0" run
+            code=$?
+        fi
+        if [ -n "${WXBRIDGE_WATCH_ONCE:-}" ]; then
+            exit "$code"
+        fi
+        if [ "$code" -eq 3 ]; then
+            # 运行中被关掉。off 还在就继续等，不拉起
+            while [ -e "$CONTROL_DIR/off" ]; do
+                sleep "${WXBRIDGE_WATCH_SLEEP:-5}"
+            done
+        else
+            sleep "${WXBRIDGE_WATCH_SLEEP:-5}"
+        fi
+    done
+}
+
+case "${1:-}" in
+    version)
+        echo "wxbridge D5（设计 24、26）"
+        exit 0
+        ;;
+    worktree)
+        shift
+        exec /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import worktree_main; sys.exit(worktree_main(sys.argv[2:]))' "$HERE" "$@"
+        ;;
+    watch|"")
+        watch_loop
+        ;;
+    status)
+        exec /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import status_main; sys.exit(status_main())' "$HERE"
+        ;;
+esac
+
+if [ -e "$CONTROL_DIR/off" ]; then
+    closed
+fi
+
+case "$1" in
+    diag)
+        shift
+        exec /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.diag import main; sys.exit(main(sys.argv[2:]))' "$HERE" "$@"
+        ;;
+    run)
+        py 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import main; sys.exit(main())'
+        ;;
+    pause)
+        # 用法：pause（切换）| pause on | pause off | pause status。
+        # 桌面图标不带终端：打印的「已暂停」没地方显示，点了像没反应；而且它是切换，点两次又恢复了，人就不知道现在是哪个状态。
+        # 所以没有终端、又有桌面时，自己开一个窗口把结果留在屏幕上（和 calibrate 一样）。有终端（手敲）就在原地输出。
+        shift
+        here=
+        for arg in "$@"; do
+            [ "$arg" = "--here" ] && here=1
+        done
+        if [ -z "$here" ] && [ ! -t 1 ] && [ -n "${DISPLAY:-}" ] && command -v xfce4-terminal >/dev/null 2>&1; then
+            exec xfce4-terminal --title=暂停/恢复微信桥 --geometry=64x10+1030+0 --hide-menubar --hold -x "$0" pause --here "$@"
+        fi
+        exec /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import pause_main; sys.exit(pause_main(sys.argv[2:]))' "$HERE" "$@"
+        ;;
+    start)
+        py 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import start_main; sys.exit(start_main())'
+        ;;
+    calibrate)
+        # 已装好的桌面图标不带终端。没有终端、又有桌面时，自己开一个，提示才看得见
+        if [ "${2:-}" != "--here" ] && [ ! -t 1 ] && [ -n "${DISPLAY:-}" ] && command -v xfce4-terminal >/dev/null 2>&1; then
+            exec xfce4-terminal --title=校准微信桥 --geometry=52x44+1030+0 --hide-menubar --hold -x "$0" calibrate --here
+        fi
+        py 'import sys; sys.path.insert(0, sys.argv[1]); from wxbridge_lib.run import calibrate_main; sys.exit(calibrate_main())'
+        ;;
+esac
+
+echo "微信桥没有这个命令。可用的是：status、start、run、pause、calibrate、diag、worktree、version" >&2
+exit 2

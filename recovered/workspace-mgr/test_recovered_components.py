@@ -20,6 +20,15 @@ class RecoveredWorkspaceMgrTests(unittest.TestCase):
     def setUpClass(cls):
         cls.proxy = load("workspace-proxy.original.py")
         cls.egress = load("workspace-egress.original.py")
+        cls.xfer = load("xfer-server.original.py")
+        cls.xrdp = load("xrdp-front.original.py")
+        try:
+            cls.owner = load("ws-home-owner.original.py")
+        except ModuleNotFoundError:
+            # The original helper imports the POSIX-only pwd module. Its
+            # source is still archived and the portable tests cover its pure
+            # boundaries on Linux.
+            cls.owner = None
 
     def test_proxy_argument_boundaries(self):
         self.assertEqual(self.proxy.parse_listen("127.0.0.2:6771"), ("127.0.0.2", 6771))
@@ -49,6 +58,28 @@ class RecoveredWorkspaceMgrTests(unittest.TestCase):
         self.assertTrue(self.egress.is_public_ipv4("1.1.1.1"))
         for ip in ("127.0.0.1", "10.0.0.1", "169.254.1.1", "192.168.1.1", "224.0.0.1"):
             self.assertFalse(self.egress.is_public_ipv4(ip), ip)
+
+    def test_xfer_and_xrdp_input_boundaries(self):
+        self.assertTrue(self.xfer.valid_name("报告.txt"))
+        for name in (".hidden", "bad/name", " trailing", "bad.", ""):
+            self.assertFalse(self.xfer.valid_name(name), name)
+        self.assertEqual(self.xfer.decode_name("%E6%8A%A5%E5%91%8A.txt"), "报告.txt")
+        with self.assertRaises(self.xfer.XferError) as failure:
+            self.xfer.parse_request("put only-two", self.xfer.Limits)
+        self.assertEqual(failure.exception.code, "bad-request")
+        self.assertEqual(self.xfer.parse_request("ls in", self.xfer.Limits), ("ls", ["in"]))
+        self.assertTrue(self.xrdp._valid_ip("10.200.7.2"))
+        self.assertFalse(self.xrdp._valid_ip("10.200.8.2"))
+        self.assertTrue(self.xrdp._valid_config("/run/credentials/ws03-xrdp.service/xrdp.ini"))
+        self.assertFalse(self.xrdp._valid_config("/tmp/xrdp.ini"))
+
+    @unittest.skipUnless(__import__("os").name == "posix", "ws-home-owner is POSIX-only")
+    def test_home_owner_stats_are_deterministic(self):
+        stats = self.owner.Stats()
+        stats.fixed = 2
+        stats.skipped_links = 1
+        stats.errors = 3
+        self.assertEqual(stats.as_dict(), {"fixed": 2, "skippedHardlinks": 1, "errors": 3})
 
 
 if __name__ == "__main__":
