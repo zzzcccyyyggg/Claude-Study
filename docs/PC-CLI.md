@@ -79,7 +79,7 @@ pc toolchain apt --组 基础
 | `run`、`wait`、`cancel` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受固定任务并依赖当前工作区套接字。客户端拒绝空编号、控制字符、未知状态、任务类型不一致和 VM 范围编号。助手入口额外核对本轮联系人、入件和站点授权 |
 | `sync` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只读取本地项目目录并依赖当前工作区套接字。真实客机、跨机断点和工作区授权仍待实机验收 |
 | `exec` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 只接受无项目、无环境的固定本地检查。助手入口可在本轮授权下核验项目文件。两者都禁止通用 Shell |
-| `script` | `cmd/station` 助手入口 | 需要本轮文件、联系人和站点授权，禁止脱离会话直接调用 |
+| `script` | 直接 `pc` CLI，也可由 `cmd/station` 助手入口调用 | 直接 CLI 支持单程序、`--bg`、`--并行 N` 和 `:::` 批次，仍只提交固定任务并核对回执。助手入口额外核对本轮文件、联系人和站点授权 |
 | `vm connect` | 受控启动 `pc-agent` | `pc` 先核对已安装的 gate.sock 路由，再以固定 `/usr/local/bin/pc-agent --socket <path>`、普通账号和净化环境启动后台代理，轮询 `status.stream_connected` 最多约 70 秒。连接仍由 `pc-agent` 的 `stream.pc` 常驻流维护，依赖真实部署身份、配对令牌和跨机流。详见 [VM 连接审计](VM-CONNECT-AUDIT.md)，不能用本机回放代替 |
 
 仓库提供 `workspace-ctl --offline` 作为独立的计划检查入口。它只解析命令并输出 JSON 计划，明确标记 `execution: not-executed` 和 `hostEffects: none`，不会读取主机、调用 systemd 或改变账号、网络、挂载和文件状态。原版的真实执行仍依赖 root、系统账号、挂载、systemd 和真实主机状态，当前由主机安装与站端管理入口承载。上述差异和验收条件集中记录在 [TODO.md 的 S7](../TODO.md#s7-原版命令边界与主机控制入口)。
