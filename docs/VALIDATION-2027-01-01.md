@@ -7,7 +7,7 @@
 
 - 仓库：`C:\Users\张涔\Desktop\赚钱\Claude-Study`
 - 分支：`main`
-- 功能代码基线：`6ab88dc`
+- 功能代码基线：`32aaa27`
 - 本记录随功能代码提交后的说明提交同步更新
 
 ## 已通过的检查
@@ -21,7 +21,7 @@ go version go1.26.11 windows/amd64
 go test -count=1 ./...
 ```
 
-全仓库通过。`cmd/station` 运行约 194 秒，其余包均通过，未出现失败或未处理的
+全仓库通过。`cmd/station` 运行约 155 秒，其余包均通过，未出现失败或未处理的
 测试进程。Windows 环境没有可用 C 编译器，`go test -race` 未能启动，因此本记录
 不把竞态检查写成已通过。
 
@@ -73,6 +73,12 @@ Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对�
 `vmagent.ToolProxyFiles.HomeFileSet` 已覆盖这两个路径。环境文件和 APT 配置的
 绝对落点仍由原始 guest setup 选择，复原代码不会在默认启动中写入它们。Maven
 配置按二进制证据生成 `wscompute-http` 与 `wscompute-https` 两个代理条目。
+`vmagent.BuildRecoveredEnvironment` 还恢复了 live guest 的固定用户、shell、终端、
+时区、HTTP/HTTPS 代理、`NO_PROXY` 和 `JAVA_TOOL_OPTIONS`。它是显式适配器，默认离线
+worker 仍使用不注入代理的 `BuildOfflineEnvironment`。
+
+归档的具体摘要不写回源码包，避免形成自引用。以工作树当前内容运行打包脚本后，
+直接以 `dist/*.sha256` sidecar 为准。
 
 ### pc-agent QEMU 现场边界
 
