@@ -6,6 +6,8 @@
 
 本地 Station Lab 的一次性 Linux 客机使用 QEMU。仓库现提供 `station.BuildQEMUCommand`，把 `qemu-system-x86_64`、固件目录、kernel、initramfs、串口回执和资源数绑定为固定参数，强制 `-display none`、`-monitor none`、`-nic none`、TCG 和 virtio-serial 回执通道，并由 `QEMUCommand.Command` 净化环境。显式调用 `QEMUCommand.Run(ctx, timeout)` 后才会启动这个已经准备好的客机，等待有限时长的进程退出，再按 `guest`、`size`、`sha`、Linux PID 1 和 28 MiB 上限核验 `reply.bin`。取消或超时会终止进程，任务错误、长度不符和摘要不符都会拒绝结果。它仍不创建 initramfs、不导入镜像，也不把该测试接线当成真实 VM 已完成。
 
+`station.BuildStationLabBundle` 复现本地 `stationlab/linux.py` 的 initramfs 叠加步骤。它先核验并限制 `base.cpio.gz` 的解压大小，再在四字节边界追加固定 `init`、三个 `app/stationlab` 文件、紧凑的 `request.json` 和按 SHA-256 命名的输入文件。输入路径、大小、重复名、文件与目录同名、工具名和结果摘要均有固定边界。该函数只返回内存中的 newc 数据和摘要，不写文件，也不启动客机。
+
 ## 支持的操作
 
 | Go 方法 | 固定命令 | 说明 |
