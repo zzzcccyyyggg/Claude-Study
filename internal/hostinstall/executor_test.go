@@ -90,7 +90,6 @@ func TestExecutorRefusesMutationWithoutExplicitOptIn(t *testing.T) {
 func TestExecutorAllowsReadOnlyPlanWithInjectedRunner(t *testing.T) {
 	runner := &recordingStepRunner{}
 	plan := testExecutorPlan(t, "host-status")
-	t.Logf("target=%q output=%q", plan.Target, runner.output["scan-managed-residue"])
 	options := testExecutorOptions()
 	options.AllowMutation = false
 	report, err := (Executor{Runner: runner, Options: options}).Execute(context.Background(), plan)
