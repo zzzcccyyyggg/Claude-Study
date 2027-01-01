@@ -7,9 +7,8 @@
 
 - 仓库：`C:\Users\张涔\Desktop\赚钱\Claude-Study`
 - 分支：`main`
-- 功能代码基线：`36f30eb`
-- 当前提交：`f6a3a49`（后续提交只更新说明和审计文字）
-- 远端 `main` 已核对到当前提交
+- 功能代码基线：`d189d2c`
+- 本记录随功能代码提交后的说明提交同步更新
 
 ## 已通过的检查
 
@@ -22,13 +21,14 @@ go version go1.26.11 windows/amd64
 go test -count=1 ./...
 ```
 
-全仓库通过。`cmd/station` 运行约 177 秒，其余包均通过，未出现失败或未处理的
+全仓库通过。`cmd/station` 运行约 194 秒，其余包均通过，未出现失败或未处理的
 测试进程。Windows 环境没有可用 C 编译器，`go test -race` 未能启动，因此本记录
 不把竞态检查写成已通过。
 
 其中 `vmagent` 的 `StartProxyHTTP` 测试覆盖默认 `127.0.0.1:3128` 配置、
-loopback 地址拒绝、注入 handler、请求响应、取消关闭和幂等关闭。该适配器不提供
-出网授权或目标拨号。
+loopback 地址拒绝、注入 handler、请求响应、取消关闭和幂等关闭，
+`ParseHTTPProxyTarget` 覆盖 CONNECT、HTTP 默认端口、显式端口和 IPv6 方括号。
+这些适配器不提供出网授权或目标拨号。
 
 ```text
 python -I -B -X utf8 scripts/check.py --quick
@@ -59,7 +59,7 @@ python -B scripts/three_zones.py --all --json
 
 ### 打包产物
 
-使用同一份 Go 1.26.11 工具链重新生成了 1,642 文件的源码包和 19 文件的
+使用同一份 Go 1.26.11 工具链重新生成了 1,644 文件的源码包和 19 文件的
 Windows x64 体验包。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
 避免把归档自身的摘要写回归档造成自引用。
 
