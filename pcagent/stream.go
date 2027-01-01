@@ -83,6 +83,13 @@ func RunWithDial(ctx context.Context, name string, uid uint32, dial func(context
 }
 
 func run(parent context.Context, name string, uid uint32, idle time.Duration, dial dialLocal) error {
+	// Public adapters may pass a nil context.  The context package rejects a
+	// nil parent in WithCancel, so normalize it before constructing the run
+	// lifecycle.  This also keeps the injected dial callback on a usable
+	// context and matches openStream's nil-context behavior.
+	if parent == nil {
+		parent = context.Background()
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	a := new(activity)

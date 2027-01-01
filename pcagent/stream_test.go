@@ -45,6 +45,22 @@ func TestStreamHandshake(t *testing.T) {
 		b.Close()
 	}
 }
+
+func TestRunWithDialNilContextPropagatesDialError(t *testing.T) {
+	want := errors.New("dial failed")
+	var sawContext bool
+	err := RunWithDial(nil, "local", 123, func(ctx context.Context, _ string, _ uint32) (net.Conn, error) {
+		sawContext = ctx != nil
+		return nil, want
+	})
+	if !sawContext {
+		t.Fatal("injected dial received a nil context")
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("RunWithDial error = %v, want %v", err, want)
+	}
+}
+
 func TestAgentConnectionCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
