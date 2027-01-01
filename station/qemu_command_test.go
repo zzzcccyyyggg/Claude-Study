@@ -1,0 +1,82 @@
+package station
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func qemuFixtureConfig(t *testing.T) QEMUConfig {
+	root := t.TempDir()
+	return QEMUConfig{
+		Executable:  filepath.Join(root, "qemu-system-x86_64.exe"),
+		FirmwareDir: filepath.Join(root, "firmware"),
+		WorkDir:     filepath.Join(root, "work"),
+		Kernel:      filepath.Join(root, "work", "kernel"),
+		Initrd:      filepath.Join(root, "work", "task.cpio"),
+		SerialFile:  filepath.Join(root, "work", "console.txt"),
+		ReplyFile:   filepath.Join(root, "work", "reply.bin"),
+		MemoryMB:    512,
+		CPUs:        1,
+	}
+}
+
+func TestBuildQEMUCommandUsesFixedOfflineGuestArguments(t *testing.T) {
+	cfg := qemuFixtureConfig(t)
+	got, err := BuildQEMUCommand(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-L", cfg.FirmwareDir,
+		"-nodefaults", "-no-user-config", "-display", "none",
+		"-monitor", "none", "-no-reboot", "-machine", "pc,accel=tcg", "-cpu", "max",
+		"-smp", "1", "-m", "512", "-nic", "none", "-serial", "file:" + cfg.SerialFile,
+		"-chardev", "file,id=reply,path=" + cfg.ReplyFile,
+		"-device", "virtio-serial-pci,id=slio",
+		"-device", "virtserialport,chardev=reply,name=org.stationlab.reply",
+		"-kernel", cfg.Kernel, "-initrd", cfg.Initrd,
+		"-append", "console=ttyS0 quiet loglevel=3 panic=-1 rdinit=/init",
+	}
+	if got.Dir != cfg.WorkDir || got.Path != cfg.Executable || !reflect.DeepEqual(got.Args, want) {
+		t.Fatalf("command=%#v want dir=%q path=%q args=%#v", got, cfg.WorkDir, cfg.Executable, want)
+	}
+}
+
+func TestBuildQEMUCommandRejectsInjectionAndUnsafeResources(t *testing.T) {
+	base := qemuFixtureConfig(t)
+	cases := []QEMUConfig{
+		func() QEMUConfig {
+			x := base
+			x.Executable = filepath.Join(filepath.Dir(x.Executable), "qemu-system-x86_64.exe;bad")
+			return x
+		}(),
+		func() QEMUConfig { x := base; x.Initrd += "\n"; return x }(),
+		func() QEMUConfig { x := base; x.MemoryMB = 127; return x }(),
+		func() QEMUConfig { x := base; x.CPUs = 65; return x }(),
+		func() QEMUConfig { x := base; x.WorkDir = "."; return x }(),
+	}
+	for i, cfg := range cases {
+		if _, err := BuildQEMUCommand(cfg); err == nil {
+			t.Fatalf("case %d accepted unsafe QEMU config", i)
+		}
+	}
+}
+
+func TestQEMUCommandUsesCleanEnvironmentAndContext(t *testing.T) {
+	cfg := qemuFixtureConfig(t)
+	q, err := BuildQEMUCommand(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd, err := q.Command(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != cfg.WorkDir || cmd.Stdin != nil || !reflect.DeepEqual(cmd.Env, []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}) {
+		t.Fatalf("cmd dir=%q stdin=%v env=%#v", cmd.Dir, cmd.Stdin, cmd.Env)
+	}
+}
