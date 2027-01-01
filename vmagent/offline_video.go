@@ -8,7 +8,6 @@ package vmagent
 import (
 	"context"
 	"encoding/binary"
-	"io"
 	"math"
 	"path"
 	"strings"
@@ -582,7 +581,7 @@ func (f *FolderService) offlineVideoInfo(ctx context.Context, q station.TaskRequ
 	if err != nil {
 		return out, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(fd, offlineProbeLimit+1))
+	data, readErr := readContextLimited(ctx, fd, offlineProbeLimit)
 	closeErr := checkedClose(fd, st)
 	if readErr != nil {
 		return out, readErr

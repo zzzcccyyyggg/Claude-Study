@@ -126,8 +126,11 @@ func (f *FolderService) imageTask(ctx context.Context, id string, q station.Task
 	if e != nil {
 		return result, e
 	}
-	b, e := io.ReadAll(io.LimitReader(in, (64<<20)+1))
+	b, e := readContextLimited(ctx, in, 64<<20)
 	if check := checkedClose(in, st); check != nil {
+		return result, check
+	}
+	if check := ctx.Err(); check != nil {
 		return result, check
 	}
 	if e != nil || int64(len(b)) != st.Size() {

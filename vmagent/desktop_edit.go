@@ -1,6 +1,7 @@
 package vmagent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -13,12 +14,51 @@ import (
 	"wscompute/station"
 )
 
+// readContextLimited mirrors io.ReadAll's bounded-read behavior while giving
+// fixed tasks a chance to stop between source reads. The source files are
+// regular files in the isolated folder, so a read completes promptly and the
+// check at each boundary prevents a canceled task from scanning the rest of a
+// large input.
+func readContextLimited(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if limit < 0 {
+		return nil, errTooLarge
+	}
+	readLimit := limit
+	if limit < int64(^uint64(0)>>1) {
+		readLimit++
+	}
+	lr := io.LimitReader(r, readLimit)
+	var b bytes.Buffer
+	buf := make([]byte, 64<<10)
+	for {
+		if e := ctx.Err(); e != nil {
+			return b.Bytes(), e
+		}
+		n, e := lr.Read(buf)
+		if n > 0 {
+			_, _ = b.Write(buf[:n])
+		}
+		if ce := ctx.Err(); ce != nil {
+			return b.Bytes(), ce
+		}
+		if e == io.EOF {
+			return b.Bytes(), nil
+		}
+		if e != nil {
+			return b.Bytes(), e
+		}
+	}
+}
+
 func (w *taskDir) readSmall(ctx context.Context, rel string, limit int64) ([]byte, error) {
 	fd, st, e := w.files.input(rel, limit)
 	if e != nil {
 		return nil, e
 	}
-	b, e := io.ReadAll(io.LimitReader(fd, limit+1))
+	b, e := readContextLimited(ctx, fd, limit)
 	if ce := checkedClose(fd, st); ce != nil {
 		return nil, ce
 	}

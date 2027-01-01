@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"io"
 	"path"
 	"slices"
 	"strings"
@@ -92,7 +91,7 @@ func (f *FolderService) literalOutput(ctx context.Context, q station.TaskRequest
 	if err != nil {
 		return out, err
 	}
-	data, e := io.ReadAll(io.LimitReader(in, st.Size()+1))
+	data, e := readContextLimited(ctx, in, st.Size())
 	if check := checkedClose(in, st); check != nil {
 		return out, check
 	}

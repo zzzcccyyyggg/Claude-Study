@@ -25,8 +25,11 @@ func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequ
 	if err != nil {
 		return out, err
 	}
-	data, e := io.ReadAll(io.LimitReader(in, (32<<20)+1))
+	data, e := readContextLimited(ctx, in, 32<<20)
 	if ce := checkedClose(in, st); ce != nil {
+		return out, ce
+	}
+	if ce := ctx.Err(); ce != nil {
 		return out, ce
 	}
 	if e != nil || int64(len(data)) != st.Size() || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
