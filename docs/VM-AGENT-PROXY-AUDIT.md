@@ -50,6 +50,12 @@ Agent.streamTCP
 
 同一段 `StartProxy` 还初始化了 HTTP server 的几个固定字段。IDA 反汇编能直接读出 `ReadHeaderTimeout=10s`、`IdleTimeout=30s` 和 `MaxHeaderBytes=32768`。关闭路径使用约 600 秒的优雅停止上下文。`proxyClient.Read` 和 `Write` 只有在底层返回正字节数时更新时间戳，`Close` 先关闭底层连接，再调用一次性槽位释放回调。
 
+`proxyListener.Accept` 的函数体还显示了槽通道的实际边界。每次底层 TCP 接受成功后先从
+`slots` 通道消费一个令牌，通道已关闭时关闭刚接受的连接并继续等待。成功接入后构造
+`proxyClient`，并在 idle 配置为正数时启动过期回收。槽位令牌在 `proxyClient.Close` 关闭
+底层连接后由一次性回调归还。样本没有直接给出槽通道容量，也没有证明撤权时由哪一层
+关闭通道或取消活动连接。
+
 `proxyRequest` 和 `tunnel` 的错误回执也能从样本中直接读出。未取得出网授权时返回 `503` 和“虚拟机尚未取得出网授权”，站端连接不可用时返回 `502` 和“隔离区出网连接不可用”，授权结束时返回 `503` 和“出网授权已结束”。隧道不可用时使用 `502` 和“隧道不可用”，目标 HTTP 服务未完成请求时使用 `502` 和“目标 HTTP 服务未完成请求”。CONNECT 建立成功时写入 `HTTP/1.1 200 Connection Established\r\n\r\n`。
 
 这次按 ELF 程序段重新映射文件偏移后，`proxyTarget` 的分支条件也可以直接核对。CONNECT 分支按请求方法的长度和字节比较 `CONNECT`，然后从请求主机字段取目标。普通请求分支要求 URL 方案为 `http`，URL 必须有主机名，同时拒绝用户信息、查询串和片段。缺少主机名时使用字符串“需要含主机名的 HTTP 地址”。这只说明请求目标的形状检查，不说明目标是否通过站端授权。
@@ -67,6 +73,8 @@ Agent.streamTCP
   撤权逻辑，因此默认 guest session 仍不设置主机代理。
 - `vmagent.BuildOfflineEnvironment` 只恢复固定 `HOME`、`LANG`、`GOMAXPROCS`、`PATH` 与已校验请求变量的合并。`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY` 及小写变体继续拒绝。
 - `vmagent` 的类型元数据仍保留 `proxyCtx`、`proxyOff`、`proxyClient`、`proxyListener` 等布局证据，但这些类型不是可运行的授权或转发实现。
+- `proxyListener.Accept` 已按上述证据实现为注入式 TCP 包装器，并覆盖令牌消费、关闭槽拒收、
+  idle 回收和关闭后的令牌归还。它不创建默认 listener，也不知道原版槽容量或撤权来源。
 - 在没有目标策略、端口范围和撤权回执的证据前，不应把任意 `host:port` 解析器接到 `mux.Session.Open`。否则会把离线复原误变成未审计的内网代理。`StartProxyHTTP` 只恢复 listener 生命周期，不改变这条边界。
 
 ## 为什么暂不接入显式 HTTP handler

@@ -30,7 +30,8 @@
 guest 流程。IDA 还确认原版目标解析区分 CONNECT 与普通 `http` URL，普通 URL
 拒绝用户信息、查询串和片段。`ProxyStream` 与 `proxyClient` 仍保持注入式边界，
 `ParseHTTPProxyTarget` 已把这段无副作用的目标规范化复原为可测试函数，目标授权、
-CONNECT 劫持和撤权关闭顺序继续留在实机缺口中。
+CONNECT 劫持和撤权关闭顺序继续留在实机缺口中。`proxyListener.Accept` 也已恢复
+槽令牌消费、连接包装、idle 回收和关闭后归还，槽容量及撤权取消来源仍需实机记录。
 
 ## 已完成的离线基线
 
