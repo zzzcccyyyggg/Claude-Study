@@ -1,14 +1,14 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.69-offline**　[本轮变化](docs/RELEASE-0.1.69.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.69.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.70-offline**　[本轮变化](docs/RELEASE-0.1.70.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.70.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
-从[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)可以跟一份文件走完全程。隔离区列出四套工作区的文件通道，演示脚本只选出乙区的两行。乙区私聊提交 CSV，工作区重启后一号算力站完成打包，原来的会话可以领取。甲区开通自己的文件通道后也领不到这份 ZIP。
+完整的文件交付可看[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)。乙区私聊提交一份 CSV，一号站打包，重启后仍由原会话领取。要看失败时各方能看到什么，可运行[第 86 组双助手查单](docs/PC-JOBS-DETAILS.md#第-86-组查单)。同站一项成功、一项失败，两次查询只显示各自任务的说明。
 
-本版还补了[电脑端任务回执](docs/PC-TASK-OUTPUT.md)、[直连虚拟机的排队数](docs/VM-AGENT-QUEUE.md)，并验证了[通信区写入期间进程中止后的恢复](docs/WECHAT-SESSION-INTERRUPT.md)。[上一版群任务](docs/WECHAT-GROUP-WAITING.md#第-84-组群任务)展示二号站自检后，主控和群成员各自收到什么。
+本版可以从保存的目录查询[隔离区容量和已安装功能](docs/WORKSPACE-HOST-STATUS.md)。[微信提醒、限流和确认时限](docs/WECHAT-CONFIRMATION-CLOCK.md)按实际处理时间判断。[算力站重开](docs/VM-FOLDER-RECOUNT.md)也会重新统计已保存的文件，避免漏算配额。
 
 ## 哪些来自原版
 
@@ -56,13 +56,14 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 85 组，6,565 次交互，353 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 90 组，6,834 次交互，392 个外层会话 |
+| 在同一台算力站核对两位助手的任务 | `python -I -B -X utf8 scripts/assistant_job_details.py` | [成功和失败各一次，重启后继续查单](docs/PC-JOBS-DETAILS.md#第-86-组查单) |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
 | 核对文件、关机与桌面命令 | `python -I -B -X utf8 scripts/pc_vm_compare.py` | [95 组原版 VM 命令](docs/PC-VM-FILE.md)与合成回复对照 |
 | 核对多站连接与端口登记 | `python -I -B -X utf8 scripts/pc_routing_compare.py` | [115 组路由和回执](docs/PC-ROUTING.md)，其中两处纠正报错站号 |
 | 查看隔离区的离线站点状态 | `python -I -B -X utf8 scripts/workspace_compute_status_compare.py --roundtrip --json` | [原版六组输入及目录往返](docs/ISOLATION-PARITY.md) |
 | 核对隔离区选择和固定任务授权 | `python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json` | [15 组原版输入和 5 轮导入导出](docs/ISOLATION-PARITY.md#停机组件和固定任务授权) |
-| 刷新已保存的任务上限 | `python -I -B -X utf8 scripts/workspace_compute_limits_compare.py --roundtrip --json` | [8 轮刷新和两次已有站点的目录往返](docs/WORKSPACE-COMPUTE-LIMITS.md) |
+| 刷新已保存的任务上限 | `python -I -B -X utf8 scripts/workspace_compute_limits_compare.py --roundtrip --json` | [9 轮刷新和两次已有站点的目录往返](docs/WORKSPACE-COMPUTE-LIMITS.md) |
 | 检查附件和提示归属 | `python -I -B -X utf8 scripts/wechat_answer_compare.py` | [8 组原版答复对照](docs/WECHAT-ANSWER.md) |
 | 复核旧答复 | `python -I -B -X utf8 scripts/assistant_review.py` | [八对中断记录](docs/ASSISTANT-REVIEW.md)，核对重启与逐段确认 |
 | 检查中断与重启 | `python -I -B -X utf8 scripts/pc_transfer_scale.py --via-vm` | 合成文件通过共享目录和 VM 文件协议，测试 4 次中断与最终摘要 |
@@ -70,7 +71,7 @@ flowchart LR
 | 核对服务器明文 | `python -I -B -X utf8 scripts/verify_original_deployment.py --syntax` | 验证 129 个文件的清单及 84 份 Python 语法 |
 | 检查断网 Linux 客机 | `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --jobs 2` | [12 组验收与结果判读](docs/OFFLINE-LAB.md)。需自备运行时并替换示例路径 |
 
-[83 组场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
+[全部场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
 
 ## 如何看待覆盖范围
 

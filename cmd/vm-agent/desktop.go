@@ -225,6 +225,22 @@ func (d *desktop) reply(m proto.Msg, kind string, body any) error {
 	}
 	return d.session.Send(res)
 }
+
+// A direct replay combines VM jobs, fixed jobs and recorded rows in that
+// order. Only the fixed queue supplies step and message.
+func (d *desktop) publishJobs(m proto.Msg, recorded []proto.ActiveJob) error {
+	vm, fixed := d.jobs.List(false), d.fixed.Summaries()
+	rows := make([]station.JobSummary, 0, len(vm)+len(fixed)+len(recorded))
+	for _, job := range vm {
+		rows = append(rows, station.JobSummary{ActiveJob: job})
+	}
+	rows = append(rows, fixed...)
+	for _, job := range recorded {
+		rows = append(rows, station.JobSummary{ActiveJob: job})
+	}
+	return d.reply(m, "reply", station.JobsReply{Jobs: rows})
+}
+
 func (d *desktop) reject(m proto.Msg, code, msg string) error {
 	return d.reply(m, "error", proto.ErrorBody{Code: code, Msg: msg})
 }

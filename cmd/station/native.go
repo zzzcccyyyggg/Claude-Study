@@ -244,7 +244,7 @@ func (n *nativeLink) forward(dst *proto.Session, m proto.Msg) error {
 
 // Consume status and replies in the order sent by the VM. In particular, a
 // successful vm.ensure cannot overtake the transition to running.
-func (n *nativeLink) pump(dst *proto.Session, publish func() error, jobs func() []proto.ActiveJob) error {
+func (n *nativeLink) pump(dst *proto.Session, publish func() error, jobs func() []station.JobSummary) error {
 	defer n.session.Close()
 readGuest:
 	for {
@@ -266,9 +266,8 @@ readGuest:
 				continue
 			}
 			if op == "jobs" && m.T == "reply" {
-				var r struct {
-					Jobs []proto.ActiveJob `json:"jobs"`
-				}
+				// Decode only the public list fields before merging the two queues.
+				var r station.JobsReply
 				if m.Decode(&r) != nil {
 					return errors.New("invalid job list")
 				}

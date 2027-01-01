@@ -236,16 +236,14 @@ func run() error {
 			return d.fileRequest(ctx, m, &workers)
 		case "vm.desktop.open":
 			return d.openPage(m)
+		case "jobs":
+			return d.publishJobs(m, cfg.Jobs)
 		case "exec", "sync.project", "toolchain":
 			if !d.ready() {
 				return d.reject(m, "vm_off", "虚拟机尚未就绪")
 			}
 		}
-		rows := cfg.Jobs
-		if m.T == "jobs" {
-			rows = append(d.fixed.List(false), rows...)
-		}
-		response, err := jobs.StationRequest(ctx, vmproto.Msg(m), rows)
+		response, err := jobs.StationRequest(ctx, vmproto.Msg(m), nil)
 		if err != nil {
 			return err
 		}

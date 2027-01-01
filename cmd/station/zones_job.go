@@ -62,7 +62,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 	if err != nil {
 		return nil, err
 	}
-	result := []proto.ActiveJob{}
+	visible := []station.JobSummary{}
 	if s := z.slots[slot.Slot]; s != nil && (owner == nil || owner.stationSlot == slot.Slot && owner.stationJobID != "") {
 		list, e := s.list(ctx)
 		if e != nil {
@@ -79,7 +79,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 			// outlive the compact history on a busy slot.
 			if t := z.findStationJob(item.ID); t != nil {
 				if (owner == nil || owner == t) && t.stationSlot == slot.Slot && t.job.task == item.Task && z.canInspect(t) {
-					result = append(result, item)
+					visible = append(visible, item)
 				}
 				continue
 			}
@@ -94,20 +94,28 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 					continue
 				}
 				if z.permitted(&zoneTurn{work: z.work, peer: v.peer, member: v.member}) {
-					result = append(result, item)
+					visible = append(visible, item)
 				}
 				break
 			}
 		}
 	}
 	if owner != nil {
-		result = append(result, z.pcToolJobs(ctx, owner, slot.Slot)...)
+		for _, item := range z.pcToolJobs(ctx, owner, slot.Slot) {
+			visible = append(visible, station.JobSummary{ActiveJob: item})
+		}
+	}
+	// Preserve the three-field structured view after filtering. Neither
+	// archived output bodies nor another turn's details belong in this list.
+	result := make([]proto.ActiveJob, len(visible))
+	for i, item := range visible {
+		result[i] = item.ActiveJob
 	}
 	out := row{"action": "jobs", "work": z.work, "slot": slot.Slot, "jobs": result}
 	// Only render the authenticated turn's filtered list. The workspace
 	// observation above remains a structured view, not a terminal command.
 	if owner != nil {
-		text, ok := pcActiveLines(result)
+		text, ok := pcSummaryLines(visible)
 		if !ok {
 			return nil, errNoTurn
 		}
@@ -116,18 +124,30 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 	return out, nil
 }
 
+// Older cancellation records only carried the three active-job fields.
 func pcActiveLines(jobs []proto.ActiveJob) (string, bool) {
+	rows := make([]station.JobSummary, len(jobs))
+	for i, j := range jobs {
+		rows[i].ActiveJob = j
+	}
+	return pcSummaryLines(rows)
+}
+
+func pcSummaryLines(jobs []station.JobSummary) (string, bool) {
 	if len(jobs) == 0 {
 		return "还没有任务", true
 	}
 	lines := make([]string, 0, len(jobs))
 	for _, j := range jobs {
-		label := pcExecState(j.State)
-		if !slotJobID.MatchString(j.ID) || label == "" {
+		if !slotJobID.MatchString(j.ID) || j.Task == "" {
 			return "", false
 		}
-		task := []rune(j.Task)
-		lines = append(lines, j.ID+"  "+pcVisible(string(task[:min(80, len(task))]))+"  "+label)
+		p := visibleTaskProgress(j.State, j.Step, j.Message)
+		line, ok := p.line(labTask{ID: j.ID, Task: visibleJobField(j.Task, 80)})
+		if !ok {
+			return "", false
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n"), true
 }
@@ -181,7 +201,7 @@ func (z *zoneSession) selectStation(ctx context.Context, n int) error {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
-					if e == nil && slices.ContainsFunc(jobs, func(v proto.ActiveJob) bool { return slotJobPending(v.State) }) {
+					if e == nil && slices.ContainsFunc(jobs, func(v station.JobSummary) bool { return slotJobPending(v.State) }) {
 						return workspace.ErrState
 					}
 				}

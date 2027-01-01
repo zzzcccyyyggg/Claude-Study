@@ -168,7 +168,7 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 
 // list includes finished history in the same newest-first order as the
 // station. A lost local check is never recreated from a list observation.
-func (s *localSlot) list(ctx context.Context) ([]proto.ActiveJob, error) {
+func (s *localSlot) list(ctx context.Context) ([]station.JobSummary, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
@@ -176,9 +176,7 @@ func (s *localSlot) list(ctx context.Context) ([]proto.ActiveJob, error) {
 		v, e := s.remote(stationCall{Op: "list"}, nil)
 		return v.Jobs, e
 	}
-	var reply struct {
-		Jobs []proto.ActiveJob `json:"jobs"`
-	}
+	var reply station.JobsReply
 	if e := s.call(&labTask{}, "jobs", struct{}{}, &reply); e != nil {
 		return nil, e
 	}

@@ -238,7 +238,9 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		r.out["alignment"] = frame["alignment"]
 		items := frame["items"].([]row)
 		r.items = append(r.items, items...)
-		handled := len(items) > 0
+		// A private realignment warning is not a handled bubble. After
+		// an idle visit return to the previous chat, as on an empty read.
+		handled := len(items) > 0 && (z.legacyV40 || s.frame.group || frame["alignment"] != "lost")
 		if !z.legacyMessages && handled && items[len(items)-1]["action"] == "retry" {
 			// A corrected copy changes neither the PNG nor its OCR lines.
 			// Read the uncommitted suffix again on the next stable tick.

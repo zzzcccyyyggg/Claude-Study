@@ -48,7 +48,7 @@ func (b *Bridge) groupNamed(s string) *route {
 	return nil
 }
 
-func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, auto bool) Result {
+func (b *Bridge) groupMessage(arrived, readAt time.Time, p *route, r Result, body string, auto bool) Result {
 	body, ok := withoutMention(body, p.self, b.legacyMessages)
 	if !ok {
 		return r.drop("no-at")
@@ -62,13 +62,17 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 		limiter = &rate{}
 		p.limits[who] = limiter
 	}
+	// The archived GroupLimit samples its clock in allow, and again
+	// inside tell only if this message was rejected.
+	now := b.screenTime(arrived, readAt)
 	limiter.times = slices.DeleteFunc(limiter.times, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
 	if len(limiter.times) >= 3 {
 		r = r.drop("rate")
-		if now.Before(limiter.toldUntil) {
+		tellAt := b.screenTime(now, readAt)
+		if tellAt.Before(limiter.toldUntil) {
 			return r
 		}
-		limiter.toldUntil = now.Add(time.Minute)
+		limiter.toldUntil = tellAt.Add(time.Minute)
 		if b.legacyMessages {
 			return r.reply(p.name, who+"，请等一分钟再发。")
 		}
@@ -86,7 +90,7 @@ func (b *Bridge) groupMessage(now time.Time, p *route, r Result, body string, au
 		if b.admin == nil || b.holdPrivate {
 			return r.drop("group-ocr-no-admin")
 		}
-		return b.confirmLater(now, b.admin, p, r, body)
+		return b.confirmLater(b.screenTime(now, readAt), b.admin, p, r, body)
 	}
 	r.Action, r.Body = "forward", forAgent(p.engine(r.Agent), body)
 	return r

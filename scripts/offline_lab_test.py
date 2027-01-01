@@ -60,6 +60,29 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lab.read_result("pc-tests", json.dumps(row))
 
+    def test_transfer_reopened_usage(self):
+        measured = dict(launches=3, calls=14, bytes=[1048577, 1048577, 1048576, 1048576, 0],
+                        used_mb=[2, 2, 1, 1, 0], workspace_mb=[2, 2, 1, 1, 0], absent=6,
+                        jobs=dict(go_calls=6, archived_calls=2, rows=[2, 3]))
+        row = guest(no_nic=True, reference_match=True, go=dict(calls=10, vm_calls=4, cross_calls=3),
+                    workspace_sources={"compute.py": H, "computeproto.py": H},
+                    reference_sha256=H, binaries_sha256={p: H for p in lab.STACK})
+
+        def read(value):
+            return lab.read_result("transfer", json.dumps(row | dict(reopened=value)))
+        self.assertEqual(read(measured)["measurements"]["reopened"], measured)
+        for wrong in (None, {}, measured | dict(calls=13), measured | dict(launches=2),
+                      measured | dict(used_mb=[2, 0, 0, 0, 0]), measured | dict(bytes=[1048577]),
+                      measured | dict(workspace_mb=[2, 0, 1, 1, 0]), measured | dict(absent=5),
+                      measured | dict(jobs=None), measured | dict(jobs=measured["jobs"] | dict(rows=[2, 2])),
+                      measured | dict(used_mb=[2, 2, 1, 1, False])):
+            with self.assertRaises(ValueError):
+                read(wrong)
+        for sources in (None, {"compute.py": H}, {"compute.py": H, "computeproto.py": "bad"}):
+            row["workspace_sources"] = sources
+            with self.assertRaises(ValueError):
+                read(measured)
+
     def test_missing_status_or_wrong_binary(self):
         row = guest(no_nic=True, reference_match=True, steps=[1], statuses=[1, 1], progress=[0, 2], large_bytes=25,
                     reference_sha256=H, data_chunks=1, frames={"xfer.blob": 1},

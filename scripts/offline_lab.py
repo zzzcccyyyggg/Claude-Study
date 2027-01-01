@@ -159,7 +159,25 @@ def metrics(name, row):
                     refresh=limits["counts"], test_sha256=digest(row["workspace_test_sha256"]))
     if name == "transfer":
         result = row["go"]
-        return dict(shared=count(result["calls"]), vm=count(result["vm_calls"]),
+        report = row.get("reopened")
+        require(isinstance(report, dict), "missing directory lifecycle")
+        reopened = dict(report)
+        jobs = reopened.pop("jobs", None)
+        require(jobs == {"go_calls": 6, "archived_calls": 2, "rows": [2, 3]} and
+                all(type(v) is int for v in (jobs["go_calls"], jobs["archived_calls"], *jobs["rows"])),
+                "incomplete job comparison")
+        used = [2, 2, 1, 1, 0]
+        expected = {"launches": 3, "calls": 14, "bytes": [1048577, 1048577, 1048576, 1048576, 0],
+                    "used_mb": used, "workspace_mb": used, "absent": 6}
+        require(reopened == expected and
+                all(type(number) is int for value in reopened.values()
+                    for number in (value if isinstance(value, list) else [value])),
+                "missing restart, incorrect disk usage or inconsistent workspace status")
+        sources = row.get("workspace_sources")
+        require(isinstance(sources, dict) and set(sources) == {"compute.py", "computeproto.py"},
+                "incomplete workspace source evidence")
+        return dict(shared=count(result["calls"]), vm=count(result["vm_calls"]), reopened=report,
+                    workspace_sources={k: digest(v) for k, v in sources.items()},
                     cross=count(result["cross_calls"]), reference_sha256=digest(row["reference_sha256"]))
     if name == "sync":
         n = count(len(row["steps"]))

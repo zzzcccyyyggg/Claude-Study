@@ -24,24 +24,22 @@ MARK = "PC_TRANSFER_QEMU_SMOKE "
 PROGRAMS = ("pc", "compute-gate", "station", "vm-agent")
 
 
-def reference_files() -> dict[str, bytes]:
-    # Extract unmodified definitions. Do not include main, socket discovery,
-    # station selection, task execution, installers or their network imports.
-    raw = SOURCE.read_bytes()
-    if SOURCE.is_symlink() or hashlib.sha256(raw).hexdigest() != DIGEST:
-        raise ValueError("unexpected archived pc source")
-    wanted = set("""
-        ProtoError Offline Failed safe encode _read_exact read_msg request ask norm show human_size
-        parse fail_usage run_file file_sha256 n_chunks chunk_len from_ranges to_ranges Progress
-        open_stream stream_error read_reply run_streams many cmd_put put_single zlib_chunk unzlib_chunk
-        precheck_room put_one upload_chunks walk_local Tally put_tree cmd_get get_single GetBudget
-        get_one name_ok walk_remote get_tree MAX_FRAME TIMEOUT FILE_TIMEOUT NO_COMPUTE NOT_ONLINE
-        _UNSAFE INLINE_MAX CHUNK_MAX GET_MAX STREAM_IDLE PROGRESS_EVERY PART ZLIB_SAMPLE
-        PRECHECK_MIN MAX_TREE _BAD_NAME cmd_vm_file vm_guest_path valid_sync_text native_request
-        native_check native_status tier_line windows_file_ok rel_ok
-    """.split())
+WORKSPACE = ROOT / "recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl"
+WS_STATUS = {
+    "compute.py": "64a56d81ca42b173f0b072c7fbb41d94e7ea488abe61ab35b141bcefe08597db",
+    "computeproto.py": "55e14ba35a508805dc68467c9f4e3c90d431ca3acd91e9b85e1d643f607854b5",
+}
+
+
+def definitions(source: Path, digest: str, wanted: set[str], imports: bytes) -> bytes:
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("unexpected archived source")
+    raw = source.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("changed archived source")
+    wanted = wanted.copy()
     lines = raw.splitlines(keepends=True)
-    parts = [b"import base64, hashlib, json, os, re, secrets, shutil, socket, stat, struct, sys, threading, time, zlib\n"]
+    parts = [imports]
     for node in ast.parse(raw).body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
             name = node.name
@@ -56,7 +54,31 @@ def reference_files() -> dict[str, bytes]:
             parts.append(b"".join(lines[node.lineno - 1:node.end_lineno]))
     if wanted:
         raise ValueError(f"missing archived definitions: {sorted(wanted)}")
-    return {"reference.py": b"\n".join(parts),
+    return b"\n".join(parts)
+
+
+def reference_files() -> dict[str, bytes]:
+    # Only these pinned functions run, in the disposable no-NIC guest.
+    # Host account lookup, credential files and service setup are excluded.
+    wanted = set("""
+        ProtoError Offline Failed safe encode _read_exact read_msg request ask norm show human_size
+        JOB_STATES job_line cmd_jobs
+        parse fail_usage run_file file_sha256 n_chunks chunk_len from_ranges to_ranges Progress
+        open_stream stream_error read_reply run_streams many cmd_put put_single zlib_chunk unzlib_chunk
+        precheck_room put_one upload_chunks walk_local Tally put_tree cmd_get get_single GetBudget
+        get_one name_ok walk_remote get_tree MAX_FRAME TIMEOUT FILE_TIMEOUT NO_COMPUTE NOT_ONLINE
+        _UNSAFE INLINE_MAX CHUNK_MAX GET_MAX STREAM_IDLE PROGRESS_EVERY PART ZLIB_SAMPLE
+        PRECHECK_MIN MAX_TREE _BAD_NAME cmd_vm_file vm_guest_path valid_sync_text native_request
+        native_check native_status tier_line windows_file_ok rel_ok
+    """.split())
+    cli = definitions(SOURCE, DIGEST, wanted,
+                      b"import base64, hashlib, json, os, re, secrets, shutil, socket, stat, struct, sys, threading, time, zlib\n")
+    frames = definitions(WORKSPACE / "computeproto.py", WS_STATUS["computeproto.py"],
+                         set("MAX_FRAME ProtoError encode _read_exact read_msg request".split()),
+                         b"import json, socket, struct\n")
+    status = definitions(WORKSPACE / "compute.py", WS_STATUS["compute.py"], {"_query_gate", "_gate_body"},
+                         b"import archived_frames as computeproto\n")
+    return {"reference.py": cli, "archived_frames.py": frames, "archived_status.py": status,
             "four_process_smoke.py": (ROOT / "scripts/four_process_smoke.py").read_bytes()}
 
 
@@ -111,7 +133,8 @@ def restrict(event, args):
 sys.addaudithook(restrict)
 sys.path.insert(0, str(LAB))
 import four_process_smoke as wiring
-import reference
+import reference, archived_status
+from types import SimpleNamespace
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -480,6 +503,121 @@ def exercise(root, client, endpoint, tap):
                 sparse_budget_refused=True, sparse_get_max=[r["max"] for r in rows],
                 frames=dict(Counter(r["op"] for r in tap.rows[:direct_end])), client_uids=sorted(tap.peers))
 
+def compare_live_jobs(gate, home, env):
+    # Both pc clients query the same completed jobs, once after a successful
+    # self-check and once after a deliberately missing synthetic ZIP input.
+    reference.SOCKET = str(gate)
+    expected = [dict(wiring.VM_JOBS[0])]
+    lines = [reference.job_line(expected[0])]
+    observed = []
+    def command(*args, code=0):
+        p = subprocess.run([str(BIN["pc"]), *args], cwd=home, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=35)
+        check(p.returncode == code, ("job client", args[0], p.returncode, p.stderr[-160:]))
+        return p.stdout.decode("utf-8")
+    for task, args, failed, message in (
+            ("自检", [], False, "离线任务目录读写校验通过"),
+            ("ZIP打包", ["素材/不存在.txt"], True, "找不到输入文件")):
+        result = json.loads(command("--json", "run", task, *args, code=int(failed)))
+        check(result.get("state") == ("failed" if failed else "done") and result.get("task") == task and
+              result.get("message") == message and result.get("id") not in {r["id"] for r in expected},
+              ("unexpected completed task", task, result.get("state"), result.get("message")))
+        expected.insert(1, {k: result[k] for k in ("id", "task", "state")})
+        lines.insert(1, reference.job_line(result))
+        actual = command("jobs")
+        compact = json.loads(command("jobs", "--json"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = reference.cmd_jobs([])
+        check(rc == 0 and not err.getvalue() and actual == out.getvalue() == "\n".join(lines)+"\n",
+              "job card text differs between clients")
+        check(compact == expected, "detailed task fields leaked into compact list")
+        observed.append(len(compact))
+    return dict(go_calls=6, archived_calls=2, rows=observed)
+
+def reopened_usage():
+    # Keep only the file area between three independent launches. Each
+    # launch uses a new Unix socket, audit file and pair of peer processes.
+    with TemporaryDirectory(dir=ROOT) as tmp:
+        root = Path(tmp)
+        local = root / "local"
+        local.mkdir()
+        content = {"one.bin": b"A" * (1 << 20), "extra.bin": b"B"}
+        for name, data in content.items():
+            (local / name).write_bytes(data)
+        samples, counts, calls = [], [], 0
+        archived_mb, absent = [], 0
+        ctx = SimpleNamespace(files=SimpleNamespace(exists=os.path.exists))
+        previous, tasks = None, None
+        for index in range(3):
+            stage = root / str(index)
+            stage.mkdir()
+            station_home = stage / "station-home"
+            if previous is not None:
+                previous.rename(station_home)
+            previous = station_home
+            gate = stage / "gate.sock"
+            endpoints.clear()
+            endpoints.add(str(gate))
+            # Only replace socket discovery. Both archived functions and
+            # the frame reader see the same real socket as the Go CLI.
+            def paths(ws, slot):
+                check((ws, slot) == ("ws01", 1), "unexpected workspace route")
+                return {"sock": str(gate)}
+            archived_status.paths = paths
+            check(not gate.exists() and archived_status._gate_body(ctx, "ws01") is None, "unexpected pre-start status")
+            absent += 1
+            env = dict(os.environ, HOME=str(local), PC_SOCKET=str(gate))
+            with wiring.running_stack(stage, BIN, gate, cwd=stage) as (vm, station, gateway, cleanup):
+                check(all(process_uid(p.pid) == uid for p in (vm,station,gateway)), "unexpected owner")
+                vm_marker(gate)
+                def cli(*args):
+                    nonlocal calls
+                    calls += 1
+                    p = subprocess.run([str(BIN["pc"]), "--json", *args], cwd=local, env=env,
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=40)
+                    check(not p.returncode, ("reopen", index, args[0], p.returncode, p.stderr[-160:]))
+                    return json.loads(p.stdout)
+
+                def observe_space():
+                    area = station_home / ".pc/offline-station/素材"
+                    check({p.name: file_digest(p) for p in area.iterdir()} ==
+                          {name: digest(data) for name, data in content.items()}, "changed published files")
+                    du, status = cli("du", "素材"), cli("status")
+                    size, mb = du["bytes"], status.get("used_mb", 0)
+                    check(du["path"] == "素材" and du["files"] == len(content)
+                          and not du.get("truncated") and size == sum(map(len, content.values())), ("du",du))
+                    check(status["online"] and status["limit_mb"] == 4096 and mb == (size + (1<<20)-1) >> 20,
+                          ("reopened usage", index, size, mb, status.get("limit_mb")))
+                    body = archived_status._gate_body(ctx, "ws01")
+                    fields = ("online", "version", "vm_state", "effective", "workload", "queue", "limit_mb", "used_mb")
+                    check(isinstance(body, dict) and body.get("online") is True and
+                          body.get("version") == "offline-station" and body.get("vm_state") == "running" and
+                          all(body.get(k) == status.get(k) for k in fields), "workspace and pc status differ")
+                    samples.append(size)
+                    counts.append(mb)
+                    archived_mb.append(body.get("used_mb", 0))
+
+                if index == 0:
+                    for name, data in content.items():
+                        reply = cli("put", str(local/name), "素材/"+name)
+                        check(reply["size"] == len(data) and reply["sha256"] == digest(data), "wrong put receipt")
+                observe_space()
+                if index == 0:
+                    tasks = compare_live_jobs(gate, local, env)
+                if index:
+                    name = "extra.bin" if index == 1 else "one.bin"
+                    check(cli("rm", "素材/"+name)["removed"] == 1, "unexpected removal count")
+                    del content[name]
+                    observe_space()
+            check(not gate.exists() and archived_status._gate_body(ctx, "ws01") is None, "stale status after exit")
+            absent += 1
+        check(absent == 6 and archived_mb == counts, "incomplete workspace relay check")
+        check(calls == 14 and samples == [1048577,1048577,1048576,1048576,0]
+              and counts == [2,2,1,1,0], "incomplete disk observations")
+        return dict(launches=3, calls=calls, bytes=samples, used_mb=counts,
+                    workspace_mb=archived_mb, absent=absent, jobs=tasks)
+
 def run(client):
     with TemporaryDirectory(dir=ROOT) as tmp:
         root = Path(tmp)
@@ -509,7 +647,7 @@ for key in compare:
             check(a==b, ("client mismatch",key,i,a,b))
     check(left==right, ("client mismatch",key,left,right))
 print("PC_TRANSFER_QEMU_SMOKE "+json.dumps(dict(uid=uid,no_nic=True,go=go,archived=archived,
-      reference_match=True),ensure_ascii=False,separators=(",",":")),flush=True)
+      reopened=reopened_usage(),reference_match=True),ensure_ascii=False,separators=(",",":")),flush=True)
 '''.encode()
 
 
@@ -524,6 +662,7 @@ def main() -> int:
         return 1 if args.runtime else 0
     result = run_guest(runtime, args.go, PROGRAMS, GUEST, MARK, files=reference_files(), timeout=540)
     result["reference_sha256"] = DIGEST
+    result["workspace_sources"] = WS_STATUS
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["uid"] == 1000 and result["no_nic"] and result["reference_match"] else 1
 

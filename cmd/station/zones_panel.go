@@ -31,7 +31,15 @@ type panelEvidence struct {
 
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
 	z.connectionMessage(&r)
-	if r.Action != "drop" {
+	if r.Reason == "lost-alignment" && !z.legacyV40 {
+		// Bridge.process committed the whole private frame, but never
+		// entered the incoming-message handler for this warning.
+		z.noteProblem(r.Reason)
+	} else if r.Action != "drop" {
+		if r.Reason == "lost-alignment" {
+			// Replay the original output, outbox and last-in timestamp.
+			r.Reply = "会话记录未能对齐，缺少回复时请重新发送。"
+		}
 		z.dispatch.lastIn = z.now
 	}
 	prior := []row{}

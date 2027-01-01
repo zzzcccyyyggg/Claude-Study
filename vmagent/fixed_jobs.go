@@ -67,10 +67,24 @@ func (j *FixedJobs) cancelLocked(v *taskRow) {
 	}
 	j.notify()
 }
+
 func (j *FixedJobs) List(active bool) []proto.ActiveJob {
+	rows := []proto.ActiveJob{}
+	j.visitVisible(active, func(row station.JobSummary) { rows = append(rows, row.ActiveJob) })
+	return rows
+}
+
+// Summaries preserves the original jobs display fields, newest first.
+// Keep the same visibility checks as List and omit the entire TaskResult.
+func (j *FixedJobs) Summaries() []station.JobSummary {
+	rows := []station.JobSummary{}
+	j.visitVisible(false, func(row station.JobSummary) { rows = append(rows, row) })
+	return rows
+}
+
+func (j *FixedJobs) visitVisible(active bool, add func(station.JobSummary)) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	rows := []proto.ActiveJob{}
 	for i := len(j.rows) - 1; i >= 0; i-- {
 		if !j.allowedLocked(j.rows[i].batch != nil) {
 			continue
@@ -79,10 +93,14 @@ func (j *FixedJobs) List(active bool) []proto.ActiveJob {
 		if active && a.State != "running" && a.State != "cancelling" {
 			continue
 		}
-		rows = append(rows, proto.ActiveJob{ID: a.ID, Task: a.Task, State: a.State})
+		add(station.JobSummary{
+			ActiveJob: proto.ActiveJob{ID: a.ID, Task: a.Task, State: a.State},
+			Step:      a.Step,
+			Message:   a.Message,
+		})
 	}
-	return rows
 }
+
 func (j *FixedJobs) scheduleLocked() {
 	if j.closed {
 		return

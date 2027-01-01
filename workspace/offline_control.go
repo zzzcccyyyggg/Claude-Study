@@ -40,7 +40,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, err
 	}
 	readCompute := cmd.Name == "compute" && cmd.Option == "status"
-	readOnly := readCompute || cmd.Name == "status" || cmd.Name == "wxbridge-status" || cmd.Name == "files-list"
+	readOnly := readCompute || oneOfCommandWords(cmd.Name, "status", "wxbridge-status", "files-list", "host-status")
 	recordComponent := cmd.Name == "set-component" && cmd.Option == "on" &&
 		oneOfCommandWords(cmd.Component, "desktop", "rdp", "files")
 	var limit int
@@ -86,13 +86,16 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	}
 	m, err := LoadNativeState(state.data)
 	if err != nil {
+		if (cmd.Name == "files-list" || cmd.Name == "host-status") && offlineMutable(root) {
+			return offlineRetiredSummary(root, state.data, cmd.Name)
+		}
 		return nil, offlineStateFailure()
 	}
 	if cmd.Name == "files-list" {
 		return offlineFilesList(m.List()), nil
 	}
 	var rec Record
-	if cmd.Name != "fw-compat" {
+	if cmd.Name != "fw-compat" && cmd.Name != "host-status" {
 		var ok bool
 		rec, ok = m.Get(cmd.ID)
 		if !ok || rec.State == "destroyed" && (cmd.Name == "wxbridge-status" || cmd.Name == "wxbridge-mode") {
@@ -152,12 +155,14 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		}
 		return map[string]string{"id": cmd.ID, "mode": cmd.Option}, nil
 	}
-	limits, err := offlineOptional(root, "etc/workspace-mgr", "limits.conf", ManagedReadLimit)
-	if err != nil || !utf8.Valid(limits) {
-		return nil, &SetupError{3, "整机准备", "无法读取功能配置"}
+	ctl.limits, err = offlineLimits(root)
+	if err != nil {
+		return nil, err
 	}
-	ctl.limits = string(limits)
 	features := ParseHostFeatures(ctl.limits)
+	if cmd.Name == "host-status" {
+		return ctl.hostStatus(features)
+	}
 	comm := Features{features.Comm.Comm, features.Comm.Private, features.Comm.Group}
 	if cmd.Name == "fw-compat" {
 		ctl.now = clock().UTC()
@@ -201,6 +206,14 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		}
 		return result, nil
 	}
+}
+
+func offlineLimits(root *os.Root) (string, error) {
+	limits, err := offlineOptional(root, "etc/workspace-mgr", "limits.conf", ManagedReadLimit)
+	if err != nil || !utf8.Valid(limits) {
+		return "", &SetupError{3, "整机准备", "无法读取功能配置"}
+	}
+	return string(limits), nil
 }
 
 // The CLI accepts a single bounded document. Do not hold a lock indefinitely

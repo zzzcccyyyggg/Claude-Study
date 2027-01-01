@@ -57,8 +57,8 @@ func (p *route) targetList() string {
 	return "目标：" + strings.Join(p.targets, "、") + "；当前是 " + p.current
 }
 
-func (b *Bridge) privateMessage(now, captionAt time.Time, p *route, r Result, body string, auto bool) Result {
-	if p.pending != nil && !now.Before(p.pending.until) {
+func (b *Bridge) privateMessage(now, captionAt, pendingAt time.Time, p *route, r Result, body string, auto bool) Result {
+	if p.pending != nil && !pendingAt.Before(p.pending.until) {
 		p.pending = nil
 	}
 	if b.legacyMessages {
@@ -107,7 +107,7 @@ func (b *Bridge) privateMessage(now, captionAt time.Time, p *route, r Result, bo
 			r = b.result(p, q.Target, "forward")
 		}
 		if !auto {
-			return b.confirmLater(now, p, p, r, q.Text)
+			return b.confirmLater(pendingAt, p, p, r, q.Text)
 		}
 		p.current = r.Agent
 		// Only ordinary captions share the first visible time. Commands,

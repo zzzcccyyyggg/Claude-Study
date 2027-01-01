@@ -152,6 +152,49 @@ func TestSeenGuardStopsBeforeFailureOrAfterRecoveryMark(t *testing.T) {
 	}
 }
 
+func TestSeenPrivateLostAlignment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		rows   []Event
+		manual bool
+		warn   bool
+	}{
+		{"clipped", []Event{direct("露出的半句"), {Side: "R", Text: "第二段答复"}}, false, false},
+		{"outgoing", []Event{{Side: "R", Text: "第一段答复"}, {Side: "R", Text: "第二段答复"}}, false, false},
+		{"old", []Event{{Side: "R", Text: "右侧"}, direct("已读 内容Ａ")}, false, false},
+		{"manual", []Event{direct("顶部"), direct("未见提问")}, true, false},
+		{"multiple", []Event{direct("顶部"), direct("未见提问"), direct("还有一句")}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := testBridge(t)
+			b.ObserveSelected(epoch, "主控", []Event{direct("已读内容a"), direct("旧屏末尾")}, false)
+			if tc.manual && !b.SetMode("manual", 1) {
+				t.Fatal("manual mode failed")
+			}
+			guard := func(int) error {
+				t.Fatal("processed a bubble from a lost private screen")
+				return nil
+			}
+			how, got, stopped, err := b.ObserveGuarded(epoch, "主控", tc.rows, false, guard, -1)
+			if err != nil || stopped || how != "lost" || !tc.warn && len(got) != 0 {
+				t.Fatal(how, got, err)
+			}
+			if tc.warn && (len(got) != 1 || got[0].Reason != "lost-alignment" || got[0].ReplyTo != "主控" ||
+				got[0].Reply != "画面对不上，可能漏了消息；没收到「已送达」的请重发") {
+				t.Fatal(got)
+			}
+			saved, ok := b.ExportSeen("主控", false)
+			next := testBridge(t)
+			if !ok || !next.LoadSeen("主控", false, saved) {
+				t.Fatal("missing private baseline")
+			}
+			if how, items, _, err := next.ObserveGuarded(epoch, "主控", tc.rows, false, guard, -1); err != nil || how != "overlap" || len(items) != 0 {
+				t.Fatal("lost private frame repeated after reload", how, items, err)
+			}
+		})
+	}
+}
+
 func TestSeenLostGroupCommitsFullFrame(t *testing.T) {
 	const title = "项目组（3）"
 	for _, mode := range []string{"failure", "recovered", "legacy"} {

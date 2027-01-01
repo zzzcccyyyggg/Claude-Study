@@ -7,6 +7,31 @@ import (
 
 type bubble struct{ side, text string }
 
+// SetLegacyScreenClock preserves the arrival-based confirmation and group
+// limit decisions in v40 and earlier records. Stored times do not change.
+func (b *Bridge) SetLegacyScreenClock(legacy bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.legacyScreenClock = legacy
+}
+
+// Direct events already supply their decision time. On a stable screen,
+// include any earlier download or copy time without introducing a delay.
+func (b *Bridge) screenTime(at, readAt time.Time) time.Time {
+	if readAt.IsZero() {
+		return at
+	}
+	if readAt.After(at) {
+		at = readAt
+	}
+	if b.intake != nil {
+		if sampled := b.intake.WaitForFile(0); sampled.After(at) {
+			return sampled
+		}
+	}
+	return at
+}
+
 // A screen is compared at many possible offsets. Compute each comparison
 // key only once per alignment. Retained history still holds the raw text,
 // so switching from a replay to new events cannot reuse a stale key.
@@ -196,7 +221,7 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			}
 			if !p.group() {
 				if i > 0 && b.mode == "auto" {
-					r := b.result(p, "", "reply").reply(p.name, "会话记录未能对齐，缺少回复时请重新发送。")
+					r := b.result(p, "", "reply").reply(p.name, "画面对不上，可能漏了消息；没收到「已送达」的请重发")
 					r.Reason = "lost-alignment"
 					out = append(out, r)
 					break
@@ -241,6 +266,9 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 			}
 		}
 		e.Title = title
+		if !b.legacyScreenClock {
+			e.readAt = now
+		}
 		arrived := now
 		if guard != nil && !guard.at.IsZero() && guard.at.Before(now) {
 			arrived = guard.at

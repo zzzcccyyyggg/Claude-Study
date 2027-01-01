@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 40
+const zoneRevision = 41
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -41,6 +41,8 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 41 reports a lost private screen without receiving a message
+	// and uses processing time for confirmation deadlines and group limits.
 	// Revision 40 preserves fixed-task observations and deferred progress text.
 	// Revision 36 restores native sending receipts on their saved offline pane.
 	// Revision 35 separates visual identity from copied text, handles a
@@ -256,6 +258,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV38 := h.SeedRevision >= 38
 	currentV39 := h.SeedRevision >= 39
 	currentV40 := h.SeedRevision >= 40
+	currentV41 := h.SeedRevision >= 41
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -297,6 +300,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV34 && rec.Revision < 34 || currentV35 && rec.Revision < 35 ||
 			currentV36 && rec.Revision < 36 || currentV37 && rec.Revision < 37 ||
 			currentV38 && rec.Revision < 38 || currentV39 && rec.Revision < 39 || currentV40 && rec.Revision < 40 ||
+			currentV41 && rec.Revision < 41 ||
 			rec.Revision < 35 && rec.Request.retriesMissingCopy() || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
@@ -367,6 +371,8 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.legacyV37 = !currentV38
 		currentV39 = rec.Revision >= 39
 		currentV40 = rec.Revision >= 40
+		currentV41 = rec.Revision >= 41
+		z.legacyV40 = !currentV41
 		z.legacyV38 = !currentV39
 		if currentV29 {
 			upgradeOrca()
@@ -521,6 +527,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyV36 = false
 	z.legacyV37 = false
 	z.legacyV38 = false
+	z.legacyV40 = false
 	z.legacyWorkflow = false
 	z.replaying = false
 	z.history = &h

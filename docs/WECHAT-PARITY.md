@@ -134,3 +134,11 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 第 84 组运行[群自检和两次迁移](WECHAT-GROUP-WAITING.md#第-84-组群任务)。主控提示和原群答复分开确认。用两份撤权副本核对旧消息不会改投。
 
 [第 85 组](WORKSPACE-FILES-DELIVERY.md)核对私聊、工作区配属及最终 ZIP。另在[写入期间中止测试进程](WECHAT-SESSION-INTERRUPT.md)，分别检查改名前的收件重试和确认已提交但答复尚未写出。
+
+[第 86 组](PC-JOBS-DETAILS.md#第-86-组查单)将同站两个任务的说明限定在原回合。[第 87 组](WECHAT-ALIGNMENT.md)对照失去对齐的私聊，验证提醒内容、最近问题和上次收件时间。
+
+[第 88 组](WECHAT-CONFIRMATION-CLOCK.md)独立核对首次出现和稳定读屏的时间。确认请求的生效和过期均以实际处理该请求的时间判定，附件合批仍使用原到达时间。
+
+[第 89 组](WECHAT-CONFIRMATION-CLOCK.md)用原函数对照群成员限流。消息首次露出与稳定读屏相差几秒时，按处理时刻决定能否接收。只有拒收时才单独判断是否提醒。
+
+[第 90 组](WECHAT-CONFIRMATION-CLOCK.md)复测私聊无法识别文字时的提醒，稳定读屏后检查是否已经满一分钟，同一画面不重复处理。

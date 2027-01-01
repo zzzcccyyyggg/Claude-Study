@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +29,8 @@ type FileArea struct {
 	quota int64
 }
 
+// OpenFileArea receives the budget left after any configured background
+// usage. Published files in this desktop are charged against that budget.
 func OpenFileArea(d *DiskProjects, remainingBytes int64) (*FileArea, error) {
 	parent, _, err := copyParent(d.root, DesktopDir+"/x", true)
 	if err != nil {
@@ -42,10 +46,53 @@ func OpenFileArea(d *DiskProjects, remainingBytes int64) (*FileArea, error) {
 			return nil, errors.New("无效的离线文件目录")
 		}
 	}
-	return &FileArea{store: d, desktop: parent, lane: make(chan struct{}, 1), quota: remainingBytes}, nil
+	used, err := publishedBytes(parent.FS())
+	if err != nil {
+		parent.Close()
+		return nil, err
+	}
+	return &FileArea{store: d, desktop: parent, lane: make(chan struct{}, 1), added: used, quota: remainingBytes}, nil
 }
 func (f *FileArea) Close() error      { return f.desktop.Close() }
 func (f *FileArea) AddedBytes() int64 { f.mu.Lock(); defer f.mu.Unlock(); return f.added }
+
+// Like du, charge each published regular name, including hard links. The
+// initial count must be complete even when a user-facing du would truncate.
+// WalkDir does not descend into symlinks. tree is the anchored desktop only.
+func publishedBytes(tree fs.FS) (int64, error) {
+	var total int64
+	err := fs.WalkDir(tree, ".", func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if station.InternalLeaf(d.Name()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		n := info.Size()
+		if n < 0 || n > math.MaxInt64-total {
+			return errors.New("算力站文件夹用量超出范围")
+		}
+		total += n
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
 
 // Anchor each component separately. Only plain directories in the private
 // area are accepted, including for the read-only backup exception.

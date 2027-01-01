@@ -63,7 +63,7 @@ type stationReply struct {
 	Region                     proto.WorkspaceRegion
 	Failed, Disconnected, Busy bool
 	ChecksumFailed             bool
-	Jobs                       []proto.ActiveJob
+	Jobs                       []station.JobSummary
 	Job                        labTask
 	Folder                     *pcFolderReply
 	Put                        *pcPutReply

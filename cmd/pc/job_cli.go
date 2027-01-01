@@ -96,13 +96,7 @@ func jobLine(job proto.ActiveJob, step, message string) (string, error) {
 }
 
 func runJobs(c *client, jsonOut bool) error {
-	var out struct {
-		Jobs []struct {
-			proto.ActiveJob
-			Step    string `json:"step"`
-			Message string `json:"message"`
-		} `json:"jobs"`
-	}
+	var out station.JobsReply
 	if err := c.fixedCall("jobs", struct{}{}, &out); err != nil {
 		return err
 	}

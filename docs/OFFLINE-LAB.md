@@ -30,12 +30,12 @@ python -I -B -X utf8 scripts/offline_lab.py --runtime $runtime --only workspace 
 | `vm-cli` | [VM 文件、关机与桌面参数](PC-VM-FILE.md) |
 | `route` | [选站、登记和两项报错站号修正](PC-ROUTING.md) |
 | `tools` | [工具链命令和续读](PC-TOOLCHAIN.md) |
-| `workspace` | [工作区副本读写](ISOLATION-PARITY.md)、[固定任务上限](WORKSPACE-COMPUTE-LIMITS.md)、[文件通道清单](WORKSPACE-FILES-LIST.md)、导入导出和链接拒绝 |
-| `pc-tests` | [六个 Go 包](../scripts/pc_guest_tests.py)中选定的 Linux 测试，含原生套接字、文件行为、[任务回执](PC-TASK-OUTPUT.md)和[直连 VM 排队数](VM-AGENT-QUEUE.md) |
+| `workspace` | [工作区副本读写](ISOLATION-PARITY.md)、[固定任务上限](WORKSPACE-COMPUTE-LIMITS.md)、[文件通道清单](WORKSPACE-FILES-LIST.md)、[主机状态](WORKSPACE-HOST-STATUS.md)、[已拆除目标](WORKSPACE-RETIRED-SUMMARY.md)、导入导出和链接拒绝 |
+| `pc-tests` | [六个 Go 包](../scripts/pc_guest_tests.py)中选定的 Linux 测试，含原生套接字、文件行为、[任务回执](PC-TASK-OUTPUT.md)、[直连 VM 排队数](VM-AGENT-QUEUE.md)、[查单](PC-JOBS-DETAILS.md)和[重开用量](VM-FOLDER-RECOUNT.md) |
 | `vm-tests` | [VM 代理专项测试](../scripts/vm_guest_tests.py)，检查包管理、工具归档与链接保护 |
-| `station-tests` | [三区站端](../scripts/station_guest_tests.py)中选定的工作区导入、电脑端界面、微信附件、[存档写到一半失败](WECHAT-ARCHIVE-COLLISION.md)、[会话中止](WECHAT-SESSION-INTERRUPT.md)和[成果领取](PC-TASK-OUTPUT.md)测试 |
+| `station-tests` | [三区站端](../scripts/station_guest_tests.py)中选定的工作区导入、电脑端界面、微信附件、[存档写到一半失败](WECHAT-ARCHIVE-COLLISION.md)、[会话中止](WECHAT-SESSION-INTERRUPT.md)、[成果领取](PC-TASK-OUTPUT.md)、[私聊对齐](WECHAT-ALIGNMENT.md)、[确认与限流](WECHAT-CONFIRMATION-CLOCK.md)及[查单](PC-JOBS-DETAILS.md)测试 |
 | `sync` | [项目同步](PC-SYNC.md#两套客户端交替同步)的完整六步流程和跨客户端交替 |
-| `transfer` | [共享目录、VM 文件和两套客户端交换续传](PC-TRANSFER-LAB.md) |
+| `transfer` | [共享目录、VM 文件和两套客户端交换续传](PC-TRANSFER-LAB.md)，另测[三次独立启动](PC-TRANSFER-LAB.md#三次独立启动) |
 | `agent` | [单站五进程](PC-AGENT-LAB.md)，检查重连、任务回执与锁释放 |
 | `keep` | [三站常驻](PC-AGENT-KEEP.md)，检查晚加入、单站重启和多站登记 |
 

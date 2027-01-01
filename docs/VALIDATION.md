@@ -1,6 +1,6 @@
 # 验证记录与复测步骤
 
-[返回首页](../README.md) · [v0.1.69 复测结果](VALIDATION-0.1.69.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
+[返回首页](../README.md) · [v0.1.70 复测结果](VALIDATION-0.1.70.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
 
 ## 仓库内可复测
 
@@ -11,20 +11,20 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
-| `python scripts/three_zones.py --all` | [完整 85 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表六十四组流程 | 6565 | 353 |
+| `python scripts/three_zones.py --all` | [完整 90 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表六十九组流程 | 6834 | 392 |
 | `python scripts/four_process_smoke.py` | POSIX 临时目录中的 compute-gate、station、vm-agent 接线，若提供 `cmd/pc` 则再启动一个 PC 客户端子进程 | — | — |
 | [单站五进程](PC-AGENT-LAB.md)与[三站常驻](PC-AGENT-KEEP.md) | 需要已有的无网 QEMU 运行时，在客机内实测独立 UID、晚加入、重连与锁释放 | — | — |
 | [一条命令复测 12 组 Linux 实验](OFFLINE-LAB.md) | 在已有的无网 QEMU 运行时复测隔离区、微信、电脑端与五进程，检查同名程序构建摘要 | — | — |
 | `python scripts/pc_vm_compare.py` | [95 组文件、关机和桌面请求](PC-VM-FILE.md)，使用归档函数和合成回执 | — | — |
-| [本版完整复测](VALIDATION-0.1.69.md) | 通道清单和跨区取件、进程中止、固定任务回执、排队数与 12 组断网实验 |
-| [上版完整复测](VALIDATION-0.1.68.md) | 群任务迁移、资源配置、清单补发、断点恢复 |
+| [本版完整复测](VALIDATION-0.1.70.md) | 主机容量、微信对齐、分回合查单与 12 组断网实验 | — | — |
+| [上版完整复测](VALIDATION-0.1.69.md) | 通道清单和跨区取件、进程中止、固定任务回执及排队数 | — | — |
 | [源码与 VM 样本逐项对照](VALIDATION-2027-01-01.md) | 部署清单、微信与助手、pc、Windows 控制面、VM 配置文件和安装事务 | — | — |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 77 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 85 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 82 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 90 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 85 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 90 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -92,6 +92,11 @@
 | 83 | [assistant_hidden_output](WECHAT-ANSWER.md#第-83-组明细复核) | 43 | 4 |
 | 84 | [group_waiting_transfer](WECHAT-GROUP-WAITING.md#第-84-组群任务) | 65 | 9 |
 | 85 | [workspace_files_delivery](WORKSPACE-FILES-DELIVERY.md) | 72 | 5 |
+| 86 | [assistant_job_details](PC-JOBS-DETAILS.md#第-86-组查单) | 53 | 2 |
+| 87 | [wechat_alignment_compare](WECHAT-ALIGNMENT.md) | 57 | 8 |
+| 88 | [wechat_confirmation_clock](WECHAT-CONFIRMATION-CLOCK.md) | 84 | 16 |
+| 89 | [wechat_group_clock](WECHAT-CONFIRMATION-CLOCK.md) | 45 | 8 |
+| 90 | [wechat_notice_clock](WECHAT-CONFIRMATION-CLOCK.md) | 30 | 5 |
 
 ### 分别复测
 
@@ -543,7 +548,7 @@ Windows 下跳过了 `TestStoreSymlinks` 和 `TestBridgeTreeDirectoryLinks`，�
 
 四进程环境的外侧和内侧使用两条虚拟串口，Linux 客机不配置网卡。站端和 VM 分开持有各自的目录。文件样本为 537,865 字节，超过初始窗口。放入后从客机核对内容，反转字节再取回，接着测试重名和空文件。7 次开流中 5 次接受、2 次拒绝，拒绝后再次操作成功。两端均观测到非控制流的窗口更新。没有把文件正文写入流量统计。
 
-文件通道试验中，测试环境为客机进程指定合成 UID、GID 并设置目录权限。另用合成目录检查默认 ACL 的继承和移入文件的权限修复。本版另有[独立安装验收](HOST-INSTALL.md)。运行 `python scripts/host_install.py` 预览四份清单。在隔离 Linux 客机中，增加 `--install-in-guest` 可验证新目录内的账号文件、属主与 ACL、拒绝覆盖及篡改检测。此项不计入 85 组。尚未验证宿主机账号、服务全生命周期和持续权限维护。
+文件通道试验中，测试环境为客机进程指定合成 UID、GID 并设置目录权限。另用合成目录检查默认 ACL 的继承和移入文件的权限修复。本版另有[独立安装验收](HOST-INSTALL.md)。运行 `python scripts/host_install.py` 预览四份清单。在隔离 Linux 客机中，增加 `--install-in-guest` 可验证新目录内的账号文件、属主与 ACL、拒绝覆盖及篡改检测。此项不计入 90 组。尚未验证宿主机账号、服务全生命周期和持续权限维护。
 
 [网关套接字的分组和关闭](GATE-SOCKET.md)使用两个角色的独立主组。附加组实验单独核对挂载目录、站点文件和状态连接，不计入双区附件演练的交互数。
 

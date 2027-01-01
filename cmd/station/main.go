@@ -113,7 +113,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 				}
 				return publish()
 			}
-			if guest.pump(sess, notifyGuest, func() []proto.ActiveJob { return jobs.List(false) }) != nil {
+			if guest.pump(sess, notifyGuest, jobs.Summaries) != nil {
 				sess.Close()
 			}
 		}()
@@ -252,7 +252,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 				out, e = proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "busy", Msg: "文件请求过多"})
 			}
 		case "jobs":
-			out, e = proto.NewMsg("reply", m.ID, map[string]any{"jobs": jobs.List(false)})
+			out, e = proto.NewMsg("reply", m.ID, station.JobsReply{Jobs: jobs.Summaries()})
 		case "run", "script", "wait", "cancel":
 			out, e = jobs.Handle(ctx, m)
 		default:

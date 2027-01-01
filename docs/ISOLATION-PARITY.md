@@ -98,6 +98,8 @@ python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json
 
 执行 `python -I -B scripts/workspace_compute_status_compare.py --roundtrip --json` 复测。[对照脚本](../scripts/workspace_compute_status_compare.py)校验归档摘要后只提取配置常量和状态计算函数，向原版函数提供内存文件、合成登记记录和不可用的网关。六组对照覆盖空配置、一号站、超出上限、功能关闭、无效设置和等待配对。另用离线 `station` 导入 7 个合成文件，导出带索引的 21 个文件，查询后重新导入全部 21 个文件。脚本另复制一份目录，截断发布清单，确认拒绝查询且不自动修改文件，再还原原字节并重试。共执行 9 次只读查询。
 
+另用[留存的隔离区查询直接读取复原网关](COMPUTE-PROTO.md#原隔离区查询复原网关)。三次进程启动中对照五次在线回复和六次套接字不存在的情况。固定测试路径，不解析真实主机登记。
+
 ## 名单重名检查和导入后的归属
 
 [原版管理器](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/state.py)的 `check_contacts`、`check_groups` 与[微信桥](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py)的 `parse_contacts`、`parse_groups` 都用 Python `str.lower()` 检查重名。私聊名和群名共用一份名单，每个群各自检查成员。微信桥还会先去掉成员名开头多写的 `@` 或 `＠`。群名单有冲突时，原版微信桥会停用全部群，包括原有正常群。
@@ -171,3 +173,7 @@ v0.1.67 在无网 Linux 客机完成 80 次 `workspace-ctl`、15 次 `station` �
 v0.1.68 增加[混合配置 23 组](WORKSPACE-INSTALLED-PROFILE.md)和[未发布清单恢复](WORKSPACE-REPUBLISH.md)。工作区客机检查另含资源配置、初次预留端口和过期保护，详见[本版复测](VALIDATION-0.1.68.md)。
 
 v0.1.69 可从普通和带索引的副本[只读列出静态通道](WORKSPACE-FILES-LIST.md)。[第 85 组](WORKSPACE-FILES-DELIVERY.md)把这份结果作为演示脚本的数据源，验证两区的收件人和成果归属。
+
+v0.1.70 增加只读 [`host-status`](WORKSPACE-HOST-STATUS.md)，从已保存的目录核算容量、装机功能和端口组。缺少处理器或内存样本时不读取运行复原程序的电脑。
+
+[已拆除目标的汇总](WORKSPACE-RETIRED-SUMMARY.md)只适用于有明确关闭证据的历史记录。站端导入和单区管理仍须完整的有效关联。

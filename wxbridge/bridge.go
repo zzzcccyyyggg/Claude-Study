@@ -56,6 +56,9 @@ type Event struct {
 	// Set only by the panel reader. The visible fingerprint is retained
 	// for alignment but cannot corroborate text copied from this block.
 	pixelOnly bool
+	// The screen reader supplies the stable observation time. Neither
+	// this value nor the original arrival time comes from chat text.
+	readAt time.Time
 }
 
 // Only forward contains work for an agent. ReplyTo can differ from Peer
@@ -125,6 +128,7 @@ type Bridge struct {
 	legacyMediaRetry         bool
 	legacyMediaArrival       bool
 	legacyCopyEvidence       bool
+	legacyScreenClock        bool
 	legacyModel              bool
 	legacyMessages           bool
 	legacyConnection         bool
@@ -532,7 +536,9 @@ func (b *Bridge) processText(now, captionAt time.Time, p *route, e Event, r Resu
 		if b.legacyMessages {
 			return b.notice(now, r, "no-text", "没有读到文字，请重新发送。")
 		}
-		return b.notice(now, r, "no-text", "收到一条认不出内容的消息（表情、语音、名片之类），没有转给智能体。要转的话请发文字、图片或文件")
+		// Bridge.apply samples the clock after the private read, not when
+		// the screen starts moving. Older records leave readAt unset.
+		return b.notice(b.screenTime(now, e.readAt), r, "no-text", "收到一条认不出内容的消息（表情、语音、名片之类），没有转给智能体。要转的话请发文字、图片或文件")
 	}
 	cleaned := cleanMessage(text, b.inline && !p.group(), b.legacyMessages)
 	body := cleaned.Text
@@ -552,9 +558,14 @@ func (b *Bridge) processText(now, captionAt time.Time, p *route, e Event, r Resu
 		return r.drop("empty")
 	}
 	if p.group() {
-		return b.groupMessage(now, p, r, body, auto)
+		return b.groupMessage(now, e.readAt, p, r, body, auto)
 	}
-	return b.privateMessage(now, captionAt, p, r, body, auto)
+	// Do not move the first visible time of a caption, batch or request.
+	pendingAt := now
+	if p.pending != nil || !auto {
+		pendingAt = b.screenTime(now, e.readAt)
+	}
+	return b.privateMessage(now, captionAt, pendingAt, p, r, body, auto)
 }
 
 func (b *Bridge) notice(now time.Time, r Result, reason, text string) Result {

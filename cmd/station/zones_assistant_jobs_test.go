@@ -17,8 +17,18 @@ func expectAssistantJobs(f *collectionFlow, q zoneInput, slot int, ids ...string
 	if q.Op == "assistant-pc" {
 		fields += 2
 		var lines []string
-		for _, j := range jobs {
-			lines = append(lines, j.ID+"  "+j.Task+"  "+pcExecState(j.State))
+		rendered, _ := got["stdout"].(string)
+		observed := strings.Split(rendered, "\n")
+		for i, j := range jobs {
+			line := j.ID + "  " + j.Task + "  " + pcExecState(j.State)
+			switch {
+			case j.Task == "自检" && j.State == "done":
+				line += "  离线任务目录读写校验通过"
+			case (j.State == "running" || j.State == "cancelling") && i < len(observed) && strings.HasSuffix(observed[i], "  处理中"):
+				// A worker can be waiting for the file lane or already processing.
+				line += "  处理中"
+			}
+			lines = append(lines, line)
 		}
 		if len(lines) == 0 {
 			lines = []string{"还没有任务"}
@@ -185,12 +195,19 @@ func TestAssistantJobsAfterWorkspaceRestart(t *testing.T) {
 	id := supervisedStep(t, p, collectionMsg("restart"), "forward")["id"].(string)
 	sent := supervisedStep(t, p, assistCommand(id, ""), "assistant")
 	job := supervisedStep(t, p, pcObservation(sent, "run", "自检", "--bg"), "submitted")["job"].(string)
+	if len(p.stations) != 1 {
+		t.Fatal("missing station")
+	}
+	for _, owner := range p.stations {
+		awaitCancelState(t, owner.slot, job, "done")
+	}
 	read := func() {
 		t.Helper()
 		before := p.committed
 		out := supervisedStep(t, p, pcObservation(sent, "jobs"), "jobs")
 		items, ok := out["jobs"].([]any)
-		if !ok || len(items) != 1 || items[0].(map[string]any)["id"] != job || before != p.committed {
+		if !ok || len(items) != 1 || items[0].(map[string]any)["id"] != job || len(items[0].(map[string]any)) != 3 ||
+			out["stdout"] != job+"  自检  已完成  离线任务目录读写校验通过" || before != p.committed {
 			t.Fatal("lost live task or changed history", out)
 		}
 	}

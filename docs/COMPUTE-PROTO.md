@@ -59,4 +59,14 @@ fmt.Println(got.T, got.ID, used) // status 1 25
 
 另外 19 项单列验证了[消息结构](../proto/types_gen.go)与 Python 字典的区别。10 项涉及超范围或非整数编号，Go 仅接收 `uint64` 范围内的整数。8 项涉及显式零值、`null` 和额外字段，投影到 Go 消息后未知字段丢弃，零和 `null` 编号归入未指定。另 1 项验证写出时省略零编号。原始字典字段顺序、任意浮点数格式和非标准 JSON 值不在逐字节一致的承诺内。
 
-本次仅验证本地帧规则。原函数设置默认 5 秒或指定 3 秒超时的调用由替身记录，Go 调用方负责准备流及截止时间。没有连接真实 Unix 套接字、测量超时、访问微信或验证跨机传输。
+上述内存测试只验证帧规则。测试替身记录原函数设置的默认 5 秒或指定 3 秒等待时间。Go 调用方负责准备流及截止时间。
+
+## 原隔离区查询复原网关
+
+[独立进程实验](PC-TRANSFER-LAB.md#三次独立启动)在无网卡的 Linux 客机里使用真实的 Unix 域套接字。复测入口在仓库的 [pc_transfer_qemu_smoke.py](../scripts/pc_transfer_qemu_smoke.py)。
+
+1. 核对两份服务器明文的 SHA-256。用 Python 语法树定位 [`compute.py` 的 `_query_gate`、`_gate_body`](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/compute.py#L968) 和 [`computeproto.py` 的分帧、读取与请求](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/computeproto.py#L14)，只把所需定义的原字节送入客机。
+2. 在客机中把 `ws01` 的一号站映射到当轮的临时套接字，用本地文件检查代替原来的主机文件接口。连接、超时、编码、发送和读回应答由归档函数处理。网关、站端和 VM 代理均为复原的 Go 程序。
+3. 三轮启动前和退出后，路径不存在，六次查询均得到 `None`。在线时五次检查与 Go 的 `pc --json status` 使用同一个套接字。对照在线标志、站端版本、虚拟机状态、有效能力、负载、排队数、上限和已用空间。动态延迟值不要求相等。
+
+实验中隔离区读到的用量依次为 2、2、1、1、0 MiB。报告的 `reopened.workspace_mb`、`reopened.used_mb` 和 `reopened.absent` 分别记录两种入口及路径缺失的次数。`workspace_sources` 保留两份原文件摘要。实验没有执行真实账户查询、配对或网络连接，也不验证三秒超时的实际耗时。

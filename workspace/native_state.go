@@ -30,24 +30,34 @@ func LoadNativeStateV38(raw []byte) (*Manager, error) {
 }
 
 func loadNativeState(raw []byte, legacy bool) (*Manager, error) {
-	if len(raw) > 512<<10 {
+	m, _, err := decodeNativeUnits(raw, legacy)
+	if err != nil || !m.nativeAssociations(true) {
 		return nil, ErrInvalid
+	}
+	return m, nil
+}
+
+// This first pass checks individual records only. No associations are bound.
+// The raw fields distinguish explicit channel settings from legacy defaults.
+func decodeNativeUnits(raw []byte, legacy bool) (*Manager, stateFields, error) {
+	if len(raw) > 512<<10 {
+		return nil, nil, ErrInvalid
 	}
 	doc := stateObject(raw)
 	var version int
 	if len(doc) != 2 || !doc.read("version", &version) || version != 1 {
-		return nil, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
 	rows := stateObject(doc["workspaces"])
 	if rows == nil || len(rows) > 8 {
-		return nil, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
 	m := New()
 	group := -1
 	for _, id := range slices.Sorted(maps.Keys(rows)) {
 		u := loadNativeUnit(id, rows[id])
 		if u == nil {
-			return nil, ErrInvalid
+			return nil, nil, ErrInvalid
 		}
 		m.sequence++
 		u.generation = m.sequence
@@ -65,15 +75,12 @@ func loadNativeState(raw []byte, legacy bool) (*Manager, error) {
 	if group >= 0 {
 		m.limits.PortGroup = group
 	}
-	if !m.nativeAssociations(true) {
-		return nil, ErrInvalid
-	}
-	return m, nil
+	return m, rows, nil
 }
 
-// On export also check that a recycled ID has not replaced a target.
-// Only the freshly allocated manager is modified during import.
-func (m *Manager) nativeAssociations(bind bool) bool {
+// This pass never binds a target. Import and export require a current target
+// for every communication zone, including when its channels are disabled.
+func (m *Manager) validNativeRows(allowRetired func(comm, target *unit) bool) bool {
 	users := map[string]bool{}
 	ports := map[int]bool{}
 	grants := map[string]int{}
@@ -99,7 +106,8 @@ func (m *Manager) nativeAssociations(bind bool) bool {
 			return false
 		}
 		target := m.records[u.Target]
-		if target == nil || target.Role != Work || target.retired() || !bind && target.generation != u.targetGeneration {
+		if target == nil || target.Role != Work ||
+			target.retired() && (allowRetired == nil || !allowRetired(u, target)) {
 			return false
 		}
 		if u.retired() && (u.Link.Enabled || u.Xfer.Enabled) {
@@ -110,6 +118,24 @@ func (m *Manager) nativeAssociations(bind bool) bool {
 			if grants[u.Target] > fileGrantLimit {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// On export also check that a recycled ID has not replaced a target.
+// Only the freshly allocated manager is modified during import.
+func (m *Manager) nativeAssociations(bind bool) bool {
+	if !m.validNativeRows(nil) {
+		return false
+	}
+	for _, u := range m.records {
+		if u.Role != Comm {
+			continue
+		}
+		target := m.records[u.Target]
+		if !bind && target.generation != u.targetGeneration {
+			return false
 		}
 		if bind {
 			u.targetGeneration = target.generation

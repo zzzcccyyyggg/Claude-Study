@@ -31,6 +31,8 @@ pc get -yf 成果/scale.bin ./result.bin
 
 ## 对照和恢复规则
 
+[文件区重开后的用量](VM-FOLDER-RECOUNT.md)按已发布的普通文件重新计算。[三次独立启动](PC-TRANSFER-LAB.md#三次独立启动)用同一个站端目录核对 `du`、`status` 和删除后回收的空间。
+
 原版[明文命令](../recovered/original-deployment/usr/local/bin/pc#L1717)的分块、压缩、预算和遍历逻辑，与复原后的 [Go 入口](../cmd/pc/transfer_tree.go)分开保存。[无网对照](PC-TRANSFER-LAB.md)使用这些原函数的实际输出。
 
 | 时点 | 行为 |

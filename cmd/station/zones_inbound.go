@@ -19,6 +19,7 @@ func (z *zoneSession) bindIntake() {
 	z.wechat.SetLegacyMediaRetry(z.legacyV25)
 	z.wechat.SetLegacyMediaArrival(z.legacyV26)
 	z.wechat.SetLegacyCopyEvidence(z.legacyV34)
+	z.wechat.SetLegacyScreenClock(z.legacyV40)
 	if z.legacyInbound {
 		z.wechat.SetIntake(nil)
 		return

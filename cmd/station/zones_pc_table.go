@@ -325,13 +325,23 @@ func (p taskProgress) line(j labTask) (string, bool) {
 	return line, true
 }
 
-func terminalObservation(info station.JobInfo) taskReceipt {
-	visible := func(s string, n int) string {
-		r := []rune(pcVisible(s))
-		return string(r[:min(len(r), n)])
+func visibleJobField(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return pcVisible(s[:i])
+		}
+		n--
 	}
+	return pcVisible(s)
+}
+
+func visibleTaskProgress(state, step, message string) taskProgress {
+	return taskProgress{State: state, Step: visibleJobField(step, 120), Message: visibleJobField(message, 300)}
+}
+
+func terminalObservation(info station.JobInfo) taskReceipt {
 	return taskReceipt{CSV: info.CSV, Stats: info.Stats, Query: info.Query, Output: info.Output, Video: info.Video, Frame: info.Frame, Loudness: info.Loudness, Checksum: info.Checksum, Unpacked: info.Unpacked,
-		Progress: []taskProgress{{State: info.State, Step: visible(info.Step, 120), Message: visible(info.Message, 300)}}}
+		Progress: []taskProgress{visibleTaskProgress(info.State, info.Step, info.Message)}}
 }
 
 func (j labTask) taskFailure() bool {
