@@ -37,6 +37,10 @@ python -I -B -X utf8 scripts/check.py --quick
 快速检查也通过，包含 `gofmt`、13 个 Orca 脚本测试、全仓库测试和
 `go vet ./... ./scripts/testdata/orca`。
 
+额外运行 `python -B scripts/panel_examples.py`，结果为 47/47 个面板示例通过，
+方法、状态码和完成步骤数均符合预期。该样例包含工作区端口、RDP、noVNC、客户端
+类型和服务器地址的脱敏预览入口。
+
 ### 三分区离线联调
 
 ```text
