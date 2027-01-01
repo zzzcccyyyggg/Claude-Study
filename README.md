@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.43-offline**　[状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [v0.1.43 版本记录](docs/RELEASE-0.1.43.md) · [项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [电脑端控制 CLI](docs/COMPUTE-STATION-CLI.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
+**v0.1.44-offline**　[状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [v0.1.44 版本记录](docs/RELEASE-0.1.44.md) · [项目总览](docs/PROJECT-STATUS.md) · [待办清单](TODO.md) · [功能现状](docs/STATUS.md) · [电脑端控制 CLI](docs/COMPUTE-STATION-CLI.md) · [微信桥 CLI](docs/WXBRIDGE-CLI.md) · [操作指南](docs/SCENARIOS.md) · [验收步骤](docs/VALIDATION.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
@@ -10,7 +10,7 @@
 
 当前仓库已经形成一套可复测的三区离线复原版。微信通信区、隔离区与助手队列、算力站协议和文件传输可以用合成输入连续跑通，源码、Windows 体验包、Linux 主机目录安装演练和验收脚本都在仓库中。主机命令有显式目标根计划和可注入回滚执行器，VM 有固定 `virsh` 生命周期适配器，工具链有私有根、`tar.gz`/`zip`/`tar.xz` 安全解包和原子替换边界，微信桌面有可注入的 X11 鼠标、键盘和剪贴板命令适配层，`pc-agent` 还有本地部署身份及 SSH 配对材料预检。 固定任务的大文件读取会在每个 64 KiB 边界检查取消，避免取消后继续扫描整份输入。站端还提供固定无网络 QEMU 命令构造器和带超时的已准备客机运行入口，仍不负责生成镜像或接入真实 VM 管理。 电脑端控制面已加入 `compute-station.exe`，可离线维护暂停、停止和 MCP 工具授权状态。
 
-这仍然不是可以直接交付给真实用户的安装包。真实微信桌面、外部助手、跨机配对、系统账号与服务、真实内置虚拟机、外部工具链和 Windows 安装生命周期都列在 [TODO.md](TODO.md) 中，未用离线回放代替实机证据。
+这仍然不是可以直接交付给真实用户的安装包。真实微信桌面、外部助手、跨机配对、系统账号与服务、真实内置虚拟机、外部工具链和 Windows 安装生命周期都列在 [TODO.md](TODO.md) 中，未用离线回放代替实机证据。新增的 `wxbridge` CLI 和 `BuildPairFile` 仍是离线接线，前者不启动微信，后者不写入私钥或发起 SSH。
 
 ## 打开本机面板
 
