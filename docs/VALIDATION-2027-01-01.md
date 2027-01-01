@@ -65,8 +65,8 @@ python -B scripts/three_zones.py --all --json
 
 使用同一份 Go 1.26.11 工具链重新生成了 1,649 文件的源码包和 19 文件的
 Windows x64 体验包。当前归档摘要为源码包
-`05a9531e2e3e55c7cf8bfe6fe445a06f49f292b96cefad01e27e2994cc7881aa`，Windows 包
-`088f79ae9982a6fb6ba5ef82faa39a75a61bca1be5a848429138f2a025494111`。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
+`d96b6bc2cf0118dfdc05f80f0eefd325686a3c512796c4c583b2977dc023e1ba`，Windows 包
+`f32af735524f05471477fe34cb59c7d69b9a14e82691de42cd864b86e3a1df0b`。归档旁边的 `.sha256` sidecar 是每次生成后对应的权威摘要，
 避免把归档自身的摘要写回归档造成自引用。
 
 本轮静态复核还确认原 `configureToolFiles` 的两个用户目录相对路径是
