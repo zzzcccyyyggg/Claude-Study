@@ -10,6 +10,7 @@
 - 归档 `xrdp-front`，保留工作区地址范围、credential 路径限制、`workspace-proxy` 启动和 xrdp 前置流程。
 - 扩展 `recovered/workspace-mgr/test_recovered_components.py`，覆盖上述组件的纯输入边界。Windows 上 `ws-home-owner` 的 POSIX 专属测试会明确跳过，源码仍完整保留。
 - 按原相对路径归档服务器明文目录 `comm`、`novnc`、`orca`、`setup`、`templates`、`workspace_ctl`、`wxbridge`，以及 `/usr/local/bin/pc` 和 `/usr/local/sbin/workspace-ctl`，共 128 个文件。逐文件校验见 `docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md`。
+- 新增 `scripts/verify_original_deployment.py`，可以校验归档清单、全部 Python 语法，并在提供快照根目录时做逐文件字节比较。
 
 ## 可复测验证
 

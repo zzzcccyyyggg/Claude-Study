@@ -388,6 +388,7 @@ REQUIRED = CATALOG | XIMAGE | {
     "cmd/station/main.go", "cmd/vm-agent/main.go",
     "scripts/four_process_smoke.py", "docs/FOUR-PROCESS-SMOKE.md",
     "scripts/pc_agent_qemu_smoke.py", "docs/PC-AGENT-LAB.md",
+    "scripts/verify_original_deployment.py",
 }
 ALLOWED = REQUIRED | {".gitignore", ".gitattributes", "scripts/demo.py"}
 

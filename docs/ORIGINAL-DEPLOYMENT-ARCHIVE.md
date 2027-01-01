@@ -2,6 +2,8 @@
 
 这些文件直接来自服务器部署快照，保留相对路径和字节内容。它们用于和当前 Go/Python 重写逐项对照，不代表已经在本机执行过 root、systemd、网络或桌面服务。
 
+可用 `python -B scripts/verify_original_deployment.py --syntax` 验证归档大小、SHA-256 和全部 Python 语法。若手头有原始部署根目录，可再传入 `--compare-root <部署根目录>` 做逐文件字节对照。
+
 文件数：128
 
 | 归档路径 | 字节数 | SHA-256 |
