@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 	"wscompute/gate"
@@ -84,7 +83,7 @@ func loadPairStore(path, pairID string) (*gate.MemoryPairStore, error) {
 	if path == "" || pairID == "" {
 		return nil, errors.New("pair record path and pair id are required")
 	}
-	if err := validatePairRecordPath(path); err != nil {
+	if err := gate.ValidatePairRecordPath(path); err != nil {
 		return nil, err
 	}
 	b, err := os.ReadFile(path)
@@ -105,88 +104,6 @@ func loadPairStore(path, pairID string) (*gate.MemoryPairStore, error) {
 		ExpiresAt:   valueTime(file.ExpiresAt),
 		Consumed:    file.Consumed,
 	})
-}
-
-var errPairRecordPath = errors.New("pair record must be an absolute regular file without symlink")
-
-func validatePairRecordPath(path string) error {
-	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return errPairRecordPath
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return errPairRecordPath
-	}
-	// Checking only the leaf still permits a symlinked parent to redirect the
-	// pair record after the caller has validated the path. Walk every ancestor
-	// before the rename transaction so the record stays inside the intended
-	// installation tree. Sticky runtime directories remain valid, while a
-	// symlink or non-directory ancestor is always rejected.
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		parent, err := os.Lstat(dir)
-		if err != nil || parent.Mode()&os.ModeSymlink != 0 || !parent.IsDir() {
-			return errPairRecordPath
-		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			break
-		}
-	}
-	return nil
-}
-
-type filePairConsumer struct {
-	mu    sync.Mutex
-	path  string
-	store *gate.MemoryPairStore
-}
-
-func newFilePairConsumer(path string, store *gate.MemoryPairStore) (*filePairConsumer, error) {
-	if err := validatePairRecordPath(path); err != nil || store == nil {
-		return nil, errPairRecordPath
-	}
-	return &filePairConsumer{path: path, store: store}, nil
-}
-
-// ConsumePair uses a same-directory rename as the one-shot file transaction.
-// The original record disappears before the injected registration returns and
-// is restored only when the attempt is rejected. A crash leaves the
-// `.consuming` tombstone, which prevents a second process from reusing it.
-func (c *filePairConsumer) ConsumePair(ctx context.Context, attempt gate.PairAttempt) (gate.PairReceipt, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return gate.PairReceipt{}, err
-	}
-	if c == nil || c.store == nil {
-		return gate.PairReceipt{}, errors.New("pair record consumer is not configured")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := validatePairRecordPath(c.path); err != nil {
-		return gate.PairReceipt{}, err
-	}
-	tombstone := c.path + ".consuming"
-	if _, err := os.Lstat(tombstone); err == nil {
-		return gate.PairReceipt{}, errors.New("pair record is already being consumed")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return gate.PairReceipt{}, err
-	}
-	if err := os.Rename(c.path, tombstone); err != nil {
-		return gate.PairReceipt{}, err
-	}
-	receipt, err := c.store.ConsumePair(ctx, attempt)
-	if err != nil {
-		if restoreErr := os.Rename(tombstone, c.path); restoreErr != nil {
-			return gate.PairReceipt{}, fmt.Errorf("%w; restore pair record: %v", err, restoreErr)
-		}
-		return gate.PairReceipt{}, err
-	}
-	if err := os.Remove(tombstone); err != nil {
-		return gate.PairReceipt{}, fmt.Errorf("remove consumed pair record: %w", err)
-	}
-	return receipt, nil
 }
 
 func decodePairRecord(b []byte, out *pairRecordFile) error {
@@ -243,7 +160,7 @@ func runPair(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	consumer, err := newFilePairConsumer(args[4], store)
+	consumer, err := gate.NewFilePairConsumer(args[4], store)
 	if err != nil {
 		return err
 	}
