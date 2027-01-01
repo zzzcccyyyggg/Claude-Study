@@ -19,7 +19,10 @@ stream target "egress:<host>:<port>"
 
 - `pcagent.Run` 和现有 `serveWorkspace` 仍只使用离线帧处理器。
 - `handleEgress` 是显式 live 适配器，目前没有接入默认 CLI 或生产套接字。
+- `vmagent.ProxyStream` 已还原单个已接收出站流的策略校验、拨号、确认和双向转发顺序。它只接受注入的 `ProxyDialer`，目前没有接入 `StartProxy`、真实端口监听或默认客机流程。
 - 真实网关授权、VM 端口监听、目标范围和撤权仍需在隔离测试主机上验证。
+- `pcagent/egress_test.go` 通过注入解析器和拨号器复测混合 DNS、全拒绝地址、字面地址、取消和拨号错误，不访问外网。
+- `vmagent/proxy_stream_test.go` 通过内存连接复测双向传输、策略拒绝、拨号拒绝和依赖缺失，不访问外网。
 
 ## 证据
 
