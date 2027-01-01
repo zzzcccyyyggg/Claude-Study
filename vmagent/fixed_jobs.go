@@ -239,8 +239,13 @@ func (j *FixedJobs) work(r *taskRow) {
 	default:
 		r.info.State = "done"
 		r.info.TaskResult = out
-		if r.request.Task == "自检" {
+		switch r.request.Task {
+		case "自检":
 			r.info.Message = "离线任务目录读写校验通过"
+		case "文件校验", "ZIP打包", "ZIP解包":
+			// These archive handlers return no overriding result note.
+			// Save the default only when this worker publishes a new result.
+			r.info.Message = r.request.Task + "完成"
 		}
 	}
 	r.cancel()

@@ -2,7 +2,7 @@
 
 [返回架构说明](ARCHITECTURE.md) · [验证记录](VALIDATION.md) · [待办](../TODO.md)
 
-`scripts/four_process_smoke.py` 验证算力站侧的跨进程接线。脚本只在 POSIX 系统使用临时目录和匿名文件描述符，不会读取已有部署目录，也不会执行用户提供的命令。
+`scripts/four_process_smoke.py` 验证算力站侧的跨进程接线。请在 Linux 下运行，默认构建包含 Linux 专用的 `pc-agent`。使用临时目录和匿名文件描述符。Windows 下脚本会报告 `skipped=true`，退出码为 0 也不算验收通过。
 
 ```sh
 python scripts/four_process_smoke.py
@@ -11,15 +11,19 @@ python scripts/four_process_smoke.py
 脚本默认用本地 Go 工具链构建 `compute-gate`、`station`、`vm-agent`、`pc-agent` 和 `pc`。也可以把已经构建好的路径传入，避免再次编译。`pc-agent` 只用于临时路径拒绝探测，不连接真实部署。
 
 ```sh
+bin=$(mktemp -d) || exit 1
+go build -o "$bin/" ./cmd/compute-gate ./cmd/station ./cmd/vm-agent ./cmd/pc ./cmd/pc-agent &&
 python scripts/four_process_smoke.py \
-  --compute-gate ./compute-gate \
-  --station ./station \
-  --vm-agent ./vm-agent \
-  --pc ./pc \
-  --pc-agent ./pc-agent
+  --compute-gate "$bin/compute-gate" \
+  --station "$bin/station" \
+  --vm-agent "$bin/vm-agent" \
+  --pc "$bin/pc" \
+  --pc-agent "$bin/pc-agent"
 ```
 
-启动顺序和接线如下。
+请从仓库根目录执行。预编译示例的五份程序保存在新建的 `$bin` 中，便于重复运行。仓库根目录的 `station/` 是 Go 源码目录。
+
+## 启动顺序和接线
 
 1. `vm-agent` 从 Unix socketpair 的继承描述符收到 `-local-fd`。
 2. `station -offline-stdio` 的两个 `-guest-handles` 是匿名管道，一条进、一条出。脚本中的 relay 只负责把它们接到 VM socketpair，不解释消息。

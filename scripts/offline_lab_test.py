@@ -93,6 +93,33 @@ class LabTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lab.read_result("sync", json.dumps(row | wrong))
 
+    def test_session_space_and_rollback(self):
+        rows = [dict(phase=p, errno=28, free=4096 if p == "incoming" else 0, reserved=1 << 19,
+                     exit=int(p != "marker"), prior_bytes=509 if p == "recovery" else 335,
+                     saved_bytes=509 if p in ("incoming", "recovery") else 335)
+                for p in ("marker", "outbox", "ack", "incoming", "recovery")]
+        example = guest(no_nic=True, guest_ran=True, gid=1000, caps=0, capacity=1 << 20, control_bytes=5830,
+                        station_sha256=H, binaries_sha256={"station": H}, requests=33, rows=rows,
+                        confirmed=["private", "group", "restarted"], enospc_count=5)
+        def read(row):
+            return lab.read_result("wechat-enospc", json.dumps(row))
+
+        self.assertEqual(read(example)["measurements"]["marker_bytes"], 509)
+        for wrong in (dict(guest_ran=False), dict(skipped=True), dict(caps=False), dict(gid=0),
+                      dict(capacity=1 << 21), dict(confirmed=["private", "group"]), dict(requests=32),
+                      dict(enospc_count=4), dict(control_bytes=4096), dict(no_nic=False),
+                      dict(rows=rows[1:]), dict(rows=rows + [rows[-1]]), dict(rows=rows[::-1]),
+                      dict(station_sha256="b" * 64), dict(binaries_sha256={}), dict(rows=[None])):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                read(example | wrong)
+        for i, patch in [(0, dict(exit=False)), (2, dict(errno=5)), (1, dict(saved_bytes=400)),
+                         (3, dict(free=0)), (3, dict(saved_bytes=4097)), (3, dict(saved_bytes=335)),
+                         (4, dict(exit=0)), (4, dict(prior_bytes=512, saved_bytes=512))]:
+            bad_rows = rows.copy()
+            bad_rows[i] = rows[i] | patch
+            with self.subTest(phase=i, patch=patch), self.assertRaises(ValueError):
+                read(example | dict(rows=bad_rows))
+
     def test_invalid_archive_observation(self):
         row = guest(no_nic=True, reference_match=True, test_count=1, skipped_tests=[], test_sha256=H,
                     passed=["TestNativeArchiveShortWrite"], short_writes=4, stored_rollbacks=4)

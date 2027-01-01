@@ -137,9 +137,13 @@ func (b *Bridge) ConsumeInflight(m InflightMark, id string) bool {
 	return true
 }
 
+func inflightExpired(now time.Time, t int64) bool {
+	return float64(now.Unix())+float64(now.Nanosecond())/1e9-float64(t) > inflightStale.Seconds()
+}
+
 // The owner must retire stale, revoked and delivered marks after recovery.
 func (b *Bridge) RecoverInflight(now time.Time, m InflightMark) InflightNotice {
-	if float64(now.Unix())+float64(now.Nanosecond())/1e9-float64(m.T) > inflightStale.Seconds() {
+	if inflightExpired(now, m.T) {
 		return InflightNotice{}
 	}
 	what := "一条消息"
@@ -157,7 +161,7 @@ func (b *Bridge) RecoverInflight(now time.Time, m InflightMark) InflightNotice {
 // RecoverInflightJSON reads the earlier per-conversation {t,text} format.
 // Supply the authorized identity separately from the marker.
 func (b *Bridge) RecoverInflightJSON(now time.Time, peer, sender string, group bool, raw []byte) InflightNotice {
-	t, text, ok := decodeInflightJSON(raw)
+	t, text, ok := decodeInflightJSON(raw, false)
 	if !ok {
 		return InflightNotice{}
 	}
@@ -165,10 +169,17 @@ func (b *Bridge) RecoverInflightJSON(now time.Time, peer, sender string, group b
 	return b.RecoverInflight(now, m)
 }
 
+// CurrentInflightGist checks an old two-field marker for a status observation
+// only. It neither supplies a sender nor grants permission to issue a notice.
+func CurrentInflightGist(now time.Time, raw []byte) bool {
+	t, text, ok := decodeInflightJSON(raw, true)
+	return ok && !inflightExpired(now, t) && !strings.ContainsRune(text, utf8.RuneError) && InflightGist(text) == text
+}
+
 // decodeInflightJSON keeps recovery on the old two-field format while
 // rejecting duplicate or unknown keys. A generic map would silently accept a
 // later duplicate and make an unrelated field look like a valid marker.
-func decodeInflightJSON(raw []byte) (int64, string, bool) {
+func decodeInflightJSON(raw []byte, requireText bool) (int64, string, bool) {
 	if len(raw) > 4096 || !utf8.Valid(raw) {
 		return 0, "", false
 	}
@@ -194,7 +205,7 @@ func decodeInflightJSON(raw []byte) (int64, string, bool) {
 			}
 		case "text":
 			var rawText json.RawMessage
-			if err := dec.Decode(&rawText); err != nil {
+			if err := dec.Decode(&rawText); err != nil || requireText && (len(rawText) == 0 || rawText[0] != '"') {
 				return 0, "", false
 			}
 			// The original recovery reader ignored a malformed optional text
@@ -210,7 +221,7 @@ func decodeInflightJSON(raw []byte) (int64, string, bool) {
 		return 0, "", false
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) || t == nil {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) || t == nil || requireText && !seen["text"] {
 		return 0, "", false
 	}
 	return *t, text, true

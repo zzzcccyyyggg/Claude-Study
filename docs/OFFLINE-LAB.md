@@ -1,4 +1,4 @@
-# 一次复测 12 组断网客机
+# 一次复测 13 组断网客机
 
 [验证记录](VALIDATION.md) · [入口脚本](../scripts/offline_lab.py) · [客机启动与退出检查](../scripts/qemu_lab.py)
 
@@ -34,6 +34,7 @@ python -I -B -X utf8 scripts/offline_lab.py --runtime $runtime --only workspace 
 | `pc-tests` | [六个 Go 包](../scripts/pc_guest_tests.py)中选定的 Linux 测试，含原生套接字、文件行为、[任务回执](PC-TASK-OUTPUT.md)、[直连 VM 排队数](VM-AGENT-QUEUE.md)、[查单](PC-JOBS-DETAILS.md)和[重开用量](VM-FOLDER-RECOUNT.md) |
 | `vm-tests` | [VM 代理专项测试](../scripts/vm_guest_tests.py)，检查包管理、工具归档与链接保护 |
 | `station-tests` | [三区站端](../scripts/station_guest_tests.py)中选定的[面板工作区详情](PANEL-WORKSPACE-DETAIL.md)、工作区导入、电脑端界面、微信附件、[存档写到一半失败](WECHAT-ARCHIVE-COLLISION.md)、[会话中止](WECHAT-SESSION-INTERRUPT.md)、[成果领取](PC-TASK-OUTPUT.md)、[私聊对齐](WECHAT-ALIGNMENT.md)、[确认与限流](WECHAT-CONFIRMATION-CLOCK.md)及[查单](PC-JOBS-DETAILS.md)测试 |
+| `wechat-enospc` | [微信会话用尽空间](WECHAT-SESSION-ENOSPC.md)。五个写入位置、33 次独立进程、1 MiB 客机内存盘。核对实际错误码、旧会话、重新提交和重启去重。该组的 `station` 摘要也与其他实验交叉验证 |
 | `sync` | [项目同步](PC-SYNC.md#两套客户端交替同步)的完整六步流程和跨客户端交替 |
 | `transfer` | [共享目录、VM 文件和两套客户端交换续传](PC-TRANSFER-LAB.md)，另测[三次独立启动](PC-TRANSFER-LAB.md#三次独立启动) |
 | `agent` | [单站五进程](PC-AGENT-LAB.md)，检查重连、任务回执与锁释放 |
@@ -42,7 +43,7 @@ python -I -B -X utf8 scripts/offline_lab.py --runtime $runtime --only workspace 
 ## 怎样读结果
 
 - 标准输出为 JSON，实验名称、进度及失败细节写入标准错误。保存日志时将两路分开。出错时日志可能含本地路径，分享前请检查。
-- `passed=true` 表示本次所选各项通过且同名程序的构建摘要一致。`complete=true` 还要求 12 项全部通过。运行子集时即使所有选中项成功，`complete` 仍为 `false`。
+- `passed=true` 表示本次所选各项通过且同名程序的构建摘要一致。`complete=true` 还要求 13 项全部通过。运行子集时即使所有选中项成功，`complete` 仍为 `false`。
 - `failed` 给出未通过的实验，`inconsistent_binaries` 给出不同实验中摘要不一致的程序。即使 `succeeded` 等于 `selected` 也需要看 `passed`。同一套 VM 测试程序在两个实验中运行不同用例，其构建摘要也要一致。
 - `labs` 中含每组耗时、镜像摘要、程序摘要和测量结果。进度帧次数与耗时随调度变化。前四组还核对宿主与客机样例数量，子脚本对照规范化结果的摘要。
 - 命令成功返回 0。子进程失败、报告重复或缺失、跳过、身份或隔离检查异常及构建不一致均返回 1。参数错误或缺少运行时返回 2。`--list` 只打印脚本清单。

@@ -1,7 +1,9 @@
 """Verify both offline packages against this checkout and optionally rebuild in a clean directory."""
 
 import argparse
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -158,6 +160,25 @@ def smoke_windows(path):
     return counts
 
 
+def check_portable_sessions(root):
+    # Reuse only the exact station.exe extracted from the checked rebuild.
+    # These flows need mutable stores and several fresh processes, unlike
+    # the six single-process JSONL samples included in the Windows package.
+    from assistant_file_results import exercise as file_results
+    from wechat_comm_profiles import exercise as comm_profiles
+
+    checks = {}
+    for label, exercise, expected in (("file_results", file_results, (84, 7)),
+                                      ("comm_profiles", comm_profiles, (77, 5))):
+        folder = root / label
+        folder.mkdir()
+        with redirect_stdout(io.StringIO()):
+            actual = exercise(root / "station.exe", folder)
+        need(actual == expected, f"unexpected portable flow counts for {label}")
+        checks[label] = dict(events=actual[0], sessions=actual[1])
+    return checks
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rebuild", action="store_true",
@@ -182,6 +203,7 @@ def main():
             if os.name == "nt":
                 summary["scenarios"] = smoke_windows(root)
                 summary["station_replies"] = sum(summary["scenarios"].values())
+                summary["portable_sessions"] = check_portable_sessions(root / "portable")
                 summary["windows_smoke"] = True
     print(json.dumps(summary, indent=2))
 
@@ -189,5 +211,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         raise SystemExit(f"Release verification failed: {exc}") from None

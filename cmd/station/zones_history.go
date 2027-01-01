@@ -16,7 +16,7 @@ import (
 // private. The checksum detects accidental damage, not hostile edits.
 const historyLimit = 4 << 20
 const historyCount = 512
-const zoneRevision = 43
+const zoneRevision = 44
 
 type recordedJob struct {
 	Tree *pcTreeReceipt `json:"Tree,omitempty"`
@@ -41,6 +41,8 @@ type zoneRecord struct {
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
+	// Revision 44 records an interrupted group-only intake from an
+	// unindexed native host seed, before the first event (if any).
 	// Revision 43 binds group model guidance to the original member and
 	// primary recipient, and retains the last reply across model switches.
 	// Revision 42 archives unsuccessful private missing-file messages and
@@ -267,6 +269,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	currentV41 := h.SeedRevision >= 41
 	currentV42 := h.SeedRevision >= 42
 	currentV43 := h.SeedRevision >= 43
+	currentV44 := h.SeedRevision >= 44
 	// A failed old port move could leave paired=true. Validate old results
 	// with their original semantics, but do not use that route after replay.
 	var finishLegacy func() bool
@@ -309,7 +312,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			currentV36 && rec.Revision < 36 || currentV37 && rec.Revision < 37 ||
 			currentV38 && rec.Revision < 38 || currentV39 && rec.Revision < 39 || currentV40 && rec.Revision < 40 ||
 			currentV41 && rec.Revision < 41 || currentV42 && rec.Revision < 42 ||
-			currentV43 && rec.Revision < 43 ||
+			currentV43 && rec.Revision < 43 || currentV44 && rec.Revision < 44 ||
 			rec.Revision < 35 && rec.Request.retriesMissingCopy() || !rec.validModeReading() ||
 			rec.Revision < 29 && observedOrcaRequest(rec.Request) ||
 			rec.Revision != 0 && !rec.Dispatch {
@@ -383,6 +386,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		currentV41 = rec.Revision >= 41
 		currentV42 = rec.Revision >= 42
 		currentV43 = rec.Revision >= 43
+		currentV44 = rec.Revision >= 44
 		z.legacyV42 = !currentV43
 		z.legacyV41 = !currentV42
 		z.legacyV40 = !currentV41

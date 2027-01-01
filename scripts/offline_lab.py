@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc_agent_qemu_smoke import CHECKS as AGENT_CHECKS
 from pc_keep_qemu_smoke import verify_report as verify_keep
 from qemu_lab import ROOT, find_runtime
+from wechat_session_enospc import verify as verify_enospc
 
 
 COMPARE = {
@@ -35,6 +36,7 @@ LABS = {
     "pc-tests": "pc_guest_tests.py",
     "vm-tests": "vm_guest_tests.py",
     "station-tests": "station_guest_tests.py",
+    "wechat-enospc": "wechat_session_enospc.py",
     "sync": "pc_sync_qemu_smoke.py",
     "transfer": "pc_transfer_qemu_smoke.py",
     "agent": "pc_agent_qemu_smoke.py",
@@ -43,6 +45,7 @@ LABS = {
 STACK = {"compute-gate", "pc", "station", "vm-agent"}
 PROGRAMS = {
     "workspace": {"station", "workspace-ctl"},
+    "wechat-enospc": {"station"},
     "agent": STACK | {"pc-agent"},
     "keep": STACK | {"pc-agent"},
     "sync": STACK,
@@ -140,6 +143,16 @@ def metrics(name, row):
         require(row["gate_uid"] == 1001 and checks and all(v is True for v in checks.values()),
                 "agent lifecycle checks failed")
         return dict(checks=sorted(checks))
+    if name == "wechat-enospc":
+        require(row.get("guest_ran") is True and count(row.get("enospc_count")) == 5,
+                "missing ENOSPC experiments")
+        try:
+            verify_enospc(row, digest(row["binaries_sha256"]["station"]))
+        except RuntimeError as exc:
+            raise ValueError("invalid ENOSPC observation") from exc
+        return dict(capacity=row["capacity"], requests=row["requests"], enospc_count=row["enospc_count"],
+                    control_bytes=row["control_bytes"], marker_bytes=row["rows"][3]["saved_bytes"],
+                    phases=[r["phase"] for r in row["rows"]])
     require(row["reference_match"] is True, "reference comparison failed")
     if name == "station-tests":
         size = count(row["test_count"])

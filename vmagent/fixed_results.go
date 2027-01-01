@@ -159,7 +159,7 @@ func (f *FolderService) perform(ctx context.Context, id string, q station.TaskRe
 			return result, e
 		}
 		if len(a) == 2 && !strings.EqualFold(sha, a[1]) {
-			return result, fileFailure("checksum", "SHA-256 与指定值不一致")
+			return result, fileFailure("checksum", "SHA-256 不一致，实际 SHA-256："+sha)
 		}
 		result.Checksum = &station.ArchiveDigest{SHA256: sha, Bytes: st.Size()}
 		return result, nil

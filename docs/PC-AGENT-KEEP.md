@@ -13,7 +13,7 @@ python -I -B -X utf8 scripts/pc_keep_qemu_smoke.py
 python -I -B -X utf8 scripts/pc_agent_qemu_smoke.py
 ```
 
-第一个脚本复测三站常驻，第二个复测单站显式锁和合成身份清单。两者接受 `--go` 和 `--runtime`，也可用 `REPRO_QEMU` 指定运行时目录。未指定且找不到运行时时返回 `skipped: true`。显式提供的运行时不可用时退出码为 2。两种情况都不计入通过。
+第一个脚本复测三站常驻，第二个复测单站显式锁和合成身份清单。两者接受 `--go` 和 `--runtime`，也可用 `REPRO_QEMU` 指定运行时目录。仅通过环境变量查找或使用默认目录时，如果找不到可用运行时，脚本输出 `skipped: true` 并返回 0。明确传入 `--runtime` 且目录不可用时返回 2。两种情况均未执行客机，不能计为通过。需要严格验收时可用[统一脚本](OFFLINE-LAB.md)，它在缺少运行时时返回 2。
 
 ## 客机和进程
 

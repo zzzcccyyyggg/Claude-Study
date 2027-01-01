@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.73-offline**　[本轮变化](docs/RELEASE-0.1.73.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.73.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.74-offline**　[本轮变化](docs/RELEASE-0.1.74.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.74.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
@@ -8,7 +8,7 @@
 
 完整的文件交付可看[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)。乙区私聊提交一份 CSV，一号站打包，重启后仍由原会话领取。要看失败时各方能看到什么，可运行[第 86 组双助手查单](docs/PC-JOBS-DETAILS.md#第-86-组查单)。同站一项成功、一项失败，两次查询只显示各自任务的说明。
 
-本版修复了两处会改变结果的差异。表格查询能区分 JSON 的空字符串和空值，群里选错模型时，给主控的提示能在迁移后继续投递。面板也能查看工作区还剩多少可分配内存。详见[第 93 组表格查询](docs/QUERY-CELL-PARITY.md)、[第 94 组微信迁移](docs/WECHAT-MODEL-HINTS.md)、[传输速度](docs/GATE-TRANSFER-ACCOUNTING.md)和[主机容量](docs/PANEL-HOST-CAPACITY.md)。
+如果有多个工作区，创建通讯区时需要明确选一个，文件通道另行授权。面板会按实际启用的私聊和群聊功能展示名单。算力站也补齐了文件任务的完成说明。详见[配属与名单](docs/PANEL-COMM-CREATE.md)、[文件回执](docs/FIXED-FILE-MESSAGES.md)和[通信区空间不足后的恢复](docs/WECHAT-SESSION-ENOSPC.md)。
 
 ## 哪些来自原版
 
@@ -56,7 +56,7 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 94 组，7,025 次交互，412 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 96 组，7,186 次交互，424 个外层会话 |
 | 核对管理面板的入口和回执 | `python -I -B -X utf8 scripts/panel_examples.py --json` | [40 条原版路由和 7 条扩展示例](docs/ORIGINAL-MANAGEMENT-API-AUDIT.md#如何复查) |
 | 在同一台算力站核对两位助手的任务 | `python -I -B -X utf8 scripts/assistant_job_details.py` | [成功和失败各一次，重启后继续查单](docs/PC-JOBS-DETAILS.md#第-86-组查单) |
 | 单独检查隔离区安装清单 | `python scripts/host_install.py` | 4 次预览，2 个工作区、2 个通信区、10 个身份 |
@@ -70,7 +70,7 @@ flowchart LR
 | 检查中断与重启 | `python -I -B -X utf8 scripts/pc_transfer_scale.py --via-vm` | 合成文件通过共享目录和 VM 文件协议，测试 4 次中断与最终摘要 |
 | 检查源码和跨平台构建 | `python scripts/check.py` | 单元测试、静态检查、Windows x64 与 Linux amd64 / arm64 构建 |
 | 核对服务器明文 | `python -I -B -X utf8 scripts/verify_original_deployment.py --syntax` | 验证 129 个文件的清单及 84 份 Python 语法 |
-| 检查断网 Linux 客机 | `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --jobs 2` | [12 组验收与结果判读](docs/OFFLINE-LAB.md)。需自备运行时并替换示例路径 |
+| 检查断网 Linux 客机 | `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --jobs 2` | [13 组验收与结果判读](docs/OFFLINE-LAB.md)。需自备运行时并替换示例路径 |
 
 [全部场景与单项命令](docs/SCENARIOS.md#运行联调) · [完整复测说明](docs/VALIDATION.md) · [客机文件系统核验](docs/HOST-INSTALL.md)
 
@@ -82,6 +82,6 @@ flowchart LR
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。Windows 还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
+运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。在 Windows 上还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序，并用重建包内的 `station.exe` 运行第 95、96 组。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
 
 `main` 分支维护复原源码、明文归档、合成样例和验证脚本。原版程序、安装包、完整反汇编、私有运行时、模型、真实聊天记录及凭据均不随包分发。

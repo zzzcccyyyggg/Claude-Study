@@ -187,6 +187,9 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 		if e = z.loadNativeRoute(&bridgeSeed{Files: route, ImportID: seed.ImportID}, true); e != nil {
 			return nil, e
 		}
+		if revision >= 44 && index.Version == 0 && feats.Group && !feats.Private {
+			z.recordGroupRestarts(route)
+		}
 		for _, claim := range z.claims {
 			if !assigned || claim.id != fmt.Sprintf("claim-%x-%s", n, claim.fileID) {
 				return nil, errHostTree

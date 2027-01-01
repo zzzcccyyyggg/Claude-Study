@@ -34,4 +34,4 @@ go test ./cmd/station -run '^Test(GroupHint|ModelStatus|GroupWaiting|AssistantMo
 
 运行 `python -I -B -X utf8 scripts/wechat_hint_transfer.py`。[联调脚本](../scripts/wechat_hint_transfer.py)先确认原群答复，再分别经过整机和通信区的普通导出、导入。核对主控私聊提示的三个字段，检查原群、发话人和模型索引。旧的确认编号不能确认新队列。两次明确发送失败后，原文只归主控。改换主控再恢复不会重发。另一路私聊核对切换模型、恢复默认以及再次启动后的上次答复时间。共 54 次交互、8 个外层会话。
 
-[旧存档升级](VALIDATION-0.1.73.md#旧存档升级)另行使用本项目上一版体验包验证，未将可执行文件放入仓库。
+[旧存档升级](VALIDATION-0.1.73.md#旧存档升级)另行使用本项目 v0.1.72 体验包验证，未将可执行文件放入仓库。

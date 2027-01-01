@@ -118,6 +118,8 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("wechat_missing_output", "私聊缺件消息发送失败、重开后查看原文和撤销授权", 33, 5, 1))
         cases.append(("assistant_query_cells", "二号站区分 JSON 空串与空值，完整 CSV 保留长表头", 47, 2, 1))
         cases.append(("wechat_hint_transfer", "原群与主控分开收件，连续迁移、失败存档与模型切换后的答复时间", 54, 8, 1))
+        cases.append(("assistant_file_results", "核对文件任务说明，领取原 ZIP 再解包，并验证校验失败的回执范围", 84, 7, 1))
+        cases.append(("wechat_comm_profiles", "连续四次迁移通讯渠道配置，仅群聊时由原成员收取二号站结果", 77, 5, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -1,6 +1,6 @@
 # 当前状态快照
 
-当前版本是 **v0.1.73-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
+当前版本是 **v0.1.74-offline**，主分支为 `main`。本页用于快速判断仓库现在能做什么，详细验收条件和未完成事项以 [`TODO.md`](../TODO.md) 为准。
 
 ## 项目边界
 
@@ -8,9 +8,9 @@
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
 ```
 
-仓库包含[按字节保留的 129 个明文文件](ORIGINAL-DEPLOYMENT-ARCHIVE.md)、[站端移植](COMPUTE-STATION-LIVE.md)和按样本行为复原的实现。私有二进制、运行镜像、反汇编工程、凭据和真实账号均留在仓库外。详见[本轮版本记录](RELEASE-0.1.73.md)。
+仓库包含[按字节保留的 129 个明文文件](ORIGINAL-DEPLOYMENT-ARCHIVE.md)、[站端移植](COMPUTE-STATION-LIVE.md)和按样本行为复原的实现。私有二进制、运行镜像、反汇编工程、凭据和真实账号均留在仓库外。详见[本轮版本记录](RELEASE-0.1.74.md)。
 
-[本版复测](VALIDATION-0.1.73.md)覆盖 94 组离线联调、原始明文对照、旧版存档升级和面板显示。真实账号、跨机交付和整机安装仍待专用环境核验。
+[本版复测](VALIDATION-0.1.74.md)覆盖 96 组离线联调、原始明文对照、旧版存档升级和面板显示。真实账号、跨机交付和整机安装仍待专用环境核验。
 
 ## 三层状态
 
@@ -46,12 +46,12 @@
 | 检查 | 当前结果 |
 | --- | --- |
 | `python -I -B -X utf8 scripts/check.py` | 包含 Python 纯函数对照、Go 单元测试、静态检查和 3 组跨平台构建 |
-| `python -B -X utf8 scripts/three_zones.py --all --json` | 94 组、7,025 次交互、412 个会话 |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 96 组、7,186 次交互、424 个会话 |
 | [工具链与续读](PC-TOOLCHAIN.md) | 243 组归档客户端对照，Windows 与断网 Linux 结果一致 |
 | [隔离区工作区状态](WORKSPACE-RECORD-STATUS.md) | 只查明文副本，区分记录状态和实时状态 |
 | 断网 Linux 独立目录安装 | 已有私有验收报告，包含安装、核验、升级回退、权限探测和安全卸载 |
 | 合成输入对照 | [微信及助手 124 组](WECHAT-PARITY.md)、[pc 333 组明文与 4 组扩展](PC-SOURCE-PARITY.md)、[VM 命令 95 组](PC-VM-FILE.md)、[电脑端每份程序 21 步](COMPUTE-STATION-CLI.md) |
-| 本版新增 | [查询空值和完整表头](QUERY-CELL-PARITY.md)、[群提示迁移](WECHAT-MODEL-HINTS.md)、[续传速度](GATE-TRANSFER-ACCOUNTING.md)和[主机容量](PANEL-HOST-CAPACITY.md) |
+| 本版新增 | [工作区选择和通讯渠道](PANEL-COMM-CREATE.md)、[文件任务回执](FIXED-FILE-MESSAGES.md)、[旧群标记](WECHAT-GROUP-RESTART.md)和[空间不足后的恢复](WECHAT-SESSION-ENOSPC.md) |
 | 其他复测 | [隔离区原版与副本共 9 次查询](ISOLATION-PARITY.md)、[答复中断八对轨迹](ASSISTANT-REVIEW.md)、[连接与端口 115 组](PC-ROUTING.md) |
 | 文件与项目 | [8 GiB 实盘往返和四次进程中断](PC-TRANSFER.md)、[原版与复原客户端双向续传](PC-TRANSFER-LAB.md)、[同步清单与分块](PC-SYNC.md) |
 | 无网 Linux 客机 | [隔离区](ISOLATION-PARITY.md)、[单站五进程](PC-AGENT-LAB.md)、[三站常驻](PC-AGENT-KEEP.md)、[工具代理文件双程序对照](VM-TOOL-PROXIES.md) |

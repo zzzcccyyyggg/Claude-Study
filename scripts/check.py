@@ -73,6 +73,8 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_query_cells.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_model_hints.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_hint_transfer.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_file_results.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_comm_profiles.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_compute_status_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_record_status_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_files_list_compare.py", "--roundtrip", "--json")

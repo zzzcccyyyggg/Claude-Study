@@ -24,6 +24,8 @@ func expectAssistantJobs(f *collectionFlow, q zoneInput, slot int, ids ...string
 			switch {
 			case j.Task == "自检" && j.State == "done":
 				line += "  离线任务目录读写校验通过"
+			case j.State == "done" && (j.Task == "文件校验" || j.Task == "ZIP打包" || j.Task == "ZIP解包"):
+				line += "  " + j.Task + "完成"
 			case (j.State == "running" || j.State == "cancelling") && i < len(observed) && strings.HasSuffix(observed[i], "  处理中"):
 				// A worker can be waiting for the file lane or already processing.
 				line += "  处理中"

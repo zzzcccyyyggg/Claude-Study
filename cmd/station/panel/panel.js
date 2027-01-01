@@ -205,14 +205,51 @@ function resourceBudget(c){
     minimum:knownCapacity(c.minMemoryMB)?c.minMemoryMB:1024};
 }
 
+function panelChannels(features){
+  // Older snapshots omit these flags. An explicit "off" overrides both lists.
+  const enabled=value=>value===undefined||value===true;
+  const comm=enabled(features?.comm);
+  const direct=comm&&enabled(features?.private),group=comm&&enabled(features?.group);
+  const note=!comm?"本机未启用通讯区。":!direct?"通讯区仅启用群聊。":!group?"通讯区仅启用私聊。":"";
+  return {comm,direct,group,note};
+}
+let hostChannels=panelChannels();
+function channelView(rec){
+  if(rec.role!=="comm")return rec;
+  // Keep inactive records only for an unchanged round trip through the
+  // complete-roster API. They are not eligible demo recipients.
+  const view={...rec,channels:hostChannels};
+  if(!hostChannels.direct){
+    view.savedContacts=rec.contacts;
+    view.contact=null;
+    view.contacts=[];
+  }
+  if(!hostChannels.group){
+    view.savedGroups=rec.groups;
+    view.groups=[];
+  }
+  return view;
+}
+function commTargets(list){
+  return list.filter(x=>x.role==="work"&&x.state!=="destroyed"&&x.state!=="destroying")
+    .map(x=>[x.id,x.name?x.name+" · "+x.id:x.id]);
+}
 function create(role){
-  const targets=items.filter(x=>x.role==="work"&&x.state!=="destroyed").map(x=>[x.id,x.name+" · "+x.id]);
-  const type=field("类型","select",role||"work",Object.entries(roles));
+  const channels=hostChannels;
+  if(role==="comm"&&!channels.comm)return show("创建通讯区",hint(channels.note));
+  let targets=commTargets(items), lost="";
+  const choices=()=>[["",targets.length?"请选择工作区":"还没有工作区"],...targets];
+  const type=field("类型","select",role||"work",Object.entries(roles).filter(([k])=>k==="work"||channels.comm));
+  type.box.hidden=!channels.comm;
   const name=field("显示名","text","");
   name.el.required=true;
   name.el.maxLength=40;
   name.el.placeholder="中文、英文、数字、空格、下划线或短横线";
-  const target=field("连接到工作区","select",targets[0]?.[0]||"",targets);
+  const target=field("连接到工作区","select","",choices());
+  const problem=hint("");
+  problem.id="comm-target-hint";
+  problem.setAttribute("aria-live","polite");
+  target.el.setAttribute("aria-describedby",problem.id);
   const contact=field("微信联系人备注名","text","主控");
   const auto=field("自动配对会话通道","checkbox","");
   auto.el.checked=true;
@@ -220,23 +257,65 @@ function create(role){
   const resources=resourceFields();
   const region=regionControls();
   const settings=node("details","region-choice",node("summary","","区域与桌面设置（可选）"),region.box);
-  const comm=node("div","stack",target.box,contact.box,auto.box,hint("配对后可传递消息。文件通道需在详情里单独开启。"));
+  const comm=node("div","stack",target.box,problem,
+    channels.direct?contact.box:hint("本机仅启用群聊。建好后在通讯区的微信名单中配置群聊。"),
+    auto.box,hint("配对后可传递消息。文件通道需在详情里单独开启。"));
   const f=form("确认创建",async()=>{
+    if(targetProblem())throw Object.assign(Error(problem.textContent),{feedback:problem});
     const q={role:type.el.value,name:name.el.value,...resources.read()};
-    if(q.role==="comm")Object.assign(q,{target:target.el.value,contact:contact.el.value,orcalink:auto.el.checked});
+    if(q.role==="comm"){
+      if(!channels.comm||!hostChannels.comm||channels.direct!==hostChannels.direct)
+        throw Error("通讯区配置已变化，请刷新后重新创建。");
+      q.target=target.el.value;
+      if(channels.direct)q.contact=contact.el.value;
+      q.orcalink=auto.el.checked;
+    }
     const identity=region.read(true);
     if(Object.keys(identity).length)q.identity=identity;
     const item=await request("/api/workspaces",q);
     kind="all";
     $("events").replaceChildren(node("li","",item.id+" 已完成准备，"+states[item.state]));
   },type.box,name.box,comm,resources.box,settings,hint("在本进程内分配编号和资源。不会安装真实软件。"));
+  const submit=f.querySelector?.(".primary");
+  function targetProblem(){
+    const on=type.el.value==="comm";
+    const valid=targets.some(([id])=>id===target.el.value);
+    if(!valid&&target.el.value){
+      lost=target.el.value;
+      target.el.value="";
+    }
+    const message=!on||valid?"":lost?"原来选择的 "+lost+" 已不可用，请重新选择工作区。":
+      targets.length?"请选择通讯区要连接的工作区。":"请先创建工作区，再创建通讯区。";
+    problem.textContent=message;
+    problem.hidden=!message;
+    target.el.disabled=!on||!targets.length;
+    target.el.setAttribute("aria-invalid",String(on&&!!lost&&!valid));
+    if(submit)submit.disabled=!!message;
+    return message;
+  }
+  target.el.onchange=()=>{
+    if(target.el.value)lost="";
+    targetProblem();
+  };
+  f.syncCommTargets=list=>{
+    const next=commTargets(list);
+    if(next.length===targets.length&&next.every(([id,name],i)=>id===targets[i][0]&&name===targets[i][1]))return;
+    const chosen=target.el.value;
+    targets=next;
+    target.el.replaceChildren(...choices().map(([id,label])=>new Option(label,id)));
+    if(chosen&&!targets.some(([id])=>id===chosen))lost=chosen;
+    target.el.value=lost?"":chosen;
+    targetProblem();
+  };
   type.el.onchange=()=>{
     const on=type.el.value==="comm";
     resources.setRole(type.el.value);
     comm.hidden=!on;
-    target.el.required=contact.el.required=on;
+    target.el.required=on;
+    contact.el.required=on&&channels.direct;
     $("dlgtitle").textContent="创建"+roles[type.el.value];
-    if(on&&!targets.length&&!target.el.options.length)target.el.add(new Option("请先创建工作区",""));
+    if(on&&!lost&&!target.el.value&&targets.length===1)target.el.value=targets[0][0];
+    targetProblem();
   };
   show("",f);
   type.el.onchange();
@@ -254,6 +333,8 @@ function remove(rec){
   },hint("即将拆除测试记录「"+rec.name+"」。现有配对和待处理消息将被清除。保留目录会占用原编号。"),typed.box,del.box));
 }
 function contacts(rec){
+  const direct=rec.channels?.direct!==false, roomsEnabled=rec.channels?.group!==false;
+  if(!direct&&!roomsEnabled)return show("微信名单",hint("当前主机未启用微信聊天渠道，已有名单保持不变。"));
   const efforts={
     claude:["low","medium","high","xhigh","max"],
     codex:["minimal","low","medium","high","xhigh","max","ultra"]
@@ -446,21 +527,27 @@ function contacts(rec){
     };
   }
 
-  const people=section(false,rec.contacts?.length?rec.contacts:[{name:rec.contact||""}]);
-  const groups=section(true,rec.groups||[]);
+  const people=direct?section(false,rec.contacts?.length?rec.contacts:[{name:rec.contact||""}]):null;
+  const groups=roomsEnabled?section(true,rec.groups||[]):null;
   const submit=node("button","primary","保存名单");
   submit.type="submit";
   const bar=node("div","wx-save",error,state,line(spacer(),button("取消",()=>dialog.close()),submit));
   editor.append(hint("模型和推理强度留空时使用默认设置。切换助手会清空同一行的模型和强度。"),
-    people.box,groups.box,bar);
+    people?.box||hint("本机未启用私聊，原联系人名单将保留。"),
+    groups?.box||hint("本机未启用群聊，原群名单将保留。"),bar);
   editor.onsubmit=async event=>{
     event.preventDefault();
     if(busy||submit.disabled)return;
     clearError();
-    const taken=new Set();
-    const contacts=people.read(taken);
+    if((!people&&!rec.savedContacts?.length)||(!groups&&!Array.isArray(rec.savedGroups))){
+      error.textContent="无法核对原名单，请刷新后重试。";
+      return;
+    }
+    const kept=rec.savedContacts||rec.savedGroups||[];
+    const taken=new Set(kept.map(entry=>entry.name.toLowerCase()));
+    const contacts=people?people.read(taken):rec.savedContacts;
     if(!contacts)return;
-    const rooms=groups.read(taken);
+    const rooms=groups?groups.read(taken):rec.savedGroups;
     if(!rooms)return;
     const payload={contacts,groups:rooms};
     if(new TextEncoder().encode(JSON.stringify(payload)).length>4096){
@@ -485,7 +572,7 @@ function contacts(rec){
       notify("已保存微信名单");
     });
   };
-  show("微信号与群",editor);
+  show(direct&&roomsEnabled?"微信号与群":direct?"私聊联系人":"微信群",editor);
 }
 function resources(rec){
   const r=resourceFields(rec);
@@ -1207,7 +1294,7 @@ function bridgeMode(rec){
 // A delayed desktop observation can neither grant nor revoke that access.
 function labBridgeReady(status,comm,work){
   return status.linked===true&&status.mode==="auto"&&
-    comm?.role==="comm"&&comm.state==="running"&&comm.id===status.comm&&
+    comm?.role==="comm"&&comm.channels?.direct!==false&&comm.state==="running"&&comm.id===status.comm&&
     comm.components?.desktop!==false&&comm.components?.wxbridge!==false&&
     comm.targetValid!==false&&comm.target===status.work&&
     work?.role==="work"&&work.state==="running"&&work.id===status.work;
@@ -1302,7 +1389,9 @@ function details(rec){
   status.dataset.workspaceState="";
   status.setAttribute("role","status");
   row("显示状态",status);
-  if(rec.state!=="destroyed"&&rec.targetValid===false){
+  if(rec.state!=="destroyed"&&rec.channels?.comm===false){
+    controls.append(hint("本机未启用通讯区，已有名单将保留。"));
+  }else if(rec.state!=="destroyed"&&rec.targetValid===false){
     controls.append(hint("原工作区已拆除。即使编号相同，也需要拆除并重新创建此通讯区。"));
   }else if(rec.state!=="destroyed"){
     if(rec.role==="comm"){
@@ -1315,7 +1404,8 @@ function details(rec){
       const bridge=node("div","item bridge-detail");
       bridge.dataset.bridgeDetail=rec.id;
       controls.append(bridge);
-      row("微信名单",button("编辑联系人与群",()=>contacts(rec)));
+      const edit=rec.channels?.direct===false?"编辑微信群":rec.channels?.group===false?"编辑联系人":"编辑联系人与群";
+      row("微信名单",button(edit,()=>contacts(rec)));
       if(selected.comm!==rec.id)row("三区联调",button("选用此通讯区",()=>update(async()=>{
         await eventCall("use-comm",{id:rec.id});
         $("events").replaceChildren();
@@ -1376,6 +1466,7 @@ function showCapacity(c){
     if(knownCapacity(c.sharedRunning)&&c.sharedRunning>0&&knownCapacity(c.maxShared))
       work.append(small("另有通讯区 "+c.sharedRunning+" / "+c.maxShared));
   }
+  if(hostChannels.note)work.append(small(hostChannels.note));
   const available=metric("可用内存",displayMemory(c?.memAvailableMB));
   const remaining=metric("工作区剩余内存",displayMemory(b?.remaining));
   if(b){
@@ -1393,11 +1484,12 @@ function card(rec){
     stats.append(node("div","",node("dt","",k),node("dd","",String(v))));
   let note;
   if(rec.state==="destroyed")note="目录已保留，编号仍占用。";
+  else if(rec.channels?.comm===false)note="本机未启用通讯区，已有名单将保留。";
   else if(rec.targetValid===false)note="原工作区已拆除，请重建通讯区。";
   else if(comm)note="目标 "+rec.target+" · 会话"+(rec.link.paired?"已配对":"未配对")+" · 文件"+(rec.xfer.keyed?"已授权":"未授权");
   else note="通讯区 "+(rec.linkedFrom.join("、")||"未连接")+" · 本地算力站 "+(inventory(rec)?.stations?.length||0)+" 台";
   const actions=line();
-  if(rec.state!=="destroyed"&&rec.targetValid!==false){
+  if(rec.state!=="destroyed"&&rec.targetValid!==false&&rec.channels?.comm!==false){
     actions.append(button(active?"停止":"启动",()=>update(()=>change(rec,active?"stop":"start"))));
     actions.append(button(comm?"微信名单":"本地算力站",()=>comm?contacts(rec):stations(rec)));
     if(comm&&active)actions.append(button(selected.comm===rec.id?"五点校准":"切换并校准",()=>run(async()=>{
@@ -1439,11 +1531,13 @@ async function watchBadges(){
   let wait=5000;
   watching=true;
   const shown=items;
+  const editor=dialog.open&&content.querySelector("form");
   const active=()=>!document.hidden&&!busy&&items===shown;
   try{
     if(!active())return;
     const list=await request("/api/workspaces");
     if(!active())return;
+    if(editor?.isConnected&&dialog.open)editor.syncCommTargets?.(list);
     for(const status of $("cards").querySelectorAll("[data-badge-for]")){
       const record=list.find(r=>r.id===status.dataset.badgeFor);
       const current=get(status.dataset.badgeFor);
@@ -1483,11 +1577,17 @@ function render(){
   $("total").textContent=shown.length+" 套";
   for(const b of $("filters").children)b.setAttribute("aria-pressed",String(kind===b.dataset.kind));
   $("cards").replaceChildren(...shown.map(card));
+  if(!shown.length&&kind==="comm"&&!hostChannels.comm){
+    $("cards").append(node("div","empty",hint(hostChannels.note)));
+    return;
+  }
   if(!shown.length)$("cards").append(node("div","empty",icon(kind),node("h3","","还没有"+(roles[kind]||"工作区")),
-    hint("先创建工作区，再创建与它连接的通讯区。"),button("＋ 创建"+(roles[kind]||"工作区"),()=>create(kind==="all"?"work":kind),"primary")));
+    hint(hostChannels.comm?"先创建工作区，再创建与它连接的通讯区。":"本机未启用通讯区，可以先创建工作区。"),
+    button("＋ 创建"+(roles[kind]||"工作区"),()=>create(kind==="all"?"work":kind),"primary")));
 }
 
 function outputRestriction(status,comm,work){
+  if(comm?.channels?.direct===false)return "当前主机未启用私聊，无法演示工作区出件。";
   if(!labBridgeReady(status,comm,work))
     return "请启动两个分区和微信桥，并开启会话通道。";
   if(status.mode!=="auto"||comm.contacts?.length!==1||comm.contacts[0].name!=="主控")
@@ -1553,9 +1653,11 @@ $("bridgePoll").onclick=()=>run(async()=>{
 });
 async function refresh(){
   clearDownloads();
-  const [{capacity:c},list,status]=await Promise.all([
+  const [{capacity:c,features},records,status]=await Promise.all([
     request("/api/host"),request("/api/workspaces"),eventCall("status")
   ]);
+  hostChannels=panelChannels(features);
+  const list=records.map(channelView);
   if(selected.comm&&(selected.comm!==status.comm||selected.allocation!==status.allocation||
     selected.work!==status.work||selected.files&&!status.files||selected.mode==="auto"&&status.mode!=="auto"||
     get(selected.comm)?.contacts?.[0]?.name!==list.find(x=>x.id===status.comm)?.contacts?.[0]?.name)){
@@ -1564,6 +1666,7 @@ async function refresh(){
   items=list;
   selected=status;
   showCapacity(c);
+  if(dialog.open)content.querySelector("form")?.syncCommTargets?.(list);
   render();
   const detail=dialog.open&&content.querySelector("[data-workspace-for]");
   if(detail)await readWorkspaceDetail(detail);
@@ -1580,7 +1683,9 @@ async function refresh(){
     step("隔离工作区",work?.name,work?.state==="running"),
     step("算力站",slot?.label||"未登记",ready)
   );
-  const reason=!comm?"先创建工作区，登记本地算力站，再创建与它配对的通讯区。":
+  const reason=!hostChannels.comm?hostChannels.note+"本页的模拟私聊不可用。":
+    !hostChannels.direct?"本机仅启用群聊，不支持模拟私聊。请在通讯区的微信名单中配置群聊。":
+    !comm?"先创建工作区，登记本地算力站，再创建与它配对的通讯区。":
     !status.linked?"请启动两个分区并在通讯区详情中开启会话通道。":
     status.mode!=="auto"?"请在通讯区详情中切至自动模式。":
     !labBridgeReady(status,comm,work)?"请检查通讯区的桌面、微信桥服务和目标工作区。":
@@ -1600,7 +1705,7 @@ async function refresh(){
   $("review").textContent="待处理 "+pending+" 条";
   $("run").disabled=!!reason||!!pending;
   $("join").disabled=$("zip").disabled=!!reason||!status.files||!!pending;
-  const restriction=outputRestriction(status,comm,work);
+  const restriction=hostChannels.direct?outputRestriction(status,comm,work):reason;
   $("workspaceOutput").disabled=!!restriction;
   $("workspaceOutput").title=restriction||"生成示例报告，模拟两次轮询和附件送达。";
   if(!reason&&pending)$("guide").textContent="有未确认的任务或答复，请先查看待处理记录。";
@@ -1778,7 +1883,8 @@ async function exercise(task){
   const events=$("events");
   const log=text=>events.append(node("li","",text));
   const requireStep=(ok,why)=>{if(!ok)throw Error(why)};
-  const comm=get(selected.comm), title=comm.contacts[0].name;
+  const comm=get(selected.comm), title=comm?.contacts?.[0]?.name;
+  if(!title)throw Error("当前通讯区没有可用的私聊联系人。");
   const send=fields=>eventCall("message",{message:{id:crypto.randomUUID(),title,side:"L",...fields}});
   const join=task==="表格查询", files=join||task==="ZIP打包";
   $("notice").hidden=true;

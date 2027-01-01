@@ -160,15 +160,22 @@ func TestPCArchiveReceipts(t *testing.T) {
 				}
 				job := v["job"].(string)
 				text, _ := v["stdout"].(string)
-				if v["exit_code"] != 0 || !strings.Contains(text, job+"  "+kind+"  已完成") || strings.HasSuffix(text, "\n") {
+				stateLine := job + "  " + kind + "  已完成"
+				doneLine := stateLine + "  " + kind + "完成"
+				if v["exit_code"] != 0 || strings.Count(text, doneLine+"\n") != 1 || strings.HasSuffix(text, "\n") {
 					t.Fatal(v)
 				}
 				if bg {
 					f.reject(pcObservation(sent, args...))
 				}
-				last := f.z.history.Events[len(f.z.history.Events)-1]
+				event := len(f.z.history.Events) - 1
+				last := f.z.history.Events[event]
 				if last.Outcome == nil || last.Outcome.Job.Receipt == nil || !last.validOutcome() {
 					t.Fatal("missing receipt")
+				}
+				list := f.send(pcObservation(sent, "jobs"), "jobs")
+				if list["stdout"] != doneLine || list["exit_code"] != 0 || len(f.z.history.Events) != event+1 {
+					t.Fatal("wrong terminal summary or history changed", list)
 				}
 				switch kind {
 				case "ZIP打包":
@@ -201,8 +208,39 @@ func TestPCArchiveReceipts(t *testing.T) {
 				if turn.stationAnswer != v["result"] || len(f.z.slots) > 0 {
 					t.Fatal("changed private reply or repeated run")
 				}
+				if !bg {
+					replayFileMessage(f, event, v, kind+"完成", "")
+				}
 			})
 		}
+	}
+}
+
+// A pre-change foreground receipt has the same result and progress states.
+// Only the last line of the observed terminal output and its hash differ.
+func replayFileMessage(f *collectionFlow, event int, v row, current, old string) {
+	f.t.Helper()
+	rec := &f.z.history.Events[event]
+	p := rec.Outcome.Job.Receipt.Progress
+	text := v["stdout"].(string)
+	if len(p) == 0 || p[len(p)-1].Message != current || rec.Result != rec.resultHash(v) ||
+		strings.Count(text, "  "+current) != 1 {
+		f.t.Fatal("new message not preserved on restart")
+	}
+	p[len(p)-1].Message = old
+	suffix := ""
+	if old != "" {
+		suffix = "  " + old
+	}
+	v["stdout"] = strings.Replace(text, "  "+current, suffix, 1)
+	rec.Result = rec.resultHash(v)
+	legacyHash := rec.Result
+	f.restart()
+	legacy := f.z.history.Events[event]
+	p = legacy.Outcome.Job.Receipt.Progress
+	if len(p) == 0 || p[len(p)-1].Message != old || legacy.Result != legacyHash ||
+		len(f.z.slots) != 0 || f.z.turns[v["id"].(string)].stationAnswer != v["result"] {
+		f.t.Fatal("replay rewrote the old message or ran another job")
 	}
 }
 
@@ -211,25 +249,35 @@ func TestPCArchiveFailedChecksum(t *testing.T) {
 		f := collectionStart(t, false)
 		sent := assistantFolderTurn(f, "codex", "a.txt", "abc")
 		args := []string{"run", "文件校验", nativeInput + "a.txt", strings.Repeat("0", 64)}
+		want := "SHA-256 不一致，实际 SHA-256：" + digestFile([]byte("abc"))
 		if bg {
 			sub := f.send(pcObservation(sent, append(args, "--bg")...), "submitted")
 			if sub["exit_code"] != 0 {
 				t.Fatal(sub)
 			}
 			args = []string{"wait", sub["job"].(string)}
-			if reply := cancelFinished(f, sent, args[1], "failed"); !strings.Contains(reply["stdout"].(string), "SHA-256") || reply["sha256"] != nil {
+			if reply := cancelFinished(f, sent, args[1], "failed"); !strings.HasSuffix(reply["stdout"].(string), "  "+want) || reply["sha256"] != nil {
 				t.Fatal(reply)
 			}
 		}
 		got := f.send(pcObservation(sent, args...), "failed")
 		text, _ := got["stdout"].(string)
-		if got["exit_code"] != 1 || !strings.Contains(text, "文件校验  失败") || !strings.Contains(text, "SHA-256") ||
+		line := got["job"].(string) + "  文件校验  失败  " + want
+		if got["exit_code"] != 1 || !strings.HasSuffix(text, line) ||
 			got["sha256"] != nil || got["path"] != nil || got["size"] != nil {
 			t.Fatal(got)
+		}
+		event := len(f.z.history.Events) - 1
+		list := f.send(pcObservation(sent, "jobs"), "jobs")
+		if list["stdout"] != line || list["exit_code"] != 0 || len(f.z.history.Events) != event+1 {
+			t.Fatal("wrong failure summary or history changed", list)
 		}
 		f.restart()
 		if turn := f.z.turns[sent["id"].(string)]; turn.output != nil || turn.stationAnswer != got["result"] {
 			t.Fatal("published a failed checksum")
+		}
+		if !bg {
+			replayFileMessage(f, event, got, want, "SHA-256 与指定值不一致")
 		}
 	}
 }

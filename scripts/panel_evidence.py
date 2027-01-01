@@ -25,10 +25,13 @@ API_LINES = (
     (43090, 43123, "record state failedStep derivedState identity"),
     (43870, 43880, "configured screen machineIdSet"),
 )
-# WEB_RANGES is indexed by Unicode code point after UTF-8 decoding.
+# WEB_RANGES uses half-open Unicode code point offsets after UTF-8 decoding.
+# The capacity and roster slices already contain the single-target rule and
+# the save handler. Check those fields in place to avoid counting them twice.
 WEB_RANGES = (
     (95050, 95288, "1024 GB MB"),
-    (105238, 106018, "cpuCores memAllocatableMB memCommittedMB remainingMB memAvailableMB defaultCpus defaultMemoryMB"),
+    (105238, 106018, "cpuCores memAllocatableMB memCommittedMB remainingMB memAvailableMB "
+                     "defaultCpus defaultMemoryMB target lost length===1 includes 请选择 重新选择"),
     (106021, 106350, "memAvailableMB minMemoryMB 512 Math.floor Math.min"),
     (108581, 110126, "defaultCpus defaultMemoryMB remainingMB Math.min Math.max"),
     (141252, 143184, "sharedRunning maxShared maxRunning memAvailableMB 可用内存 可分配"),
@@ -37,9 +40,15 @@ WEB_RANGES = (
     (122287, 124035, "timezone locale screen"),
     (150215, 155999, "server station effective running cancelling maxJobs"),
     (192450, 194738, "station effective running cancelling"),
-    (227840, 228930, "members agent model effort"),
+    (227840, 228930, "members agent model effort private group contacts groups Array.isArray set-contacts"),
     (202300, 206963, "时区 locale screen 语言环境"),
     (251050, 251705, "时区 machineIdSet"),
+    # Host channels, roster controls, target changes, submission and form hints.
+    (127025, 127316, "features comm private group 只开私聊 只开群聊 没装通讯区"),
+    (252250, 254400, "private group contact-add 微信号 微信群 只开了群聊"),
+    (281501, 282034, "filter comm destroyed destroying target lost map"),
+    (282618, 283337, "includes target private contact orcalink /api/workspaces"),
+    (284008, 285834, "comm-target-select ws-target-hint 请选择 comm-target-problem private ws-contact 群聊"),
 )
 
 

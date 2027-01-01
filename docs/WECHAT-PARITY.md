@@ -146,3 +146,5 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 [第 92 组](WECHAT-UNSENT-NOTICES.md)核对私聊缺件消息两次无法发送时的原文存档与授权变化。另有五组独立对照，包括一次缺件失败和四种收件计时。它们单列，不并入 124 组汇总。
 
 [第 94 组](WECHAT-MODEL-HINTS.md)分别核对群答复和主控提示的归属、普通迁移、失败存档与模型切换时间。另有 `scripts/wechat_model_hints.py` 的 5 组明文对照，其中一组为群提示，其余四组为切换模型前后的状态。这 5 组也单列。
+
+[第 96 组](PANEL-COMM-CREATE.md)分别核对原始名单与实际生效的渠道。仅群聊时会回复原群，模型提示不发给已停用的私聊。另用[旧群接收标记](WECHAT-GROUP-RESTART.md)和[写入空间不足](WECHAT-SESSION-ENOSPC.md)验证重开，它们独立于明文函数样例。

@@ -1,12 +1,12 @@
 # 三区操作指南与场景索引
 
-[首页](../README.md) · [待办](../TODO.md) · [94 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
+[首页](../README.md) · [待办](../TODO.md) · [96 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
 
 本页收录离线联调的详细步骤。所有命令均从仓库根目录运行。[Linux 客机的安装与核验](HOST-INSTALL.md)是独立检查，单独统计。
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 94 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 96 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -14,7 +14,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](../third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [86 个分项](VALIDATION.md#仓库内可复测)，预期 **7,025 次交互、412 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [88 个分项](VALIDATION.md#仓库内可复测)，预期 **7,186 次交互、424 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -91,6 +91,8 @@ python scripts/three_zones.py --all
 | 92 | [缺件消息存档](WECHAT-UNSENT-NOTICES.md)，两次发送失败之间重启。验证原文、撤销授权、恢复和更换联系人 |
 | 93 | [空文本与空值](QUERY-CELL-PARITY.md)，两个助手经二号站查询同一组记录。核对长列名、计数、跨回合拒绝与重开领取 |
 | 94 | [模型提示迁移](WECHAT-MODEL-HINTS.md)，分开确认群答复和主控提示。核对更换主控、失败存档和私聊切换模型后的时间 |
+| 95 | [文件任务回执](FIXED-FILE-MESSAGES.md)，两项任务同时交给二号站，重开后领取 ZIP 和校验结果，再取回解包文件。另查摘要不符的终端提示 |
+| 96 | [通讯渠道](PANEL-COMM-CREATE.md)，四次整机迁移保留完整名单。核对仅群模式下二号站自检、私聊停用和重开 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -104,6 +106,12 @@ python scripts/three_zones.py --all
 **核对表格计数**可运行 `python -I -B -X utf8 scripts/assistant_query_cells.py`。三条输入中的备注依次为空文本、空值和普通文本。记录总数应为 3，有值的备注为 2。
 
 **核对模型提示**可运行 `python -I -B -X utf8 scripts/wechat_hint_transfer.py`。两次迁移后确认主控提示，另测模型切换前后的上次答复时间。用 `python -I -B -X utf8 scripts/wechat_model_hints.py` 可单独复测五组明文函数。
+
+**测试文件任务**可运行 `python -I -B -X utf8 scripts/assistant_file_results.py`。第 95 组检查原助手的等待结果与任务清单。摘要不符时不产生文件，公开列表和模拟私聊不显示实测摘要。
+
+**测试私聊和群聊开关**可运行 `python -I -B -X utf8 scripts/wechat_comm_profiles.py`。第 96 组分别只开群聊、只开私聊、全部停用和重新双开。每次都导入一份只有普通文件的主机副本。
+
+**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 96 组联调。
 
 **检查二号站失败原因与回合归属**可运行 `python -I -B -X utf8 scripts/assistant_job_details.py`。脚本对照两个回合各自的 `jobs` 和 `wait`，核对撤权与重开后的任务可见范围。
 

@@ -114,7 +114,7 @@ def compute(step, files, name, content):
     check(packed["exit_code"] == 0 and packed["path"] == f"成果/packed-{job}.zip"
           and packed["size"] > 0 and f'ZIP：{packed["path"]}\n大小：' in packed["stdout"], packed)
     history = pc(step, pack, jobs, "jobs")
-    check(history["stdout"] == job + "  ZIP打包  已完成", history)
+    check(history["stdout"] == job + "  ZIP打包  已完成  ZIP打包完成", history)
     finished, = history["jobs"]
     check(finished["state"] == "done" and finished["id"] == job, finished)
     hashed = pc(step, verify, checksum, "completed")
