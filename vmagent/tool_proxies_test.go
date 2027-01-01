@@ -133,6 +133,9 @@ func TestMergeMavenProxySettingsPreservesDocument(t *testing.T) {
 	if !strings.Contains(got, "<id>vm-agent</id>") || !strings.Contains(got, "<port>3128</port>") {
 		t.Fatalf("proxy was not inserted: %q", got)
 	}
+	if !strings.Contains(got, "\n  </proxies>\n</settings>") {
+		t.Fatalf("Maven closing indentation was not preserved: %q", got)
+	}
 	if strings.Count(got, "<id>vm-agent</id>") != 1 {
 		t.Fatalf("proxy was duplicated: %q", got)
 	}

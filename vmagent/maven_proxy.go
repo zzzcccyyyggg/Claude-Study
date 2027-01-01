@@ -166,6 +166,7 @@ func insertMavenBeforeClose(data []byte, node *mavenXMLNode, block string) (stri
 	if closeStart <= node.start || closeStart > len(data) {
 		return "", errors.New("Maven proxy container has no closing tag")
 	}
+	closingIndent := xmlClosingIndent(data, node)
 	prefix := append([]byte(nil), data[:closeStart]...)
 	for len(prefix) > 0 && (prefix[len(prefix)-1] == ' ' || prefix[len(prefix)-1] == '\t') {
 		prefix = prefix[:len(prefix)-1]
@@ -173,7 +174,7 @@ func insertMavenBeforeClose(data []byte, node *mavenXMLNode, block string) (stri
 	if len(prefix) > 0 && prefix[len(prefix)-1] != '\n' {
 		prefix = append(prefix, '\n')
 	}
-	return string(prefix) + block + string(data[closeStart:]), nil
+	return string(prefix) + block + closingIndent + string(data[closeStart:]), nil
 }
 
 func insertMavenProxyContainer(data []byte, settings *mavenXMLNode) (string, error) {
