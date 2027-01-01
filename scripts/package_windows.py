@@ -67,6 +67,10 @@ lifecycle.cmd  模拟桌面启动失败，查看资源占用和失败阶段，�
 算力站在临时目录实际处理示例文件。未接入线上模型和真实微信，未安装宿主服务。
 仓库 https://github.com/zzzcccyyyggg/Claude-Study
 对应源码包 SHA-256 为 {digest}
+
+电脑端控制入口
+在解压目录的命令提示符中运行 compute-station.exe --version、pause、resume、stop、mcp-init 或 mcp-check。
+当前体验包只提供离线控制面。pair 和 run 会固定拒绝真实 SSH 与常驻 worker。
 """
 
 
@@ -95,9 +99,10 @@ def example(doc, count):
     return data.encode("utf-8")
 
 
-def assemble(binary, digest):
+def assemble(binary, compute_station_binary, digest):
     files = {
         "station.exe": binary,
+        "compute-station.exe": compute_station_binary,
         "说明.txt": (README.format(digest=digest) + DECODER_NOTICE).replace("\n", "\r\n").encode("utf-8-sig"),
         "demo.cmd": launcher("-offline-panel demo", True),
         "resume.cmd": launcher(r'-offline-panel-store "%LOCALAPPDATA%\Claude-Study-Session"', True),
@@ -122,8 +127,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         out = Path(tmp) / NAME
         exe = Path(tmp) / "station.exe"
+        compute_exe = Path(tmp) / "compute-station.exe"
         subprocess.run(["go", "build", "-o", exe, "./cmd/station"], cwd=ROOT, env=env, check=True)
-        files = assemble(exe.read_bytes(), digest)
+        subprocess.run(["go", "build", "-o", compute_exe, "./cmd/compute-station"], cwd=ROOT, env=env, check=True)
+        files = assemble(exe.read_bytes(), compute_exe.read_bytes(), digest)
         with zipfile.ZipFile(out, "x") as archive:
             for name, data in files.items():
                 entry = zipfile.ZipInfo("Claude-Study/" + name)
