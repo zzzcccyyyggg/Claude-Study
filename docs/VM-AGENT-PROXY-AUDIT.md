@@ -62,6 +62,25 @@ Agent.streamTCP
 
 同一 ELF 的只读字符串池中出现了 `https_proxy=http://127.0.0.1:3128`。它和工具安装、代理配置字符串位于同一字符串区，能证明原版组件知道这个 guest 代理地址，不能单独证明启动时一定写入环境变量，也不能推出 `HTTP_PROXY`、`ALL_PROXY` 或撤权行为。因此仓库仍保持环境变量默认关闭，只有调用方显式接入时才可以使用代理地址。
 
+同一份样本还保留了工具配置函数和文件布局证据。函数名包括
+`configureToolProxies`、`configureToolFiles`、`updateToolFile`、`mavenProxyXML`、
+`mergeGradle`、`scanMaven` 和 `mergeMaven`，源文件名为
+`mavenproxy_linux.go` 与 `gradleproxy_linux.go`。只读字符串池可以直接读到以下内容：
+
+- `systemProp.http.proxyHost=127.0.0.1`、`systemProp.http.proxyPort=3128`、
+  `systemProp.https.proxyHost=127.0.0.1`、`systemProp.https.proxyPort=3128`；
+- `systemProp.http.nonProxyHosts=localhost|127.*|[::1]`；
+- `-Dhttp.proxyHost=127.0.0.1 ... -Djava.net.useSystemProxies=false`；
+- `Acquire::http::Proxy`、`Acquire::https::Proxy` 以及禁止不安全仓库的 APT 选项；
+- Maven 的 `<settings>`、`proxy`、`active`、`protocol`、`host`、`port` 和
+  `nonProxyHosts` 元素。
+
+仓库新增 `vmagent.BuildToolProxyFiles`，按这些静态证据生成环境、APT、Gradle、
+Maven 和 Java 参数内容，并新增 `WriteToolProxyFiles` 作为显式 guest-root 写入边界。
+写入使用根目录约束、临时文件、同步和同目录 rename。`GuestSession.setup` 不会自动调用它，
+因此默认复现仍不会修改环境或产生网络连接。Maven 原文件的注释、顺序和已有代理合并策略
+还没有从完整运行样本中逐字恢复，当前生成器只覆盖样本中已确认的单代理结果。
+
 这组证据可以确认原版 guest 代理的入口是客机内的 `127.0.0.1:3128`。它没有证明任意目标都可访问，也没有证明该监听器应在公开复原入口中默认启动。目标授权、失败码、撤权和活动连接关闭顺序仍需单独证据。
 
 ## 当前仓库的边界
