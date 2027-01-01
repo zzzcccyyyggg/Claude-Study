@@ -263,6 +263,26 @@ func TestStationSocketPathLeavesUnknownBase(t *testing.T) {
 	}
 }
 
+func TestJSONFlagCanPrecedeOneShotStationSelector(t *testing.T) {
+	t.Setenv("PC_SOCKET", "")
+	t.Setenv("COMPUTE_GATE_SOCKET", "")
+	t.Setenv("PC_STATION", "")
+	old := oneShotStation.Swap(0)
+	t.Cleanup(func() { oneShotStation.Store(old) })
+	args, slot, err := parseStationSelector([]string{"--站", "2", "status"})
+	if err != nil || slot != 2 || !reflect.DeepEqual(args, []string{"status"}) {
+		t.Fatalf("selector = %#v, %d, %v", args, slot, err)
+	}
+	if got := stationSocketPath("/run/compute/gate.sock", slot); got != "/run/compute/gate-2.sock" {
+		t.Fatalf("socket = %q", got)
+	}
+	// The full run path now strips --json before parsing the station selector.
+	// Exercise the same ordering without dialing a socket by using tasks.
+	if err := run([]string{"--json", "--站", "2", "tasks"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOneShotStationSelectorDoesNotPersist(t *testing.T) {
 	t.Setenv("PC_SOCKET", "")
 	t.Setenv("COMPUTE_GATE_SOCKET", "")

@@ -338,21 +338,10 @@ func requestVMPower(c *client, op string) (map[string]any, error) {
 func run(args []string) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
-	var station int
-	var err error
-	if args, station, err = parseStationSelector(args); err != nil {
-		return err
-	}
-	if station != 0 {
-		oneShotStation.Store(int32(station))
-	}
 	jsonOut := false
-	if len(args) > 0 && args[0] == "--json" {
-		jsonOut, args = true, args[1:]
-	}
-	if len(args) > 1 {
-		filtered := args[:1]
-		for _, arg := range args[1:] {
+	if len(args) > 0 {
+		filtered := make([]string, 0, len(args))
+		for _, arg := range args {
 			if arg == "--json" {
 				jsonOut = true
 				continue
@@ -360,6 +349,14 @@ func run(args []string) error {
 			filtered = append(filtered, arg)
 		}
 		args = filtered
+	}
+	var station int
+	var err error
+	if args, station, err = parseStationSelector(args); err != nil {
+		return err
+	}
+	if station != 0 {
+		oneShotStation.Store(int32(station))
 	}
 	if len(args) == 0 {
 		return errors.New("用法：pc [--json] status|站|用|jobs|run|exec|wait|cancel|ls|du|mv|rm|put|get|sync|port|toolchain|vm|tasks")
