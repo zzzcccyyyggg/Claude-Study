@@ -17,6 +17,17 @@ type VMLifecycle interface {
 	Stop(context.Context, VMTarget, bool) error
 }
 
+// VMLifecycleWaiter is an optional extension for adapters whose normal stop
+// request is asynchronous. When present, Power waits for the guest to reach
+// the off state before committing its local reservation release or starting a
+// restart. Older injected adapters remain valid and keep their existing
+// request-only behavior.
+type VMLifecycleWaiter interface {
+	WaitStopped(context.Context, VMTarget, time.Duration) error
+}
+
+const vmStopPollInterval = 250 * time.Millisecond
+
 // SetVMLifecycle explicitly attaches or clears the host lifecycle adapter.
 func (p *Power) SetVMLifecycle(r VMLifecycle, target VMTarget) error {
 	if p == nil {
@@ -62,7 +73,13 @@ func (p *Power) lifecycleStop(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return p.lifecycle.Stop(ctx, p.target, false)
+	if err := p.lifecycle.Stop(ctx, p.target, false); err != nil {
+		return err
+	}
+	if waiter, ok := p.lifecycle.(VMLifecycleWaiter); ok {
+		return waiter.WaitStopped(ctx, p.target, vmStopPollInterval)
+	}
+	return nil
 }
 
 func (p *Power) observedVMState(state VMState) {

@@ -21,6 +21,8 @@
 
 `station.Power` 现在提供可选的 `SetVMLifecycle`、`EnsureContext`、`StopContext`、`ExpireIdleContext`、`ManualContext` 和 `SyncVMContext` 接线。`VMUI.HandleContext` 会把桌面开关机请求沿同一 context 传给 `ManualContext`，设置和连接变更在需要停机时也使用 `StopContext`，自动空闲关机使用 `ExpireIdleContext`。没有调用 `SetVMLifecycle` 时，原有 `Ensure`、`Stop`、`ExpireIdle` 和离线面板行为保持内存回放。调用方必须同时提供经过名称校验的 `VMTarget` 和生命周期实现，主机错误或取消会在本地状态提交前返回。该接线只负责已安装 guest 的状态、启动和停止，不会创建镜像、修改配置或建立桌面连接。
 
+实现了 `WaitStopped` 的生命周期适配器会在正常关机请求后继续轮询，直到 guest 进入 `off`。`VirshVMRunner` 属于这一类，避免 `virsh shutdown` 尚未完成时上层马上释放资源或开始重启。等待使用调用方的 context 和 250ms 轮询间隔，取消或故障会在本地状态提交前返回。只实现基础 `VMLifecycle` 的旧适配器仍保持请求后立即返回的兼容行为。
+
 ## 仍需实机验证
 
 真实镜像导入、QEMU/libvirt 安装、VM 内桌面、内存调整、忙碌取消、更新回退、启动失败恢复和 Windows 生命周期仍在 [`TODO.md`](../TODO.md) 的 S2、S6、E4 中。该适配器只补上主机命令的参数和取消边界，不能替代这些验收。

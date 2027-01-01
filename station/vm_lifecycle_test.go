@@ -17,6 +17,20 @@ type recordingVMLifecycle struct {
 	err     error
 }
 
+type waitingVMLifecycle struct {
+	recordingVMLifecycle
+	waits   int
+	waitErr error
+}
+
+func (r *waitingVMLifecycle) WaitStopped(ctx context.Context, target VMTarget, interval time.Duration) error {
+	r.waits++
+	if target.Name != "workspace-vm" || interval != vmStopPollInterval {
+		return errors.New("invalid wait arguments")
+	}
+	return r.waitErr
+}
+
 func (r *recordingVMLifecycle) State(_ context.Context, target VMTarget) (VMState, error) {
 	r.last = target
 	if r.err != nil {
@@ -111,6 +125,43 @@ func TestManualContextUsesAttachedLifecycle(t *testing.T) {
 	states, err = p.ManualContext(context.Background(), time.Unix(42, 0), "stop", true, ownerAccess, GuestActivity{})
 	if err != nil || len(states) != 2 || states[len(states)-1] != "off" || r.stops != 1 {
 		t.Fatalf("states=%v err=%v stops=%d", states, err, r.stops)
+	}
+}
+
+func TestPowerLifecycleWaitsForAsynchronousStop(t *testing.T) {
+	profile, status := testProfile()
+	p := NewPower(profile, status, time.Unix(42, 0))
+	r := &waitingVMLifecycle{}
+	if err := p.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), time.Unix(42, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.StopContext(context.Background(), GuestActivity{}); err != nil {
+		t.Fatal(err)
+	}
+	if r.stops != 1 || r.waits != 1 || p.State() != "off" {
+		t.Fatalf("stops=%d waits=%d state=%s", r.stops, r.waits, p.State())
+	}
+}
+
+func TestPowerLifecycleWaitFailureKeepsLocalReservation(t *testing.T) {
+	profile, status := testProfile()
+	p := NewPower(profile, status, time.Unix(42, 0))
+	want := errors.New("guest did not stop")
+	r := &waitingVMLifecycle{waitErr: want}
+	if err := p.SetVMLifecycle(r, VMTarget{Name: "workspace-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureContext(context.Background(), time.Unix(42, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.StopContext(context.Background(), GuestActivity{}); !errors.Is(err, want) {
+		t.Fatalf("stop error=%v", err)
+	}
+	if p.State() != "running" || p.ReservedMB() == 0 || r.waits != 1 {
+		t.Fatalf("state=%s reserved=%d waits=%d", p.State(), p.ReservedMB(), r.waits)
 	}
 }
 
