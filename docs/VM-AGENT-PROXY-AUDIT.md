@@ -56,6 +56,17 @@ Agent.streamTCP
 - `vmagent` 的类型元数据仍保留 `proxyCtx`、`proxyOff`、`proxyClient`、`proxyListener` 等布局证据，但这些类型不是可运行的授权或转发实现。
 - 在没有目标策略、端口范围和撤权回执的证据前，不应把任意 `host:port` 解析器接到 `mux.Session.Open`。否则会把离线复原误变成未审计的内网代理。
 
+## 为什么暂不接入显式 HTTP handler
+
+当前证据足以复原监听器的固定地址、HTTP server 超时和错误文案，但还不足以安全实现一个可运行的 `StartProxy` handler。具体缺口如下。
+
+- `proxyRequest` 调用 `mux.Session.Open` 时使用的完整 target、站端授权来源和撤权判断没有从样本中恢复出来。
+- 普通 HTTP 请求的请求行、`Host`、代理头、请求体和响应体如何改写没有完整调用参数证据。仅凭 `proxyTarget` 的 URL 检查无法推断转发格式。
+- CONNECT hijack 后的半关闭顺序、读写错误处理和活动连接关闭由 `tunnel` 与 server 共同决定，现有函数索引不能证明一个独立 handler 的等价顺序。
+- `proxyListener` 的 slot 数量、并发拒绝时机和 `proxyOff` 对活动 stream 的撤销时序仍未确认。将这些字段猜成普通 semaphore 会改变撤权行为。
+
+因此当前仓库只保留纯策略解析、已接收 mux stream 的注入式 relay 和 `proxyClient` 生命周期测试。后续可以在专用 guest 中先记录一次完整的 `session.Open`、CONNECT、撤权和取消回放，再补一个默认关闭、所有授权均由调用方注入的 HTTP adapter。未获得这些记录前，不新增真实 listener 或默认 proxy 环境变量。
+
 ## 后续实机验收条件
 
 专用 guest 上需要记录以下结果，再考虑接入 live 适配器。
