@@ -296,7 +296,8 @@ func (r *OfflineTerminals) Call(q TerminalRequest) (Frame, error) {
 			r.sent = make(map[string]submission)
 		}
 		r.sent[p.Session] = sub
-		if restoring {
+		if restoring || n.Retry != "" {
+			// A fixed receipt replay recovers the first accepted send.
 			r.stats.Recovered++
 		} else {
 			r.stats.Sends++

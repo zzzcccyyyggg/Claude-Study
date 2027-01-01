@@ -27,6 +27,7 @@ type dispatchNote struct {
 	peer, member, agent, thread string
 	presented                   bool
 	unaddressed                 bool
+	unverifiedGroupSender       bool
 }
 
 const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"
@@ -62,7 +63,8 @@ func (d *dispatchState) next() uint64 {
 // Ordinary commands may fill free slots, but must never displace a
 // confirmation or a task receipt. Give control traffic priority when
 // reclaiming space. Older logs have no reply routes and retain their order.
-func (d *dispatchState) reserveNotice(ordinary bool) bool {
+func (z *zoneSession) reserveNotice(ordinary bool) bool {
+	d := &z.dispatch
 	if len(d.notes) < 256 {
 		return true
 	}
@@ -73,6 +75,12 @@ func (d *dispatchState) reserveNotice(ordinary bool) bool {
 	for i := range d.notes {
 		n := &d.notes[i]
 		if n.presented || n.kind == "output" || n.partial != nil {
+			continue
+		}
+		// Original answers have a target but no kind. An imported answer
+		// is now a notice per segment, not a turn in the final-reply queue.
+		// Losing one row would silently truncate the saved answer.
+		if !z.legacyV35 && n.nativeID != "" && (n.kind == "answer" || n.kind == "notice" && n.agent != "") {
 			continue
 		}
 		if n.reply != nil {
@@ -97,7 +105,7 @@ func queueFullText(agent, member string) string {
 	return fmt.Sprintf("[%s] 排队的太多了（%d 条），这条没收，稍后再发", agent, orca.QueueLimit)
 }
 
-func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
+func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) bool {
 	d := &z.dispatch
 	to := t.peer
 	if t.member == "" {
@@ -105,7 +113,7 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	} else if admin {
 		to = z.wechat.PrimaryContact()
 		if to == "" {
-			return
+			return false
 		}
 		text = "[群「" + t.peer + "」的 " + t.agent + "] " + text
 	} else {
@@ -113,16 +121,17 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) {
 	}
 	// A client consuming finals only must not accumulate unbounded notices.
 	// Never evict a currently presented (but unconfirmed) receipt.
-	if !d.reserveNotice(false) {
-		return
+	if !z.reserveNotice(false) {
+		return false
 	}
 	var marks wxbridge.TimingMarks
 	if kind == "ack" {
 		marks = t.dispatch.marks
 	}
 	seq := d.next()
-	d.notes = append(d.notes, dispatchNote{marks: marks, serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind,
+	d.notes = append(d.notes, dispatchNote{marks: marks, serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind, unverifiedGroupSender: t.unverifiedGroupSender,
 		text: text, to: to, peer: t.peer, member: t.member, agent: t.agent, thread: t.thread})
+	return true
 }
 
 func (z *zoneSession) admitted(t *zoneTurn, pos int) {
@@ -138,7 +147,11 @@ func (z *zoneSession) admitted(t *zoneTurn, pos int) {
 		}
 		t.dispatch.early = true
 		t.dispatch.marks.Early = true
-		z.progress(t, "ack", "已开始处理", false)
+		if !z.progress(t, "ack", "已开始处理", false) && !z.legacyV35 {
+			// Leave the real submission free to acknowledge after space
+			// becomes available. Never persist an ack that wasn't queued.
+			t.dispatch.early, t.dispatch.marks.Early = false, false
+		}
 	} else if t.member == "" {
 		z.progress(t, "queued", fmt.Sprintf("排队中，前面还有 %d 条", pos-1), false)
 	}
@@ -307,6 +320,10 @@ func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
 	var note *dispatchNote
 	// A paused file link must not starve later text acknowledgments.
 	index := slices.IndexFunc(d.notes, func(n dispatchNote) bool {
+		// An early ack can outlive the request after /停.
+		if !z.legacyV35 && n.unverifiedGroupSender {
+			return false
+		}
 		return n.kind != "output" && !n.needsFiles || z.manager.AuthorizeFiles(z.comm, z.work) == nil
 	})
 	if index >= 0 {

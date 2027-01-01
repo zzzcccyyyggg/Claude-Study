@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -32,8 +31,10 @@ const maxToolReadSegments = maxToolReadBytes / maxRead
 var oneShotStation atomic.Int32
 
 type client struct {
-	conn net.Conn
-	next uint64
+	conn     net.Conn
+	next     uint64
+	openLane func(string, int) (net.Conn, error)
+	route    string
 }
 
 type remoteError struct {
@@ -71,7 +72,13 @@ func (c *client) call(kind string, body any, out any) error {
 	}
 	if r.T == "error" {
 		var e proto.ErrorBody
-		if r.Decode(&e) == nil {
+		// A contradictory error must never trigger a retry, especially
+		// when the operation changes state (cancel or run).
+		if r.Decode(&e) != nil {
+			return errors.New("算力站请求失败")
+		}
+		strict := kind == "rm" || kind == "mv" || e.Code == "notfound" || e.Code == "busy" || e.Code == "sync_expired"
+		if !strict || clearRefusal(r.Body) {
 			return &remoteError{Code: e.Code, Msg: e.Msg}
 		}
 		return errors.New("算力站请求失败")
@@ -86,24 +93,37 @@ func (c *client) call(kind string, body any, out any) error {
 }
 
 func connect(path string) (*client, error) {
+	return connectWithin(path, 10*time.Second)
+}
+
+func connectWithin(path string, timeout time.Duration) (*client, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("套接字路径必须是绝对路径")
 	}
-	c, err := net.DialTimeout("unix", path, 10*time.Second)
+	c, err := net.DialTimeout("unix", path, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("本地算力站不在线（%w）", err)
 	}
-	return &client{conn: c}, nil
+	return &client{conn: c, route: path}, nil
+}
+
+const defaultGate = "/run/compute/gate.sock"
+
+func socketBase() (string, bool) {
+	if p := os.Getenv("PC_SOCKET"); p != "" {
+		return p, true
+	}
+	if p := os.Getenv("COMPUTE_GATE_SOCKET"); p != "" {
+		return p, true
+	}
+	return defaultGate, false
 }
 
 func socketPath() string {
-	if p := os.Getenv("PC_SOCKET"); p != "" {
-		return p
+	base, pinned := socketBase()
+	if pinned {
+		return base
 	}
-	if p := os.Getenv("COMPUTE_GATE_SOCKET"); p != "" {
-		return p
-	}
-	base := "/run/compute/gate.sock"
 	if slot := int(oneShotStation.Load()); slot >= 1 && slot <= 3 {
 		return stationSocketPath(base, slot)
 	}
@@ -134,7 +154,7 @@ func validStationNumber(raw string) bool {
 // damaged state file leaves the primary station selected, matching the
 // deployment default without inventing a station entry.
 func selectedStation() int {
-	b, err := os.ReadFile(statePath())
+	b, err := readStationFile(statePath(), 32)
 	if err != nil {
 		return 1
 	}
@@ -175,25 +195,11 @@ func contains(a []string, s string) bool {
 	return false
 }
 
-func stations(path string) ([]map[string]any, error) {
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(path), "stations.json"))
-	if err != nil {
-		return []map[string]any{{"slot": 1}}, nil
-	}
-	var doc struct {
-		Stations []map[string]any `json:"stations"`
-	}
-	if json.Unmarshal(b, &doc) != nil || len(doc.Stations) == 0 {
-		return []map[string]any{{"slot": 1}}, nil
-	}
-	return doc.Stations, nil
-}
-
 func statePath() string {
 	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
+	if !filepath.IsAbs(base) {
 		h, err := os.UserHomeDir()
-		if err != nil {
+		if err != nil || !filepath.IsAbs(h) {
 			return ""
 		}
 		base = filepath.Join(h, ".local", "state")
@@ -212,7 +218,19 @@ func selectStation(slot int) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(strconv.Itoa(slot)+"\n"), 0600)
+	f, err := os.CreateTemp(filepath.Dir(p), ".station-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = fmt.Fprintln(f, slot)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), p)
 }
 
 var fixedTasks = []string{"自检", "工具自检", "文件校验", "ZIP打包", "ZIP解包", "表格概览", "表格统计", "表格转Excel", "表格查询", "图片改尺寸", "图片转格式", "图片裁剪", "图片放大", "图片批量", "OCR文字识别", "文档转Word", "文档转PDF", "PDF合并", "PDF拆分", "PDF转图片", "视频信息", "视频抽帧", "视频截取", "视频转码", "视频预览", "视频缩略图", "视频拼接", "提取音频", "按剪辑单渲染", "字幕直显", "加字幕", "响度统一", "音频切分", "语音转文字"}
@@ -291,12 +309,20 @@ func requestVMPower(c *client, op string) (map[string]any, error) {
 	if op != "ensure" && op != "stop" {
 		return nil, errors.New("虚拟机操作无效")
 	}
+	timeout := 80 * time.Second
+	if op == "ensure" {
+		timeout = 255 * time.Second
+	}
+	if err := c.conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	defer c.conn.SetDeadline(time.Time{})
 	var out map[string]any
 	if err := c.call("vm."+op, struct{}{}, &out); err != nil {
 		return nil, err
 	}
 	if out == nil {
-		out = map[string]any{}
+		return nil, errors.New("本地算力站回复不对，稍后再试")
 	}
 	return out, nil
 }
@@ -319,10 +345,16 @@ func parseGlobalJSON(args []string) ([]string, bool) {
 }
 
 func run(args []string) error {
-	return runWithDial(args, connect)
+	return runWithInventory(args, connect, func(path string) (*client, error) {
+		return connectWithin(path, 2*time.Second)
+	}, loadStationCatalog)
 }
 
 func runWithDial(args []string, dial func(string) (*client, error)) error {
+	return runWithInventory(args, dial, dial, loadStationCatalog)
+}
+
+func runWithInventory(args []string, dial, probe stationDial, load func(string) *stationCatalog) error {
 	previousStation := oneShotStation.Swap(0)
 	defer oneShotStation.Store(previousStation)
 	args, jsonOut := parseGlobalJSON(args)
@@ -330,9 +362,6 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 	var err error
 	if args, station, err = parseStationSelector(args); err != nil {
 		return err
-	}
-	if station != 0 {
-		oneShotStation.Store(int32(station))
 	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		if _, err := fmt.Fprintln(os.Stdout, pcHelp); err != nil {
@@ -347,24 +376,24 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 		if len(args) != 2 || !validStationNumber(args[1]) {
 			return errors.New("用法：pc 用 编号（1、2、3；pc 站 看有哪几台）")
 		}
-		return selectStation(int(args[1][0] - '0'))
+		return stationRouting(0, dial, probe, load).use(int(args[1][0] - '0'))
 	}
 	if args[0] == "站" {
 		if len(args) != 1 {
 			return errors.New("用法：pc 站 [--json]")
 		}
-		rows, err := stations(socketPath())
-		if err != nil {
-			return err
-		}
-		if jsonOut {
-			return printJSON(rows)
-		}
-		for _, row := range rows {
-			fmt.Printf("%v\t%v\n", row["slot"], row["label"])
-		}
-		return nil
+		return stationRouting(0, dial, probe, load).list(jsonOut)
 	}
+	switch args[0] {
+	case "tasks", "status", "jobs", "run", "script", "exec", "wait", "cancel", "ls", "du", "mv", "rm", "put", "get", "sync", "port", "toolchain", "vm":
+	default:
+		return fmt.Errorf("pc：不认识的命令「%s」（pc --help 看有哪些）", pcDisplay(args[0], 40))
+	}
+	route := stationRouting(station, dial, probe, load)
+	if err := route.admit(); err != nil {
+		return err
+	}
+	oneShotStation.Store(int32(route.target))
 	if args[0] == "tasks" {
 		if len(args) != 1 {
 			return errors.New("用法：pc tasks")
@@ -375,13 +404,22 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 		_, err := fmt.Fprintln(os.Stdout, strings.Join(fixedTasks, "\n"))
 		return err
 	}
-	if args[0] == "vm" && (len(args) < 2 || args[1] != "ensure" && args[1] != "stop" && args[1] != "put" && args[1] != "get" && args[1] != "open" && args[1] != "放" && args[1] != "取" && args[1] != "开" && args[1] != "connect") {
-		return errors.New("用法：pc vm ensure|stop|put|get|open")
+	var vm vmPlan
+	if args[0] == "vm" {
+		if vm, err = parseVMPlan(args[1:]); err != nil {
+			return err
+		}
+		if vm.op == "connect" {
+			return runVMConnect()
+		}
 	}
-	if args[0] == "vm" && args[1] == "connect" {
-		return runVMConnect()
-	}
+	var plan fixedPlan
+	var folder folderPlan
 	switch args[0] {
+	case "ls", "du", "mv", "rm":
+		if folder, err = parseFolderPlan(args[0], args[1:]); err != nil {
+			return err
+		}
 	case "status":
 		if len(args) != 1 {
 			return errors.New("用法：pc status [--json]")
@@ -390,92 +428,42 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 		if len(args) != 1 {
 			return errors.New("用法：pc jobs")
 		}
-	case "run", "script", "exec", "wait", "cancel", "ls", "du", "mv", "rm", "put", "get", "sync", "port", "toolchain", "vm":
-	default:
-		return fmt.Errorf("pc：不认识的命令「%s」（pc --help 看有哪些）", pcDisplay(args[0], 40))
+	case "run":
+		if plan, err = parseFixedPlan(args[1:]); err != nil {
+			return err
+		}
+	case "wait", "cancel":
+		if len(args) != 2 || !pcJobID.MatchString(args[1]) {
+			return fmt.Errorf("用法：pc %s 任务编号", args[0])
+		}
+		if strings.HasPrefix(args[1], "vm-") && !validSafeVMJobID(args[1]) {
+			return errors.New("exec 任务编号无效")
+		}
 	}
-	c, err := dial(socketPath())
+	c, err := dial(route.path(route.target))
 	if err != nil {
 		var op *net.OpError
 		if args[0] == "status" && errors.As(err, &op) && op.Op == "dial" {
-			return printUnavailableStatus(jsonOut)
+			return route.printUnavailableStatus(jsonOut)
 		}
 		return err
 	}
 	defer c.close()
 	switch args[0] {
 	case "status":
-		return runStatus(c, jsonOut)
+		return route.runStatus(c, jsonOut)
 	case "jobs":
 		return runJobs(c, jsonOut)
 	case "run":
-		err = runFixedJob(c, args[1:], jsonOut)
+		err = plan.submit(c, jsonOut)
 	case "script":
 		err = runScript(c, args[1:], jsonOut)
 	case "exec":
 		err = runSafeExec(c, args[1:], jsonOut)
-	case "wait":
-		err = waitFixedJobCommand(c, args[1:], jsonOut)
-	case "cancel":
-		err = cancelFixedJob(c, args[1:], jsonOut)
-	case "ls":
-		path, e := folderArgs(args[1:])
-		if e != nil {
-			return e
-		}
-		out, e := listFolder(c, path)
-		if e != nil {
-			err = e
-		} else {
-			err = printFolderList(out, jsonOut)
-		}
-	case "du":
-		path, e := folderArgs(args[1:])
-		if e != nil {
-			return e
-		}
-		out, e := folderUsage(c, path)
-		if e != nil {
-			err = e
-		} else {
-			err = printFolderUsage(out, jsonOut)
-		}
-	case "mv":
-		if len(args) != 3 {
-			return errors.New("用法：pc mv 源路径 目标路径")
-		}
-		err = moveFolder(c, args[1], args[2])
-		if err == nil && jsonOut {
-			err = printJSON(map[string]any{"moved": true})
-		} else if err == nil {
-			_, err = fmt.Fprintln(os.Stdout, "已移动")
-		}
-	case "rm":
-		recursive := false
-		force := false
-		params := append([]string(nil), args[1:]...)
-		for len(params) > 0 {
-			switch params[0] {
-			case "-r", "--recursive":
-				recursive, params = true, params[1:]
-			case "-f", "--force":
-				force, params = true, params[1:]
-			default:
-				goto flagsDone
-			}
-		}
-	flagsDone:
-		if len(params) != 1 {
-			return errors.New("用法：pc rm [-r] [-f] 路径")
-		}
-		out, e := removeFolder(c, params[0], recursive, force)
-		if e != nil {
-			err = e
-		} else if jsonOut {
-			err = printJSON(out)
-		} else {
-			_, err = fmt.Fprintf(os.Stdout, "已删除 %d 项\n", out.Removed)
-		}
+	case "wait", "cancel":
+		err = route.action(c, args[0], args[1:], jsonOut)
+	case "ls", "du", "mv", "rm":
+		return folder.run(c, jsonOut)
 	case "put":
 		err = runPut(c, args[1:], jsonOut)
 	case "get":
@@ -527,25 +515,7 @@ func runWithDial(args []string, dial func(string) (*client, error)) error {
 			}
 		}
 	case "vm":
-		if args[1] == "put" || args[1] == "get" || args[1] == "放" || args[1] == "取" {
-			err = runVMFile(c, args[1], args[2:], jsonOut)
-		} else if args[1] == "open" || args[1] == "开" {
-			if len(args) != 3 {
-				return errors.New("用法：pc vm open http(s)://127.0.0.1[:端口]/路径")
-			}
-			err = openVMPage(c, args[2], jsonOut)
-		} else {
-			out, e := requestVMPower(c, args[1])
-			if e != nil {
-				err = e
-			} else if jsonOut {
-				err = printJSON(out)
-			} else if args[1] == "stop" {
-				_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机已关机")
-			} else {
-				_, err = fmt.Fprintln(os.Stdout, "Linux 虚拟机启动请求已发送")
-			}
-		}
+		return vm.run(c, route, jsonOut)
 	default:
 		return errors.New("暂不支持该 pc 子命令")
 	}

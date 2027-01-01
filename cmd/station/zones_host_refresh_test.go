@@ -197,7 +197,7 @@ func TestHostRefreshOrderingAndHistory(t *testing.T) {
 		t.Fatal("lost observation after replay")
 	}
 	original := h.Events[1]
-	for _, rev := range []uint8{33, 34, zoneRevision} {
+	for _, rev := range []uint8{33, 34, 35, zoneRevision} {
 		h.Events[1] = original
 		h.Events[1].Revision = rev
 		if rev == zoneRevision {

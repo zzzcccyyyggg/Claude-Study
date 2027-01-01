@@ -418,7 +418,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			return errNative
 		}
 		switch key {
-		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json", nativeRoot + "got.json", nativeRoot + "files.json", nativeRoot + "turns.json":
+		case nativeRoot + "pending.json", nativeRoot + "batch.json", nativeRoot + "bubbles.json", nativeRoot + "inflight.json", nativeRoot + "route.json", nativeRoot + "got.json", nativeRoot + "files.json", nativeRoot + "turns.json", nativeRoot + "agents.json":
 			if !live[path.Dir(key)] {
 				return errNative
 			}

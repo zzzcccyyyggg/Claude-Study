@@ -210,7 +210,7 @@ func (m *Manager) AuthorizeFiles(commID, workID string) error {
 func livePair(c, w *unit) bool {
 	return c.State == "running" && w.State == "running" && c.serviceLive && w.serviceLive
 }
-func sameName(a, b string) bool { return strings.ToLower(a) == strings.ToLower(b) }
+func sameName(a, b string) bool { return RosterNameKey(a) == RosterNameKey(b) }
 
 // GroupNickname applies the control file's _no_at rule to a configured
 // self or member name. It must never be applied to a sender or chat title.

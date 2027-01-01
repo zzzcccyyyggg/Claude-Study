@@ -2,6 +2,8 @@ package main
 
 import (
 	"strings"
+
+	"wscompute/orca"
 	"wscompute/wxbridge"
 )
 
@@ -26,7 +28,7 @@ type nativePartial struct {
 // Resolve the attachment from the recorded file ledger. Never look up
 // ownership by parsing a human-readable claim prompt.
 func (z *zoneSession) partialBinding(tree wxbridge.BridgeTree, m *nativeIndex, p nativePartial, rows []nativeReply) (string, error) {
-	if m.Version == 0 || p.Start < 0 || p.Count < 1 || p.Count > 3 || p.Start >= len(rows)-p.Count {
+	if m.Version == 0 || p.Start < 0 || p.Count < 1 || p.Count > orca.ReplyParts || p.Start >= len(rows)-p.Count {
 		return "", errNative
 	}
 	suffix := rows[p.Start : p.Start+p.Count+1]
@@ -91,7 +93,9 @@ func indexPartialRows(m *nativeIndex, rows []nativeReply, links map[string]*nati
 		for end < len(rows) && links[rows[end].ID] == p {
 			end++
 		}
-		if end >= len(rows) || rows[end].ID != p.tail || end-i > 2 {
+		// Presentation can stage the file before the first text is sent.
+		// The file or claim prompt follows the entire remaining text span.
+		if end >= len(rows) || rows[end].ID != p.tail || end-i > orca.ReplyParts {
 			return errNative
 		}
 		m.Partials = append(m.Partials, nativePartial{Start: i, Count: end - i, Slot: p.Slot, Name: p.Name, SHA256: p.SHA256})

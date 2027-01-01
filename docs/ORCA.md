@@ -12,7 +12,7 @@
 
 [恢复已发送请求](../orca/saved_turn.go)时，只接受与队列原文或已绑定引擎转换结果一致的 `before.text`。已记录的原文回显仍然有效。v34 及更早的历史沿用旧规则，v35 的新提交和新快照使用已确认文字。别名必须与请求、会话及引擎匹配。恢复后从等待阶段继续，无需重新提交。
 
-[微信跨语言对照](WECHAT-PARITY.md)用固定回执和模拟时钟比较 37 组助手交接。另有 [Go 回显测试](../orca/submitted_text_test.go)与[旧版回放和新版快照测试](../cmd/station/zones_submitted_text_test.go)。这些测试未连接实际终端、微信账号或外部服务。
+[微信跨语言对照](WECHAT-PARITY.md)用固定回执和模拟时钟比较 37 组助手交接与 14 组带原编号的重启恢复。另有 [Go 回显测试](../orca/submitted_text_test.go)与[旧版回放和新版快照测试](../cmd/station/zones_submitted_text_test.go)。这些测试未连接实际终端、微信账号或外部服务。
 
 ## 受控助手 CLI 生命周期
 

@@ -271,11 +271,18 @@ func (f *FolderService) put(ctx context.Context, q proto.PutReq) (proto.PutReply
 				return out, err
 			}
 			got, err := digestReader(ctx, in)
-			in.Close()
+			after, se := in.Stat()
+			err = errors.Join(err, in.Close())
 			if err != nil {
 				return out, err
 			}
-			if got == q.Sha256 && unchanged(info, st) {
+			// Both the open handle and the current name must still denote
+			// the original file after a potentially long digest operation.
+			current, ce := f.target(rel)
+			if se != nil || ce != nil || !unchanged(info, st) || !unchanged(st, after) || !unchanged(st, current) {
+				return out, errFolderChanged
+			}
+			if got == q.Sha256 {
 				f.known[got] = rel
 				return proto.PutReply{Same: true}, nil
 			}
@@ -393,8 +400,10 @@ func (f *FolderService) saveRecord(x *folderTransfer) error {
 	if err != nil {
 		return err
 	}
-	tmp := x.key + ".json.tmp"
-	if err = f.parts.WriteFile(tmp, b, 0600); err != nil {
+	// Replace the record only after flushing a new, exclusively created
+	// file. Never reopen a predictable path for truncation.
+	tmp, err := stageCopy(context.Background(), f.parts, bytes.NewReader(b), int64(len(b)))
+	if err != nil {
 		return err
 	}
 	if err = f.parts.Rename(tmp, x.key+".json"); err != nil {
@@ -413,12 +422,38 @@ func (f *FolderService) prepare(x *folderTransfer, sha string) error {
 	jsonPath := key + ".json"
 	part := key + ".part"
 	use := false
-	if st, e := f.parts.Lstat(jsonPath); e == nil && st.Mode().IsRegular() && st.Size() <= 64<<20 && f.now().Sub(st.ModTime()) < partialLifetime {
-		raw, e := f.parts.ReadFile(jsonPath)
+	ps, pe := f.parts.Lstat(part)
+	if pe != nil && !os.IsNotExist(pe) {
+		return pe
+	}
+	if pe == nil && (!ps.Mode().IsRegular() || !toolFileOwner(ps)) {
+		return errFolderSpecial
+	}
+	st, e := f.parts.Lstat(jsonPath)
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	if e == nil && (!st.Mode().IsRegular() || !toolFileOwner(st)) {
+		return errFolderSpecial
+	}
+	if e == nil && st.Size() <= 64<<20 && f.now().Sub(st.ModTime()) < partialLifetime {
+		in, e := f.parts.OpenFile(jsonPath, toolReadFlags, 0)
+		if e != nil {
+			return e
+		}
+		now, se := in.Stat()
+		if se != nil || !unchanged(st, now) || !toolFileHandleOK(in) || !toolFileOwner(now) {
+			in.Close()
+			return errFolderChanged
+		}
+		raw, e := io.ReadAll(io.LimitReader(in, st.Size()+1))
+		e = errors.Join(e, in.Close())
+		if e != nil || int64(len(raw)) != st.Size() {
+			return errFolderChanged
+		}
 		var old station.PutRecord
-		if e == nil && json.Unmarshal(raw, &old) == nil && old.V == 1 && old.Path == x.path && old.Size == x.size && old.Sha256 == sha && old.Chunk == station.ChunkSize {
-			ps, e := f.parts.Lstat(part)
-			if e == nil && ps.Mode().IsRegular() && ps.Size() <= x.size && station.ExpandRanges(old.Done, x.done) == nil {
+		if json.Unmarshal(raw, &old) == nil && old.V == 1 && old.Path == x.path && old.Size == x.size && old.Sha256 == sha && old.Chunk == station.ChunkSize {
+			if pe == nil && ps.Size() <= x.size && station.ExpandRanges(old.Done, x.done) == nil {
 				use = true
 				for i, v := range x.done {
 					if v && int64(i)*station.ChunkSize+int64(station.FolderChunk(x.size, i)) > ps.Size() {
@@ -428,16 +463,28 @@ func (f *FolderService) prepare(x *folderTransfer, sha string) error {
 			}
 		}
 	}
-	flags := os.O_RDWR
+	flags := os.O_RDWR | toolReadFlags
 	if !use {
 		clear(x.done)
-		_ = f.parts.Remove(part)
+		if pe == nil {
+			if current, err := f.parts.Lstat(part); err != nil || !unchanged(ps, current) {
+				return errFolderChanged
+			}
+			if err := f.parts.Remove(part); err != nil {
+				return err
+			}
+		}
 		flags |= os.O_CREATE | os.O_EXCL
 	}
 	var err error
 	x.file, err = f.parts.OpenFile(part, flags, 0600)
 	if err != nil {
 		return err
+	}
+	cur, se := x.file.Stat()
+	if se != nil || !cur.Mode().IsRegular() || !toolFileOwner(cur) || !toolFileHandleOK(x.file) || use && !unchanged(ps, cur) {
+		x.file.Close()
+		return errFolderSpecial
 	}
 	if err = f.saveRecord(x); err != nil {
 		x.file.Close()
@@ -466,14 +513,20 @@ func (f *FolderService) slice(ctx context.Context, q station.FileSlice) (any, er
 		if n == 0 || len(q.Data) == 0 || len(q.Data) > station.FileFrame || q.Offset < 0 || q.Offset > int64(n-len(q.Data)) {
 			return nil, errFolderChunk
 		}
-		if x.done[q.Index] {
-			return nil, errFolderChunk
-		}
 		if q.Offset != 0 && q.Offset != int64(x.next[q.Index]) {
 			return nil, errFolderChunk
 		}
 		start := int64(q.Index) * station.ChunkSize
-		if _, err := x.file.WriteAt(q.Data, start+q.Offset); err != nil {
+		if x.done[q.Index] {
+			// A PC data lane can disappear after the block is durable but
+			// before the ack reaches the sender. Accept an identical replay
+			// without writing a byte. Still verify the final block digest.
+			staged := make([]byte, len(q.Data))
+			if _, e := x.file.ReadAt(staged, start+q.Offset); e != nil || !bytes.Equal(staged, q.Data) {
+				delete(x.next, q.Index)
+				return nil, errFolderChunk
+			}
+		} else if _, err := x.file.WriteAt(q.Data, start+q.Offset); err != nil {
 			return nil, err
 		}
 		next := int(q.Offset) + len(q.Data)
@@ -483,6 +536,10 @@ func (f *FolderService) slice(ctx context.Context, q station.FileSlice) (any, er
 			if e != nil || got != q.SHA256 {
 				delete(x.next, q.Index)
 				return nil, errFolderChunk
+			}
+			if x.done[q.Index] {
+				delete(x.next, q.Index)
+				return struct{}{}, nil
 			}
 			if e = x.file.Sync(); e != nil {
 				return nil, e
@@ -501,7 +558,7 @@ func (f *FolderService) slice(ctx context.Context, q station.FileSlice) (any, er
 				return nil, fileFailure("notdone", "分块尚未收齐")
 			}
 		}
-		e := f.install(ctx, x, io.NewSectionReader(x.file, 0, x.size), x.record.Sha256)
+		e := f.install(ctx, x, f.checkingReader(ctx, io.NewSectionReader(x.file, 0, x.size)), x.record.Sha256)
 		f.release(q.Xfer)
 		if e == nil || errors.Is(e, errFolderChecksum) {
 			_ = f.parts.Remove(x.key + ".part")
@@ -536,7 +593,7 @@ func (f *FolderService) download(ctx context.Context, q station.FileSlice, x *fo
 		}
 		return station.FileSlice{Data: b}, nil
 	case "sum":
-		sha, err := digestReader(ctx, io.NewSectionReader(x.file, 0, x.size))
+		sha, err := digestReader(ctx, f.checkingReader(ctx, io.NewSectionReader(x.file, 0, x.size)))
 		if err != nil || !check() {
 			return nil, errFolderChanged
 		}

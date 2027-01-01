@@ -194,7 +194,7 @@ func connectionPeers(root map[string]json.RawMessage, group bool, taken map[stri
 		if raw := m["agent"]; raw != nil {
 			p.Agent = peerString(raw)
 		}
-		name := strings.ToLower(p.Name)
+		name := workspace.RosterNameKey(p.Name)
 		if !connectionName(p.Name, group) || taken[name] || p.Agent != "claude" && p.Agent != "codex" {
 			return nil, false
 		}
@@ -213,10 +213,11 @@ func connectionPeers(root map[string]json.RawMessage, group bool, taken map[stri
 			seen := map[string]bool{}
 			for i, member := range p.Members {
 				member = mentionName(member)
-				if !connectionName(member, true) || seen[strings.ToLower(member)] {
+				key := workspace.RosterNameKey(member)
+				if !connectionName(member, true) || seen[key] {
 					return nil, false
 				}
-				seen[strings.ToLower(member)] = true
+				seen[key] = true
 				p.Members[i] = member
 			}
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,6 +93,45 @@ func TestOfflineRootCLIRoundTrip(t *testing.T) {
 	if err := m.LoadNativeStations("ws01", map[string][]byte{"compute/registry.json": registry}); err != nil ||
 		!bytes.Contains(registry, []byte("预留")) {
 		t.Fatal("station metadata was not preserved", err)
+	}
+}
+
+func TestOfflineRootCLIRefreshReportsOnlyFiles(t *testing.T) {
+	root := offlineCLIRoot(t)
+	var out bytes.Buffer
+	call := func(body string, args ...string) string {
+		t.Helper()
+		out.Reset()
+		argv := append([]string{"--offline-root", root, "--"}, args...)
+		code := runWithInput(argv, strings.NewReader(body), &out)
+		var reply map[string]json.RawMessage
+		if code != 0 || bytes.Count(out.Bytes(), []byte("\n")) != 1 ||
+			json.Unmarshal(out.Bytes(), &reply) != nil || len(reply) != 2 || string(reply["ok"]) != "true" {
+			t.Fatal(code, out.String())
+		}
+		return string(reply["data"])
+	}
+	call(`{"contacts":[{"name":"示例"}]}`, "set-contacts", "ws02")
+	if err := os.WriteFile(filepath.Join(root, wxbridge.HostLimitsFile), []byte("COMM=group\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`{"scope":"offline-contact-files-only","commControl":1}`,
+		`{"scope":"offline-contact-files-only"}`,
+	} {
+		if got := call("", "fw-compat"); got != want {
+			t.Fatal(got)
+		}
+	}
+	leaf := filepath.Join(root, "etc/workspace-mgr/wxbridge/ws02/contacts.json")
+	if err := os.Remove(leaf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(leaf, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("", "fw-compat"); got != `{"scope":"offline-contact-files-only","failed":["ws02"]}` {
+		t.Fatal(got)
 	}
 }
 

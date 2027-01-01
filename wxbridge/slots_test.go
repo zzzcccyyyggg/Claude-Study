@@ -71,6 +71,15 @@ func TestPeerSlotsRestoreAndReorder(t *testing.T) {
 	if b.DispatchTargets("已退") != nil || b.DispatchTargets("群一") != nil {
 		t.Fatal("exported label authorized")
 	}
+	if !b.UniquePeerSlot("已退") || !b.UniquePeerSlot("群一") || !b.UniquePeerSlot("群二") || b.UniquePeerSlot("群一(3)") || b.UniquePeerSlot("未知") {
+		t.Fatal("stored slots must match exact names")
+	}
+	live := b.PeerSlots()
+	if RecipientProblem(live, "现主控") != "" || RecipientProblem(live, "群二") != "" ||
+		RecipientProblem(live, "已退") != "not-listed" || RecipientProblem(live, "群二(3)") != "not-listed" ||
+		RecipientProblem(live, "") != "no-recipient" || RecipientProblem(live[:1], "") != "" {
+		t.Fatal("delivery gate used a title guess, historical name or ambiguous recipient")
+	}
 	if !b.LoadSeen("旧主控", false, []byte("[]")) || !b.LoadSeen("群二(2)", true, []byte("[]")) {
 		t.Fatal("baseline")
 	}
@@ -135,6 +144,9 @@ func TestPeerSlotRepairBySourceOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkPeerSlots(t, b, PeerSlot{"Ada", true, false, "g2", "peers/g2", "-g2"})
+	if b.UniquePeerSlot("Ada") {
+		t.Fatal("former private name now also belongs to a group")
+	}
 	before := b.ExportSlots()
 	if err = b.ReloadControl(slotControl(t, []string{"同名"}, []string{"同名"})); err == nil || !reflect.DeepEqual(before, b.ExportSlots()) {
 		t.Fatal("ambiguous control changed allocation")

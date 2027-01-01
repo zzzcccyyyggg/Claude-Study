@@ -20,7 +20,8 @@ const pcHelp = `用法：pc [--站 编号] 命令 [参数…]
   pc jobs                  查看任务列表
   pc wait 编号             等待任务
   pc cancel 编号           取消任务
-  其他命令有 ls、du、mv、rm、put、get、sync、port、toolchain、vm、script、exec。
+  pc vm 放|取|打开           与虚拟机互传文件或在其桌面打开回环地址
+  其他命令有 ls、du、mv、rm、put、get、sync、port、toolchain、script、exec。
   --站 只影响本次命令，优先于 PC_STATION。退出码 0 表示成功，1 表示失败，2 表示用法不对，3 表示离线。`
 
 // Bound display strings by Unicode characters, as the Python client does.
@@ -35,8 +36,17 @@ func pcDisplay(text string, limit int) string {
 	return safeScriptText(text)
 }
 
-func printUnavailableStatus(jsonOut bool) error {
-	const message = "本地算力站不在线（电脑没开机、没联网，或还没配对）"
+func (r stationRoute) printUnavailableStatus(jsonOut bool) error {
+	message := "本地算力站不在线（电脑没开机、没联网，或还没配对）"
+	if s := r.row(r.target); s.Expired {
+		date := ""
+		if s.Expires != nil {
+			date = (*s.Expires)[:10]
+		}
+		message = fmt.Sprintf("%s已到期（%s），请联系管理员续期", r.name(r.target), date)
+	} else if r.paired > 1 {
+		message = r.name(r.target) + "不在线（电脑没开机、没联网，或主人断开了；pc 站 看别的台）"
+	}
 	if jsonOut {
 		if err := printJSON(proto.PcStatus{Online: false, Reason: message}); err != nil {
 			return err
@@ -47,12 +57,15 @@ func printUnavailableStatus(jsonOut bool) error {
 	return reportedExit(3)
 }
 
-func runStatus(c *client, jsonOut bool) error {
+func (r stationRoute) runStatus(c *client, jsonOut bool) error {
 	var s *proto.PcStatus
-	if err := c.call("status", nil, &s); err != nil {
+	if err := c.timedCall("status", nil, &s); err != nil {
 		var remote *remoteError
+		if pcConnectionLost(err) {
+			return r.printUnavailableStatus(jsonOut)
+		}
 		if !errors.As(err, &remote) || remote.Code != "busy" {
-			return err
+			return errors.New("本地算力站回复不对，稍后再试")
 		}
 		message := pcDisplay(remote.Msg, 200)
 		if message == "" {
@@ -70,11 +83,34 @@ func runStatus(c *client, jsonOut bool) error {
 		return errors.New("本地算力站回复不对，稍后再试")
 	}
 	if jsonOut {
-		if err := printJSON(s); err != nil {
+		var output any = s
+		if r.published {
+			output = struct {
+				*proto.PcStatus
+				Slot int    `json:"slot"`
+				Mode string `json:"mode"`
+			}{s, r.target, r.Mode}
+		}
+		if err := printJSON(output); err != nil {
 			return err
 		}
-	} else if _, err := fmt.Fprintln(os.Stdout, statusText(*s)); err != nil {
-		return err
+	} else {
+		if r.paired > 1 {
+			if r.target != r.Current {
+				fmt.Printf("这一条发给：%s（当前用的还是 %d 号；pc 站 看全部）\n", r.name(r.target), r.Current)
+			} else {
+				var others []string
+				for _, row := range r.Stations {
+					if row.Paired && row.Slot != r.target {
+						others = append(others, fmt.Sprintf("%d 号", row.Slot))
+					}
+				}
+				fmt.Printf("当前：%s（另有 %s 已配对；pc 站 看全部，pc 用 编号 切换）\n", r.name(r.target), strings.Join(others, "、"))
+			}
+		}
+		if _, err := fmt.Fprintln(os.Stdout, statusText(*s)); err != nil {
+			return err
+		}
 	}
 	if !s.Online {
 		return reportedExit(3)

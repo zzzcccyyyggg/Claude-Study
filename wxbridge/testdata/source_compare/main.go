@@ -12,7 +12,9 @@ import (
 )
 
 type samples struct {
+	Drops    []dropSample
 	Backend  []backendSample
+	Recovery []backendSample
 	Rosters  []json.RawMessage
 	Messages []wxbridge.Event
 	Room     json.RawMessage
@@ -23,6 +25,25 @@ type samples struct {
 		Now    int64
 		Since  *int64
 	}
+}
+
+type dropSample struct {
+	Roster json.RawMessage
+	Item   struct{ ID, To string }
+}
+
+func drop(in dropSample) any {
+	b, err := wxbridge.NewFromControl(in.Roster)
+	if err != nil {
+		panic(err)
+	}
+	reason := wxbridge.RecipientProblem(b.PeerSlots(), in.Item.To)
+	var pacer wxbridge.DrainPacer
+	result, err := pacer.Step(time.Unix(1700000000, 0), "text", reason, 0)
+	if err != nil || !result.Done || result.Status != "dropped" || result.Paced {
+		panic("expected an early recipient rejection")
+	}
+	return map[string]any{"removed": in.Item.ID, "note": result.Note, "reason": result.Reason}
 }
 
 func roster(raw json.RawMessage) any {
@@ -84,8 +105,14 @@ func main() {
 		panic(err)
 	}
 	out := map[string][]any{}
+	for _, item := range in.Drops {
+		out["drops"] = append(out["drops"], drop(item))
+	}
 	for _, item := range in.Backend {
 		out["backend"] = append(out["backend"], backend(item))
+	}
+	for _, item := range in.Recovery {
+		out["recovery"] = append(out["recovery"], recovery(item))
 	}
 	for _, raw := range in.Rosters {
 		out["rosters"] = append(out["rosters"], roster(raw))

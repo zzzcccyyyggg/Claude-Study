@@ -135,6 +135,14 @@ func TestNativeUnaddressedGroupOnly(t *testing.T) {
 	g.restart()
 	g.send(unaddressedNext(g, "乙群", "李四：群回复"), "ack")
 	g.reject(zoneInput{Op: "dispatch-peek"})
+	// A disabled channel is still in the host's roster. Do not silently
+	// discard its pending message as if the contact had been deleted.
+	tree[hostHome(c)+nativeRoot+"peers.json"] = []byte(`{"slots":{"主控":1},"next":2}`)
+	tree[hostHome(c)+completedSendq] = []byte(`[{"id":"old","text":"私聊暂时关闭","to":"主控"}]`)
+	if disabled, err := readHostSnapshot(t.Context(), tree); err == nil {
+		disabled.close()
+		t.Fatal("discarded hidden active contact")
+	}
 }
 
 func TestNativeUnaddressedInvalid(t *testing.T) {
@@ -216,5 +224,113 @@ func TestNativeUnaddressedLegacyReplay(t *testing.T) {
 		f.send(ack, "ack")
 		f.restart()
 		f.reject(zoneInput{Op: "dispatch-peek"})
+	}
+}
+
+func retiredReplyTree() wxbridge.BridgeTree {
+	tree := unaddressedTree(turnsRoster("现主控", "乙方"), `[
+		{"id":"old","to":"旧主控","text":"不应发给现主控","kind":"ack","target":"codex"},
+		{"id":"b","to":"乙方","text":"乙方的消息"},
+		{"id":"group","to":"旧群","text":"甲：群里的消息","target":"codex"},
+		{"id":"a","to":"现主控","text":"现主控的消息"}
+	]`)
+	tree[nativeRoot+"peers.json"] = []byte(`{"slots":{"旧主控":1,"现主控":2,"乙方":3},"next":4}`)
+	tree[nativeRoot+"group-slots.json"] = []byte(`{"slots":{"旧群":1},"next":2}`)
+	return tree
+}
+
+func TestNativeUnaddressedRetiredRecipients(t *testing.T) {
+	f := nativeStoreFlow(t, nativeFresh(t, retiredReplyTree()))
+	f.restart()
+	if f.z.sendCount() != 2 || f.z.deliveryDelay() != 0 || !slices.Contains(f.z.delivery.problems, "send-dropped") {
+		t.Fatal("retired recipients were attempted or not reported", f.z.delivery.problems)
+	}
+	clean := turnsSnapshot(f)
+	items, err := nativeList[nativeReply](clean[completedSendq], 256)
+	if err != nil || len(items) != 2 || items[0].ID != "b" || items[1].ID != "a" ||
+		bytes.Contains(clean[completedSendq], []byte("旧主控")) || bytes.Contains(clean[completedSendq], []byte("旧群")) {
+		t.Fatal("lost order or kept retired text", items, err)
+	}
+	for _, g := range []*collectionFlow{nativeStoreFlow(t, nativeFresh(t, clean)), hostCycle(t, f, false), hostCycle(t, f, true), f} {
+		first := unaddressedNext(g, "乙方", "乙方的消息")
+		g.send(first, "ack")
+		g.restart()
+		g.reject(first)
+		g.send(unaddressedNext(g, "现主控", "现主控的消息"), "ack")
+		g.send(turnsRoster("现主控", "旧主控", "乙方"), "roster")
+		g.restart()
+		g.reject(zoneInput{Op: "dispatch-peek"})
+	}
+}
+
+func TestNativeUnaddressedOnlySurvivor(t *testing.T) {
+	tree := unaddressedTree(controlRoster("乙方"), `[{"id":"retired","to":"已删除","text":"原收件人已移除"},{"id":"current","to":"乙方","text":"乙方的消息"}]`)
+	tree[nativeRoot+"peers.json"] = []byte(`{"slots":{"已删除":1,"乙方":2},"next":3}`)
+	f := nativeStoreFlow(t, nativeFresh(t, tree))
+	f.restart()
+	if f.z.sendCount() != 1 || !slices.Equal(f.z.delivery.problems, []string{"send-dropped"}) {
+		t.Fatal("old recipient leaked to sole contact")
+	}
+	f.send(unaddressedNext(f, "乙方", "乙方的消息"), "ack")
+	f.restart()
+	f.reject(zoneInput{Op: "dispatch-peek"})
+}
+
+func TestNativeUnaddressedDropNoticeRevision(t *testing.T) {
+	for _, rev := range []uint8{35, 36} {
+		tree := unaddressedTree(turnsRoster("甲方", "乙方"), unaddressedRows)
+		h := &zoneHistory{Version: 1, Epoch: collectionStart(t, false).z.now, SeedRevision: rev, QueueClock: true, Bridge: &bridgeSeed{Files: tree}}
+		f, err := replayConnectionHistory(t, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.restart()
+		if f.z.sendCount() != 1 || f.z.deliveryDelay() != 0 || slices.Contains(f.z.delivery.problems, "send-dropped") != (rev >= 36) {
+			t.Fatal("changed unaddressed text history", rev, f.z.delivery.problems)
+		}
+		f.send(unaddressedNext(f, "乙方", "发给乙方"), "ack")
+	}
+}
+
+func TestNativeUnaddressedRetiredChecks(t *testing.T) {
+	for _, tc := range []struct{ label, entry string }{
+		{"unknown", `{"id":"old","to":"旧主控2","text":"不曾出现"}`},
+		{"malformed", `{"id":"old","to":"旧主控","text":" "}`},
+		{"duplicate", `{"id":"old","to":"旧主控","text":"已撤销"},{"id":"old","to":"现主控","text":"重复"}`},
+		{"file", `{"id":"old","to":"旧主控","text":"文件","kind":"file"}`},
+		{"output", `{"id":"old","to":"旧主控","text":"待领取","kind":"output"}`},
+		{"media", `{"id":"old","to":"旧主控","text":"文件","media":"file"}`},
+		{"bad-target", `{"id":"old","to":"旧群","text":"答复","target":"../other"}`},
+		{"bad-time", `{"id":"old","to":"旧主控","text":"确认","kind":"ack","times":{"queued":-30}}`},
+		{"bad-kind", `{"id":"old","to":"旧主控","text":"未知类型","kind":"other"}`},
+		{"ambiguous", ""}, {"reused-group-name", ""}, {"unknown-slot", ""}, {"indexed", ""}, {"v35", ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			f := collectionStart(t, false)
+			tree := retiredReplyTree()
+			switch tc.label {
+			case "ambiguous":
+				tree[nativeRoot+"group-slots.json"] = []byte(`{"slots":{"旧主控":2,"旧群":1},"next":3}`)
+			case "reused-group-name":
+				// The group was removed. A new private contact now has its
+				// exact label. A raw sendq row doesn't state which it meant.
+				tree[nativeControl] = turnsRoster("现主控", "乙方", "旧群").Roster
+			case "unknown-slot":
+				delete(tree, nativeRoot+"peers.json")
+			case "indexed":
+				newNativeIndex(f.z.now).seal(tree)
+			case "v35":
+				h := &zoneHistory{Version: 1, Epoch: f.z.now, SeedRevision: 35, QueueClock: true, Bridge: &bridgeSeed{Files: tree}}
+				if _, err := replayConnectionHistory(t, h); err == nil {
+					t.Fatal("v35 accepted a removed recipient")
+				}
+				return
+			default:
+				tree[completedSendq] = []byte("[" + tc.entry + "]")
+			}
+			if err := f.z.loadBridgeSeed(&bridgeSeed{Files: tree}); err == nil {
+				t.Fatal("accepted unproved or non-text removal")
+			}
+		})
 	}
 }

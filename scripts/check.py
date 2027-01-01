@@ -44,9 +44,11 @@ def main():
     run(sys.executable, "-B", "scripts/orca_tool_test.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_source_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_source_compare.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_vm_compare.py")
     run("go", "test", "-count=1", "./...")
     run("go", "vet", "./...", "./scripts/testdata/orca", "./wxbridge/testdata/source_compare")
     if not args.quick:
+        run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/pc_transfer_scale.py", "--via-vm")
         with tempfile.TemporaryDirectory(prefix="wscompute-build-") as tmp:
             for (system, arch), names in TARGETS.items():
                 output = Path(tmp) / f"{system}-{arch}"

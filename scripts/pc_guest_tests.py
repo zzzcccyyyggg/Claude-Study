@@ -1,0 +1,100 @@
+"""Exercise the complete Linux pc test binary and disk-folder tests as UID 1000."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qemu_lab import ROOT, build_environment, find_runtime, run_guest
+
+MARK = "PC_GUEST_TESTS "
+PROGRAMS = {"pc": "./cmd/pc", "station": "./station", "vmagent": "./vmagent", "gate": "./gate"}
+GUEST = r'''import ctypes, json, os, subprocess
+from pathlib import Path
+
+if os.listdir("/sys/class/net") != ["lo"]:
+    raise RuntimeError("unexpected network interface")
+# Use a fixed-size tmpfs with a real free-space count for GetReq.free.
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.mount(b"tmpfs",b"/tmp",b"tmpfs",ctypes.c_ulong(6),b"size=320m,mode=0700,uid=1000,gid=1000"):
+    raise OSError(ctypes.get_errno(),"mount private temporary directory")
+os.setgroups([])
+os.setgid(1000)
+os.setuid(1000)
+os.umask(0o077)
+os.chdir("/tmp")
+if os.getuid()!=1000 or os.getgid()!=1000 or os.getgroups() or any(
+        int(line.split()[1],16) for line in Path("/proc/self/status").read_text().splitlines()
+        if line.startswith("CapEff:")):
+    raise RuntimeError("unexpected test identity")
+env = dict(HOME="/tmp",TMPDIR="/tmp",PATH="/usr/bin:/bin",GOMAXPROCS="2",
+           LANG="C.UTF-8",GOMEMLIMIT="128MiB",PC_SYNC_RAM_TEST="1")
+tests = [
+    ("station","^Test(FolderSizeInListings|StationRelAndRanges)$",{"TestFolderSizeInListings","TestStationRelAndRanges"}),
+    ("gate","^Test(FolderCheckDeadlines|FolderProgressDoesNotConsumeFinalReply|LocalFolderExchangeConsumesProgress)$",
+        {"TestFolderCheckDeadlines","TestFolderProgressDoesNotConsumeFinalReply","TestLocalFolderExchangeConsumesProgress"}),
+    ("vmagent","^TestFolder",{"TestFolderRestartAndChecksum","TestFolderResumePrivateFiles",
+                             "TestFolderRetryAfterLostAck", "TestFolderSameRechecksCurrentName",
+                             "TestFolderCheckReportsActualReadCounts","TestFolderCheckDropPreventsPublication"}),
+    ("pc","^Test",{"TestPCFolderRejectsBeforeDial","TestPCFolderReceipts","TestPCFolderDiskLifecycle",
+        "TestPCVMCommandAdmission","TestPCVMFileInterruptPinned","TestPCVMFileInterruptReplies",
+        "TestVMFileSizeAndDestination","TestVMFileDirectoryRoundTrip","TestVMFileGuestPathByteLimits",
+        "TestTransferPipeLostAck","TestTransferPipeRoundTrip","TestTransferPipeViaGuest",
+        "TestTransferPythonRecordNeedsFinalSum","TestTransferPartialRestartAndLock",
+        "TestTransferBudgetAndList","TestTransferSetupFailureReturnsLease","TestTransferPartialConflicts","TestTransferZlibExactPayload",
+        "TestTransferRecursiveAndMany","TestRunSyncSmallFileTransaction","TestSyncLinuxPinnedRoute",
+        "TestPCActionSearchStaysWithinPairedScope","TestPCImageBatchFIFOAndJSON"}),
+]
+report = {}
+for name,pattern,required in tests:
+    run = subprocess.run(["/lab/"+name+".test","-test.v","-test.count=1","-test.run="+pattern,
+                          "-test.shuffle=31","-test.timeout=360s"],env=env,stdin=subprocess.DEVNULL,
+                         capture_output=True,timeout=380)
+    text = run.stdout.decode("utf-8","replace")
+    passed = [row.split()[2] for row in text.splitlines() if row.startswith("--- PASS: ")]
+    missing = sorted(required.difference(passed))
+    if missing or run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):
+        print("\n".join(row for row in text.splitlines()
+                        if not row.strip().startswith(("===", "--- PASS: ")))[-1800:])
+        print(run.stderr.decode("utf-8","replace")[-500:])
+        skipped = [s.strip() for s in text.splitlines() if "--- SKIP: " in s]
+        raise RuntimeError((name,run.returncode,missing,skipped))
+    report[name] = {"passed":len(passed),"skipped":0}
+print("PC_GUEST_TESTS "+json.dumps(dict(uid=os.getuid(),no_nic=True,packages=report)),flush=True)
+'''.encode()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", help="existing local Linux QEMU runtime")
+    parser.add_argument("--go", default="go")
+    args = parser.parse_args()
+    runtime = find_runtime(args.runtime)
+    if runtime is None:
+        print(json.dumps({"skipped": True, "reason": "QEMU Linux runtime not found"}))
+        return 1 if args.runtime else 0
+    with tempfile.TemporaryDirectory(prefix="pc-unit-") as temp:
+        executables = {}
+        for name, pkg in PROGRAMS.items():
+            path = Path(temp) / (name + ".test")
+            subprocess.run([args.go, "test", "-c", "-o", str(path), pkg], cwd=ROOT, check=True,
+                           stdin=subprocess.DEVNULL, timeout=240, env=build_environment())
+            executables[path.name] = path.read_bytes()
+    result = run_guest(runtime, args.go, (), GUEST, MARK, executables=executables, timeout=620)
+    result["tests_sha256"] = {key: hashlib.sha256(data).hexdigest() for key, data in executables.items()}
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        raise SystemExit(f"pc Linux guest tests failed: {exc}") from None

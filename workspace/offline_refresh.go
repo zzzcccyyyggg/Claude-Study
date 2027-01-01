@@ -1,0 +1,57 @@
+package workspace
+
+import (
+	"bytes"
+	"errors"
+	"os"
+)
+
+// Only the contact-file pass of compat._refresh_comm_control is available
+// on an offline copy. Report failed IDs so a caller can repair and retry
+// without exposing file paths or the names on any contact list.
+type offlineRefreshResult struct {
+	Scope       string   `json:"scope"`
+	CommControl int      `json:"commControl,omitempty"`
+	Failed      []string `json:"failed,omitempty"`
+}
+
+func (c *offlineControl) refreshCommControl(features Features) offlineRefreshResult {
+	result := offlineRefreshResult{Scope: "offline-contact-files-only"}
+	for _, rec := range c.manager.List() {
+		// The original also refreshes a destroying workspace if its
+		// control directory still exists. Do not recreate that directory.
+		if rec.Role != Comm || rec.State == "destroyed" || (len(rec.Contacts) == 0 && rec.Contact == "") {
+			continue
+		}
+		changed, err := c.refreshRoster(rec, features)
+		if err != nil {
+			result.Failed = append(result.Failed, rec.ID)
+		} else if changed {
+			result.CommControl++
+		}
+	}
+	return result
+}
+
+func (c *offlineControl) refreshRoster(rec Record, features Features) (bool, error) {
+	dir, err := offlineDir(c.root, commRoleControl+rec.ID, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	want, err := nativeRosterText(rec, features)
+	if err != nil {
+		return false, err
+	}
+	before, err := offlineRead(dir, "contacts.json", 16<<10)
+	if err != nil || bytes.Equal(before.data, want) {
+		return false, err
+	}
+	if err := offlineReplace(dir, "contacts.json", before, want); err != nil {
+		return false, err
+	}
+	return true, nil
+}

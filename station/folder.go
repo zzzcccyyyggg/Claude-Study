@@ -18,6 +18,34 @@ const (
 	FileFrame = 384 << 10
 )
 
+// MarshalJSON keeps the generated Entry encoding intact outside an ls
+// response. In an ls response the archived Python pc skips a regular
+// file with no size, so spell out zero only for an empty regular file.
+func (r LsReply) MarshalJSON() ([]byte, error) {
+	type wireReply LsReply
+	type listingEntry struct {
+		Entry
+		Size *int64 `json:"size,omitempty"`
+	}
+	for _, e := range r.Entries {
+		if e.Size != 0 || e.Dir || e.Other {
+			continue
+		}
+		entries := make([]listingEntry, len(r.Entries))
+		for i, v := range r.Entries {
+			entries[i].Entry = v
+			if v.Size != 0 || !v.Dir && !v.Other {
+				entries[i].Size = &r.Entries[i].Size
+			}
+		}
+		return json.Marshal(struct {
+			wireReply
+			Entries []listingEntry `json:"entries"`
+		}{wireReply(r), entries})
+	}
+	return json.Marshal(wireReply(r))
+}
+
 func DecodeStrict(body []byte, out any) error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !utf8.Valid(trimmed) || !json.Valid(trimmed) {

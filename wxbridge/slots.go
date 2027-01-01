@@ -27,6 +27,24 @@ type PeerSlot struct {
 	Suffix  string `json:"suffix"`
 }
 
+// RecipientProblem implements the two early exits of Bridge._drain_one.
+// Pass the live slots only. An empty result still requires the usual
+// per-message authorization and chat checks.
+func RecipientProblem(peers []PeerSlot, to string) string {
+	if to == "" {
+		if len(peers) > 1 {
+			return "no-recipient"
+		}
+		return ""
+	}
+	for _, p := range peers {
+		if p.Name == to {
+			return ""
+		}
+	}
+	return "not-listed"
+}
+
 var errSlotFile = errors.New("invalid synthetic peer slot data")
 
 // Keep imported numbers in the positive signed range, leaving headroom in
@@ -180,6 +198,14 @@ func (b *Bridge) ExportSlots() PeerSlotFiles {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return PeerSlotFiles{Peers: encodeSlots(b.privateSlots), Groups: encodeSlots(b.groupSlots)}
+}
+
+// UniquePeerSlot reports an exact name in just one slot table, including
+// retired names. Only the live roster can authorize a destination.
+func (b *Bridge) UniquePeerSlot(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return (b.privateSlots.ids[name] != 0) != (b.groupSlots.ids[name] != 0)
 }
 
 // PeerSlots returns only the current roster, private contacts first. Inactive

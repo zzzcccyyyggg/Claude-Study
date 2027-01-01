@@ -284,7 +284,7 @@ func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, n
 	if to == "" || text == "" {
 		return nil
 	}
-	if !d.reserveNotice(kind == "reply") {
+	if !z.reserveNotice(kind == "reply") {
 		return nil
 	}
 	seq := d.next()
@@ -299,15 +299,16 @@ func (z *zoneSession) bridgeNotice(kind, text, to, peer, member, agent string, n
 	return &d.notes[len(d.notes)-1]
 }
 
-// File suspension leaves text delivery running. Version 1 transcripts
-// retain the original strict head-of-line behavior during replay.
+// Skip suspended files and unverified group replies without blocking
+// other chats. Older transcripts retain their original delivery order.
 func (z *zoneSession) suspendedReplies() map[string]bool {
-	if z.legacyDelivery || z.manager.AuthorizeFiles(z.comm, z.work) == nil {
-		return nil
-	}
-	suspended := map[string]bool{}
+	filesPaused := !z.legacyDelivery && z.manager.AuthorizeFiles(z.comm, z.work) != nil
+	var suspended map[string]bool
 	for id, t := range z.turns {
-		if t.output != nil || t.decision != nil {
+		if z.unverifiedGroup(t) || filesPaused && (t.output != nil || t.decision != nil) {
+			if suspended == nil {
+				suspended = map[string]bool{}
+			}
 			suspended[id] = true
 		}
 	}

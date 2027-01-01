@@ -10,7 +10,7 @@
 python -I -B scripts/wechat_source_compare.py
 ```
 
-[对照脚本](../scripts/wechat_source_compare.py)先按[归档清单](ORIGINAL-DEPLOYMENT-ARCHIVE.md)检查九个源文件的长度和 SHA-256，再从 AST 中只提取指定的函数、方法和常量。脚本不会导入整个原版模块。它通过标准输入向 [Go 适配器](../wxbridge/testdata/source_compare/main.go)提供同一批样本，关闭 Go 模块下载。出现缺项、差异或归档校验失败时，进程返回非零退出码。
+[对照脚本](../scripts/wechat_source_compare.py)先按[归档清单](ORIGINAL-DEPLOYMENT-ARCHIVE.md)检查十一个源文件的长度和 SHA-256，再从 AST 中只提取指定的函数、方法和常量。脚本不会导入整个原版模块。它通过标准输入向 [Go 适配器](../wxbridge/testdata/source_compare/main.go)提供同一批样本，关闭 Go 模块下载。出现缺项、差异或归档校验失败时，进程返回非零退出码。
 
 | 对照项 | 样本数 | 原版函数 | Go 核对内容 |
 |---|---:|---|---|
@@ -20,10 +20,14 @@ python -I -B scripts/wechat_source_compare.py
 | 交互确认 | 11 | [confirmed](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L619) | 空输入、大小写、空白和中文答复 |
 | 状态时效 | 8 | [fresh_status](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L667) | 90 秒边界、启动时间下限和时间戳类型 |
 | 助手交接 | 37 | [submit 与 collect](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/backend.py#L186) | [模拟队列](../wxbridge/testdata/source_compare/backend.go)的发送参数、接收确认、重试编号、等待、探测和答复正文 |
+| 发送前丢弃 | 3 | [_drain_one 的两个提前返回分支](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1035) | 待发编号、`send-dropped` 提示、`no-recipient` 或 `not-listed` 原因 |
+| 重启后核实回执 | 14 | [Dispatcher.step 与 _submit](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L291) | 已保存的句柄与编号、参数顺序、退避时间、送达画面和故障终态 |
 
-本轮实测 `checked=107`，`differences=[]`。群聊对照向原版判定函数提供已经取得的复制结果。重定位、复制计时、文件收取、暂停标记和重启均由下述 Go 测试另行验证。
+本轮实测 `checked=124`，`differences=[]`。群聊对照向原版判定函数提供已经取得的复制结果。重定位、复制计时、文件收取、暂停标记和从目录实际恢复均由下述 Go 测试另行验证。
 
 助手对照直接执行原版的 [for_agent](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/attach.py#L37)、[回执解读](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/orca_client.py#L135)和[正文提取](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/screen_diff.py#L157)。双方使用同一组合成屏幕和固定回执。Python 的客户端调用只消费预置回执，Go 只生成参数列表。双方逐项核对读取、等待和发送顺序、超时值、收到的回执、3 秒空屏重读、10 秒确认等待、30 秒空屏界限与最终答复。测试预设了已归属的终端标识，未执行终端创建、真实命令或外部连接。调度层的提示去重和两次提交之间的退避时长不计入这 37 组对照。
+
+另外 14 组从内存中的 `sending` 队首开始，向原版 [`_load_agents` 和 `_own`](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/backend.py#L50)提供合成 `agents.json`、终端列表与固定时钟。双方各执行一次调度，核对原编号是否保留、是否记录 `before`、下一次可处理的间隔及停止原因。样本覆盖 Codex、Claude、别名、200 字编号、句柄已换、连接断开、进程退出、拒绝、编号过期与等待确认。原版的队列落盘和通知写入由内存替身接收。
 
 ## 有原版依据的行为
 
@@ -36,6 +40,40 @@ python -I -B scripts/wechat_source_compare.py
 
 队列原文与助手实际接收的文字分开保存。新版按已绑定的引擎处理路径前的 `@`，使用保存的 `before.text` 排除问题回显。旧快照保留已记录的原文，不能凭相同终端名替换其他请求。[快照与回放测试](../cmd/station/zones_submitted_text_test.go)覆盖旧版读取、新版导出、别名引擎及篡改拒绝。详见[助手交接](ORCA.md)。
 
+v36 支持从[会话目录](BRIDGE-FILES.md)恢复带 `retry` 的 `sending` 队首。导入只保留合成句柄和编号。下一轮派发按 `open → list → before → send` 核实，最后一步始终带 `--retry-request` 和原编号。得到同一编号的确认后转为 `sent`，再次恢复从 `wait` 继续。无编号的中断沿用原提示。v35 和更早版本继续拒绝带编号的原生队列。队列没有另设 24 小时上限。
+
+离线恢复对归属有额外限制。[队列恢复测试](../cmd/station/zones_native_retry_test.go)检查群内发话人和正文署名、目标引擎、工作树、句柄、初次确认标记，以及普通导出和带历史的主机备份。[合成回执测试](../orca/saved_retry_test.go)拒绝错号、缺号和错误标题。原版[暂时失败分支](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L339)在返回值没有编号时会重新排队。离线版遇到这种超时仍保留已知编号，退避后只核实同一请求。这些保护单独由 Go 测试覆盖，不计入 14 组跨语言对照。
+
+### 群聊请求的发话人
+
+[原版群聊入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L779)只处理对方发来的气泡，要求能在名单中找到发话人。未署名的系统提示、无字图片和文件卡片不会进入助手队列。[群消息判定](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/gate.py#L141)会过滤整条只有[位置等占位符](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/sanitize.py#L36)的消息。正常正文里包含 `[位置]` 仍可以转交。
+
+直接转交时，[原版写入](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L844)的 `text` 为「发话人：正文」，`sender` 为名单中的同一人。只读到 OCR 时，[主控确认](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L884)后沿用待确认记录里的两项内容。[收取答复](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L384)会用 `sender` 标出答复对象。
+
+v36 导入群聊的 `queued`、`sending` 和 `sent` 请求时逐条核对这两项及当前名单。即使甲和乙都在群里，也不能把「甲：请核对」恢复成乙的请求。私聊允许无署名正文。
+
+旧版历史及带历史的主机备份保留原回执。升级后，署名冲突的旧请求不能继续提交、发送关联提示或答复，也不能脱离历史单独导出。主控用 `/停 群名` 清除排队请求后，与之关联的错误署名提示仍被拦下。其他会话仍能投递。[群聊队列测试](../cmd/station/zones_native_sender_test.go)覆盖普通文字、主控确认、非队首、重建索引、重启、旧回执、取消和私聊，不计入 124 组跨语言对照。
+
+### 三段答复与附件续发
+
+[原版 reply.split](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/reply.py#L64)允许最多三段正文。[Dispatcher.answer](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L421)先逐段写入待发队列，再通知附件处理流程。离线目录的 [partial_replies 索引](../cmd/station/zones_native_partial.go)在首次展示后、首段尚未送达时也能绑定三段正文。附件或领取提示排在正文后面，单独占一行。
+
+[三段附件测试](../cmd/station/zones_native_partial_test.go)从未展示的完整答复开始，分别检查自动附送和手动领取。首次展示后导出包含三段正文及两个附件或提示。确认首段、等待节流结束并重启后，剩余两段保持原编号和顺序。每段送达后再恢复主机，旧确认不能删除下一段。调换附件、错序、缺段、更改收件人、计数错误和第四段均拒绝。此项由 Go 测试验证，未计入 124 组对照。
+
+[原版 Outbox.put](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L82)允许答复替换同一收件人、同一目标尚未发出的确认。新任务的确认不能反向移除已写入的答复。离线站端的通知队列有 256 条上限。v36 保护已导入的答复和带目标的原生文字。队列全满且没有可替换的通知时，任务仍入队，未加入待发队列的提前确认不会标为已登记。若助手确认时已有空位，可以追加一条正常回执。[队列容量测试](../cmd/station/zones_reply_delivery_test.go)核对原生无类型文字、显式答复、重启后的分段顺序，以及 v35 历史兼容。
+
+以上续发检查依赖已保存的回执或分段状态。[原版 _collect](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/dispatch.py#L382)先将答复写入发件箱，再删除请求。若恰在两步之间中断，原版允许再次收取同一答复。无索引的旧目录缺少将每条待发文字对应到原请求的可靠编号，离线导入不会仅凭正文相同删除消息。
+
+### 已撤销收件人的待发文字
+
+[原版 _drain_one](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1035)在切换会话前检查明确收件人。收件人被移除时，原版丢弃该条并记下 `send-dropped`。即使只剩一位联系人，也不会转发给他。[固定槽号表](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L296)可以保留已经撤下的私聊名和群名。
+
+v36 在导入无索引的原生 `sendq.json` 时处理这类旧文字。收件人须已离开完整名单，且原名恰好出现在 `peers.json` 和 `group-slots.json` 其中一张表里。导入跳过该条并记录 `send-dropped`，保留其余消息的顺序和编号，不占发送间隔。多会话下缺少收件人的旧文字同样记录提示。旧名重新加入时，已经跳过的文字不会重新出现。暂时停用的通道、未知姓名、两张表都出现的姓名、带索引的错配、附件和领取提示仍按原校验拒绝。
+
+对照脚本的 `drops` 组含两条已撤销收件人和一条无收件人输入。它只编译原版 `_drain_one` 的收件人赋值和两个提前返回分支，使用内存队列记录被移除的编号。访问界面及后续发送代码均未编译。Go 侧与站端共用 [RecipientProblem](../wxbridge/slots.go) 和 [DrainPacer.Step](../wxbridge/drain.go)。[槽号测试](../wxbridge/slots_test.go)和[待发目录测试](../cmd/station/zones_native_unaddressed_test.go)另行覆盖名单变化、只剩一个联系人、旧群名转为私聊名、目录往返、主机备份与 v35 回放。
+
+### 历史名单与复制回放
+
 [复制回放测试](../cmd/station/zones_copy_evidence_test.go)、[群聊回放测试](../cmd/station/zones_group_names_test.go)和[助手回放测试](../cmd/station/zones_submitted_text_test.go)固定了从 `f605049` 的 v34 代码实际取得的十条合成回执摘要。v35 沿用旧记录的判定，拒绝回退记录版本，也拒绝把新版首次空复制证据标成旧版本。
 
 旧名单里的字面量 `@张三` 在原历史和带历史的备份中仍属于原发送者。重新安装名单时，系统分别按旧规则和新规则检查归属，撤销失效任务与通知，保留其他成员的请求。若旧名单按新规则会改变身份，独立原生目录缺少恢复旧解释的版本信息，此时不能单独导出。保留历史的备份可正常恢复。安装新名单完成归属核对后，独立导出恢复可用。
@@ -43,7 +81,7 @@ python -I -B scripts/wechat_source_compare.py
 ```text
 go test -count=1 ./workspace ./wxbridge ./cmd/wxbridge
 go test -count=1 ./orca -skip "^Test(CLIProcess|WorktreeProcessCopy)"
-go test -count=1 ./cmd/station -run "^Test(ZoneGroupNames|ZoneMedia|ZoneRoster|HostContacts|OCRRevision|ReplyDelivery|ZonesControl|ZoneSubmittedText|NativeConnectionAliasSent|BridgeCollect|AssistantRoundTrip|AssistantProcess)"
+go test -count=1 ./cmd/station -run "^Test(ZoneGroupNames|ZoneMedia|ZoneRoster|HostContacts|HostRefresh|HostFiles|OCRRevision|ReplyDelivery|ZonesControl|ZoneSubmittedText|Native|CompletedGuard|BridgeCollect|AssistantRoundTrip|AssistantProcess)"
 go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/testdata/source_compare
 ```
 

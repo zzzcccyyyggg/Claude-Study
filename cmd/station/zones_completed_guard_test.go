@@ -18,10 +18,14 @@ const completedSendq = nativeRoot + "sendq.json"
 // extraction summary alone cannot recover this message or the file order.
 func completedBatch(f *collectionFlow, names, bodies []string) []string {
 	f.t.Helper()
+	return completedBatchWithText(f, names, bodies, "以下为整理结果。"+strings.Repeat("按指定顺序核对。", 211)+"请核对末段。", 2)
+}
+
+func completedBatchWithText(f *collectionFlow, names, bodies []string, text string, count int) []string {
+	f.t.Helper()
 	sent, paths := multiGetSource(f, "claude", names, bodies)
 	get := multiGetInput(sent, paths...)
 	f.send(get, "pc-get")
-	text := "以下为整理结果。" + strings.Repeat("按指定顺序核对。", 211) + "请核对末段。"
 	f.send(assistCommand(get.ID, text), "assistant")
 	v := f.z.turns[get.ID]
 	r, ok := f.z.queue.PendingReply(get.ID)
@@ -29,8 +33,8 @@ func completedBatch(f *collectionFlow, names, bodies []string) []string {
 		f.t.Fatal("expected an answered, unpresented turn")
 	}
 	parts, truncated := f.z.splitReply(r.Text, v)
-	if truncated || len(parts) != 2 {
-		f.t.Fatal("fixture must exercise two text segments")
+	if truncated || len(parts) != count {
+		f.t.Fatal("unexpected segment count", len(parts), count)
 	}
 	return parts
 }

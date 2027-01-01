@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [清晰版说明](RECONSTRUCTION-STATUS.md) · [功能现状](STATUS.md) · [待办清单](../TODO.md) · [验收方法](VALIDATION.md)
 
-当前版本是 **v0.1.62-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.62.md)。
+当前版本是 **v0.1.63-offline**。服务器明文由[独立归档](ORIGINAL-DEPLOYMENT-ARCHIVE.md)保留。算力站有开源文件对照、移植和按二进制行为复原的部分。三者的证据和限制见[版本记录](RELEASE-0.1.63.md)。
 
 ```text
 微信通信区  ⇄  隔离区与助手队列  ⇄  算力站
@@ -32,7 +32,7 @@
 | 隔离区 | `workspace`、`orca`、`gate`、文件传输、权限与恢复 | 分区、配属、排队、迁移、端口撤销回滚和结果领取已覆盖 | [三区说明](ZONES.md) |
 | 算力站 | `compute-gate`、显式 `compute-gate-live`、`pc-agent`、`station`、`vm-agent` | 协议边界、配对、任务、分块传输和固定任务已覆盖。POSIX 接线脚本可复测临时三进程协议链路，`pc-agent` 连接前会核对套接字类型、0660 模式、单链接和目录属主，并可选校验本地部署身份清单的精确路由、pairId、指纹、摘要和过期时间。`pcagent` 还可以离线生成和校验一次性/长期 `authorized_keys` 材料，但不执行 SSH。VM 工具链 runner 只在显式注入的 guest root 中工作，下载校验后将 `tar.gz`、`zip` 或 `tar.xz` 安全解包到 staging 再原子替换。`station.VirshVMRunner` 只接已安装 guest 的固定 `virsh` 生命周期命令，`QEMUCommand.Run` 只运行调用方已准备好的 Station Lab guest，`BuildStationLabBundle` 只在内存中构造受限 initramfs 叠加，不创建真实镜像或桌面。视频信息后备接受带音频轨的 MP4/MOV/WebM/MKV，在仅有表格工具的配置中也可用，审计操作字段有白名单脱敏并带连接内单调序列。桌面租约可由真实平台适配器接入 OS 锁，X11 命令边界已独立成可注入适配器，真实微信退出回调和窗口控制仍待实机。`station.status` 回执边界、旧看守回调保护、卸载隔离目录续删和 `pc-agent` 流取消保护已有离线测试 | [站端架构](ARCHITECTURE.md) · [接线复测](FOUR-PROCESS-SMOKE.md) |
 | 主机安装 | `internal/hostinstall`、`scripts/host_install.py` | 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载已覆盖。真实账号、挂载、配额和 systemd 仍按运行时审计待验收。卸载取消时会保留隔离目录，便于复核和重试，`ResumeRemove` 会在再次核验后继续删除 | [主机安装](HOST-INSTALL.md) · [运行时审计](HOST-LIFECYCLE-AUDIT.md) |
-| Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、8 GiB 上限内 `put/get` 文件传输、VM `open`、流连接与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。固定任务客户端会再次校验编号、类型和终态。项目 `exec`、`script` 保留助手授权入口，真实断点续传、配对和客机环境仍待验收 | [PC CLI](PC-CLI.md) |
+| Linux 用户端 | `cmd/pc` | 状态、选站、作业、固定任务生命周期、无项目受控 `exec`、项目同步、`ls/du/mv/rm` 文件夹管理、[多文件、递归和续传](PC-TRANSFER.md)、VM `open`、流连接与单文件 `put/get`、端口、工具链、任务清单和 VM 电源入口已覆盖。固定任务客户端会再次校验编号、类型和终态。项目 `exec`、`script` 保留助手授权入口，跨机断点续传、配对和客机环境仍待验收 | [PC CLI](PC-CLI.md) |
 | Windows 体验包 | `cmd/station`、`cmd/compute-station` 与启动脚本 | 可离线解压运行的演示包，包含控制面 CLI，未签名 | [运行场景](SCENARIOS.md) · [电脑端控制 CLI](COMPUTE-STATION-CLI.md) |
 
 ## 已经能复现的主流程
@@ -49,7 +49,8 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| 完整离线联调 | 79 组、5,990 次交互、279 个外层会话通过 |
+| 完整离线联调 | 80 组、6,089 次交互、287 个外层会话通过 |
+| 本轮新增 | [三段正文和 ZIP 跨进程迁移](ASSISTANT-RESUME-REPLY.md)、[本机共享目录到 VM 文件往返](PC-TRANSFER.md)、[项目同步恢复](PC-SYNC.md) |
 | 主机目录安装验收 | 断网 Linux 客机通过安装、核验、权限探测和安全卸载 |
 | 源码与构建 | Go 单测、静态检查、Windows x64、Linux amd64 和 arm64 构建已通过 |
 | 发布包 | `dist/Claude-Study-source.zip` 与 `dist/Claude-Study-Windows-x64.zip` 已生成 |
@@ -67,7 +68,7 @@
 - 协议握手现在拒绝空角色、非法版本范围和异常对端帧。该保护已由单测覆盖，不能替代真实跨机链路验收。
 - `scripts/four_process_smoke.py` 在 Windows 会跳过 POSIX 入口。Linux 客机另有 `pc_agent_qemu_smoke.py` 和 `pc_keep_qemu_smoke.py`。两个脚本直接运行独立进程，未接入 systemd、SSH 或真实电脑。
 - Windows 包没有签名。Linux arm64 当前是交叉构建，尚未在 arm64 真机运行。
-- 大文件测试验证了 8 GiB 边界、取消和分块逻辑，尚未完成真实 8 GiB 跨机往返。
+- 已用合成的 [8 GiB 文件](PC-TRANSFER.md)验证本机实盘往返、进程退出和整文件校验。跨机往返及断电恢复仍需验证。
 - VM 适配器和桌面状态已经有协议与离线回放，尚未证明真实内置虚拟机镜像可以启动、更新和回滚。
 - 网关审计事件只保留已知操作名，未知值统一记为 `unknown`。真实日志汇聚和告警仍需在 O1 中验收。
 - 网关普通请求和文件传输事件统一经过[审计边界清洗](OBSERVABILITY-AUDIT.md)。这只证明离线事件脱敏，真实日志汇聚和告警仍需在 O1 中验收。微信看守的旧代际事件不会覆盖当前状态，站端状态回执也不会用异常活动任务替换上一份有效状态。

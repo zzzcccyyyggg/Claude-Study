@@ -63,6 +63,74 @@ func TestReplyDeliveryCapacity(t *testing.T) {
 	confirmHead(f, "confirm-prompt", "主控", "等确认")
 }
 
+func fullSavedAnswers(kind string) (wxbridge.BridgeTree, []nativeReply) {
+	rows := make([]nativeReply, 256)
+	for i := range rows {
+		rows[i] = nativeReply{ID: fmt.Sprintf("saved-%d", i), To: "主控", Target: "claude", Kind: kind, Text: fmt.Sprintf("[claude] 已存答复 %d", i)}
+	}
+	for i := range 3 {
+		rows[i].Text = fmt.Sprintf("[claude %d/3] 旧答复", i+1)
+	}
+	tree := wxbridge.BridgeTree{nativeControl: turnsRoster("主控", "乙方").Roster, completedSendq: nativeJSON(rows)}
+	return tree, rows
+}
+
+func TestReplyDeliveryNativeSegmentsAtCapacity(t *testing.T) {
+	for _, kind := range []string{"", "answer"} {
+		tree, rows := fullSavedAnswers(kind)
+		f := nativeStoreFlow(t, nativeFresh(t, tree))
+		f.send(commandPeer("more-work", "乙方", "核对新任务"), "forward")
+		f.restart()
+		if len(f.z.queue.Pending()) != 1 || len(f.z.dispatch.notes) != len(rows) {
+			t.Fatal("lost pending work")
+		}
+		for i, n := range f.z.dispatch.notes {
+			if n.nativeID != rows[i].ID || n.text != rows[i].Text || n.to != rows[i].To {
+				t.Fatalf("new receipt displaced saved answer %q at row %d", kind, i)
+			}
+		}
+		// A missed early acknowledgment must not be serialized as sent.
+		// A later acceptance may add exactly one after a space opens up.
+		g := nativeStoreFlow(t, nativeFresh(t, turnsSnapshot(f)))
+		task := g.z.queue.Pending()[0]
+		if d := g.z.turns[task.ID].dispatch; d.early || d.marks.Early {
+			t.Fatal("recorded an acknowledgment that never fit")
+		}
+		g.send(unaddressedNext(g, "主控", rows[0].Text), "ack")
+		if sent := tickSent(g); sent["id"] != task.ID {
+			t.Fatal(sent)
+		}
+		g.restart()
+		if more := tickCollected(g, 0); len(more) != 0 {
+			t.Fatal("duplicate submission", more)
+		}
+		notes := g.z.dispatch.notes
+		if len(notes) != len(rows) || notes[0].nativeID != rows[1].ID || notes[255].kind != "ack" ||
+			notes[255].request != task.ID || notes[255].to != "乙方" || notes[255].marks.Early {
+			t.Fatal("did not preserve the suffix and append the later acknowledgment")
+		}
+	}
+}
+
+func TestReplyDeliveryNativeCapacityV35(t *testing.T) {
+	tree, rows := fullSavedAnswers("answer")
+	f := collectionStart(t, false)
+	seed := &bridgeSeed{Files: tree}
+	f.z.legacyV35 = true
+	f.z.history.QueueClock = true
+	f.z.history.SeedRevision, f.z.history.Bridge = 35, seed
+	if err := f.z.loadBridgeSeed(seed); err != nil {
+		t.Fatal(err)
+	}
+	f.send(commandPeer("legacy-work", "乙方", "核对旧任务"), "forward")
+	f.z.history.Events[0].Revision = 35
+	f.restart()
+	notes := f.z.dispatch.notes
+	if len(notes) != len(rows) || notes[0].nativeID != rows[1].ID || notes[255].kind != "ack" || f.z.legacyV35 {
+		t.Fatal("changed the old queue or leaked the old policy")
+	}
+}
+
 func TestReplyDeliveryImportReceipt(t *testing.T) {
 	f := collectionStart(t, false)
 	f.send(turnsRoster("主控", "乙方"), "roster")

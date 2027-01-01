@@ -60,7 +60,7 @@ func profile(agent *string, model, effort string) bool {
 	return false
 }
 func uniqueName(names map[string]bool, name string) bool {
-	key := strings.ToLower(name)
+	key := RosterNameKey(name)
 	if !validName(name) || names[key] {
 		return false
 	}

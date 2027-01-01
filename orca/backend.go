@@ -52,6 +52,7 @@ type terminalBinding struct {
 }
 type Turn struct {
 	engine               string
+	restoredRetry        string
 	unabridged           string
 	withheld             bool
 	receipt              Receipt
@@ -178,6 +179,23 @@ func (b *Backend) accept(t *Turn, state *terminalBinding, handle string, now tim
 	return t.next("before"), nil
 }
 func (b *Backend) listed(t *Turn, q *Bridge, now time.Time, state *terminalBinding, items []Terminal, retry string, legacy bool) (Transition, error) {
+	if t.restoredRetry != "" {
+		// A saved retry is already tied to one pane. Never create or
+		// adopt a replacement even when its title is identical.
+		matches := 0
+		for _, item := range items {
+			if item.Handle == t.handle {
+				if !item.Connected || item.Title != t.receipt.Sender {
+					return t.fail(q, now, "no-terminal", "")
+				}
+				matches++
+			}
+		}
+		if matches != 1 || state.handle != t.handle || !state.owned[t.handle] || state.retired[t.handle] {
+			return t.fail(q, now, "no-terminal", "")
+		}
+		return t.next("before"), nil
+	}
 	live := map[string]bool{}
 	matches := []string{}
 	replacing := state.replace && t.mode == "own" && t.phase == "list"
@@ -383,6 +401,10 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 	if !ok || t == nil || now.Before(t.notBefore) || now.Before(p.Next) {
 		return Transition{}, ErrNotReady
 	}
+	if t.restoredRetry != "" && (p.Phase != "sending" || p.RetryID != t.restoredRetry || b.targets != nil ||
+		b.isolated || b.legacySubmittedText || version != currentReply) {
+		return Transition{}, ErrConflict
+	}
 	if f.Kind == "open" {
 		return b.start(q, id, t, p, f, legacy)
 	}
@@ -414,6 +436,13 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 		return Transition{}, ErrInvalid
 	}
 	v := DecodeEnvelope(kind, f.Envelope)
+	if t.restoredRetry != "" {
+		if kind == "read" && v.Why == "" && v.Handle != t.handle ||
+			kind == "send" && ((v.Why == "" || v.RequestID != "") && v.RequestID != t.restoredRetry ||
+				v.Retry != "" && v.Retry != t.restoredRetry) {
+			return Transition{}, ErrConflict
+		}
+	}
 	if v.Handle != "" && kind == "read" && v.Handle != t.handle && (!legacy || v.Why == "") {
 		return Transition{}, ErrConflict
 	}
@@ -498,6 +527,7 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 		if e := q.Confirm(id, p.RetryID); e != nil {
 			return Transition{}, e
 		}
+		t.restoredRetry = ""
 		// backend.py records the string sent to the assistant as before.text.
 		// The queue retains its original receipt for retries and deduplication.
 		if version == currentReply && !b.legacySubmittedText {

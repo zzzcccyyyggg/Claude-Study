@@ -39,6 +39,7 @@ def reference_files() -> dict[str, bytes]:
 
 GUEST = r'''import array, fcntl, json, os, stat, subprocess, sys, termios, time
 from pathlib import Path
+from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
@@ -73,7 +74,7 @@ def restrict(event, args):
 sys.addaudithook(restrict)
 sys.path.insert(0, "/lab/reference.zip")
 import workspace_ctl
-from workspace_ctl import compute, contacts, errors, features, homefile, render, resources, role, state
+from workspace_ctl import compat, compute, config, contacts, errors, features, homefile, render, resources, role, state
 
 BASE = Path("/tmp/copy")
 STATE = "var/lib/workspace-ctl/state.json"
@@ -83,6 +84,7 @@ REGISTRY = "var/lib/workspace-compute/ws01/stations.json"
 RUNTIME = "run/workspace-compute/ws01/stations.json"
 PROFILE = "COMM=private,group\nCOMPUTE=task\nCOMPUTE_STATIONS=3\n"
 COUNTS = {"workspace-ctl": 0, "station": 0}
+REFRESH_SCOPE = "offline-contact-files-only"
 
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,10 +125,13 @@ def ctl(*args, root=BASE, body=None, expected=0):
                        capture_output=True, timeout=15)
     return checked_reply(p.returncode, p.stdout, p.stderr, expected, args)
 
-def station(action, src, dst):
+def station(action, src, dst, reject=False):
     p = subprocess.run([STATION, "-offline-host-" + action, str(src), str(dst)],
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
     COUNTS["station"] += 1
+    if reject:
+        check(p.returncode > 0 and not dst.exists(), "accepted a stale bridge roster")
+        return
     check(p.returncode == 0 and not p.stderr, ("station", action, p.returncode, p.stderr[-300:]))
     result = json.loads(p.stdout)
     check((result["zones"], result["routes"], result["comm"], result["work"]) ==
@@ -139,6 +144,87 @@ def reference_state(root):
         normalized = state._public(state._normalize(key, row))
         check(row == json.loads(json.dumps(normalized)), ("original state normalization", key))
     return rows
+
+def compare_refresh(root, changed, blocked=()):
+    # Feed the archived contact pass a memory-only file API. It has no
+    # runner or access to the guest filesystem through the context.
+    rows = load(root / STATE)["workspaces"]
+    dirs, paths, values, written, inodes = set(), {}, {}, [], {}
+    for key in rows:
+        directory = (root / COMM).with_name(key)
+        if not directory.is_dir():
+            continue
+        dirs.add(role.control_dir(key))
+        name = role.contacts_file(key)
+        paths[name] = key
+        leaf = directory / "contacts.json"
+        if key not in blocked:
+            values[name] = leaf.read_bytes().decode() if leaf.exists() else None
+            if leaf.exists():
+                inodes[key] = leaf.stat().st_ino
+    limits = (root / LIMITS).read_text()
+    def read_text(name):
+        if name == config.LIMITS_FILE:
+            return limits
+        if paths[name] in blocked:
+            raise OSError("synthetic blocked roster")
+        return values[name]
+    def write_plain(name, data, mode):
+        check(mode == 0o644 and name in values, "unexpected original control write")
+        written.append(paths[name])
+        values[name] = data
+    files = SimpleNamespace(is_dir_nofollow=dirs.__contains__, read_text=read_text, write_plain=write_plain)
+    context = SimpleNamespace(store=SimpleNamespace(records=lambda: rows), files=files)
+    count = compat._refresh_comm_control(context)
+    check(written == list(changed) and count == len(changed), ("original refresh", written))
+    expected = {"scope":REFRESH_SCOPE}
+    if count:
+        expected["commControl"] = count
+    if blocked:
+        expected["failed"] = list(blocked)
+    check(ctl("fw-compat", root=root) == expected, ("refresh result", expected))
+    for name, text in values.items():
+        key = paths[name]
+        leaf = (root / COMM).with_name(key) / "contacts.json"
+        check((not leaf.exists()) if text is None else leaf.read_bytes() == text.encode(),
+              ("original refresh bytes", key))
+        if key in inodes and key not in written:
+            check(leaf.stat().st_ino == inodes[key], ("rewrote unchanged roster", key))
+    return count
+
+def multiple_rosters():
+    root = Path("/tmp/other-zones")
+    inventory(root)
+    records = load(root / STATE)
+    rows = records["workspaces"]
+    for n, status in enumerate(("destroying","destroyed","running","stopped"), 3):
+        rows["ws%02d" % n] = dict(rows["ws02"], user="lab_comm%d" % n, port=6767+n,
+                                 state=status, contact="旧名单%d" % n, link={"enabled":False,"paired":False})
+    write(root / STATE, records)
+    controls = (root / COMM).parent
+    for key in ("ws01", "ws04", "ws06"):
+        write(controls / key / "contacts.json", "keep unless eligible")
+    omitted = controls / "ws05"
+    blocker = controls / "ws02" / "contacts.json"
+    blocker.mkdir(parents=True)
+    keep = {root / STATE:(root / STATE).read_bytes(), controls / "ws03/off":b"",
+            controls / "ws06/target-home":b"/home/lab_work\n", controls / "ws06/extra":b"other"}
+    for path, data in keep.items():
+        if path != root / STATE:
+            write(path, data)
+    counts = [compare_refresh(root, ["ws03","ws06"], ["ws02"])]
+    blocker.rmdir()
+    counts.append(compare_refresh(root, ["ws02"]))
+    for profile, changed in (("COMM=group\n", ["ws02","ws03","ws06"]),
+                             ("COMM=group\nCOMM=private\n", ["ws02","ws03","ws06"]),
+                             (PROFILE, ["ws02","ws03","ws06"]), (PROFILE, [])):
+        write(root / LIMITS, profile)
+        counts.append(compare_refresh(root, changed))
+    check(not omitted.exists() and all(p.read_bytes() == data for p,data in keep.items()),
+          "refresh touched another control file or created a directory")
+    check(sorted(p.name for p in (controls / "ws03").iterdir()) == ["contacts.json","off"],
+          "rebuilt unrelated controls")
+    return counts
 
 def communication():
     inventory(BASE)
@@ -182,6 +268,18 @@ def communication():
     else:
         raise RuntimeError("original allowed changing a disabled feature")
     check((BASE / STATE).read_bytes() == before, "changed a disabled feature")
+    # Changing only limits.conf leaves the old control file inconsistent.
+    # An actual import must reject that copy until the file pass runs.
+    station("import", BASE, Path("/tmp/rejected"), reject=True)
+    compare_refresh(BASE, ["ws02"])
+    compare_refresh(BASE, [])
+    check((BASE / STATE).read_bytes() == before, "refresh rewrote saved membership")
+    session, restored = Path("/tmp/limited-session"), Path("/tmp/limited-host")
+    counts = [station("import", BASE, session), station("export", session, restored)]
+    check((restored / COMM / "contacts.json").read_bytes() ==
+          role.contacts_text(rows["ws02"], features.parse(limited)).encode(), "filtered roster round trip")
+    check(load(restored / STATE) == load(BASE / STATE) and load(restored / COMM / "mode.json") == mode,
+          "filtered import lost saved membership or mode")
     # Force a genuine sync failure after saving a different administrator
     # selection. The next command must be able to repair the control file.
     leaf = path / "contacts.json"
@@ -191,11 +289,16 @@ def communication():
     ctl("set-contacts", "ws02", body=changed, expected=6)
     saved = reference_state(BASE)["ws02"]
     check(saved["contact"] == "新主控" and saved["groups"] == groups, "lost saved choice")
+    saved_bytes = (BASE / STATE).read_bytes()
+    compare_refresh(BASE, [], ["ws02"])
     leaf.rmdir()
-    ctl("set-contacts", "ws02", body=changed)
+    compare_refresh(BASE, ["ws02"])
     check(leaf.read_bytes() == role.contacts_text(saved, features.parse(limited)).encode(),
           "hidden roster did not match original")
     write(BASE / LIMITS, PROFILE)
+    compare_refresh(BASE, ["ws02"])
+    check((BASE / STATE).read_bytes() == saved_bytes and load(leaf)["groups"] == groups,
+          "retry changed administrator selection or lost hidden groups")
     ctl("set-contacts", "ws02", body=body)
     check(leaf.read_bytes() == roster and load(path / "mode.json") == mode, "roster retry lost mode")
     heartbeat = BASE / "home/lab_comm/.wxbridge/status.json"
@@ -214,7 +317,7 @@ def communication():
           "followed a home status link")
     heartbeat.unlink()
     linked.unlink()
-    return roster, mode
+    return roster, mode, counts
 
 def workstations():
     write(BASE / REGISTRY, {"mode":"single","slots":{"1":{"label":"原名"}}})
@@ -240,6 +343,7 @@ def round_trip(roster, mode, published):
           "station configuration did not round trip")
     check(load(restored / STATE) == load(BASE / STATE), "workspace inventory did not round trip")
     ctl("wxbridge-mode", "ws02", "auto", root=restored, expected=3)
+    ctl("fw-compat", root=restored, expected=3)
     check(load(restored / COMM / "mode.json") == mode, "indexed export changed")
     return [imported, exported]
 
@@ -253,6 +357,7 @@ def guards():
     control.symlink_to(saved)
     before = (saved / "mode.json").read_bytes()
     ctl("wxbridge-mode", "ws02", "auto", expected=6)
+    check(ctl("fw-compat") == {"scope":REFRESH_SCOPE, "failed":["ws02"]}, "linked control directory")
     check((saved / "mode.json").read_bytes() == before, "followed directory link")
     control.unlink()
     saved.rename(control)
@@ -271,6 +376,16 @@ def guards():
         check(mode.lstat().st_ino == old.st_ino and other.read_bytes() == before, ("changed",kind))
         mode.unlink()
     other.rename(mode)
+    roster = control / "contacts.json"
+    roster.rename(other)
+    before = other.read_bytes()
+    for make_link in (lambda: roster.symlink_to(other), lambda: os.link(other, roster), lambda: os.mkfifo(roster)):
+        make_link()
+        old = roster.lstat()
+        check(ctl("fw-compat") == {"scope":REFRESH_SCOPE, "failed":["ws02"]}, "unsafe roster")
+        check(roster.lstat().st_ino == old.st_ino and other.read_bytes() == before, "changed unsafe roster")
+        roster.unlink()
+    other.rename(roster)
     os.link(BASE / STATE, Path("/tmp/state-alias"))
     ctl("wxbridge-mode", "ws02", "auto", expected=6)
     check(not list((BASE / STATE).parent.glob(".offline*")), "stale lock")
@@ -345,14 +460,16 @@ def resize():
     check((row["cpus"], row["memoryMB"], row["state"]) == (cpus, memory, "stopped"), "resource commit")
     return sorted(expected)
 
-roster, mode = communication()
+roster, mode, limited_counts = communication()
+refresh_counts = multiple_rosters()
 published = workstations()
 counts = round_trip(roster, mode, published)
 rejections = guards()
 restored = resize()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
-      import_export_files=counts, rejected=rejections, rollback_units=restored,
+      import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
+      rejected=rejections, rollback_units=restored,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -371,7 +488,8 @@ def main() -> int:
     return 0 if (result["uid"] == 1000 and result["no_nic"] and result["reference_match"]
                  and len(result["rollback_units"]) == 3 and len(result["rejected"]) == 6
                  and result["sync_retry"] and result["linked_heartbeat_filtered"]
-                 and result["resize_committed"] and result["checks"] == {"workspace-ctl":26, "station":2}) else 1
+                 and result["comm_refresh"] == [2, 1, 3, 3, 3, 0]
+                 and result["resize_committed"] and result["checks"] == {"workspace-ctl":41, "station":5}) else 1
 
 
 if __name__ == "__main__":

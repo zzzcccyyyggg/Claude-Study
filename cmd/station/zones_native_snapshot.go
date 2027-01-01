@@ -40,6 +40,7 @@ type nativeLinks struct {
 	CanCompute bool          `json:"can_compute,omitempty"`
 	Worktree   string        `json:"worktree,omitempty"`
 	Engine     string        `json:"engine,omitempty"`
+	Retry      string        `json:"retry_binding,omitempty"`
 }
 
 func (links *nativeLinks) storeInputs(z *zoneSession, t *zoneTurn, tree wxbridge.BridgeTree) error {

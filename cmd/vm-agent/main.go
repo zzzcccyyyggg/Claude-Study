@@ -214,7 +214,7 @@ func run() error {
 		}
 		switch m.T {
 		case "ls", "du", "rm", "mv", "put", "get", "fixture.folder":
-			response, err := folder.Handle(ctx, m)
+			response, err := folder.HandleWithProgress(ctx, m, s.Send)
 			if err != nil {
 				return err
 			}

@@ -140,7 +140,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 			case <-ctx.Done():
 				return
 			case q := <-files:
-				reply, e := folder.Handle(q.ctx, q.msg)
+				reply, e := folder.HandleWithProgress(q.ctx, q.msg, sess.Send)
 				// The updated quota must reach the gate before the commit response.
 				if e != nil || folderChanged(q.msg, reply) && publish() != nil || sess.Send(reply) != nil {
 					sess.Close()

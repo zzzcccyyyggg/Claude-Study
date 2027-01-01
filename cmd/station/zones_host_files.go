@@ -229,6 +229,16 @@ func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, inc
 		if e != nil {
 			return nil, e
 		}
+		// Pending native retries pin an engine and worktree even when the
+		// connection uses only built-in targets. Replay the same projection.
+		if backup && includeTargets && !index.Targets {
+			for _, link := range meta.Tasks {
+				if link.Retry != "" {
+					index.Targets = true
+					break
+				}
+			}
+		}
 		delete(route, "snapshot.json")
 		route[nativeControl] = files["contacts.json"]
 		meta.seal(route)

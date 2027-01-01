@@ -113,7 +113,7 @@ func TestRunSyncSmallFileTransaction(t *testing.T) {
 		}
 	}()
 	c := &client{conn: a}
-	if err := runSync(c, []string{root}, true); err != nil {
+	if err := runSyncAt(c, []string{root}, true, syncStorage{root: t.TempDir(), slot: 1}); err != nil {
 		t.Fatal(err)
 	}
 	c.close()

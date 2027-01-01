@@ -8,9 +8,62 @@ import (
 )
 
 type backendSample struct {
-	Agent, Text string
-	Again       bool
-	Frames      []orca.Frame
+	Agent, Text           string
+	Engine, Handle, Retry string
+	Again                 bool
+	Frames                []orca.Frame
+}
+
+// Compare a single native sending receipt, including all fixed client
+// calls and the resulting queue phase. The station tests separately cover
+// the native directory format, authorization and cross-version snapshots.
+func recovery(in backendSample) any {
+	now := time.Unix(1700000000, 0)
+	q := orca.NewWithClock(func() time.Time { return now })
+	item, err := q.Submit("ws01", "ext-"+in.Agent, in.Agent, in.Text)
+	if err != nil {
+		panic(err)
+	}
+	var b orca.Backend
+	var turn orca.Turn
+	saved := orca.SavedRetry{Handle: in.Handle, RequestID: in.Retry}
+	if turn.SetChatEngine(in.Engine) != nil || b.RestoreRetry(q, &orca.Fixture{}, item.ID, &turn, saved) != nil {
+		panic("invalid synthetic receipt")
+	}
+	need, err := b.Next(q, item.ID, &turn, now)
+	if err != nil || need.Next != "open" || need.Retry != in.Retry {
+		panic("lost retry ID")
+	}
+	next, err := b.Step(q, now, item.ID, &turn, orca.Frame{Kind: "open", Retry: need.Retry})
+	if err != nil {
+		panic(err)
+	}
+	calls := []any{}
+	for _, frame := range in.Frames {
+		need, err = b.Next(q, item.ID, &turn, now)
+		if err != nil || need.Delay != 0 || need.Next != next.Next || need.Next != frame.Kind {
+			panic("unexpected recovery operation")
+		}
+		plan, err := orca.PlanForChat(item, need, "", "", in.Engine)
+		if err != nil {
+			panic(err)
+		}
+		calls = append(calls, []any{plan.Args[1 : len(plan.Args)-3], plan.TimeoutMS})
+		frame.Handle, frame.Retry = need.Handle, need.Retry
+		next, err = b.Step(q, now, item.ID, &turn, frame)
+		if err != nil {
+			panic(err)
+		}
+	}
+	state, ok := q.Progress(item.ID)
+	if !ok {
+		state.Phase = "failed"
+	}
+	var before any
+	if screen, ok := turn.SavedScreen(); ok {
+		before = screen
+	}
+	return map[string]any{"calls": calls, "phase": state.Phase, "retry": state.RetryID, "before": before, "why": next.Reason, "delay": next.Delay}
 }
 
 // Supply one already-owned synthetic pane on both sides of the comparison.

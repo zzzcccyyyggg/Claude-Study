@@ -32,6 +32,9 @@ def cases(prefix):
 passed = cases("--- PASS: ")
 skipped = cases("--- SKIP: ")
 expected = {"TestToolProxyReference", "TestAPTInstallSequence", "TestGuestEnvironmentQuery",
+            "TestAPTRecoveryStateAndOwnerEvents", "TestAPTRecoveryDecodeGuards", "TestAPTRecoveryReopen",
+            "TestAPTRecoveryRetry", "TestAPTRecoverySaveFailure", "TestAPTRecoveryRejectsUnsafeFiles",
+            "TestAPTRecoveryProcessLock",
             "TestToolProxyGuardedUpdate","TestGuestToolProxySetup","TestAPTPendingFailureRetryAndReopen",
             "TestToolDownloadTransport", "TestToolArchivePublish", "TestLinuxToolchainRunnerAcceptsXZCatalogPin",
             "TestToolArchiveLinksForwardExtraction", "TestToolArchiveLinksRejectZip",

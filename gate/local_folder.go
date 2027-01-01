@@ -242,6 +242,13 @@ func localUploadPlan(reply proto.Msg, size int64) (proto.PutReply, []int, error)
 	return put, missing, nil
 }
 
+// OpenLocalPC returns the PC end of a private, in-process connection to
+// this replay's control handler. Call the returned function to close the
+// connection and wait for pending handlers. It opens no listening socket.
+func (r *Replay) OpenLocalPC(ctx context.Context) (net.Conn, func()) {
+	return r.localFolderLane(ctx)
+}
+
 func (r *Replay) localFolderLane(ctx context.Context) (net.Conn, func()) {
 	c := r.control
 	if c == nil {
@@ -296,6 +303,16 @@ func localFolderExchange(ctx context.Context, c net.Conn, kind string, body any,
 		sent <- e
 	}()
 	reply, err := proto.ReadMsg(c)
+	for err == nil && reply.T == "progress" && (kind == "commit" || kind == "sum") {
+		var count struct {
+			Done *int64 `json:"done"`
+		}
+		if reply.ID != 0 || station.DecodeStrict(reply.Body, &count) != nil || count.Done == nil || *count.Done < 0 {
+			err = errors.New("文件校验进度无效")
+			break
+		}
+		reply, err = proto.ReadMsg(c)
+	}
 	if err != nil || reply.T != expect {
 		c.Close()
 	}

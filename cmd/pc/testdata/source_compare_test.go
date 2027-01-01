@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"wscompute/proto"
 )
@@ -18,7 +20,12 @@ type sourceCase struct {
 	Args        []string
 	Station     string
 	Reply       proto.Msg
+	Replies     []proto.Msg
+	Catalog     json.RawMessage
+	Choice      int
 	Unavailable bool
+	Folder      bool
+	VM          bool
 }
 
 func TestPCSourceCompare(t *testing.T) {
@@ -30,14 +37,13 @@ func TestPCSourceCompare(t *testing.T) {
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("PC_SOCKET", "")
 	t.Setenv("COMPUTE_GATE_SOCKET", "")
 	for _, tc := range cases {
 		t.Setenv("PC_STATION", tc.Station)
 		var result any
 		switch tc.Kind {
-		case "entry":
+		case "entry", "scenario":
 			result = comparePCEntry(t, tc)
 		case "fixed":
 			// Only parse. Never submit a task, wait for it or request tools.
@@ -58,14 +64,46 @@ func TestPCSourceCompare(t *testing.T) {
 
 func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if tc.Folder {
+		old := time.Local
+		time.Local = time.FixedZone("fixture", 8*3600)
+		defer func() { time.Local = old }()
+	}
+	if tc.Choice != 0 {
+		if err := selectStation(tc.Choice); err != nil {
+			t.Fatal(err)
+		}
+	}
 	args, _ := parseGlobalJSON(tc.Args)
 	args, _, err := parseStationSelector(args)
 	if err == nil && len(args) > 0 {
 		switch args[0] {
 		case "status", "jobs", "-h", "--help", "help":
+		case "vm":
+			if !tc.VM || tc.Kind != "scenario" || len(args) > 1 && args[1] == "connect" {
+				t.Fatal("VM operation outside synthetic request fixture")
+			}
+		case "站", "用", "run", "wait", "cancel", "ls", "du", "mv", "rm":
+			if tc.Kind != "scenario" {
+				t.Fatal("requires the synthetic station fixture")
+			}
+			if args[0] == "run" {
+				plan, e := parseFixedPlan(args[1:])
+				if e == nil {
+					for _, q := range plan.requests {
+						if q.Task != "自检" && !isImageTask(q.Task) {
+							t.Fatal("fixture only allows images and self-check")
+						}
+					}
+				}
+			}
+			if (args[0] == "wait" || args[0] == "cancel") && len(args) > 1 && strings.HasPrefix(args[1], "vm-") {
+				t.Fatal("VM operation outside the fixture")
+			}
 		default:
 			if !strings.HasPrefix(args[0], "未知") {
-				t.Fatal("fixture may only request status, jobs, help or an unknown command")
+				t.Fatal("operation outside the fixture")
 			}
 		}
 	}
@@ -109,14 +147,46 @@ func comparePCEntry(t *testing.T, tc sourceCase) map[string]any {
 	defer os.Stdout.Close()
 	os.Stderr = capture("stderr")
 	defer os.Stderr.Close()
-	code := reportPCResult(runWithDial(tc.Args, dial))
+	fixture := pcFixture{t: t, replies: tc.Replies}
+	if tc.Kind == "scenario" {
+		dial = fixture.dial
+	}
+	loader := func(string) *stationCatalog { return parseStationCatalog(tc.Catalog) }
+	code := reportPCResult(runWithInventory(tc.Args, dial, dial, loader))
+	if oneShotStation.Load() != 0 {
+		t.Fatal("one-shot selector leaked into the next command")
+	}
+	if tc.Kind == "scenario" {
+		calls := fixture.verify()
+		if tc.VM {
+			var original string
+			for _, call := range calls {
+				if call["t"] != "vm.files.get" && call["t"] != "vm.files.put" {
+					continue
+				}
+				var body map[string]any
+				if json.Unmarshal(call["body"].(json.RawMessage), &body) != nil {
+					t.Fatal("VM file request")
+				}
+				id, _ := body["id"].(string)
+				if ok, _ := regexp.MatchString("^[0-9a-f]{32}$", id); !ok || original != "" && original != id {
+					t.Fatal("copy ID changed or invalid")
+				}
+				original = id
+				body["id"] = strings.Repeat("0", 32)
+				call["body"] = body
+			}
+		}
+		return map[string]any{"exit": code, "out": read(os.Stdout), "err": read(os.Stderr),
+			"calls": calls, "choice": selectedStation()}
+	}
 	result := map[string]any{"exit": code, "path": path, "out": read(os.Stdout), "err": read(os.Stderr)}
 	select {
 	case msg := <-request:
 		result["request"] = msg
 	default:
 	}
-	if oneShotStation.Load() != 0 || selectedStation() != 1 {
+	if selectedStation() != 1 {
 		t.Fatal("one-shot selector changed the persistent or next command's station")
 	}
 	return result

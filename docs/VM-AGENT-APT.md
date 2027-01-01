@@ -1,4 +1,4 @@
-# VM 代理的临时 APT 策略
+# VM 代理的 APT 策略与离线记录恢复
 
 [代理配置](VM-AGENT-PROXY-AUDIT.md) · [策略渲染](../vmagent/apt_policy.go) · [目录生命周期](../vmagent/apt_policy_files.go) · [测试](../vmagent/apt_policy_test.go)
 
@@ -62,4 +62,43 @@ go test -count=1 ./vmagent -run 'APT|RestoreMarker|ToolchainRunner'
 python -I -B -X utf8 scripts/vm_guest_tests.py
 ```
 
-还未复原全部恢复流程。原版 `/home/.wscompute-apt/state.json`、跨进程锁、`/var/lib/dpkg/updates` 中断修复以及 `ownerAptConfig` 的独立钩子与离线记录分开。当前不把合成包状态、目录回滚或模拟命令结果当作真实软件源验证。
+## 从原版状态文件恢复所有者变更
+
+[状态解码](../vmagent/apt_recovery.go)和 [Linux 恢复入口](../vmagent/apt_recovery_linux.go)使用 [Go 类型元数据](../vmagent/types_gen.go)中的 `aptState` 和 `ownerAptChange`。`DecodeAPTState(data)` 可在各平台读取单份内存副本。`RecoverOfflineAPT(ctx, guest)` 在 Linux 上处理调用者明确打开的私有合成目录。其他平台返回 `errors.ErrUnsupported`。
+
+`guest` 代表一棵临时客机文件树，必须有自有且不可由组或其他人写入的 `home` 子目录。它与映射 `/home/dev` 的 `DiskProjects` 根及 `.pc/offline-tools/tools-fixture.json` 相互独立。入口只读写 `guest` 内相对路径 `home/.wscompute-apt`。使用下列两份数据可复现一次合并。
+
+`home/.wscompute-apt/state.json` 的初始内容为
+
+```json
+{"removing":"jq","packages":["jq","git"],"pending":["jq","tree"],"failed":["jq","tree"],"reason":"上次未完成"}
+```
+
+`home/.wscompute-apt/root-apt-00000000000000000042-.root-apt-873` 的内容为
+
+```json
+{"Add":["tree","cmake","cmake","jq"],"Remove":["jq"]}
+```
+
+将私有测试根传给 `vmagent.RecoverOfflineAPT(ctx, guest)` 后，返回的 `APTState` 和保存的 `state.json` 对应以下内容。
+
+```json
+{"removing":"jq","packages":["cmake","git","tree"],"pending":["tree"],"failed":["tree"],"reason":"上次未完成"}
+```
+
+`Add` 合并进 `packages` 并排序去重，原有 `pending` 和 `failed` 不会因此消失。`Remove` 随后从三份名单中移除指定包。最后一个失败项被移除时一并清空 `reason`。独立字段 `removing` 保留给后续的 dpkg 状态核对。`packages` 记录用户选择，无法单凭这份记录断定软件已经安装。
+
+| 样本地址 | 对照行为 |
+| --- | --- |
+| `0x726e00–0x7279a0` | `aptManager.load` 对 `state.json` 使用非阻塞、拒绝跟随链接的打开方式，核对普通文件、有效 UID、单一硬链接和权限。读取至多 1 MiB 加一字节，超出 1 MiB 拒绝。校验 `removing` 和三个列表的包名。 |
+| `0x727ea0`、`0x72809b–0x728299` | `aptTrustedDir` 检查有效 UID 和权限。父目录禁止组及其他人写入，记录目录禁止组和其他人访问。需要时以 0700 创建记录目录，以 0600 创建 `lock`。 |
+| `0x7282ad`、`0x728396`、`0x72856b` | 通过 `flock(LOCK_EX\|LOCK_NB)` 加独占锁，每 150 毫秒重试。取得锁后处理所有者事件。关闭文件描述符释放锁，保留锁文件供等候者使用。 |
+| `0x71fced–0x71fd8b`、`0x72018b–0x720472` | 原钩子在新增或移除列表非空时保存事件。临时前缀为 `.root-apt-`，发布格式为 `root-apt-%020d-%s`。离线入口只消费已经发布的文件。 |
+| `0x720760–0x720d31`、`0x70c440–0x70c576` | 按 `root-apt-*` 文件名顺序逐份验证、合并并保存。每份保存成功后才删除该事件。中途失败时，之前提交的事件已生效，当前及后续事件可供修复后重试。 |
+| `0x7279e0–0x727e20` | 写同目录 `.state-*` 临时文件。JSON 尾部包含换行，文件同步并关闭后重命名，再同步目录。重命名后、删除事件前中断时，重放同一事件的结果保持不变。 |
+
+离线入口另要求合成根本身私有，对锁和事件也检查所有权、链接和权限，事件大小同样限制为 1 MiB。为避免重写时丢字段，未知或重复的 JSON 键、空事件和无效 UTF-8 均会被拒绝。调用方须保持临时树私有，避免不遵守锁约定的写入者。恢复操作不会主动运行系统钩子、查询实际包数据库、调用包管理器或改动已有工具清单。
+
+[跨平台解码测试](../vmagent/apt_recovery_test.go)和 [Linux 文件测试](../vmagent/apt_recovery_linux_test.go)覆盖先后顺序、重复事件、失败重试、超限保存、链接与 FIFO 拒绝以及进程间锁。`scripts/vm_guest_tests.py` 在无网卡 RAM 客机内以 UID 1000 执行，另启同一个测试二进制持有合成锁文件，检查等待取消和解锁后恢复。
+
+原版 `/var/lib/dpkg/updates` 中断修复、`removing` 与真实 dpkg 状态的核对、`ownerAptConfig` 和终端钩子的实际执行仍在本次离线范围之外。

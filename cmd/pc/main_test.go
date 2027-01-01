@@ -551,7 +551,7 @@ func TestFolderOutputModes(t *testing.T) {
 	_ = w.Close()
 	os.Stdout = old
 	b, err := io.ReadAll(r)
-	if err != nil || string(b) != "a.txt\t3\n成果/\n" {
+	if err != nil || string(b) != "????-??-?? ??:??         3 B  a.txt\n????-??-?? ??:??           -  成果/\n" {
 		t.Fatal(string(b), err)
 	}
 	_ = r.Close()
@@ -610,7 +610,7 @@ func TestRunGetInline(t *testing.T) {
 			t.Errorf("request %#v", m)
 		}
 		var q proto.GetReq
-		if m.Decode(&q) != nil || q.Path != "成果/result.txt" || q.Max != pcMaxFile {
+		if m.Decode(&q) != nil || q.Path != "成果/result.txt" || q.Max != station.ConfirmFileBytes || q.Free < 1 {
 			t.Errorf("get %#v", q)
 		}
 		r, _ := proto.NewMsg("reply", m.ID, proto.GetReply{Size: int64(len(body)), Sha256: digestBytes(body), Data: body})

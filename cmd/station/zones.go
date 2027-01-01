@@ -61,6 +61,8 @@ type zoneTurn struct {
 	guest                                 *vmDeposit
 	upload                                *pendingUpload
 	nativeID                              string
+	unverifiedGroupSender                 bool
+	retryAgent                            *nativeAgent
 	stagedAt                              time.Time
 	outboxName                            string
 	withheld                              bool
@@ -120,6 +122,7 @@ type zoneSession struct {
 	legacyV32                    bool
 	legacyV33                    bool
 	legacyV34                    bool
+	legacyV35                    bool
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
@@ -273,10 +276,16 @@ func (z *zoneSession) authorized(t *zoneTurn) bool {
 	return !z.connectionDown() && !z.yield.Blocked() && z.runtimeReady(z.comm, z.work) && z.wechat.Mode() == "auto" && z.permitted(t)
 }
 
+// Preserve old receipts exactly during replay. Once live, an ambiguous
+// group request must not reach the assistant or generate a delivery.
+func (z *zoneSession) unverifiedGroup(t *zoneTurn) bool {
+	return t != nil && !z.legacyV35 && t.unverifiedGroupSender
+}
+
 // A batch closed by /pause may wait in the queue. Acting on it or
 // presenting a delivery still requires an active automatic session.
 func (z *zoneSession) permitted(t *zoneTurn) bool {
-	if t == nil {
+	if t == nil || z.unverifiedGroup(t) {
 		return false
 	}
 	route, e := z.chatRoutes().Resolve(z.comm, t.peer, t.member)

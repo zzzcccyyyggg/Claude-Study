@@ -1,19 +1,20 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
-	"wscompute/proto"
+	"time"
+
 	"wscompute/station"
 	"wscompute/vmproto"
 )
@@ -21,24 +22,21 @@ import (
 // pc sync uses the same manifest transaction as the assistant route. The
 // command only reads a local project and sends predeclared files. It never
 // opens a shell or resolves a path inside the guest.
-type syncBlob struct {
-	path string
-	data []byte
-	size int64
-	hash string
-}
-
 type localSyncProject struct {
 	project string
 	entries []vmproto.ProjectSyncEntry
 	blobs   map[string]syncBlob
+	files   []syncBlob
 	bytes   int64
 }
 
 type syncPutReply struct {
+	Done  bool     `json:"done,omitempty"`
+	Same  bool     `json:"same,omitempty"`
 	Xfer  string   `json:"xfer"`
 	Conns int      `json:"conns"`
 	Chunk int      `json:"chunk"`
+	Have  [][2]int `json:"have,omitempty"`
 	Z     []string `json:"z,omitempty"`
 }
 
@@ -70,44 +68,11 @@ func syncProjectName(root string) string {
 	return "pc-sync"
 }
 
-func hashSyncFile(path string, size int64) ([]byte, string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, "", err
-	}
-	defer f.Close()
-	before, err := f.Stat()
-	if err != nil || !before.Mode().IsRegular() || before.Size() != size {
-		return nil, "", errors.New("项目文件在读取期间发生变化")
-	}
-	h := sha256.New()
-	var data []byte
-	if size <= vmproto.MaxSyncInline {
-		data, err = io.ReadAll(io.LimitReader(f, size+1))
-		if err == nil && int64(len(data)) != size {
-			err = errors.New("项目文件长度不符")
-		}
-		if err == nil {
-			_, err = h.Write(data)
-		}
-	} else {
-		var n int64
-		n, err = io.Copy(h, io.LimitReader(f, size+1))
-		if err == nil && n != size {
-			err = errors.New("项目文件长度不符")
-		}
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	after, statErr := f.Stat()
-	if statErr != nil || !after.Mode().IsRegular() || after.Size() != size {
-		return nil, "", errors.New("项目文件在读取期间发生变化")
-	}
-	return data, hex.EncodeToString(h.Sum(nil)), nil
+func buildLocalSyncProject(raw string, withGit bool) (localSyncProject, error) {
+	return buildCachedSyncProject(raw, withGit, syncStorage{})
 }
 
-func buildLocalSyncProject(raw string, withGit bool) (localSyncProject, error) {
+func buildCachedSyncProject(raw string, withGit bool, store syncStorage) (localSyncProject, error) {
 	var out localSyncProject
 	if raw == "" {
 		return out, errors.New("项目目录无效")
@@ -116,43 +81,50 @@ func buildLocalSyncProject(raw string, withGit bool) (localSyncProject, error) {
 	if err != nil {
 		return out, errors.New("项目目录无效")
 	}
-	rootInfo, err := os.Lstat(root)
-	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+	if !syncRootAllowed(root) {
+		return out, errors.New("不能同步家目录、登录信息目录或无效项目名")
+	}
+	dir, err := realDir(root, false)
+	if err != nil {
 		return out, errors.New("项目目录无效")
 	}
+	defer dir.Close()
+	rules, err := syncIgnoreRules(root)
+	if err != nil {
+		return out, err
+	}
+	links := make(map[syncFileKey]uint64)
 	out.project = syncProjectName(root)
+	cachePath := store.scanPath(out.project)
+	old := loadSyncScan(cachePath, root)
 	out.blobs = make(map[string]syncBlob)
-	err = filepath.WalkDir(root, func(pathname string, entry fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(dir.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
+		if store.interrupted() {
+			return context.Canceled
+		}
 		if walkErr != nil {
 			return walkErr
-		}
-		rel, err := filepath.Rel(root, pathname)
-		if err != nil {
-			return err
 		}
 		if rel == "." {
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
-		parts := strings.Split(rel, "/")
-		if !withGit && strings.EqualFold(parts[0], ".git") {
+		if !syncIncluded(rel, entry.Name(), entry.IsDir(), withGit, rules) {
 			if entry.IsDir() {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		for _, part := range parts {
-			if syncPrivatePart(part) {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
+		if len(out.entries) >= vmproto.MaxSyncEntries {
+			return errors.New("项目清单条目过多")
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("项目不允许符号链接：%s", rel)
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("项目文件无法读取：%s", safeScriptText(rel))
 		}
-		if entry.IsDir() {
+		if entry.Type()&os.ModeSymlink != 0 || transferLink(info) {
+			return fmt.Errorf("项目不允许符号链接：%s", safeScriptText(rel))
+		}
+		if entry.IsDir() && info.IsDir() {
 			e := vmproto.ProjectSyncEntry{Path: rel, Kind: "dir"}
 			if err := e.Validate(); err != nil {
 				return err
@@ -160,31 +132,32 @@ func buildLocalSyncProject(raw string, withGit bool) (localSyncProject, error) {
 			out.entries = append(out.entries, e)
 			return nil
 		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("项目包含不支持的文件：%s", rel)
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("项目文件无法读取：%s", rel)
+		if !entry.Type().IsRegular() || !info.Mode().IsRegular() {
+			return fmt.Errorf("项目包含不支持的文件：%s", safeScriptText(rel))
 		}
 		size := info.Size()
 		if size < 0 || size > vmproto.MaxSyncFile {
-			return fmt.Errorf("项目文件超过 2 GiB：%s", rel)
+			return fmt.Errorf("项目文件超过 2 GiB：%s", safeScriptText(rel))
 		}
 		if out.bytes > vmproto.MaxSyncTotal-size {
 			return errors.New("项目总大小超过 10 GiB")
 		}
-		data, hash, err := hashSyncFile(pathname, size)
+		blob, _, err := scanSyncCached(filepath.Join(root, filepath.FromSlash(rel)), info, false, old[rel])
 		if err != nil {
 			return err
 		}
+		hash := blob.hash
 		e := vmproto.ProjectSyncEntry{Path: rel, Kind: "file", Size: size, Hash: hash, Exec: info.Mode()&0111 != 0}
 		if err := e.Validate(); err != nil {
 			return err
 		}
 		out.entries = append(out.entries, e)
+		out.files = append(out.files, blob)
+		if blob.meta.links > 1 {
+			links[blob.meta.key]++
+		}
 		if _, ok := out.blobs[hash]; !ok {
-			out.blobs[hash] = syncBlob{path: pathname, data: data, size: size, hash: hash}
+			out.blobs[hash] = blob
 		}
 		out.bytes += size
 		return nil
@@ -196,9 +169,12 @@ func buildLocalSyncProject(raw string, withGit bool) (localSyncProject, error) {
 	if len(out.entries) == 0 {
 		return localSyncProject{}, errors.New("项目目录没有可同步的文件")
 	}
-	if len(out.entries) > vmproto.MaxSyncEntries {
-		return localSyncProject{}, errors.New("项目清单条目过多")
+	for _, blob := range out.files {
+		if blob.meta.links > 1 && links[blob.meta.key] != blob.meta.links {
+			return localSyncProject{}, errors.New("硬链接还有文件名在同步范围以外")
+		}
 	}
+	saveSyncScan(cachePath, root, out.files)
 	return out, nil
 }
 
@@ -226,41 +202,6 @@ func validSyncItemPath(value string) bool {
 	return vmproto.ProjectSyncEntry{Kind: "dir", Path: value}.Validate() == nil
 }
 
-func uploadSyncLarge(path string, size int64, grant syncPutReply, open func(string, int) (net.Conn, error)) error {
-	if grant.Xfer == "" || grant.Chunk != station.ChunkSize || grant.Conns < 1 || grant.Conns > station.MaxConnections || station.Blocks(size) == 0 || grant.Conns != station.Connections(station.Blocks(size)) {
-		return errors.New("项目传输登记无效")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != size {
-		return errors.New("项目文件在读取期间发生变化")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	lanes, err := openTransferLanesWith(grant.Xfer, grant.Conns, open)
-	if err != nil {
-		return err
-	}
-	defer closeTransferLanes(lanes)
-	blocks := station.Blocks(size)
-	indices := make([]int, blocks)
-	for i := range indices {
-		indices[i] = i
-	}
-	if err := parallelBlocks(len(lanes), indices, func() { closeTransferLanes(lanes) }, func(lane, index int) error {
-		return sendUploadChunk(lanes[lane], f, size, index)
-	}); err != nil {
-		closeTransferLanes(lanes)
-		return err
-	}
-	if err := transferFrame(lanes[0], "commit", struct{}{}); err != nil {
-		return err
-	}
-	return readTransferReply(lanes[0], "ok", &struct{}{})
-}
-
 func openTransferLanesWith(token string, count int, open func(string, int) (net.Conn, error)) ([]net.Conn, error) {
 	if count < 1 || count > station.MaxConnections || open == nil {
 		return nil, errors.New("传输连接数无效")
@@ -277,11 +218,71 @@ func openTransferLanesWith(token string, count int, open func(string, int) (net.
 	return lanes, nil
 }
 
+// Native request admission is checked before forwarding. Only the gate's
+// exact rate-limit refusal proves that the command was never dispatched.
+// A timeout, lost acknowledgement, or ordinary busy reply is ambiguous.
+func syncRequest(c *client, kind string, body, out any, timeout time.Duration, pause func(time.Duration)) error {
+	return nativeRequest(context.Background(), c, kind, body, out, timeout, pause)
+}
+
+func nativeRequest(ctx context.Context, c *client, kind string, body, out any, timeout time.Duration, pause func(time.Duration)) error {
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return err
+		}
+		err := c.call(kind, body, out)
+		_ = c.conn.SetDeadline(time.Time{})
+		var refused *remoteError
+		if attempt >= 3 || !errors.As(err, &refused) || refused.Code != "busy" || refused.Msg != "每秒请求过多，请稍后再试" {
+			return err
+		}
+		if pause != nil {
+			pause(time.Second)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func runSync(c *client, args []string, jsonOut bool) error {
+	store := syncStorageFor(c)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	store.ctx = ctx
+	return runSyncAt(c, args, jsonOut, store)
+}
+
+func runSyncAt(c *client, args []string, jsonOut bool, store syncStorage) (resultErr error) {
+	if store.ctx != nil {
+		stop := context.AfterFunc(store.ctx, c.close)
+		defer stop()
+	}
+	defer func() {
+		if resultErr != nil && store.interrupted() {
+			fmt.Fprintln(os.Stderr, "同步中断，可重跑同一条 pc sync 命令")
+			resultErr = reportedExit(130)
+		} else if syncOffline(resultErr) {
+			resultErr = &remoteError{Code: "offline", Msg: "本地算力站断开了，重跑同一条 pc sync 命令可接着传"}
+		}
+	}()
 	dry, withGit := false, false
 	var paths []string
+	flags := true
 	for _, arg := range args {
+		if !flags {
+			paths = append(paths, arg)
+			continue
+		}
 		switch arg {
+		case "--":
+			flags = false
 		case "--试运行", "--dry-run":
 			dry = true
 		case "--带git", "--with-git":
@@ -296,30 +297,34 @@ func runSync(c *client, args []string, jsonOut bool) error {
 	if len(paths) != 1 {
 		return errors.New("用法：pc sync [--试运行] [--带git] 项目目录")
 	}
-	src, err := buildLocalSyncProject(paths[0], withGit)
+	src, err := buildCachedSyncProject(paths[0], withGit, store)
 	if err != nil {
 		return err
 	}
+	tx, err := store.acquire(src.project)
+	if err != nil {
+		return err
+	}
+	defer tx.close()
 	id, err := newSyncID()
 	if err != nil {
 		return err
 	}
 	base := vmproto.ProjectSyncRequest{Project: src.project, ID: id}
-	call := func(q vmproto.ProjectSyncRequest, out *vmproto.ProjectSyncResult) error {
-		q.Project, q.ID = base.Project, base.ID
-		if q.Validate() != nil {
-			return errors.New("同步请求参数无效")
-		}
-		return c.call("sync.project", q, out)
+	call := syncCallProject(c, base)
+	if err = tx.prepare(id, call); err != nil {
+		return err
 	}
 	var reply vmproto.ProjectSyncResult
 	if err = call(vmproto.ProjectSyncRequest{Op: "begin"}, &reply); err != nil {
 		return err
 	}
-	active, committed, commitAttempt := true, false, false
+	finishing := false
 	defer func() {
-		if active && !committed && !commitAttempt {
-			_ = call(vmproto.ProjectSyncRequest{Op: "abort"}, &vmproto.ProjectSyncResult{})
+		if !finishing && !store.interrupted() && !syncOffline(resultErr) {
+			if e := call(vmproto.ProjectSyncRequest{Op: "abort"}, &vmproto.ProjectSyncResult{}); e == nil {
+				_ = tx.save("")
+			}
 		}
 	}()
 	for off := 0; off < len(src.entries); off += vmproto.MaxSyncPage {
@@ -336,7 +341,7 @@ func runSync(c *client, args []string, jsonOut bool) error {
 		if err = call(vmproto.ProjectSyncRequest{Op: "plan", Offset: offset}, &reply); err != nil {
 			return err
 		}
-		if reply.Next < offset || reply.Next != offset+int64(len(reply.Items)) || reply.Next > 3*vmproto.MaxSyncEntries || !reply.Done && len(reply.Items) == 0 {
+		if len(reply.Items) > vmproto.MaxSyncPage || reply.Next < offset || reply.Next != offset+int64(len(reply.Items)) || reply.Next > 3*vmproto.MaxSyncEntries || !reply.Done && len(reply.Items) == 0 {
 			return errors.New("同步计划分页无效")
 		}
 		for _, item := range reply.Items {
@@ -373,62 +378,95 @@ func runSync(c *client, args []string, jsonOut bool) error {
 			break
 		}
 	}
-	result := syncReport{Project: src.project, Path: "/home/dev/项目/in", DryRun: dry, Entries: len(src.entries), Needed: len(need), Deletes: deletes, Backups: backups}
+	sort.Strings(backups)
+	sort.Strings(deletes)
+	result := syncReport{Project: src.project, Path: "/home/dev/项目/" + src.project, DryRun: dry, Entries: len(src.entries), Needed: len(need), Deletes: deletes, Backups: backups}
 	hashes := make([]string, 0, len(need))
 	for hash := range need {
 		hashes = append(hashes, hash)
 	}
 	sort.Strings(hashes)
 	for _, hash := range hashes {
+		if store.interrupted() {
+			return context.Canceled
+		}
 		blob := src.blobs[hash]
 		result.Bytes += blob.size
 		if dry {
 			continue
 		}
 		if blob.size <= vmproto.MaxSyncInline {
-			if blob.data == nil && blob.size != 0 {
-				return errors.New("项目小文件内容缺失")
+			f, openErr := blob.reopen()
+			if openErr != nil {
+				return openErr
 			}
-			if err = call(vmproto.ProjectSyncRequest{Op: "blob", Hash: hash, Data: blob.data, Final: true}, &reply); err != nil {
+			_, _, data, readErr := blob.digest(f, 1<<20, false, true)
+			_ = f.Close()
+			if readErr != nil {
+				return readErr
+			}
+			if err = call(vmproto.ProjectSyncRequest{Op: "blob", Hash: hash, Data: data, Final: true}, &reply); err != nil {
 				return err
 			}
 			continue
 		}
-		var grant syncPutReply
-		if err = c.call("sync.put", proto.SyncPut{Project: base.Project, ID: base.ID, SHA256: hash, Size: blob.size}, &grant); err != nil {
-			return err
-		}
-		if err = uploadSyncLarge(blob.path, blob.size, grant, func(token string, lane int) (net.Conn, error) {
-			return openTransfer(token, lane)
+		if err = blob.sendLarge(c, func() (syncPutReply, error) {
+			var grant syncPutReply
+			// The gate assigns xfer; it is never supplied by a reservation.
+			request := map[string]any{"project": base.Project, "id": base.ID, "sha256": hash, "size": blob.size}
+			e := syncRequest(c, "sync.put", request, &grant, 45*time.Second, time.Sleep)
+			return grant, e
 		}); err != nil {
 			return err
 		}
 	}
 	if dry {
+		finishing = true
 		if err = call(vmproto.ProjectSyncRequest{Op: "abort"}, &reply); err != nil {
 			return err
 		}
-		active = false
 	} else {
-		commitAttempt = true
+		if err = verifySyncSources(src.files); err != nil {
+			return err
+		}
+		if store.interrupted() {
+			return context.Canceled
+		}
+		finishing = true
 		if err = call(vmproto.ProjectSyncRequest{Op: "commit"}, &reply); err != nil {
 			return err
 		}
 		if !reply.Done {
 			return errors.New("同步提交回执无效")
 		}
+		if reply.BackupDir != "" && (!strings.HasPrefix(reply.BackupDir, "/home/dev/.pc/sync/盖掉之前/") ||
+			!validSyncItemPath(strings.TrimPrefix(reply.BackupDir, "/home/dev/"))) {
+			return errors.New("算力站回复的备份目录不对")
+		}
 		result.BackupDir = reply.BackupDir
-		committed, active = true, false
+	}
+	if err = tx.save(""); err != nil {
+		return err
 	}
 	if jsonOut {
 		return printJSON(result)
 	}
 	if dry {
-		_, err = fmt.Fprintf(os.Stdout, "试运行：清单 %d 项，需要传输 %d 份内容（%d 字节），删除 %d 项，备份 %d 项\n", result.Entries, result.Needed, result.Bytes, len(result.Deletes), len(result.Backups))
+		_, err = fmt.Fprintf(os.Stdout, "试运行：清单 %d 项，预计传输 %d 份不同内容（%d 字节），删除 %d 项，备份 %d 项\n", result.Entries, result.Needed, result.Bytes, len(result.Deletes), len(result.Backups))
 	} else {
 		_, err = fmt.Fprintf(os.Stdout, "已同步到 %s，清单 %d 项，传输 %d 份内容，删除 %d 项\n", result.Path, result.Entries, result.Needed, len(result.Deletes))
-		if result.BackupDir != "" {
-			_, err = fmt.Fprintf(os.Stdout, "虚拟机里改过的文件已备份到 %s\n", result.BackupDir)
+		if err == nil && len(result.Backups) != 0 {
+			line := "虚拟机里改过的文件已备份"
+			if result.BackupDir != "" {
+				line += "到 " + safeScriptText(result.BackupDir)
+			}
+			_, err = fmt.Fprintln(os.Stdout, line)
+			for _, rel := range result.Backups {
+				if err != nil {
+					break
+				}
+				_, err = fmt.Fprintln(os.Stdout, "  "+safeScriptText(rel))
+			}
 		}
 	}
 	return err

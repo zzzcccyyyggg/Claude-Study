@@ -15,6 +15,64 @@ type SavedScreen struct {
 	Text   string   `json:"text"`
 }
 
+// SavedRetry binds a native sending entry to the already known synthetic
+// pane. It cannot grant access to an external terminal.
+type SavedRetry struct {
+	Handle, RequestID string
+}
+
+// ValidSavedHandle uses the same syntax as the local terminal decoder.
+func ValidSavedHandle(handle string) bool { return terminalID.MatchString(handle) }
+
+func (t *Turn) SavedRetry() (SavedRetry, bool) {
+	if t == nil || t.restoredRetry == "" || t.phase != "open" || t.mode != "own" || t.binding == nil ||
+		t.binding.handle != t.handle || !t.binding.owned[t.handle] || t.binding.retired[t.handle] || !t.submitted.IsZero() {
+		return SavedRetry{}, false
+	}
+	return SavedRetry{t.handle, t.restoredRetry}, true
+}
+
+// RestoreRetry imports an unresolved receipt, never a new queue claim.
+// The saved pane must be found by handle on the next list observation.
+func (b *Backend) RestoreRetry(q *Bridge, fixture *Fixture, id string, turn *Turn, saved SavedRetry) error {
+	if b.targets != nil || b.isolated || b.legacySubmittedText {
+		return ErrConflict
+	}
+	if q == nil || fixture == nil || turn == nil || turn.phase != "" || turn.binding != nil ||
+		!terminalID.MatchString(saved.Handle) || !validRetry(saved.RequestID) {
+		return ErrInvalid
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	i := q.index(id)
+	if !q.ready(i) {
+		return ErrNotReady
+	}
+	for _, other := range q.data.Queue {
+		if other.RetryID == saved.RequestID {
+			return ErrConflict
+		}
+	}
+	r := q.data.Queue[i].Receipt
+	engine := turn.engine
+	if engine == "" {
+		engine = r.Agent
+	}
+	need := Transition{Next: "send", Handle: saved.Handle, Retry: saved.RequestID}
+	if _, err := PlanForChat(r, need, "", "", engine); err != nil {
+		return err
+	}
+	binding, err := b.bindSavedPane(fixture, r, saved.Handle)
+	if err != nil {
+		return err
+	}
+	*turn = Turn{receipt: r, engine: engine, binding: binding, mode: "own", phase: "open",
+		handle: saved.Handle, restoredRetry: saved.RequestID}
+	q.data.Queue[i].Phase = "sending"
+	q.data.Queue[i].RetryID = saved.RequestID
+	return nil
+}
+
 func (t *Turn) SavedScreen() (SavedScreen, bool) {
 	if t == nil || t.phase != "wait" || t.mode != "own" || t.binding == nil || t.handle == "" || t.binding.handle != t.handle || t.submitted.IsZero() {
 		return SavedScreen{}, false
@@ -67,23 +125,42 @@ func (b *Backend) RestoreAccepted(q *Bridge, fixture *Fixture, id string, turn *
 		}
 		engine = turn.engine
 	}
-	if r.Text != before.Text && cliMessage(engine, r.Text) != before.Text || b.bindings[r.Session] != nil {
+	if r.Text != before.Text && cliMessage(engine, r.Text) != before.Text {
 		return ErrConflict
 	}
+	binding, err := b.bindSavedPane(fixture, r, before.Handle)
+	if err != nil {
+		return err
+	}
+	if !b.legacySubmittedText {
+		r.Text = before.Text
+	}
+	*turn = Turn{receipt: r, engine: turn.engine, binding: binding, mode: "own", phase: "wait", handle: before.Handle, baseline: slices.Clone(before.Lines), submitted: sent}
+	q.data.Queue[i].Phase = "sent"
+	q.data.Queue[i].Sent = sent
+	return nil
+}
+
+// Bind only a previously unused fixture pane. Check for conflicts with
+// both accepted screens and outstanding receipts before any mutation.
+func (b *Backend) bindSavedPane(fixture *Fixture, r Receipt, handle string) (*terminalBinding, error) {
+	if b.bindings[r.Session] != nil {
+		return nil, ErrConflict
+	}
 	for session, pane := range fixture.panes {
-		if session == r.Session || pane.current == before.Handle || slices.Contains(pane.remaining, before.Handle) {
-			return ErrConflict
+		if session == r.Session || pane.current == handle || slices.Contains(pane.remaining, handle) {
+			return nil, ErrConflict
 		}
 	}
 	for _, v := range b.bindings {
-		if v.handle == before.Handle || v.owned[before.Handle] || v.retired[before.Handle] {
-			return ErrConflict
+		if v.handle == handle || v.owned[handle] || v.retired[handle] {
+			return nil, ErrConflict
 		}
 	}
-	if hex, ok := strings.CutPrefix(before.Handle, "term_fixture-"); ok {
+	if hex, ok := strings.CutPrefix(handle, "term_fixture-"); ok {
 		n, e := strconv.ParseUint(hex, 16, 63)
 		if e != nil || len(hex) != 16 || n == 0 {
-			return ErrInvalid
+			return nil, ErrInvalid
 		}
 		fixture.serial = max(fixture.serial, n)
 	}
@@ -93,14 +170,8 @@ func (b *Backend) RestoreAccepted(q *Bridge, fixture *Fixture, id string, turn *
 	if b.bindings == nil {
 		b.bindings = map[string]*terminalBinding{}
 	}
-	fixture.panes[r.Session] = fixturePane{owner: r.route(), current: before.Handle}
-	binding := &terminalBinding{handle: before.Handle, mode: "own", owned: map[string]bool{before.Handle: true}}
+	fixture.panes[r.Session] = fixturePane{owner: r.route(), current: handle}
+	binding := &terminalBinding{handle: handle, mode: "own", owned: map[string]bool{handle: true}}
 	b.bindings[r.Session] = binding
-	if !b.legacySubmittedText {
-		r.Text = before.Text
-	}
-	*turn = Turn{receipt: r, engine: turn.engine, binding: binding, mode: "own", phase: "wait", handle: before.Handle, baseline: slices.Clone(before.Lines), submitted: sent}
-	q.data.Queue[i].Phase = "sent"
-	q.data.Queue[i].Sent = sent
-	return nil
+	return binding, nil
 }

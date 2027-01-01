@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -45,6 +46,18 @@ def extract(file, functions, constants, *, owner=None, **dependencies):
     nodes = []
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name in functions:
+            if file == "bridge.py" and owner == "Bridge" and node.name == "_drain_one":
+                # Compile only the recipient lookup and two early returns.
+                # No UI branch, even a mocked one, can enter this function.
+                head, missing, retired, screen = node.body[:4]
+                if (not isinstance(head, ast.Assign)
+                        or not all(isinstance(n, ast.If) and not n.orelse and isinstance(n.body[-1], ast.Return)
+                                   for n in (missing, retired))
+                        or not any(isinstance(n, ast.Attribute) and n.attr == "ui" for n in ast.walk(screen))):
+                    raise ValueError("unexpected recipient gate")
+                node.body = [head, missing, retired]
+                if any(isinstance(n, ast.Attribute) and n.attr == "ui" for n in ast.walk(node)):
+                    raise ValueError("unexpected UI operation before recipient check")
             if node.decorator_list:
                 if (owner != "OrcaClient" or node.name not in ("why", "retry_id")
                         or len(node.decorator_list) != 1 or not isinstance(node.decorator_list[0], ast.Name)
@@ -89,8 +102,8 @@ def original_rules():
 
 def backend_rules(common):
     # No class constructors, client factory or process-running method is loaded.
-    client = extract("orca_client.py", "why retry_id send wait_idle screen",
-                     "UNREACHABLE_CODES NO_TERMINAL_CODES BLOCKED_RE", owner="OrcaClient", re=re)
+    client = extract("orca_client.py", "why retry_id send wait_idle screen terminals",
+                     "UNREACHABLE_CODES NO_TERMINAL_CODES BLOCKED_RE HANDLE_RE", owner="OrcaClient", re=re)
     screen = extract("screen_diff.py",
                      "_tail looks_like_agent asks_human _clean_line _is_chrome _find_prompt _new_lines "
                      "extract _indent _segments _dedent _is_tool _drop_lines _only_words",
@@ -99,14 +112,54 @@ def backend_rules(common):
                      squash=common.squash, re=re)
     screen.CHROME["default"] = screen.CHROME["claude"] + screen.CHROME["codex"]
     attach = extract("attach.py", "for_agent", "_PATH_MENTION", re=re)
-    backend = extract("backend.py", "_mode submit collect",
+    backend = extract("backend.py", "_mode _load_agents _own submit collect",
                       "IDLE_BEFORE_SEND_MS WAIT_CHUNK_MS MIN_TURN_SECS BLOCKED_POLL_SECS",
-                      owner="OrcaBackend", screen_diff=screen, attach=attach)
-    return client, backend
+                      owner="OrcaBackend", screen_diff=screen, attach=attach, float=float,
+                      HANDLE_RE=client.HANDLE_RE)
+    dispatch = extract("dispatch.py", "step _submit _update _remove _phase _ok _backoff", "WHY BACKOFF",
+                       owner="Dispatcher", float=float, gist=extract("dispatch.py", "gist", "").gist)
+    return client, backend, dispatch
+
+
+class OfflineCondition(nullcontext):
+    def notify_all(self):
+        pass
+
+
+def original_recovery(backend, dispatch, fake, event):
+    # Replay exactly one dispatcher step. Only memory-backed storage, a
+    # deterministic clock and a recorded list of envelopes are available.
+    target, engine = event["agent"], event["engine"]
+    item = dict(id="item-1", text=event["text"], state="sending", retry=event["retry"], acked=True)
+    agent_file = {target: dict(handle=event["handle"], createdAt=1699999999, lastTry=1699999998)}
+    store = SimpleNamespace(load=lambda key, default=None: agent_file if key == "agents.json" else default)
+    state = SimpleNamespace(targets={target: {"agent": engine}}, handles={}, store=store, _client=lambda t: fake)
+    state.agents = backend._load_agents(state)
+    state._mode = MethodType(backend._mode, state)
+    state._own = MethodType(backend._own, state)
+    receipt = {}
+
+    def submit(*args, **kwargs):
+        receipt.update(backend.submit(state, *args, **kwargs))
+        return receipt
+
+    state.submit = submit
+    info = dict(phase="idle", next=0, fails=0, told=None)
+    dispatcher = SimpleNamespace(backend=state, queues={target: [item]}, info={target: info}, group=None,
+                                 clock=lambda: 1700000000, cond=OfflineCondition(), _save=lambda t: None,
+                                 _turn_start=lambda *a: None, _tell=lambda *a: None,
+                                 outbox=SimpleNamespace(put=lambda *a: None))
+    for name in ("_submit", "_update", "_remove", "_phase", "_ok", "_backoff"):
+        setattr(dispatcher, name, MethodType(getattr(dispatch, name), dispatcher))
+    if not dispatch.step(dispatcher, target):
+        raise ValueError("recovery did not inspect its queue")
+    remaining = dispatcher.queues[target]
+    return dict(phase=item["state"] if remaining else "failed", retry=item.get("retry", "") if remaining else "",
+                before=item.get("before"), why=receipt.get("why", ""), delay=max(0, info["next"] - dispatcher.clock()))
 
 
 def original_backend(rules, event):
-    client, backend = rules
+    client, backend, dispatch = rules
     handle, agent = "term_sample", event["agent"]
     frames = iter(event["frames"])
     calls, sleeps, submissions = [], [], []
@@ -115,14 +168,19 @@ def original_backend(rules, event):
         frame = next(frames)
         kind = frame["kind"]
         expected = {"before": "read", "after": "read", "probe": "read", "idle": "wait"}.get(kind, kind)
-        if args[:2] != ["terminal", expected] or expected not in ("read", "wait", "send"):
+        if args[:2] != ["terminal", expected] or expected not in ("list", "read", "wait", "send"):
             raise ValueError("unexpected synthetic operation")
         calls.append([args, timeout * 1000])
         return frame["envelope"]
 
     fake = SimpleNamespace(call=consume, why=client.why, retry_id=client.retry_id)
-    for name in ("send", "screen", "wait_idle"):
+    for name in ("send", "screen", "wait_idle", "terminals"):
         setattr(fake, name, MethodType(getattr(client, name), fake))
+    if event.get("retry"):
+        result = original_recovery(backend, dispatch, fake, event)
+        if next(frames, None) is not None:
+            raise ValueError("unused recovery observation")
+        return dict(result, calls=calls)
     state = SimpleNamespace(targets={agent: {"agent": agent}}, handles={agent: handle},
                             _own=lambda target, create: (handle, None, False), _client=lambda target: fake,
                             clock=lambda: sum(sleeps), sleep=sleeps.append)
@@ -211,6 +269,58 @@ def backend_samples():
     return cases
 
 
+def recovery_samples():
+    handle, token = "term_sample", "request-1"
+    cases = []
+
+    def frame(kind, **result):
+        return dict(kind=kind, envelope=dict(ok=True, result=result))
+
+    def send(**prompt):
+        return frame("send", send=dict(accepted=True, prompt=dict(requestId=token, **prompt)))
+
+    def case(receipt, *, agent="codex", engine="codex", actual=handle, live=True, exited=False):
+        listing = frame("list", terminals=[dict(handle=actual, title="ext-" + agent, connected=live)])
+        frames = [listing]
+        if actual == handle and live:
+            frames.append(frame("before", terminal=dict(handle=handle, status="exited" if exited else "running",
+                                                         source="screen", tail=["90% context left"])))
+        if receipt:
+            frames.append(receipt)
+        cases.append(dict(agent=agent, engine=engine, handle=handle, retry=token, frames=frames,
+                          text="核对 @合成/表格.txt"))
+
+    case(send(stages=["turn_started"]))
+    case(send(stages=["turn_started"]), agent="claude", engine="claude")
+    case(send(stages=["turn_started"]), agent="review")
+    case(send(provider="old-host"))
+    case(None, actual="term_replaced")
+    case(None, live=False)
+    case(None, exited=True)
+    case(send(stages=[]))
+    case(send(observation="permission"))
+    case(send(observation="incarnation_replaced"))
+    case(frame("send", send=dict(accepted=False)))
+    case(dict(kind="send", envelope=dict(ok=False, error=dict(code="request_expired"))))
+    case(dict(kind="send", envelope=dict(ok=False, error=dict(code="connection_closed",
+                                                              data=dict(orchestrationRequestId=token)))))
+    token = "号" * 200
+    case(send(stages=["turn_started"]))
+    return cases
+
+
+def original_drop(rules, event):
+    removed, log = [], []
+    state = SimpleNamespace(peers=[SimpleNamespace(**p) for p in event["roster"]["contacts"]],
+                            notes=[], outbox=SimpleNamespace(done=removed.append), log=lambda *a: log.append(a))
+    state._by_name = MethodType(rules._by_name, state)
+    state._note = MethodType(rules._note, state)
+    rules._drain_one(state, event["item"])
+    if removed != [event["item"]["id"]] or len(log) != 1 or state.notes != [log[0][0]]:
+        raise ValueError("expected one pre-UI recipient rejection")
+    return dict(removed=removed[0], note=state.notes[0], reason=log[0][1])
+
+
 def samples():
     contacts = [{"name": "@主控"}, {"name": "备用", "agent": "codex"}]
     group = dict(name="项目组", self="@＠助手", members=["@张三", "＠李四"], agent="codex")
@@ -251,12 +361,17 @@ def samples():
     statuses = [dict(now=1000, status={"updatedAt": stamp}, since=since)
                 for stamp, since in ((910, None), (909, None), (1001, None), (930, 930), (930, 931),
                                      ("1000", None), (1000.0, None), (None, None))]
-    return dict(rosters=rosters, room=room, messages=messages, groups=groups, answers=answers,
-                statuses=statuses, backend=backend_samples())
+    drops = [dict(roster=dict(contacts=[dict(name="active"), dict(name="other")]), item=item)
+             for item in (dict(id="former", to="old", text="private"),
+                          dict(id="former-group", to="former_group", text="group"),
+                          dict(id="no-recipient", text="unknown"))]
+    return dict(rosters=rosters, room=room, messages=messages, groups=groups, answers=answers, drops=drops,
+                statuses=statuses, backend=backend_samples(), recovery=recovery_samples())
 
 
 def original(data):
     run, decide, gate, backend = original_rules()
+    drop = extract("bridge.py", "_drain_one _by_name _note", "", owner="Bridge")
 
     def roster(item):
         text = json.dumps(item, ensure_ascii=False)
@@ -286,7 +401,9 @@ def original(data):
                 groups=list(map(message, data["groups"])),
                 answers=list(map(run.confirmed, data["answers"])),
                 statuses=[fresh(**s) for s in data["statuses"]],
-                backend=[original_backend(backend, e) for e in data["backend"]])
+                backend=[original_backend(backend, e) for e in data["backend"]],
+                drops=[original_drop(drop, e) for e in data["drops"]],
+                recovery=[original_backend(backend, e) for e in data["recovery"]])
 
 
 def main():

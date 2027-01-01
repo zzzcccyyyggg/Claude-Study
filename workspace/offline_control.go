@@ -47,7 +47,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		limit = 512
 	case cmd.Name == "compute" && cmd.Option == "stations":
 		limit = 4096
-	case cmd.Name == "wxbridge-mode", cmd.Name == "wxbridge-status",
+	case cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode", cmd.Name == "wxbridge-status",
 		cmd.Name == "set-component" && cmd.Component == "wxbridge":
 	default:
 		return nil, &SetupError{2, "离线目录", "该命令不支持离线目录"}
@@ -84,9 +84,13 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	if err != nil {
 		return nil, offlineStateFailure()
 	}
-	rec, ok := m.Get(cmd.ID)
-	if !ok || rec.State == "destroyed" && (cmd.Name == "wxbridge-status" || cmd.Name == "wxbridge-mode") {
-		return nil, &SetupError{7, "状态", "编号不存在"}
+	var rec Record
+	if cmd.Name != "fw-compat" {
+		var ok bool
+		rec, ok = m.Get(cmd.ID)
+		if !ok || rec.State == "destroyed" && (cmd.Name == "wxbridge-status" || cmd.Name == "wxbridge-mode") {
+			return nil, &SetupError{7, "状态", "编号不存在"}
+		}
 	}
 	if cmd.Name == "wxbridge-status" {
 		if rec.Role != Comm {
@@ -123,7 +127,11 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	}
 	ctl.limits = string(limits)
 	features := ParseHostFeatures(ctl.limits)
-	m.SetFeatures(Features{features.Comm.Comm, features.Comm.Private, features.Comm.Group})
+	comm := Features{features.Comm.Comm, features.Comm.Private, features.Comm.Group}
+	if cmd.Name == "fw-compat" {
+		return ctl.refreshCommControl(comm), nil
+	}
+	m.SetFeatures(comm)
 	if err := offlinePrecondition(cmd, rec, features); err != nil {
 		return nil, err
 	}

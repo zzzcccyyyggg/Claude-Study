@@ -105,6 +105,9 @@ func (r *Replay) forwardFolder(ctx context.Context, m proto.Msg) (proto.Msg, err
 }
 
 func (r *Replay) folderSlice(ctx context.Context, b station.FileSlice, v any) error {
+	return r.folderSliceWithProgress(ctx, b, v, nil)
+}
+func (r *Replay) folderSliceWithProgress(ctx context.Context, b station.FileSlice, v any, progress func(int64) error) error {
 	// An existing lane may outlive an authorization change. Recheck each
 	// station frame, including one sent after a blocking PC payload read.
 	// A release must still be allowed to dispose of staged data.
@@ -118,7 +121,7 @@ func (r *Replay) folderSlice(ctx context.Context, b station.FileSlice, v any) er
 	if err != nil {
 		return err
 	}
-	resp, err := r.peer.forwardContext(ctx, m)
+	resp, err := r.peer.forwardWithProgress(ctx, m, progress)
 	if err != nil {
 		return err
 	}
@@ -268,7 +271,24 @@ func (c *control) serveFolderTransfer(ctx context.Context, conn net.Conn, u *upl
 				body = &proto.SumReply{}
 				answer = body
 			}
-			if err = r.folderSlice(ctx, station.FileSlice{Xfer: token, Op: m.T}, answer); err != nil {
+			var previous int64
+			progress := func(n int64) error {
+				if n < previous || n > u.Size {
+					return errors.New("整文件校验进度超出范围")
+				}
+				if !folderAllowed(c.ready(r.status())) {
+					return errors.New("文件传输不可用")
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := conn.SetDeadline(time.Now().Add(120 * time.Second)); err != nil {
+					return err
+				}
+				previous = n
+				return send(m, "progress", proto.Progress{Done: n})
+			}
+			if err = r.folderSliceWithProgress(ctx, station.FileSlice{Xfer: token, Op: m.T}, answer, progress); err != nil {
 				if errors.Is(err, ErrLocalStreamsBroken) {
 					return
 				}

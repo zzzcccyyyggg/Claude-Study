@@ -76,6 +76,7 @@ python -B scripts/bridge_files.py
 - `bubbles.json` 保存最近最多 50 条气泡的方向和正文。缺失表示还没有基线，空数组表示已经观察过空画面。
 - `pending.json` 和 `batch.json` 分别记录[待确认消息与附件批次](PEER-BATCH.md)。群内待确认消息保存在当前首位私聊联系人处，恢复时重新检查群名与发话人。
 - `queue/claude.json`、`queue/codex.json` 按该会话可用的智能体分别保存队列。群聊只允许已选定的目标。
+- `agents.json` 按目标名记录该会话的合成终端句柄。恢复带编号的发送中队首时，从同一会话目录读取该文件。导出只保留仍在核实的绑定。单独一条记录不能启动助手。
 - `files.json` 保存最近 30 条收发状态，供 `/文件` 查询。私聊的 `got.json` 保存最近 100 条文件名、摘要和时间。同一收件人收到相同文件后，未满 600 秒再次提及时会跳过重复发送。
 - `outbox/*.txt` 保存经检查的纯文字长答复。带索引时保留原出件编号、成员、助手和修改时间。每份上限 512 KiB。
 - `inflight.json` 可用于导入中断标记，由[中断恢复](INFLIGHT.md)判断提醒。它不会触发原消息重发。
@@ -85,10 +86,15 @@ python -B scripts/bridge_files.py
 | 请求状态 | 恢复行为 |
 |---|---|
 | `queued` | 保留排列顺序，等待后续派发。 |
-| `sending` | 仅允许队首。送达结果未知，恢复时停止自动重发并提示核对。 |
+| `sending` 且没有 `retry` | 仅允许队首。送达结果未知，恢复时停止自动重发并提示核对。 |
+| `sending` 且有 `retry` | 仅允许队首。按原编号和同一目标的 `agents.json` 句柄核实合成回执，确认后转入 `sent`。 |
 | `sent` | 仅允许队首。核对 `sentAt` 和 `before` 中的句柄、画面行、原请求文字。后续从 `wait`、`after` 继续，跳过 `send`。 |
 
 导入不会启动真实终端或联系聊天客户端。`before` 是合成助手的画面记录。句柄冲突、正文不符、发送时间早于入队或晚于恢复时刻都会使导入失败。查询恢复后的请求编号应使用 `assistant-status`。
+
+例如，主控目录的 `.wxbridge/queue/codex.json` 若有 `"state":"sending","retry":"request-1"`，则 `.wxbridge/agents.json` 应有对应记录，如 `{"codex":{"handle":"term_sample"}}`。v36 导入时保留原队列编号、正文和已确认标志。用 `{"op":"bridge-tick","tick":{"dispatch":true}}` 推进一轮，合成助手只用 `--retry-request request-1` 核实。若已确认，后续只收取答案。若编号失效，停止该请求。会话切换、目标已替换、`attach` 配置、空编号和冲突归属都不能重新派发。
+
+离线索引用 `retry_binding` 校验原队列项、工作区、发话人、引擎、工作树和句柄的一致性。该校验不授予终端权限。原生目录只导出尚未开始核实的完整绑定，不能表达的退避中间状态须保留历史。详见[离线对照与边界](WECHAT-PARITY.md)。
 
 ## 已取回的成果如何继续答复
 

@@ -75,6 +75,9 @@ func (z *zoneSession) backendStep(t *zoneTurn, f orca.Frame, collecting bool) (o
 	if e != nil {
 		return orca.Transition{}, e
 	}
+	if next.Next == "failed" || f.Kind == "send" && next.Next == "wait" {
+		t.retryAgent = nil
+	}
 	if f.Kind == "open" {
 		if z.terminalOwners == nil {
 			z.terminalOwners = map[string]string{}
@@ -234,7 +237,7 @@ func (z *zoneSession) dispatchHeads(collect map[string]*bridgeCollection) []row 
 			if out, err := z.collectHead(p, t, v); err == nil {
 				items = append(items, out)
 			}
-		} else if z.cli != nil || z.queue.Ready(p.ID) {
+		} else if z.cli != nil || z.queue.Ready(p.ID) || t.retryAgent != nil {
 			if out, err := z.assist(p, t, orca.AssistantInput{}, false); err == nil {
 				items = append(items, out)
 			}
@@ -252,6 +255,11 @@ func (z *zoneSession) assist(p orca.Receipt, t *zoneTurn, a orca.AssistantInput,
 	need, err := z.backend.Next(z.queue, p.ID, &t.terminal, z.now)
 	if err != nil || need.Delay > 0 {
 		return nil, errNoTurn
+	}
+	if t.retryAgent != nil {
+		if _, ok := z.nativeRetryReady(t, need.Retry); !ok || need.Next != "open" || a != (orca.AssistantInput{}) {
+			return nil, errNoTurn
+		}
 	}
 	if z.cli != nil {
 		if !z.cliBound() || a != (orca.AssistantInput{}) {
