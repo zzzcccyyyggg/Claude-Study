@@ -65,5 +65,7 @@ Agent.streamTCP
 3. `streamTCP` 的确认帧、半关闭、读写超时和最大并发流数。
 4. `StartProxy` 的监听地址、启动失败回滚和 `proxyOff` 取消是否立即关闭活动连接。
 5. 断开、撤权、空闲回收后，旧 guest 流是否无法再次创建或复用。
+6. 普通 HTTP 请求的请求头、请求体和响应改写边界，以及 CONNECT hijack 后两端半关闭和错误返回的先后顺序。
+7. `proxyListener` 的 slots 并发限制由哪一层提供，撤权时是否先释放槽位、关闭 listener，还是先取消 mux stream。
 
 这些条件完成前，仓库只保留本页审计和离线执行环境，不创建网络连接。
