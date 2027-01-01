@@ -13,6 +13,9 @@ import (
 // StationRequest adapts public pc messages to the recovered VM field layout.
 // The offline adapter supplies the ID and delegates the desktop mapping to station.
 func (j *LocalJobs) StationRequest(ctx context.Context, m vmproto.Msg, recorded []proto.ActiveJob) (vmproto.Msg, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	fail := func(code, msg string) (vmproto.Msg, error) {
 		return vmproto.NewMsg("error", m.ID, vmproto.ErrorBody{Code: code, Msg: msg})
 	}

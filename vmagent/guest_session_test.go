@@ -396,3 +396,22 @@ func TestStationGuestBoundary(t *testing.T) {
 		t.Fatal(reply, err)
 	}
 }
+
+func TestStationRequestNormalizesNilContext(t *testing.T) {
+	j := testJobs(t)
+	g := j.AttachGuest()
+	defer g.Close()
+	configure(t, g)
+	request, err := vmproto.NewMsg("exec", 94, map[string]any{"argv": []string{"echo", "nil-context"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := j.StationRequest(nil, request, nil)
+	var job proto.ActiveJob
+	if err != nil || reply.T != "reply" || reply.ID != request.ID || reply.Decode(&job) != nil || job.ID == "" {
+		t.Fatalf("nil context reply=%v err=%v", reply, err)
+	}
+	if text, status := readAll(t, j, job.ID); text != "nil-context\n" || status.Code != 0 {
+		t.Fatalf("text=%q status=%#v", text, status)
+	}
+}
