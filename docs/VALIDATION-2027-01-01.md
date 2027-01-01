@@ -65,6 +65,16 @@ python -B scripts/pc_agent_qemu_smoke.py --go <Go-1.26.11>/go.exe
 `cancel_exit`、`non_root_agent` 和 `no_nic` 均为 `true`，guest UID 为 1000，
 QEMU 退出码为 0。该检查仍是留存客机现场，不等于真实部署目录或跨机 SSH 验收。
 
+### 原始部署对照
+
+```text
+python -B scripts/verify_original_deployment.py --syntax \
+  --compare-root <原版复原>/原始部署
+```
+
+结果为 `checked=129`、`files=129`、`mismatches=[]`，其中 84 个 Python 文件通过
+语法检查。这个结果证明仓库保留的明文部署树与对照根一致，不证明远端服务仍在线。
+
 ## 运行条件和限制
 
 - 本机系统 `PATH` 没有可用的 Go 1.26。复测时显式使用仓库外的 Go 1.26.11
