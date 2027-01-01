@@ -79,7 +79,8 @@ Agent.streamTCP
 - `proxyListener` 的 slot 数量、并发拒绝时机和 `proxyOff` 对活动 stream 的撤销时序仍未确认。将这些字段猜成普通 semaphore 会改变撤权行为。
 
 因此当前仓库保留纯策略解析、已接收 mux stream 的注入式 relay、`proxyClient`
-生命周期测试和一个默认关闭的 `StartProxyHTTP` listener 生命周期适配器。后续可以
+生命周期测试、`ParseHTTPProxyTarget` 纯目标规范化函数和一个默认关闭的
+`StartProxyHTTP` listener 生命周期适配器。后续可以
 在专用 guest 中先记录一次完整的 `session.Open`、CONNECT、撤权和取消回放，再由
 调用方实现并注入等价 handler。未获得这些记录前，不新增默认 proxy 环境变量，也不
 把该适配器接入 guest 启动流程。
