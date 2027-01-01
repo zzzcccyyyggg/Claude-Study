@@ -20,6 +20,16 @@ const nativeEpoch = "1970-01-01T00:00:00Z"
 // LoadNativeState restores one complete synthetic v1 inventory. Binding
 // takes place only after all IDs are known. No host resources are probed.
 func LoadNativeState(raw []byte) (*Manager, error) {
+	return loadNativeState(raw, false)
+}
+
+// LoadNativeStateV38 reproduces old journal inference, including ports
+// retained on destroyed records before a migration.
+func LoadNativeStateV38(raw []byte) (*Manager, error) {
+	return loadNativeState(raw, true)
+}
+
+func loadNativeState(raw []byte, legacy bool) (*Manager, error) {
 	if len(raw) > 512<<10 {
 		return nil, ErrInvalid
 	}
@@ -42,6 +52,9 @@ func LoadNativeState(raw []byte) (*Manager, error) {
 		m.sequence++
 		u.generation = m.sequence
 		m.records[id] = u
+		if !legacy && u.State == "destroyed" {
+			continue
+		}
 		g := (u.Port - 6768) / 1000
 		if group < 0 {
 			group = g

@@ -24,18 +24,19 @@ type hostSeed struct {
 }
 
 type hostManifest struct {
-	Next        uint32            `json:"next_allocation,omitempty"`
-	Allocations map[string]uint32 `json:"allocations,omitempty"`
-	Version     int               `json:"version"`
-	At          time.Time         `json:"at"`
-	Active      string            `json:"active,omitempty"`
-	Names       map[string]string `json:"names,omitempty"`
-	Replay      []string          `json:"replay_only,omitempty"`
-	History     bool              `json:"with_history,omitempty"`
-	Turns       bool              `json:"with_turns,omitempty"`
-	Targets     bool              `json:"with_targets,omitempty"`
-	Roles       bool              `json:"with_roles,omitempty"`
-	Hashes      map[string]string `json:"sha256"`
+	EmptyPortGroup int               `json:"empty_port_group,omitempty"`
+	Next           uint32            `json:"next_allocation,omitempty"`
+	Allocations    map[string]uint32 `json:"allocations,omitempty"`
+	Version        int               `json:"version"`
+	At             time.Time         `json:"at"`
+	Active         string            `json:"active,omitempty"`
+	Names          map[string]string `json:"names,omitempty"`
+	Replay         []string          `json:"replay_only,omitempty"`
+	History        bool              `json:"with_history,omitempty"`
+	Turns          bool              `json:"with_turns,omitempty"`
+	Targets        bool              `json:"with_targets,omitempty"`
+	Roles          bool              `json:"with_roles,omitempty"`
+	Hashes         map[string]string `json:"sha256"`
 }
 
 func hostTime(at time.Time) bool { return !at.IsZero() && at.Unix() >= 0 && at.Year() < 9999 }
@@ -119,6 +120,49 @@ func hostControl(id string) string       { return "etc/workspace-mgr/wxbridge/" 
 func hostRouteIndex(id string) string    { return "study/bridges/" + id + ".json" }
 func hostHome(c workspace.Record) string { return "home/" + c.User + "/" }
 
+// Destroyed rows retain their last port. Only a live allocation can
+// establish the group. An interrupted migration requires journal replay.
+func hostPortState(m *workspace.Manager) (empty, consistent bool) {
+	base := 6768 + 1000*m.PortGroup()
+	empty = true
+	for _, u := range m.List() {
+		if u.State == "destroyed" {
+			continue
+		}
+		if u.Port < base || u.Port >= base+8 {
+			return false, false
+		}
+		empty = false
+	}
+	return empty, true
+}
+
+func hostInventory(tree wxbridge.BridgeTree, index hostManifest, revision uint8) (*workspace.Manager, error) {
+	if revision < 39 {
+		if index.EmptyPortGroup != 0 {
+			return nil, errHostTree
+		}
+		return workspace.LoadNativeStateV38(tree[wxbridge.HostStateFile])
+	}
+	m, e := workspace.LoadNativeState(tree[wxbridge.HostStateFile])
+	if e != nil {
+		return nil, errHostTree
+	}
+	empty, ok := hostPortState(m)
+	if !ok && !index.History {
+		return nil, errHostTree
+	}
+	if g := index.EmptyPortGroup; g != 0 {
+		if !empty || g < 1 || g > 3 {
+			return nil, errHostTree
+		}
+		if _, e := m.MigratePortGroup(nativeJSON(map[string]int{"portGroup": g})); e != nil {
+			return nil, errHostTree
+		}
+	}
+	return m, nil
+}
+
 func (z *zoneSession) hostFiles(backup bool) (wxbridge.BridgeTree, error) {
 	return z.projectHost(backup, true)
 }
@@ -145,6 +189,15 @@ func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, inc
 	}
 	tree := wxbridge.BridgeTree{wxbridge.HostStateFile: state, wxbridge.HostLimitsFile: z.installedLimits()}
 	index := hostManifest{Version: 1, At: z.now, Active: z.comm, Names: maps.Clone(z.names), History: backup, Turns: backup && includeTurns, Hashes: map[string]string{}}
+	empty, consistent := hostPortState(z.manager)
+	if !consistent && !backup {
+		return nil, errHostReplay
+	}
+	// Preserve the old journal projection byte for byte. An ordinary
+	// snapshot has no journal to recover a non-default empty group.
+	if empty && (!backup || z.history.SeedRevision >= 39 || len(z.history.Events) > 0 && z.history.Events[len(z.history.Events)-1].Revision >= 39) {
+		index.EmptyPortGroup = z.manager.PortGroup()
+	}
 	if includeFiles {
 		index.Next = z.serial
 		index.Allocations = make(map[string]uint32)

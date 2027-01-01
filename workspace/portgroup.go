@@ -166,6 +166,15 @@ func portMovable(state string) bool {
 // checks ALL pending states before moving the first record. An operation
 // error does not undo the new configuration or earlier completed moves.
 func (m *Manager) MigratePortGroup(raw []byte) (PortMigration, error) {
+	return m.migratePortGroup(raw, false)
+}
+
+// MigratePortGroupV38 retains the old feature-only limits projection.
+func (m *Manager) MigratePortGroupV38(raw []byte) (PortMigration, error) {
+	return m.migratePortGroup(raw, true)
+}
+
+func (m *Manager) migratePortGroup(raw []byte, legacy bool) (PortMigration, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	result := PortMigration{Group: m.limits.PortGroup, Moved: []PortMove{}}
@@ -176,6 +185,12 @@ func (m *Manager) MigratePortGroup(raw []byte) (PortMigration, error) {
 	result.Changed = q.group != m.limits.PortGroup || !slices.Equal(q.reserved, m.limits.ReservedPorts)
 	result.Group = q.group
 	m.limits.PortGroup, m.limits.ReservedPorts = q.group, q.reserved
+	if r := &m.profile.resources; !legacy && (r.portsSet || len(q.reserved) > 0) {
+		r.first, r.mask, r.portsSet = 0, 0, true
+		for _, port := range q.reserved {
+			r.addPort(port) // portFixture checked every port against the new group.
+		}
+	}
 	base := 6768 + q.group*1000
 	var pending []*unit
 	for _, id := range slices.Sorted(maps.Keys(m.records)) {

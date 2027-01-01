@@ -33,7 +33,7 @@ func ValidateOfflinePolicySeed(data []byte) error {
 // A compatibility pass can also remove a grant when compute is disabled.
 // A missing COMPUTE line is off in the original installation reader.
 func parseOfflineComputeProfile(data []byte) (HostProfile, error) {
-	f, err := ParseHostProfile(data)
+	f, err := parseInstalledProfile(data)
 	if err != nil || !f.ComputeValid {
 		return HostProfile{}, ErrDenied
 	}
@@ -119,7 +119,7 @@ func (c *offlineControl) setTaskPolicy(rec Record, raw []byte) (ComputeSettings,
 	var empty ComputeSettings
 	failed := &SetupError{6, step, "这一步失败"}
 	profile, err := ParseOfflineTaskProfile([]byte(c.limits))
-	if err != nil {
+	if err != nil || !profile.resources.matchesGroup(c.manager.PortGroup()) {
 		return empty, &SetupError{3, step, "离线目录只支持明确的固定任务上限"}
 	}
 	before, err := c.policyInputs(rec)

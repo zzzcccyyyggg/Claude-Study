@@ -88,7 +88,11 @@ func (z *zoneSession) checkedHostProfile(q compatPoll) (workspace.HostProfile, e
 	if z.vmEnabled {
 		return zero, workspace.ErrDenied
 	}
-	profile, err := workspace.ParseHostProfile([]byte(*q.HostLimits))
+	parse := z.manager.ParseRefreshProfile
+	if z.legacyV38 {
+		parse = workspace.ParseHostProfile
+	}
+	profile, err := parse([]byte(*q.HostLimits))
 	if err != nil {
 		return zero, err
 	}

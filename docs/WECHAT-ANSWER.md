@@ -24,7 +24,7 @@ go test -count=1 ./cmd/station -run "^TestAnswerSource"
 ## 站端边界与回放
 
 - [答复完成](../cmd/station/zones_dispatch.go)时只消费一次已有的临时原文。[文件选择](../cmd/station/zones_output_dispatch.go)仅在该私聊有权领取的合成 `out/` 清单中匹配。答复中的 URI 不会被打开。群聊、敏感答复和已撤销的文件授权不会产生附件。此改动没有给事件历史、快照或日志增加原文副本，现有合成输入事件和超长答复归档规则保持原样。
-- [原生队列](../cmd/station/zones_native_queue.go)普通导出把私聊模型提示写成带 `target` 的无 `kind` 文本。独立的 `snapshot.json` 通过 `model_hints` 记录队列编号、私聊对象、槽位和目标。只有索引与队列、联系人、路由都匹配才恢复内部预览标签。正文相似不能推断标签。含历史备份保留既有投影，群聊转主控的条目仍需能保留双方归属的恢复方式。
+- [原生队列](../cmd/station/zones_native_queue.go)普通导出把私聊模型提示写成带 `target` 的无 `kind` 文本。独立的 `snapshot.json` 通过 `model_hints` 记录队列编号、私聊对象、槽位和目标。只有索引与队列、联系人、路由都匹配才恢复内部预览标签。正文相似不能推断标签。含历史备份保留既有投影。自 v39 起，[群等待提示](WECHAT-GROUP-WAITING.md)也能通过普通迁移保留双方归属。
 - [失败处理](../cmd/station/zones_delivery.go)只新增私聊模型提示、私聊排队和私聊或群转主控的等待提示这几种普通文字。离线进度条目沿用已有预览标签和目标字段，本轮只对照其文本、归属和失败语义。显式 `ack`、`notice`、失败说明与其他进度分类保持原规则。`unsure` 不触发失败归档。群成员或主控撤权后，旧归档不可转给他人。
 - [历史版本 38](../cmd/station/zones_history.go)按每条记录的版本回放。[站端测试](../cmd/station/zones_answer_source_test.go)用修复前实测的六条 v37 结果摘要复验导入、v38 续写、再次恢复与拒绝降版。另用合成 v37 队列检查跨版本重试，已结束的旧失败不会补存，旧答复不会追发附件。普通通信区、普通整机和含历史备份各有重开测试。
 

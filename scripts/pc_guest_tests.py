@@ -54,6 +54,7 @@ tests = [
          "TestDeploymentIdentityRejectsInsecureFile","TestValidateGatePathRejectsSymlinkedAncestor",
          "TestValidateGateSocketRejectsWrongMode"}),
     ("vmagent","^TestFolder",{"TestFolderRestartAndChecksum","TestFolderResumePrivateFiles",
+                             "TestFolderUploadResumeRecord", "TestFolderUploadResumeSparse", "TestFolderUploadResumeParts",
                              "TestFolderRetryAfterLostAck", "TestFolderSameRechecksCurrentName",
                              "TestFolderCheckReportsActualReadCounts","TestFolderCheckDropPreventsPublication"}),
     ("pc","^Test",{"TestPCFolderRejectsBeforeDial","TestPCFolderReceipts","TestPCFolderDiskLifecycle",

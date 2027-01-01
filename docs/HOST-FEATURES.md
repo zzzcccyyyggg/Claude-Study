@@ -1,5 +1,7 @@
 # 查看主机安装选项
 
+本页介绍功能预览。[整机导入](WORKSPACE-INSTALLED-PROFILE.md)还读取主机内存、端口预留和运行上限。仅提供功能字段的轮询会保留这些资源设置。
+
 [只读入口](../cmd/station/zones_components.go) · [配置解析](../workspace/host_features_text.go) · [主机目录导入](HOST-FILES.md#安装选项) · [单元测试](../workspace/host_features_text_test.go)
 
 `host-features` 可以查看离线主机当前配置，也能预览一段 `limits.conf` 文本的含义。预览不会写入配置、变更授权或启动算力站。

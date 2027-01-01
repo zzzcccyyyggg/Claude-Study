@@ -11,6 +11,7 @@ type HostProfile struct {
 	Comm, Private, Group, CommValid bool
 	Compute, ComputeValid           bool
 	MaxStations                     int
+	resources                       installedResources
 }
 
 // ParseHostProfile accepts only the original bounded, fixed-task transport.
@@ -50,11 +51,12 @@ func ParseHostProfile(data []byte) (HostProfile, error) {
 }
 
 func (f HostProfile) LimitsText() []byte {
-	return HostFeatures{
+	options := HostFeatures{
 		Comm:        CommFeatures{Comm: f.Comm, Private: f.Private, Group: f.Group},
 		Compute:     ComputeFeatures{Enabled: f.Compute, Tiers: []string{"task"}},
 		MaxStations: f.MaxStations,
 	}.LimitsText()
+	return append(options, f.resources.text()...)
 }
 
 func (m *Manager) NativeLimits() []byte {
@@ -73,6 +75,10 @@ func (m *Manager) LoadHostProfile(data []byte) (HostProfile, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A legacy loader cannot replace a previously restored allocation.
+	if m.profile.resources != (installedResources{}) {
+		return HostProfile{}, ErrInvalid
+	}
 	m.features = Features{Comm: f.Comm, Private: f.Private, Group: f.Group}
 	m.profile = f
 	return f, nil

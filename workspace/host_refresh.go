@@ -86,7 +86,7 @@ func (m *Manager) RefreshHostProfile(f HostProfile, failed []string) (int, error
 		return 0, ErrDenied
 	}
 	if !f.CommValid && f.Comm || !f.ComputeValid && f.Compute || f.Comm != (f.Private || f.Group) ||
-		f.MaxStations < 1 || f.MaxStations > ComputeMaxStations || len(failed) > len(m.records) {
+		f.MaxStations < 1 || f.MaxStations > ComputeMaxStations || len(failed) > len(m.records) || f.resources != m.profile.resources {
 		return 0, ErrInvalid
 	}
 	blocked := make(map[string]bool, len(failed))

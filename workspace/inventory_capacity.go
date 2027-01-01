@@ -164,6 +164,11 @@ func (m *Manager) HostInventory() (InventoryReport, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	l := m.limits
+	// read_max_running reports the configured number. The local simulator
+	// has only eight allocation slots, even when the file says 99.
+	if running := m.profile.resources.running; running.seen && l.MaxRunning == min(8, running.n) {
+		l.MaxRunning = running.n
+	}
 	s := InventorySnapshot{
 		CPUCores: l.CPUs, PortGroup: l.PortGroup,
 		Limits:  fmt.Sprintf("MAX_RUNNING=%d\nMAX_SHARED=%d\nHOST_RESERVE_MB=%d\n", l.MaxRunning, l.MaxShared, l.ReservedMB),

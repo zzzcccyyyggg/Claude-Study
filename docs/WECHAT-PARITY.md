@@ -130,3 +130,5 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 ## 原答复、显示正文和最终收件人
 
 [8 组补充对照](WECHAT-ANSWER.md)核对清理过程行前后的附件选择、模型提示和排队或等待消息。单独统计，不并入前面的 124 组。第 83 组实跑[二号站明细迁移](WECHAT-ANSWER.md#第-83-组明细复核)，把文件暂存、收件权限和最终确认连在一起。另在断网 Linux 中复测了[正文写到一半失败](WECHAT-ARCHIVE-COLLISION.md#部分写入失败)。均使用合成数据。
+
+第 84 组运行[群自检和两次迁移](WECHAT-GROUP-WAITING.md#第-84-组群任务)。主控提示和原群答复分开确认。用两份撤权副本核对旧消息不会改投。

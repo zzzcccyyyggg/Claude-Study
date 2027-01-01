@@ -57,6 +57,7 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_component_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_task_policy_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_compute_limits_compare.py", "--roundtrip", "--json")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_installed_profile_compare.py", "--roundtrip", "--json")
     run("go", "test", "-count=1", "./...")
     run("go", "vet", "./...", "./scripts/testdata/orca", "./wxbridge/testdata/source_compare")
     if not args.quick:

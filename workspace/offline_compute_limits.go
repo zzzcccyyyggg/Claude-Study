@@ -3,8 +3,57 @@ package workspace
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 )
+
+// compute.stations saves private settings before publishing. A failed
+// publication can leave only the public mode and labels behind. Reconcile
+// those fields in a detached copy for this refresh, never for a policy edit,
+// importer or replay. The full loader must still accept the candidate.
+func republishTaskInputs(files map[string][]byte) (map[string][]byte, error) {
+	registry := stationSet{labels: map[int]string{}}
+	public := stationSet{rows: map[int]Station{}, labels: map[int]string{}}
+	var limits importedStationLimits
+	if !registry.loadStationMeta(files[stationsRegistry]) ||
+		!public.loadStationRows(files[stationsPublished], false, &limits) || len(public.rows) == 0 {
+		return nil, ErrInvalid
+	}
+	local := stateObject(files[stationsLocal])
+	if local["pending"] != nil || local["limitsPending"] != nil {
+		return nil, ErrInvalid
+	}
+	changed := registry.mode != public.mode
+	for slot, until := range registry.expiry {
+		// Unpaired slots may have a reserved label but never a deadline.
+		// Every public slot needs matching private evidence. Do not infer
+		// ownership from an absent record or restore any expired flag.
+		if !until.Equal(public.expiry[slot]) {
+			return nil, ErrInvalid
+		}
+		row, paired := public.rows[slot]
+		if !paired {
+			continue
+		}
+		if until.IsZero() && registry.labels[slot] == "" {
+			return nil, ErrInvalid
+		}
+		changed = changed || registry.labels[slot] != row.Label
+	}
+	if !changed {
+		return nil, ErrInvalid
+	}
+	// snapshot uses the private metadata and the public membership and
+	// expiration flags. A nil clock preserves even an early revocation.
+	registry.rows = public.rows
+	state, err := registry.snapshot(limits.maximum, nil)
+	if err != nil {
+		return nil, err
+	}
+	candidate := maps.Clone(files)
+	candidate[stationsPublished] = state.Published()
+	return candidate, nil
+}
 
 // File-only part of compute.refresh_server_limits. A missing policy means
 // there is no installation to refresh. Never create a registry or run tree.
@@ -41,6 +90,13 @@ func (c *offlineControl) refreshTaskLimits(rec Record, target HostProfile, profi
 		return true, false, ErrInvalid
 	}
 	s, err := c.loadPolicyInputs(rec.ID, previous, files)
+	if err != nil {
+		candidate, repairErr := republishTaskInputs(files)
+		if repairErr != nil {
+			return true, false, repairErr
+		}
+		s, err = c.loadPolicyInputs(rec.ID, previous, candidate)
+	}
 	if err != nil || !s.hasPolicy() || !s.seenFilesConsistent(dir) {
 		return true, false, ErrInvalid
 	}

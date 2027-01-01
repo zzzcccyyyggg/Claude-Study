@@ -26,11 +26,15 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	if index.History || index.Roles || !hostTime(epoch) || index.Version != 0 && !epoch.Equal(index.At) {
 		return nil, errHostTree
 	}
-	m, e := workspace.LoadNativeState(tree[wxbridge.HostStateFile])
+	m, e := hostInventory(tree, index, revision)
 	if e != nil {
 		return nil, errHostTree
 	}
-	feats, e := m.LoadHostProfile(tree[wxbridge.HostLimitsFile])
+	load := m.LoadHostProfile
+	if revision >= 39 {
+		load = m.LoadInstalledProfile
+	}
+	feats, e := load(tree[wxbridge.HostLimitsFile])
 	if e != nil {
 		return nil, errHostTree
 	}
@@ -57,6 +61,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	z.legacyV35 = revision < 36
 	z.legacyV36 = revision < 37
 	z.legacyV37 = revision < 38
+	z.legacyV38 = revision < 39
 	z.observedProfile = revision >= 34
 	z.legacyClock = legacyClock
 	z.now = epoch.UTC()

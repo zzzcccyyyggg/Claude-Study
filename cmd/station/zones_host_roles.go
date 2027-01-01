@@ -28,12 +28,12 @@ type roleSync struct {
 	Reload  []string
 }
 
-func roleManager(tree wxbridge.BridgeTree) (*workspace.Manager, error) {
-	m, err := workspace.LoadNativeState(tree[wxbridge.HostStateFile])
+func roleManager(tree wxbridge.BridgeTree, index hostManifest) (*workspace.Manager, error) {
+	m, err := hostInventory(tree, index, zoneRevision)
 	if err != nil {
 		return nil, errHostTree
 	}
-	if _, err = m.LoadHostProfile(tree[wxbridge.HostLimitsFile]); err != nil {
+	if _, err = m.LoadInstalledProfile(tree[wxbridge.HostLimitsFile]); err != nil {
 		return nil, errHostTree
 	}
 	return m, nil
@@ -62,7 +62,7 @@ func syncHostRoles(tree wxbridge.BridgeTree) (wxbridge.BridgeTree, roleSync, err
 	if err != nil {
 		return nil, result, err
 	}
-	m, err := roleManager(tree)
+	m, err := roleManager(tree, index)
 	if err != nil {
 		return nil, result, err
 	}
@@ -128,7 +128,7 @@ func syncHostRoles(tree wxbridge.BridgeTree) (wxbridge.BridgeTree, roleSync, err
 // previews. The session then has exactly the earlier v28 seed format, including
 // its original storage budget. Re-export regenerates units from current state.
 func stripHostRoles(tree wxbridge.BridgeTree, index hostManifest) (wxbridge.BridgeTree, error) {
-	m, err := roleManager(tree)
+	m, err := roleManager(tree, index)
 	if err != nil {
 		return nil, err
 	}

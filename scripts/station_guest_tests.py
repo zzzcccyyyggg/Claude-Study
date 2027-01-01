@@ -19,6 +19,10 @@ REQUIRED = set("""
 TestNativeArchiveCollision TestNativeArchiveShortWrite
 TestHostTaskPolicyFirstImport TestHostTaskPolicyDisabledBeforePairing
 TestHostTaskPolicyRefusesAmbiguousSeed TestHostTaskPolicyNeverRepairsHistory
+TestHostTaskPolicyResourceLimits TestHostTaskPolicyResourceLegacy TestHostTaskPolicyResourcePortGroup
+TestHostTaskPolicyResourceEmptyGroup TestHostTaskPolicyResourceInterruptedGroup
+TestGroupWaitingOrdinary TestGroupWaitingRevocation TestGroupWaitingInvalidBindings
+TestGroupWaitingSameTextDifferentMember TestGroupWaitingV38Replay TestGroupWaitingUnindexedText TestGroupWaitingHostIndex
 TestOperatorSessionBoundaries TestOperatorSessionDesktop TestOperatorSessionReconnect
 TestOperatorSessionReconnectInvalid TestOperatorSessionReconnectUnpaired TestOperatorSessionReconnectPairSwitch
 TestAnswerSourceHiddenFile TestAnswerSourceScreenAndMissing TestAnswerSourceV37History
@@ -42,7 +46,7 @@ if os.getuid() != 1000 or os.getgid() != 1000 or os.getgroups() or any(
     raise RuntimeError("unexpected test identity")
 env = dict(HOME="/tmp", TMPDIR="/tmp", PATH="/usr/bin:/bin", GOMAXPROCS="2", LANG="C.UTF-8", GOMEMLIMIT="128MiB")
 run = subprocess.run(["/lab/station.test", "-test.v", "-test.count=1",
-                      "-test.run=^Test(NativeArchive|HostTaskPolicy|OperatorSession|AnswerSource)", "-test.timeout=180s"],
+                      "-test.run=^Test(NativeArchive|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting)", "-test.timeout=180s"],
                      env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
 text = run.stdout.decode("utf-8", "replace")
 if run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):

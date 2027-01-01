@@ -413,6 +413,44 @@ func (f *FolderService) saveRecord(x *folderTransfer) error {
 	return nil
 }
 
+// restoreFolderRecord only accepts a matching upload and complete integer
+// pairs. Decoding directly into [2]int would pad short arrays with zero,
+// discard extra endpoints and treat null as a valid block zero.
+func restoreFolderRecord(raw []byte, want *station.PutRecord, done []bool) bool {
+	var old struct {
+		station.PutRecord
+		Done json.RawMessage `json:"done"`
+	}
+	if json.Unmarshal(raw, &old) != nil || old.V != want.V || old.Tool != want.Tool ||
+		old.Path != want.Path || old.Size != want.Size || old.Sha256 != want.Sha256 || old.Chunk != want.Chunk {
+		return false
+	}
+	// DoneRanges encodes a new transfer as null. Older records may omit it.
+	if len(old.Done) == 0 || bytes.Equal(old.Done, []byte("null")) {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(old.Done))
+	delim := func(want json.Delim) bool {
+		token, err := dec.Token()
+		return err == nil && token == want
+	}
+	if !delim('[') {
+		return false
+	}
+	var ranges [][2]int
+	for dec.More() {
+		if len(ranges) >= len(done) || !delim('[') {
+			return false
+		}
+		var lo, hi *int
+		if dec.Decode(&lo) != nil || lo == nil || dec.Decode(&hi) != nil || hi == nil || !delim(']') {
+			return false
+		}
+		ranges = append(ranges, [2]int{*lo, *hi})
+	}
+	return delim(']') && station.ExpandRanges(ranges, done) == nil
+}
+
 func (f *FolderService) prepare(x *folderTransfer, sha string) error {
 	x.key = fmt.Sprintf("%x", sha256.Sum256([]byte(x.path)))
 	x.record = &station.PutRecord{V: 1, Path: x.path, Size: x.size, Sha256: sha, Chunk: station.ChunkSize}
@@ -451,14 +489,11 @@ func (f *FolderService) prepare(x *folderTransfer, sha string) error {
 		if e != nil || int64(len(raw)) != st.Size() {
 			return errFolderChanged
 		}
-		var old station.PutRecord
-		if json.Unmarshal(raw, &old) == nil && old.V == 1 && old.Path == x.path && old.Size == x.size && old.Sha256 == sha && old.Chunk == station.ChunkSize {
-			if pe == nil && ps.Size() <= x.size && station.ExpandRanges(old.Done, x.done) == nil {
-				use = true
-				for i, v := range x.done {
-					if v && int64(i)*station.ChunkSize+int64(station.FolderChunk(x.size, i)) > ps.Size() {
-						x.done[i] = false
-					}
+		if pe == nil && ps.Size() <= x.size && restoreFolderRecord(raw, x.record, x.done) {
+			use = true
+			for i, v := range x.done {
+				if v && int64(i)*station.ChunkSize+int64(station.FolderChunk(x.size, i)) > ps.Size() {
+					x.done[i] = false
 				}
 			}
 		}

@@ -24,7 +24,7 @@ SCOPE = "offline-contact-and-compute-files-only"
 
 def reference():
     cfg = selected("config.py", "ETC_DIR LIMITS_FILE COMPUTE_STATE_DIR COMPUTE_RUN_DIR COMPUTE_KEYS_DIR "
-                   "COMPUTE_MODES COMPUTE_LABEL_MAX")
+                   "COMPUTE_MODES COMPUTE_LABEL_MAX COMPUTE_MAX_REQUEST_BYTES")
     features = selected("features.py", "OFF COMPUTE_LINE_RE COMPUTE_TIERS COMPUTE_OFF COMPUTE_STATIONS_RE "
                         "COMPUTE_MAX_STATIONS parse_compute read_compute parse_compute_stations read_compute_stations",
                         re=re, config=cfg)
@@ -39,7 +39,9 @@ def reference():
 
     def publish(ctx, key):
         path = compute.paths(key)["published"]
-        if path not in ctx.data:
+        # Model publish's best-effort failure after _write_meta saved the
+        # private settings. No actual account lookup or privileged write.
+        if ctx.interrupted or path not in ctx.data:
             return False
         next_value = compute.published_text(ctx, key)
         if ctx.data[path] == next_value:
@@ -48,27 +50,33 @@ def reference():
         return True
 
     compute = selected("compute.py", "SLOTS _LABEL_RE _ISO_RE account _suffix paths _server_features read_policy "
-                       "_write_policy parse_label read_meta _expired _now _parse_iso published_text refresh_server_limits",
-                       features=features, config=cfg, sorted=sorted, re=re, OSError=OSError, CtlError=RuntimeError,
+                       "_write_policy parse_label read_meta _expired _now _parse_iso published_text refresh_server_limits "
+                       "_record _need_enabled _json_request parse_stations_request _write_meta stations",
+                       features=features, config=cfg, sorted=sorted, tuple=tuple, re=re, OSError=OSError, CtlError=RuntimeError,
                        UsageError=ValueError, json=SimpleNamespace(loads=json.loads, dumps=json.dumps),
                        datetime=SimpleNamespace(datetime=dates, timezone=datetime.timezone),
                        role=SimpleNamespace(is_comm=lambda row: row.get("role") == "comm"),
                        _paired_slots=paired, publish=publish, refresh_region=lambda *args: False)
 
-    def run(rows, data, blocked):
+    def run(rows, data, blocked, interrupted=None):
         def id_lock(key):
             if key in blocked:
                 raise OSError("synthetic unavailable workspace")
             return nullcontext()
 
         def save(path, contents, mode):
-            check(path in data and path.endswith("/policy.json") and mode == 0o644, "unexpected policy write")
+            expected = path == "/" + REGISTRY if interrupted is not None else path.endswith("/policy.json")
+            check(path in data and expected and mode == 0o644, "unexpected reference write")
             data[path] = contents
 
         files = SimpleNamespace(read_text=data.get, ensure_dir=lambda *args: None, write_plain=save)
         store = SimpleNamespace(get=rows.get, id_lock=id_lock, records=lambda: rows)
-        return compute.refresh_server_limits(SimpleNamespace(files=files, store=store, data=data,
-                                                            clock=lambda: 1700000000))
+        ctx = SimpleNamespace(files=files, store=store, data=data, interrupted=interrupted is not None,
+                              clock=lambda: 1700000000)
+        if interrupted is not None:
+            ctx.read_request = lambda limit: json.dumps(interrupted) if limit == 4096 else None
+            return compute.stations(SimpleNamespace(ws_id="ws01"), ctx)
+        return compute.refresh_server_limits(ctx)
     return run
 
 
@@ -150,6 +158,53 @@ def compare(binary, station=None):
     refresh(root, rows, docs, "task", 3)
     refresh(root, rows, docs, "task", 3)
     check(report["changes"] == [2, 0, 1, 4, 1, 0], report)
+
+    source = work / "source"
+    rows, docs = fixture(source, False)
+    docs["/" + LIMITS] = "COMM=private,group\nCOMPUTE=task\nCOMPUTE_STATIONS=3\n"
+    write(source, LIMITS, docs["/" + LIMITS].encode())
+    edit = dict(mode="single", labels={"1": "保留名", "2": "改名乙"})
+    original = archived(rows, docs, (), interrupted=edit)
+    check(original == dict(id="ws01", mode="single", labels={**edit["labels"], "3": "丙"}),
+          "unexpected original station settings")
+
+    def blocked_edit(action, body, code):
+        result = subprocess.run([binary, "--offline-root", source, "--", "compute", action, "ws01"],
+                                input=json.dumps(body).encode(), cwd=work, capture_output=True, timeout=15)
+        check(result.returncode == code and not result.stderr and json.loads(result.stdout)["code"] == code,
+              ("expected rejected station operation", action, result.returncode))
+
+    if os.name == "nt":
+        # The existing publication can be read but a Windows rename fails
+        # while this handle is open. Only the temporary fixture is affected.
+        with (source / PUBLISHED).open("rb"):
+            blocked_edit("stations", edit, 6)
+        report["interrupted"] = "windows-rename"
+    else:
+        # POSIX rename can replace an open file. Materialize the same
+        # interrupted pair of documents from the archived pure functions.
+        write(source, REGISTRY, docs["/" + REGISTRY].encode())
+        report["interrupted"] = "archived-private-write"
+    blocked_edit("set", dict(tiers=[]), 3)
+    for key, value in docs.items():
+        check((source / key.lstrip("/")).read_bytes() == value.encode(), ("unexpected interrupted file", key))
+    if station is not None:
+        before = snapshot(source)
+        p = subprocess.run([station, "-offline-host-import", source, work / "stale-store"], cwd=work,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        check(p.returncode == 1 and not p.stdout and len(p.stderr.splitlines()) == 1 and snapshot(source) == before,
+              "expected an ordinary import rejection before repair")
+        report["station_calls"] += 1
+        report["stale_import_rejected"] = True
+    refresh(source, rows, docs, "off", 1)
+    refresh(source, rows, docs, "off", 1)
+    check(report["changes"][-2:] == [1, 0], "repair was not idempotent")
+    check(json.loads(docs["/" + POLICY]) == dict(server=[], set=[]), "old grant survived shutdown")
+    pub = json.loads(docs["/" + PUBLISHED])
+    check(pub["mode"] == "single" and pub["max"] == 1 and
+          pub["stations"] == [dict(slot=2, label="改名乙", expires=OLD, expired=True),
+                              dict(slot=3, label="丙", expires=NEW, expired=False)],
+          "changed slot identities or deadlines")
     if station is None:
         return report
 
@@ -162,10 +217,9 @@ def compare(binary, station=None):
         report["station_calls"] += 1
         return info["files"]
 
-    source = work / "source"
-    rows, docs = fixture(source, False)
-    for name, maximum in (("off", 1), ("task", 3)):
-        refresh(source, rows, docs, name, maximum)
+    for name in ("off", "task"):
+        if name == "task":
+            refresh(source, rows, docs, name, 3)
         before = snapshot(source)
         store, exported = work / (name + "-store"), work / (name + "-export")
         count = transfer("import", source, store)
@@ -175,11 +229,13 @@ def compare(binary, station=None):
         policy = json.loads((exported / POLICY).read_bytes())
         publication = json.loads((exported / PUBLISHED).read_bytes())
         check(policy == dict(server=["task"] if name == "task" else [], set=[])
+              and json.loads((exported / REGISTRY).read_bytes()) == json.loads(docs["/" + REGISTRY])
               and publication == json.loads(docs["/" + PUBLISHED]) and (exported / CHOICE).read_bytes().strip() == b"3",
               "changed grants or registered slots after reopening")
         reopened = transfer("import", exported, work / (name + "-again"))
         check(reopened == number and snapshot(exported) == indexed, "indexed export changed")
         report["roundtrips"][name] = [count, number, reopened]
+    check(report["changes"] == [2, 0, 1, 4, 1, 0, 1, 0, 1], report)
     return report
 
 

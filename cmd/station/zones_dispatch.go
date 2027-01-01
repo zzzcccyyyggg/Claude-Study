@@ -29,6 +29,7 @@ type dispatchNote struct {
 	unaddressed                 bool
 	unverifiedGroupSender       bool
 	nativePlainText             bool
+	waitingMinutes              int
 }
 
 const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"
@@ -132,6 +133,9 @@ func (z *zoneSession) progress(t *zoneTurn, kind, text string, admin bool) bool 
 	seq := d.next()
 	d.notes = append(d.notes, dispatchNote{marks: marks, serial: seq, id: fmt.Sprintf("notice-%s-%x", t.id, seq), request: t.id, kind: kind, unverifiedGroupSender: t.unverifiedGroupSender,
 		text: text, to: to, peer: t.peer, member: t.member, agent: t.agent, thread: t.thread})
+	if kind == "waiting" && t.member != "" && admin {
+		d.notes[len(d.notes)-1].waitingMinutes = int(z.now.Sub(t.dispatch.sent) / time.Minute)
+	}
 	return true
 }
 

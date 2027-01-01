@@ -370,7 +370,11 @@ func (z *zoneSession) applyCommand(cmd workspace.Command, raw json.RawMessage) (
 			z.orcaRuntime.Forget(id)
 		}
 	case "port-group":
-		migration, e := m.MigratePortGroup(raw)
+		move := m.MigratePortGroup
+		if z.legacyV38 {
+			move = m.MigratePortGroupV38
+		}
+		migration, e := move(raw)
 		if migration.Changed {
 			z.refreshBindings()
 		}

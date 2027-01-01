@@ -18,6 +18,9 @@ type offlineRefreshResult struct {
 func (c *offlineControl) refreshOfflineFiles(features Features) offlineRefreshResult {
 	result := offlineRefreshResult{Scope: "offline-contact-files-only"}
 	profile, profileErr := parseOfflineComputeProfile([]byte(c.limits))
+	if !profile.resources.matchesGroup(c.manager.PortGroup()) {
+		profileErr = ErrInvalid
+	}
 	for _, rec := range c.manager.List() {
 		if rec.Role == Work {
 			if rec.State == "destroying" || rec.State == "destroyed" {
