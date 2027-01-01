@@ -16,11 +16,11 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| `go test -count=1 ./station ./gate ./cmd/compute-gate ./cmd/compute-station ./internal/hostinstall ./cmd/workspace-ctl ./vmagent` | 待本版最终复核 |
-| `go test -count=1 ./...` | 待本版最终复核 |
-| `python -I -B -X utf8 scripts/check.py --quick` | 待本版最终复核 |
-| `python -B -X utf8 scripts/three_zones.py --all --json` | 待本版最终复核 |
-| `python -B -X utf8 scripts/package_windows.py` | 已通过，包含 19 个包文件，`compute-station.exe --version` 已从包内执行成功 |
+| `go test -count=1 ./station ./gate ./cmd/compute-gate ./cmd/compute-station ./internal/hostinstall ./cmd/workspace-ctl ./vmagent` | 通过 |
+| `go test -count=1 ./...` | 通过，含 `cmd/station` 188 秒生命周期回归 |
+| `python -I -B -X utf8 scripts/check.py --quick` | 通过，含 Orca 测试、全量 Go 单测和 `go vet` |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 通过，79 组、5,990 次交互、279 个会话 |
+| `python -B -X utf8 scripts/package_windows.py` | 通过，19 个包文件，源码包 SHA-256 为 `1666f1fe13574b7f208a2ab166f1f7c0965babadf31088a808748549d5578844`，Windows x64 包 SHA-256 为 `63f68aecc22639f49f0dd113e1ce4df86283eb272c8e5edf3230f95b10a1c353`，`compute-station.exe --version` 已从包内执行成功 |
 | `python -B -X utf8 scripts/four_process_smoke.py` | Windows 按设计跳过 POSIX Unix socket 实跑 |
 
 ## 仍不能宣称完成
