@@ -16,10 +16,10 @@
 | 检查 | 结果 |
 | --- | --- |
 | `go test -count=1 ./station ./vmagent` | 通过 |
-| `go test -count=1 ./...` | 待本版最终复核 |
-| `python -I -B -X utf8 scripts/check.py --quick` | 待本版最终复核 |
-| `python -B -X utf8 scripts/three_zones.py --all --json` | 待本版最终复核 |
-| `python -B -X utf8 scripts/package_windows.py` | 待本版最终复核 |
+| `go test -count=1 ./...` | 通过，含 `cmd/station` 184 秒生命周期回归 |
+| `python -I -B -X utf8 scripts/check.py --quick` | 通过，含 Orca 测试、全量 Go 单测和 `go vet` |
+| `python -B -X utf8 scripts/three_zones.py --all --json` | 通过，79 组、5,990 次交互、279 个会话 |
+| `python -B -X utf8 scripts/package_windows.py` | 通过，源码包 SHA-256 为 `4031fdc1bc2c27df8b10013f2264eadc699267fc4fd288d7413bf9eb162a1adb`，Windows x64 包 SHA-256 为 `09e4c15a3467abd07cd7a9a5fef89730a9929ba130df65acdd8b1f088d22f7e3` |
 | `python -B -X utf8 scripts/four_process_smoke.py` | Windows 按设计跳过 POSIX Unix socket 实跑 |
 
 ## 仍不能宣称完成
