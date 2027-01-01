@@ -77,6 +77,25 @@ func TestWriteToolProxyFilesIsRootBoundAndAtomic(t *testing.T) {
 	}
 }
 
+func TestHomeFileSetMatchesConfigureToolFilesLayout(t *testing.T) {
+	f := BuildToolProxyFiles()
+	files := f.HomeFileSet()
+	if len(files) != 2 {
+		t.Fatalf("home file set has %d entries, want 2", len(files))
+	}
+	if files[ToolProxyMavenRelativePath] != f.MavenSettings {
+		t.Fatalf("Maven home path %q missing or has wrong content", ToolProxyMavenRelativePath)
+	}
+	if files[ToolProxyGradleRelativePath] != f.GradleProperties {
+		t.Fatalf("Gradle home path %q missing or has wrong content", ToolProxyGradleRelativePath)
+	}
+	for name := range files {
+		if filepath.IsAbs(name) || strings.HasPrefix(filepath.ToSlash(name), "../") {
+			t.Fatalf("home path is not relative: %q", name)
+		}
+	}
+}
+
 func TestMergeGradleProxyPropertiesPreservesUnrelatedValues(t *testing.T) {
 	existing := "# keep this comment\norg.gradle.jvmargs=-Xmx1g\n" +
 		"systemProp.http.proxyHost=old\n" +

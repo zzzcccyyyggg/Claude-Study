@@ -29,6 +29,13 @@ const (
 	ToolProxyPort       = "3128"
 	ToolProxyNoProxy    = "localhost,127.0.0.1,::1"
 	ToolProxyNoProxyJVM = "localhost|127.*|[::1]"
+
+	// These are the two home-relative paths passed by the original
+	// configureToolFiles helper. The helper opens the guest home directory
+	// first, then invokes updateToolFile with ".m2"/"settings.xml" and
+	// ".gradle"/"gradle.properties".
+	ToolProxyMavenRelativePath  = ".m2/settings.xml"
+	ToolProxyGradleRelativePath = ".gradle/gradle.properties"
 )
 
 // BuildToolProxyFiles renders the fixed configuration strings visible in the
@@ -256,6 +263,18 @@ func (f ToolProxyFiles) FileSet(environmentPath, aptPath, gradlePath, mavenPath 
 		gradlePath:      f.GradleProperties,
 		mavenPath:       f.MavenSettings,
 	}, nil
+}
+
+// HomeFileSet returns the exact Maven and Gradle files recovered from
+// configureToolFiles. The returned names are relative to the guest home
+// directory that the caller passes as the os.Root. Environment and APT
+// configuration are intentionally omitted because their original roots are
+// selected by the surrounding agent setup, not by configureToolFiles.
+func (f ToolProxyFiles) HomeFileSet() map[string]string {
+	return map[string]string{
+		ToolProxyMavenRelativePath:  f.MavenSettings,
+		ToolProxyGradleRelativePath: f.GradleProperties,
+	}
 }
 
 // WriteToolProxyFiles atomically writes a previously rendered file set below
