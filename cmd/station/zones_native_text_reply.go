@@ -16,7 +16,20 @@ type nativeTextReply struct {
 	Agent       string     `json:"agent,omitempty"`
 	SubjectSlot string     `json:"subject_slot,omitempty"`
 	Route       replyRoute `json:"route"`
+	Missing     string     `json:"missing,omitempty"`
 	SHA256      string     `json:"sha256"`
+}
+
+// A missing-file message is plain text on the wire. Require its offline
+// index so that a lost binding cannot drop the file permission check.
+const missingOutputMarker = "-offline-missing-42-"
+
+func missingOutputID(id string) bool {
+	return len(id) >= 24 && strings.HasPrefix(id[24:], missingOutputMarker)
+}
+
+func (z *zoneSession) missingOutputPrefix(peer, slot, name string) string {
+	return digestFile(nativeJSON([]string{z.comm, z.work, peer, slot, name}))[:24] + missingOutputMarker
 }
 
 // Bind the indexed route and message together to catch accidental swaps.
@@ -27,12 +40,19 @@ func (c nativeTextReply) digest(item nativeReply) string {
 }
 
 func (z *zoneSession) nativeTextReply(meta *nativeIndex, peers map[string]wxbridge.PeerSlot, n dispatchNote, id string) (nativeReply, error) {
-	if z.legacyV24 || n.kind != "reply" || n.partial != nil || n.attachment != nil || n.file != nil ||
-		n.request != "" || n.needsFiles != n.reply.Files || n.peer != n.to || nativeMarks(n.marks) != nil {
+	if z.legacyV24 || n.partial != nil || n.attachment != nil || n.peer != n.to || nativeMarks(n.marks) != nil {
 		return nativeReply{}, errNative
 	}
 	item := nativeReply{ID: id, To: n.to, Text: n.text}
-	c := nativeTextReply{To: n.to, Slot: peers[n.to].Slot, Member: n.member, Agent: n.agent, Route: *n.reply, SubjectSlot: peers[n.reply.Subject].Slot}
+	c := nativeTextReply{To: n.to, Slot: peers[n.to].Slot, Member: n.member, Agent: n.agent}
+	if !z.legacyV41 && n.missingOutput() {
+		c.Route.Files, c.Missing = true, n.file.Name
+	} else {
+		if n.kind != "reply" || n.file != nil || n.request != "" || n.reply == nil || n.needsFiles != n.reply.Files {
+			return nativeReply{}, errNative
+		}
+		c.Route, c.SubjectSlot = *n.reply, peers[n.reply.Subject].Slot
+	}
 	c.SHA256 = c.digest(item)
 	if !z.validTextReply(c, item, peers) {
 		return nativeReply{}, errNative
@@ -54,6 +74,13 @@ func (z *zoneSession) validTextReply(c nativeTextReply, item nativeReply, peers 
 	rec, ok := z.chatRoutes().Get(z.comm)
 	if !ok || !c.Route.allowed(rec, c.To) {
 		return false
+	}
+	if c.Missing != "" {
+		return !z.legacyV41 && !to.Group && c.Member == "" && c.Agent == "" && c.SubjectSlot == "" &&
+			c.Route == (replyRoute{Files: true}) && z.storedFiles(c.To) &&
+			strings.HasPrefix(item.ID, z.missingOutputPrefix(c.To, c.Slot, c.Missing)) &&
+			(wxbridge.VisibleOutputName(c.Missing) || wxbridge.NestedMissingLabel(c.Missing)) &&
+			item.Text == missingOutputText(c.Missing)
 	}
 	if to.Group {
 		if c.Route != (replyRoute{}) || c.SubjectSlot != "" || c.Member == "" || c.Agent == "" || !strings.HasPrefix(item.Text, c.Member+"：") {

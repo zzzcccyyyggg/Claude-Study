@@ -857,19 +857,44 @@ async function access(rec,fresh){
 }
 function storageView(scan,result){
   const rows=[];
-  const bytes=n=>(n/1048576).toLocaleString("zh-CN",{maximumFractionDigits:1})+" MiB";
+  const mib=n=>n==null?"未知":n.toLocaleString("zh-CN",{maximumFractionDigits:1})+" MiB";
+  const bytes=n=>mib(n/1048576);
   if(result){
     for(const r of result.results)rows.push(line(node("strong","",r.id),
       small((r.ok?"模拟释放 ":"未完成 ")+bytes(r.bytes)),small(r.reason||"")));
   }
   const size=scan.disk;
-  if(size?.freeMB!=null)rows.push(hint("示例磁盘剩余 "+size.freeMB+" / "+size.totalMB+" MiB"));
-  if(scan.partial)rows.push(hint("部分清单仍不完整。"));
+  if(size?.freeMB!=null){
+    const summary=node("section","storage-root",
+      line(node("h3","","根分区"),spacer(),node("strong","","剩余 "+mib(size.freeMB))));
+    if(size.totalMB>0&&size.totalMB>=size.freeMB){
+      const meter=node("meter","");
+      meter.max=size.totalMB;
+      meter.value=size.totalMB-size.freeMB;
+      meter.setAttribute("aria-label","根分区已用空间（MiB）");
+      summary.append(meter,small("已用 "+mib(meter.value)+"，共 "+mib(size.totalMB)));
+    }
+    rows.push(summary);
+  }else rows.push(hint("当前清单没有根分区容量记录。"));
+  if(scan.partial)rows.push(hint("部分清单仍不完整。尚未扫描完的分区不列出总用量。"));
+  const usage=(title,values,label,amount)=>{
+    if(!values?.length)return;
+    const list=node("dl","storage-list");
+    for(const v of values){
+      list.append(node("div","",node("dt","",label(v)),node("dd","",amount(v))));
+    }
+    rows.push(node("section","storage-group",node("h3","",title),list));
+  };
+  usage("各分区家目录占用",scan.homes,v=>v.ws,v=>bytes(v.bytes));
+  usage("大目录与文件",scan.big,
+    v=>node("span","storage-path",node("small","",v.ws),node("bdi","",v.path)),v=>bytes(v.bytes));
+  usage("未使用的数据盘",scan.dataDisks,v=>v.name,v=>mib(v.sizeMB));
   if(!scan.items.length)rows.push(hint("当前没有可清理的模拟文件。"));
   else{
+    rows.push(node("h3","storage-heading","可清理项"));
     const checks=scan.items.map(i=>{
-      const entry=field(i.label+" · "+bytes(i.bytes),"checkbox","");
-      entry.box.className="line";
+      const entry=field((i.ws?i.ws+" · ":"")+i.label+" · "+bytes(i.bytes),"checkbox","");
+      entry.box.className="line storage-choice";
       entry.el.checked=i.checked;
       entry.el.disabled=!!i.skipped;
       if(i.skipped)entry.box.append(small(i.skipped));

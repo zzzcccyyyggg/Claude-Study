@@ -91,6 +91,10 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part = drainPart{reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
+		} else if !z.legacyV41 && n.missingOutput() {
+			// OutFiles._mention sends an ordinary text. Its failure archive
+			// and follow-up still require the original file authorization.
+			part.kind, part.needsFiles = "text", true
 		} else if !z.legacyV37 && z.plainDispatchText(n) {
 			part.kind = "text"
 		} else if !z.legacyV36 && n.nativeID != "" && (n.nativePlainText || n.kind == "answer") {

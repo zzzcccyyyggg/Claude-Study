@@ -105,6 +105,7 @@ func (b *Bridge) ObserveSelected(now time.Time, title string, events []Event, gr
 type screenGuard struct {
 	legacyLostPrefix bool
 	freshMention     bool
+	filteredGroup    bool
 	at               time.Time
 	before           func(int) error
 	stop             int
@@ -126,26 +127,39 @@ func (b *Bridge) ObserveGuarded(now time.Time, title string, events []Event, gro
 // timestamps the durable prewrite and queue handoff at the stable read.
 // On a lost group alignment the second bool reports an unseen @ bubble.
 func (b *Bridge) ObserveGuardedAt(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, bool, error) {
-	return b.observeGuardedAt(now, at, title, events, group, before, stop, false)
+	frame, err := b.ObserveGuardedFrame(now, at, title, events, group, before, stop, false)
+	return frame.Alignment, frame.Items, frame.Stopped, frame.FreshMention, err
 }
 
 // ObserveGuardedAtLegacy preserves the partial lost-screen baseline of
 // older interrupted-input records. New observations use ObserveGuardedAt.
 func (b *Bridge) ObserveGuardedAtLegacy(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int) (string, []Result, bool, bool, error) {
-	return b.observeGuardedAt(now, at, title, events, group, before, stop, true)
+	frame, err := b.ObserveGuardedFrame(now, at, title, events, group, before, stop, true)
+	return frame.Alignment, frame.Items, frame.Stopped, frame.FreshMention, err
 }
 
-func (b *Bridge) observeGuardedAt(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int, legacy bool) (string, []Result, bool, bool, error) {
+// FrameObservation separates the incoming activity clock from routing.
+// FilteredGroup reports a fresh left-side bubble committed without a
+// result. It discloses neither the unlisted sender nor the bubble content.
+type FrameObservation struct {
+	Alignment                            string
+	Items                                []Result
+	Stopped, FreshMention, FilteredGroup bool
+}
+
+// ObserveGuardedFrame has the same locking and prewrite rules as
+// ObserveGuardedAt. Only old interrupted histories use legacyLostPrefix.
+func (b *Bridge) ObserveGuardedFrame(now, at time.Time, title string, events []Event, group bool, before func(int) error, stop int, legacyLostPrefix bool) (FrameObservation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.selected(title)
 	if p == nil || p.group() != group {
 		b.mediaRetry = nil
-		return "unknown-peer", nil, false, false, nil
+		return FrameObservation{Alignment: "unknown-peer"}, nil
 	}
-	g := &screenGuard{at: at, before: before, stop: stop, legacyLostPrefix: legacy}
+	g := &screenGuard{at: at, before: before, stop: stop, legacyLostPrefix: legacyLostPrefix}
 	how, results := b.observe(now, title, events, p, true, g)
-	return how, results, g.stopped, g.freshMention, g.err
+	return FrameObservation{Alignment: how, Items: results, Stopped: g.stopped, FreshMention: g.freshMention, FilteredGroup: g.filteredGroup}, g.err
 }
 
 func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, strict bool, guard *screenGuard) (string, []Result) {
@@ -249,6 +263,8 @@ func (b *Bridge) observe(now time.Time, title string, events []Event, p *route, 
 					drop := b.result(p, "", "drop").drop(reason)
 					drop.BubbleIndex = i
 					out = append(out, drop)
+				} else if guard != nil {
+					guard.filteredGroup = true
 				}
 				continue
 			}

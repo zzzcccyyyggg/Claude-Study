@@ -234,10 +234,18 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if n.to != n.peer && !confirmation {
 			return errNative
 		}
-		if n.reply != nil {
+		missing := !backup && !z.legacyV41 && n.missingOutput()
+		if missing && !includeFiles {
+			return errNative
+		}
+		if n.reply != nil || missing {
 			id := n.nativeID
 			if id == "" {
-				id = allocate(n.id)
+				preferred := n.id
+				if missing {
+					preferred = z.missingOutputPrefix(n.peer, peers[n.peer].Slot, n.file.Name) + preferred
+				}
+				id = allocate(preferred)
 			}
 			item, err := z.nativeTextReply(meta, peers, n, id)
 			if err != nil {
@@ -397,6 +405,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		replies[i] = v.reply
 	}
 	for i, item := range replies {
+		if !backup && !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
+			return errNative
+		}
 		if !backup && !z.legacyV38 && groupWaitingID(item.ID) {
 			if _, ok := meta.GroupWaiting[item.ID]; !ok {
 				return errNative
@@ -681,6 +692,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			return errNative
 		}
 		seenIDs[item.ID] = true
+		if !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
+			return errNative
+		}
 		q, full := meta.QueueFull[item.ID]
 		hint, modelHint := meta.ModelHints[item.ID]
 		if !z.legacyV38 {
@@ -717,11 +731,20 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				c.Member != owners[item.ID] || !z.validTextReply(c, item, slots) {
 				return errNative
 			}
-			n := z.bridgeNotice("reply", item.Text, item.To, item.To, c.Member, c.Agent, c.Route.Files)
+			kind := "reply"
+			if c.Missing != "" {
+				kind = "output"
+			}
+			n := z.bridgeNotice(kind, item.Text, item.To, item.To, c.Member, c.Agent, c.Route.Files)
 			if n == nil {
 				return errNative
 			}
-			n.nativeID, n.reply = item.ID, &c.Route
+			n.nativeID = item.ID
+			if c.Missing != "" {
+				n.file = &wxbridge.FileDecision{Peer: c.To, Name: c.Missing, Status: "drop", Reason: "not-found"}
+			} else {
+				n.reply = &c.Route
+			}
 			delete(meta.Replies, item.ID)
 			continue
 		}

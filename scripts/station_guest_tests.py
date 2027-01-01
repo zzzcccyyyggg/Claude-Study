@@ -18,6 +18,10 @@ from wechat_session_interrupt import write_overlay
 
 REQUIRED = set("""
 TestNativeArchiveCollision TestNativeArchiveShortWrite
+TestPCArchiveMemberBudget TestPCArchiveRetryAfterOverlongMember
+TestPanelHostStorageRead TestPanelHostStorageDisplayLimits TestPanelHostStorageNoInventory TestPanelHostStorageDemo
+TestUnsentMissingNotice TestUnsentMissingNoticeTransfer TestUnsentMissingNoticeSecondContact TestUnsentMissingNoticeRejectDetached TestUnsentMissingNoticeNoArchive
+TestObservedIncomingDrop TestObservedIncomingDropClock TestObservedIncomingDropDirect TestObservedIncomingDropOldHistory
 TestPanelWorkspaceDetailLifecycle TestPanelWorkspaceDetailIdentity TestPanelWorkspaceDetailDisplayRules
 TestPanelWorkspaceDetailCaches TestPanelWorkspaceDetailIsolated TestPanelWorkspaceDetailStored
 TestPrivateLostAlignment TestPrivateLostAlignmentPanel TestPrivateLostAlignmentVisit TestPrivateLostAlignmentGroup TestPrivateLostAlignmentOldHistory
@@ -58,7 +62,7 @@ if os.getuid() != 1000 or os.getgid() != 1000 or os.getgroups() or any(
     raise RuntimeError("unexpected test identity")
 env = dict(HOME="/tmp", TMPDIR="/tmp", PATH="/usr/bin:/bin", GOMAXPROCS="2", LANG="C.UTF-8", GOMEMLIMIT="128MiB")
 run = subprocess.run(["/lab/station.test", "-test.v", "-test.count=1",
-                      "-test.run=^Test(NativeArchive|PanelWorkspaceDetail|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting|SessionInterrupt|FixedOutput|ObservedCLI|PrivateLostAlignment|ConfirmationClock|GroupClock|NoticeClock|AssistantJobs|StationRecountStatus|Station(Guest)?JobListDetails)", "-test.timeout=180s"],
+                      "-test.run=^Test(NativeArchive|PCArchiveMemberBudget|PCArchiveRetryAfterOverlongMember|PanelHostStorage(Read|DisplayLimits|NoInventory|Demo)|UnsentMissingNotice|ObservedIncomingDrop|PanelWorkspaceDetail|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting|SessionInterrupt|FixedOutput|ObservedCLI|PrivateLostAlignment|ConfirmationClock|GroupClock|NoticeClock|AssistantJobs|StationRecountStatus|Station(Guest)?JobListDetails)", "-test.timeout=180s"],
                      env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
 text = run.stdout.decode("utf-8", "replace")
 if run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):

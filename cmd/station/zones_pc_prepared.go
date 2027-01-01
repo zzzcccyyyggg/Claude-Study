@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wscompute/station"
+	"wscompute/vmagent"
 )
 
 // References are used only for a single dispatch. The durable event is the
@@ -121,8 +122,10 @@ func (st *pcStage) task(kind string, src, params []string) (station.TaskRequest,
 			upper[u], lower[l] = true, true
 			paths[i] = physical
 		}
+		// Keep the original input limit for physical paths. Unpacking
+		// reserves its own prefix after removing the common logical parent.
 		q := station.TaskRequest{Task: kind, Args: paths}
-		if q.Validate() != nil {
+		if q.Validate() != nil || vmagent.ValidateZIPMembers(src) != nil {
 			return bad()
 		}
 		return q, paths, nil

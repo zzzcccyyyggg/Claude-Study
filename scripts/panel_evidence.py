@@ -20,6 +20,7 @@ DECLARATION = re.compile(r'^\s*app\.(get|post|put|delete|patch|options|head)\("(
 # are tested in Go and Node against our embedded panel, not the saved page.
 API_LINES = (
     (40148, 40185, "state failedStep failed running"),
+    (42490, 42517, "safeHostCleanScan dataDisks homes items big partial"),
     (42551, 42614, "workload running effective station"),
     (43090, 43123, "record state failedStep derivedState identity"),
     (43870, 43880, "configured screen machineIdSet"),

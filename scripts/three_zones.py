@@ -114,6 +114,8 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("wechat_confirmation_clock", "私聊和群聊的识别确认按实际处理时刻计时", 84, 16, 1))
         cases.append(("wechat_group_clock", "群聊限流和超限提示分别核对处理时刻", 45, 8, 1))
         cases.append(("wechat_notice_clock", "私聊无法读取文字时核对提醒间隔和人工模式恢复", 30, 5, 1))
+        cases.append(("assistant_archive_budget", "二号站拒绝超长成员，缩短后打包、重开领取并解包", 57, 5, 1))
+        cases.append(("wechat_missing_output", "私聊缺件消息发送失败、重开后查看原文和撤销授权", 33, 5, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

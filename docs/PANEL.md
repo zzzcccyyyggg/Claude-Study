@@ -24,6 +24,10 @@ ZIP 使用原私聊已经申请的领取回执，重复下载不会再次发送 
 
 运行 `go test ./cmd/station -run TestPanelDownload -count=1` 可复测两个 ZIP、一个 CSV、保存会话重启、撤权和过期。页面测试使用 Node.js 执行内嵌脚本。
 
+## 主机空间
+
+在演示模式打开顶部的「主机空间」。[清单](PANEL-HOST-STORAGE.md)中根分区剩余 3,600 MiB，工作区与通讯区家目录分别占用 150 和 4 MiB。`project/示例资料` 包含在工作区的 150 MiB 内。未使用的 `vdb` 单独列出。只有下方「可清理项」的复选框能进入模拟操作。页面不读取或删除本机文件。
+
 ## 站点状态
 
 工作区列表把[站点徽标和编辑清单](TELEMETRY.md#面板的两种时钟)分开读取。列表首次打开时，徽标可能稍后出现。打开「本地算力站」再选「查看站点状态」即可直接查询。页面可见期间定期刷新状态，不会清掉未保存的勾选。面板进程会在后台巡检已经打开的站点，无需保持浏览器处于前台。
@@ -123,7 +127,7 @@ ZIP 使用原私聊已经申请的领取回执，重复下载不会再次发送 
 | POST `W/compute/mode` | `{"mode":"single"}` | compute stations 后查询 compute status |
 | GET `/api/orca-runtime` | 无 | 查看合成版本、缓存和更新任务 |
 | POST `/api/orca-runtime/update` | `{}` | 登记更新，网页自动运行本地模拟任务 |
-| GET `/api/host/clean` | 无 | 预览模拟磁盘的清理项 |
+| GET `/api/host/clean` | 无 | 显示模拟磁盘、各区占用、大目录、未用盘与可清理项 |
 | POST `/api/host/clean` | `{"items":["apt-cache"]}` | 仅修改所选模拟记录 |
 | GET `W/link` | 无 | 查询工作区浏览器入口状态 |
 | POST `W/pairing` | `{}` | 核对配对状态，不执行真实交接 |

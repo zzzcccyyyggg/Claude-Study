@@ -246,3 +246,24 @@ dialog:has(.wx-roster){width:min(730px,96vw)}
   .station-report .station-tiers td{display:flex;justify-content:space-between;gap:5px;border:none;padding:0}
   .station-report .station-tiers td::before{content:attr(data-label);color:var(--muted);font-weight:400;text-align:left}
 }
+.storage-root,.storage-group{display:grid;gap:8px;min-width:0}
+.storage-root{padding:14px 16px;border-radius:10px;background:#f2f6fd;font-variant-numeric:tabular-nums}
+.storage-root strong{color:#174ca8}
+.storage-root meter{width:100%;height:13px;accent-color:var(--blue)}
+.storage-group h3,.storage-root h3,.storage-heading{font-size:15px}
+.storage-choice{min-width:0;overflow-wrap:anywhere}
+.storage-list{display:block;border:1px solid var(--line);border-radius:9px;min-width:0}
+.storage-list>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:10px;padding:8px 12px}
+.storage-list>div+div{border-top:1px solid #edf0f4}
+.storage-list dt{color:inherit;overflow-wrap:anywhere}
+.storage-list dd{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.storage-path{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+.storage-path bdi{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:440px){
+  .storage-list>div{padding:8px 10px;gap:8px}
+  .storage-list dd{font-size:13px}
+}
+@media(max-width:319px){
+  .storage-list>div{gap:2px;grid-template-columns:minmax(0,1fr)}
+  .storage-list dd{text-align:left}
+}

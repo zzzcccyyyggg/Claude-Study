@@ -1,30 +1,32 @@
 # 验证记录与复测步骤
 
-[返回首页](../README.md) · [v0.1.71 复测结果](VALIDATION-0.1.71.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
+[返回首页](../README.md) · [v0.1.72 复测结果](VALIDATION-0.1.72.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
 
 ## 仓库内可复测
 
 使用 64 位系统。检查脚本要求 Go 1.26+、Python 3.10+，不需要安装 Python 包。下列命令从仓库根目录执行。脚本指定本地 Go 工具链，不会下载缺少的版本。
+
+**面板展示用例需要 Node.js。** 确认 `node --version` 能运行，再用 `go test -count=1 -v ./cmd/station -run "^TestPanel"` 查看详情。没有 Node.js 时，依赖它的用例显示 `SKIP`，`check.py` 仍可能整体通过。核对某一项时，查看对应行是否显示 `PASS`，例如 `TestPanelHostStorageUI`。启动体验包、运行三区场景和其他 Go 测试无需为此安装 Node.js。
 
 在 Windows x64 或 Linux amd64 上，[联调入口](../scripts/three_zones.py)构建一次站端，各场景在独立临时目录运行。Linux arm64 只验证过交叉编译和版本清单。
 
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
-| `python scripts/three_zones.py --all` | [完整 90 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表六十九组流程 | 6834 | 392 |
-| `python scripts/four_process_smoke.py` | POSIX 临时目录中的 compute-gate、station、vm-agent 接线，若提供 `cmd/pc` 则再启动一个 PC 客户端子进程 | — | — |
+| `python scripts/three_zones.py --all` | [完整 92 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表七十一组流程 | 6924 | 402 |
+| `python scripts/four_process_smoke.py` | 默认在 Linux 构建并运行 `compute-gate`、`station`、`vm-agent` 和 `pc`，另用 `pc-agent` 测试对临时路径的拒绝。须看 `skipped=false` 且 `processes` 含 `pc`。Windows 返回 `skipped=true` 和退出码 0，属于跳过 | — | — |
 | [单站五进程](PC-AGENT-LAB.md)与[三站常驻](PC-AGENT-KEEP.md) | 需要已有的无网 QEMU 运行时，在客机内实测独立 UID、晚加入、重连与锁释放 | — | — |
 | [一条命令复测 12 组 Linux 实验](OFFLINE-LAB.md) | 在已有的无网 QEMU 运行时复测隔离区、微信、电脑端与五进程，检查同名程序构建摘要 | — | — |
 | `python scripts/pc_vm_compare.py` | [95 组文件、关机和桌面请求](PC-VM-FILE.md)，使用归档函数和合成回执 | — | — |
-| [本版完整复测](VALIDATION-0.1.71.md) | 管理面板、40 条原版路由、7 条扩展示例与 12 组断网实验 | — | — |
+| [本版完整复测](VALIDATION-0.1.72.md) | ZIP 与缺件消息、旧版会话、主机空间和 12 组断网实验 | — | — |
 | [上版完整复测](VALIDATION-0.1.69.md) | 通道清单和跨区取件、进程中止、固定任务回执及排队数 | — | — |
 | [源码与 VM 样本逐项对照](VALIDATION-2027-01-01.md) | 部署清单、微信与助手、pc、Windows 控制面、VM 配置文件和安装事务 | — | — |
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 82 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 90 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 84 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 92 组。默认九组的 JSON 字段保持不变。
 
-`--all` 按下表顺序运行第 22 至 90 组。管理进程原地重启不另计外层会话。
+`--all` 按下表顺序运行第 22 至 92 组。管理进程原地重启不另计外层会话。
 
 | 组号 | 分项 | 交互 | 有效会话 |
 |---:|---|---:|---:|
@@ -97,6 +99,8 @@
 | 88 | [wechat_confirmation_clock](WECHAT-CONFIRMATION-CLOCK.md) | 84 | 16 |
 | 89 | [wechat_group_clock](WECHAT-CONFIRMATION-CLOCK.md) | 45 | 8 |
 | 90 | [wechat_notice_clock](WECHAT-CONFIRMATION-CLOCK.md) | 30 | 5 |
+| 91 | [assistant_archive_budget](FIXED-ZIP-PARITY.md) | 57 | 5 |
+| 92 | [wechat_missing_output](WECHAT-UNSENT-NOTICES.md) | 33 | 5 |
 
 ### 分别复测
 

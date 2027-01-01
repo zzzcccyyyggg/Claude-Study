@@ -142,3 +142,5 @@ go vet ./workspace ./wxbridge ./cmd/wxbridge ./orca ./cmd/station ./wxbridge/tes
 [第 89 组](WECHAT-CONFIRMATION-CLOCK.md)用原函数对照群成员限流。消息首次露出与稳定读屏相差几秒时，按处理时刻决定能否接收。只有拒收时才单独判断是否提醒。
 
 [第 90 组](WECHAT-CONFIRMATION-CLOCK.md)复测私聊无法识别文字时的提醒，稳定读屏后检查是否已经满一分钟，同一画面不重复处理。
+
+[第 92 组](WECHAT-UNSENT-NOTICES.md)核对私聊缺件消息两次无法发送时的原文存档与授权变化。另有五组独立对照，包括一次缺件失败和四种收件计时。它们单列，不并入 124 组汇总。

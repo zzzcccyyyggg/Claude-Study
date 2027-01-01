@@ -29,13 +29,26 @@ type panelEvidence struct {
 	Notified  string               `json:"notified,omitempty"`
 }
 
+// A valid incoming bubble can be read without generating a reply or a
+// request. Never count a bad capture, an unknown chat or a replayed ID.
+func observedDrop(r wxbridge.Result) bool {
+	if r.Peer == "" || r.Action != "drop" {
+		return false
+	}
+	switch r.Reason {
+	case "paused", "no-text", "empty", "no-at", "rate", "group-media", "group-ocr-no-admin", "not-member", "no-sender":
+		return true
+	}
+	return false
+}
+
 func (z *zoneSession) receive(r wxbridge.Result, id string) row {
 	z.connectionMessage(&r)
 	if r.Reason == "lost-alignment" && !z.legacyV40 {
 		// Bridge.process committed the whole private frame, but never
 		// entered the incoming-message handler for this warning.
 		z.noteProblem(r.Reason)
-	} else if r.Action != "drop" {
+	} else if r.Action != "drop" || !z.legacyV41 && observedDrop(r) {
 		if r.Reason == "lost-alignment" {
 			// Replay the original output, outbox and last-in timestamp.
 			r.Reply = "会话记录未能对齐，缺少回复时请重新发送。"
@@ -184,21 +197,21 @@ func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.
 		}
 	}
 	z.bindIntake()
-	observe := z.wechat.ObserveGuardedAt
-	if z.legacyStorage && interrupted != nil {
-		observe = z.wechat.ObserveGuardedAtLegacy
-	}
-	aligned, results, stopped, freshMention, err := observe(z.now, at, title, events, f.group, before, stop)
+	frame, err := z.wechat.ObserveGuardedFrame(z.now, at, title, events, f.group, before, stop, z.legacyStorage && interrupted != nil)
 	if err != nil {
 		z.fenced = true
 		return nil, err
 	}
-	f.freshMention = freshMention
-	if interrupted != nil && !stopped {
+	f.freshMention = frame.FreshMention
+	if interrupted != nil && !frame.Stopped {
 		return nil, errRestore
 	}
+	if !z.legacyV41 && frame.FilteredGroup {
+		// Bridge.handle_group takes this sample before consulting members.
+		z.dispatch.lastIn = z.now
+	}
 	out := []row{}
-	for i, r := range results {
+	for i, r := range frame.Items {
 		// After recovering a prefix the ordinal in results starts at zero
 		// again. Bind the request to its position in the original capture.
 		index := i
@@ -210,5 +223,5 @@ func (z *zoneSession) observeFrame(f *chatFrame, tick *bridgeTickInput, at time.
 		}
 		out = append(out, z.receive(r, fmt.Sprintf("screen-%s-%d", id, index)))
 	}
-	return row{"action": "observed", "alignment": aligned, "bubbles": len(events), "items": out}, nil
+	return row{"action": "observed", "alignment": frame.Alignment, "bubbles": len(events), "items": out}, nil
 }

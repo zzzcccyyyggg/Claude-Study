@@ -153,6 +153,21 @@ func (z *zoneSession) outputSpace(n int, size int64) bool {
 	return size <= room
 }
 
+func missingOutputText(name string) string {
+	return "答复里提到了「" + name + "」，但工作区 data/transfer/out/ 里没有这个文件（只发直接放在 out/ 里的文件），没有发。让智能体把它放进 data/transfer/out/，或者发 /取 看那里有什么"
+}
+
+// Only a private directory lookup with an explicit missing-file decision
+// produces this text. A similar answer or a generic output is insufficient.
+func (n *dispatchNote) missingOutput() bool {
+	d := n.file
+	return n.kind == "output" && n.peer != "" && n.to == n.peer && n.member == "" && n.agent == "" &&
+		n.attachment == nil && n.partial == nil && n.reply == nil && d != nil && d.Name != "" &&
+		d.Status == "drop" && d.Reason == "not-found" && d.Peer == n.peer &&
+		d.ID == "" && d.Media == "" && d.Size == 0 && len(d.Choices) == 0 &&
+		(wxbridge.VisibleOutputName(d.Name) || wxbridge.NestedMissingLabel(d.Name)) && n.text == missingOutputText(d.Name)
+}
+
 func (z *zoneSession) outputNote(request string, decision wxbridge.FileDecision, text string, f *labFile) {
 	if !z.outputSpace(1, 0) {
 		return
@@ -365,7 +380,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool, source string) 
 		case d.Reason == "not-found" && (wxbridge.VisibleOutputName(d.Name) || !z.legacyV26 && wxbridge.NestedMissingLabel(d.Name)):
 			text := "在可领取的文件中没找到「" + d.Name + "」。"
 			if !z.legacyOutput {
-				text = "答复里提到了「" + d.Name + "」，但工作区 data/transfer/out/ 里没有这个文件（只发直接放在 out/ 里的文件），没有发。让智能体把它放进 data/transfer/out/，或者发 /取 看那里有什么"
+				text = missingOutputText(d.Name)
 			}
 			z.outputNote(t.id, d, text, nil)
 		case d.Status == "held":

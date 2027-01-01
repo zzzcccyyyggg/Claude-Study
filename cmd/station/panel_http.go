@@ -74,8 +74,7 @@ func servePanelTools(demo bool, ocr *localOCR, tools stationToolset) error {
 	// A synthetic release catalog gives the browser the same update path
 	// without ever checking the machine or contacting a package source.
 	if demo {
-		sample := []byte(`{"disk":{"freeMB":3600,"totalMB":20480},"aptBytes":536870912,"journalBytes":419430400}`)
-		if _, e := z.cleanup.Apply("scan", sample, z.manager.List()); e != nil {
+		if _, e := z.cleanup.Apply("scan", []byte(panelStorageSample), z.manager.List()); e != nil {
 			z.close()
 			return e
 		}
@@ -278,6 +277,14 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if result["ok"] == true {
 			if r.Method == http.MethodGet {
 				result["data"] = p.projectWorkspaceRead(apiPath, result["data"])
+			}
+			if r.Method == http.MethodGet && apiPath == "/api/host/clean" {
+				scan, ok := result["data"].(workspace.HostCleanScan)
+				if !ok {
+					reject(500, "STEP_FAILED")
+					return
+				}
+				result["data"] = panelStorageRead(scan)
 			}
 			p.projectCompute(r.Method, apiPath, result)
 			p.projectHeartbeats(r.Method, apiPath, result["data"])

@@ -164,7 +164,11 @@ func (f *FolderService) perform(ctx context.Context, id string, q station.TaskRe
 		result.Checksum = &station.ArchiveDigest{SHA256: sha, Bytes: st.Size()}
 		return result, nil
 	case "ZIP打包":
-		return f.stageResult(ctx, "成果/packed-"+id+".zip", archiveLimit, func(w io.Writer) error { return f.pack(ctx, w, a) })
+		names, err := f.archiveNames(a)
+		if err != nil {
+			return result, err
+		}
+		return f.stageResult(ctx, "成果/packed-"+id+".zip", archiveLimit, func(w io.Writer) error { return f.pack(ctx, w, a, names) })
 	case "ZIP解包":
 		return f.unpack(ctx, id, a[0])
 	case "表格查询":

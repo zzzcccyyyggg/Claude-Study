@@ -32,7 +32,7 @@ python -I -B -X utf8 scripts/panel_evidence_test.py
 python -I -B -X utf8 scripts/panel_examples.py --deployment "$SavedManager" --json
 ```
 
-[静态检查](../scripts/panel_evidence.py)仅按固定文件名核对两个普通文件的长度和摘要，再读取 API 中直接登记的路由以及 4 段服务端和 7 段前端的字段位置。它不会加载或执行原 JavaScript。只有本地样本匹配并且入口逐项相同时，`saved_bundles_checked` 才是 `true`。不提供原包时该项为 `false`，仓库自测仍可运行。原始打包文件不在源码包内。
+[静态检查](../scripts/panel_evidence.py)仅按固定文件名核对两个普通文件的长度和摘要，再读取 API 中直接登记的路由以及 5 段服务端和 7 段前端的字段位置。它不会加载或执行原 JavaScript。只有本地样本匹配并且入口逐项相同时，`saved_bundles_checked` 才是 `true`。不提供原包时该项为 `false`，仓库自测仍可运行。原始打包文件不在源码包内。
 
 静态位置检查用于确认引用的字段仍在对应片段内。界面行为另由[状态详情](PANEL-WORKSPACE-DETAIL.md)、[区域设置](LOCALE.md#在面板里操作)、[微信名单](PANEL-CONTACTS.md)和[站端展示](PANEL-COMPUTE-STATUS.md)中的测试验证。
 
@@ -41,7 +41,7 @@ python -I -B -X utf8 scripts/panel_examples.py --deployment "$SavedManager" --js
 | 原版入口 | 当前离线边界 | 说明 |
 | --- | --- | --- |
 | `GET /api/host` | 本地合成容量 | `host-status` 计划与离线主机摘要，不读取生产主机 |
-| `GET,POST /api/host/clean` | 已有 `PlanPanel` | 只生成扫描或固定清理计划，真实执行仍在 H2/O1 边界 |
+| `GET,POST /api/host/clean` | [主机空间清单](PANEL-HOST-STORAGE.md) | GET 过滤并显示模拟清单。POST 仍只允许预定的合成候选，真实执行待 H2/O1 核验 |
 | `GET /api/orca-runtime`、`POST /api/orca-runtime/update` | 已有 `PlanPanel` | 仅有本地计划和合成回放 |
 | `GET /api/workspaces` | 本地 HTTP 列表 | 记录状态、身份配置摘要、心跳和算力站缓存 |
 | `POST /api/workspaces` | 本地 HTTP 表单 | 新建工作区或通讯区时可选时区、语言和分辨率，不创建真实账号 |

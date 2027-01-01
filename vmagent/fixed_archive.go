@@ -14,6 +14,10 @@ import (
 
 const maxEntries = 2048
 
+// A packed member must still fit below 成果/unpacked-<26-byte job ID>/.
+// Apply this allowance to the logical member, never to a staged input path.
+const zipRootBytes = len("成果/unpacked-") + 26 + len("/")
+
 type member struct {
 	name          string
 	dir, explicit bool
@@ -32,6 +36,9 @@ func (l layout) add(raw string, dir bool) error {
 		return errArchive
 	}
 	parts := strings.Split(name, "/")
+	if len(parts)+2 > 32 || len(name)+zipRootBytes > 1024 {
+		return errArchive
+	}
 	for i := range parts {
 		p := strings.Join(parts[:i+1], "/")
 		key := strings.ToUpper(p)
@@ -49,7 +56,23 @@ func (l layout) add(raw string, dir bool) error {
 	}
 	return nil
 }
+
+// ValidateZIPMembers checks the logical source names after any private
+// staging prefix has been removed. It neither reads files nor grants access.
+func ValidateZIPMembers(logical []string) error {
+	_, err := memberNames(logical)
+	return err
+}
+
 func memberNames(files []string) ([]string, error) {
+	if len(files) == 0 || len(files) > 64 {
+		return nil, errArchive
+	}
+	for _, name := range files {
+		if clean, err := station.CleanRel(name); err != nil || clean == "" || clean != name {
+			return nil, errArchive
+		}
+	}
 	prefix := path.Dir(files[0])
 	for _, name := range files[1:] {
 		for prefix != "." && !strings.HasPrefix(name, prefix+"/") {
@@ -66,7 +89,8 @@ func memberNames(files []string) ([]string, error) {
 	}
 	return out, nil
 }
-func (f *FolderService) pack(ctx context.Context, w io.Writer, files []string) error {
+
+func (f *FolderService) archiveNames(files []string) ([]string, error) {
 	display := files
 	if f.ArchivePath != nil {
 		display = make([]string, len(files))
@@ -74,14 +98,14 @@ func (f *FolderService) pack(ctx context.Context, w io.Writer, files []string) e
 			display[i] = f.ArchivePath(name)
 		}
 	}
-	names, e := memberNames(display)
-	if e != nil {
-		return e
-	}
+	return memberNames(display)
+}
+
+func (f *FolderService) pack(ctx context.Context, w io.Writer, files, names []string) error {
 	z := zip.NewWriter(w)
 	remaining := int64(archiveLimit)
 	for i, src := range files {
-		if e = ctx.Err(); e != nil {
+		if e := ctx.Err(); e != nil {
 			return e
 		}
 		fd, st, e := f.input(src, remaining)
@@ -89,7 +113,9 @@ func (f *FolderService) pack(ctx context.Context, w io.Writer, files []string) e
 			return e
 		}
 		remaining -= st.Size()
-		dst, e := z.CreateHeader(&zip.FileHeader{Name: names[i], Method: zip.Deflate, Modified: st.ModTime().UTC()})
+		// The original writes the DOS epoch directly. Setting Modified would
+		// also write extended timestamps into both ZIP headers.
+		dst, e := z.CreateHeader(&zip.FileHeader{Name: names[i], Method: zip.Deflate, ModifiedDate: 0x21})
 		if e == nil {
 			_, e = io.CopyN(&taskWriter{ctx: ctx, w: dst, max: st.Size()}, fd, st.Size())
 		}

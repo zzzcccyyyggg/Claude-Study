@@ -128,6 +128,11 @@ func (j *FixedJobs) submit(q station.TaskRequest) (*taskRow, error) {
 	if err := q.Validate(); err != nil {
 		return nil, fileFailure("badrequest", err.Error())
 	}
+	// Only direct requests already carry logical names. A private staging
+	// mapper runs in the worker before any result file is opened.
+	if q.Task == "ZIP打包" && j.folder.ArchivePath == nil && ValidateZIPMembers(q.Args) != nil {
+		return nil, fileFailure("badrequest", "固定任务参数不对")
+	}
 	rows, e := j.enqueue([]station.TaskRequest{q}, nil)
 	if e != nil {
 		return nil, e
