@@ -118,7 +118,7 @@ func TestInflightRecovery(t *testing.T) {
 	if n := b.InflightError(m); n.To != "同事" || n.Problem != "handle-error" || !n.Reset || n.Kind != "" || strings.Contains(n.Text, "可见") {
 		t.Fatal(n)
 	}
-	for _, raw := range []string{`{}`, `null`, `[]`, `{"t":null}`, `{"t":true}`, `{"t":1.5}`, `{"t":"2"}`, `{"t" :`} {
+	for _, raw := range []string{`{}`, `null`, `[]`, `{"t":null}`, `{"t":true}`, `{"t":1.5}`, `{"t":"2"}`, `{"t" :`, `{"t":0,"extra":1}`, `{"t":0,"t":1}`} {
 		if n := b.RecoverInflightJSON(now, "同事", "", false, []byte(raw)); n != (InflightNotice{}) {
 			t.Fatal(raw, n)
 		}

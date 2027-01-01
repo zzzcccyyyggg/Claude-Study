@@ -1,7 +1,10 @@
 package wxbridge
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -154,15 +157,63 @@ func (b *Bridge) RecoverInflight(now time.Time, m InflightMark) InflightNotice {
 // RecoverInflightJSON reads the earlier per-conversation {t,text} format.
 // Supply the authorized identity separately from the marker.
 func (b *Bridge) RecoverInflightJSON(now time.Time, peer, sender string, group bool, raw []byte) InflightNotice {
-	var fields map[string]json.RawMessage
-	var t *int64
-	if len(raw) > 4096 || !utf8.Valid(raw) || json.Unmarshal(raw, &fields) != nil ||
-		json.Unmarshal(fields["t"], &t) != nil || t == nil {
+	t, text, ok := decodeInflightJSON(raw)
+	if !ok {
 		return InflightNotice{}
 	}
-	m := InflightMark{Peer: peer, Sender: sender, Group: group, T: *t}
-	_ = json.Unmarshal(fields["text"], &m.Text)
+	m := InflightMark{Peer: peer, Sender: sender, Group: group, T: t, Text: text}
 	return b.RecoverInflight(now, m)
+}
+
+// decodeInflightJSON keeps recovery on the old two-field format while
+// rejecting duplicate or unknown keys. A generic map would silently accept a
+// later duplicate and make an unrelated field look like a valid marker.
+func decodeInflightJSON(raw []byte) (int64, string, bool) {
+	if len(raw) > 4096 || !utf8.Valid(raw) {
+		return 0, "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return 0, "", false
+	}
+	seen := map[string]bool{}
+	var t *int64
+	var text string
+	for dec.More() {
+		key, err := dec.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || seen[name] || name != "t" && name != "text" {
+			return 0, "", false
+		}
+		seen[name] = true
+		switch name {
+		case "t":
+			if err := dec.Decode(&t); err != nil {
+				return 0, "", false
+			}
+		case "text":
+			var rawText json.RawMessage
+			if err := dec.Decode(&rawText); err != nil {
+				return 0, "", false
+			}
+			// The original recovery reader ignored a malformed optional text
+			// preview. Preserve that compatibility while still rejecting keys
+			// outside the two-field record and duplicate keys.
+			var candidate string
+			if json.Unmarshal(rawText, &candidate) == nil {
+				text = candidate
+			}
+		}
+	}
+	if tok, err = dec.Token(); err != nil || tok != json.Delim('}') {
+		return 0, "", false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) || t == nil {
+		return 0, "", false
+	}
+	return *t, text, true
 }
 
 // InflightError is for a handled exception. Keep exception details and
