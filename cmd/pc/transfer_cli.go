@@ -130,10 +130,6 @@ func transferFrame(conn net.Conn, kind string, body any) error {
 	return proto.WriteMsg(conn, m)
 }
 
-func readTransferReply(conn net.Conn, want string, out any) error {
-	return receiveTransfer(conn, want, out, nil)
-}
-
 func openTransfer(token string, lane int) (net.Conn, error) {
 	return openTransferAt(socketPath(), token, lane)
 }
@@ -299,7 +295,7 @@ func uploadShared(c *client, f *os.File, remote string, size int64, sum string, 
 		if err := transferFrame(conn, "commit", struct{}{}); err != nil {
 			return err
 		}
-		return receiveTransfer(conn, "ok", &struct{}{}, progress.checking)
+		return receiveTransfer(conn, "ok", &struct{}{}, progress.total, progress.checking)
 	})
 	return reply, progress.summary(time.Now()), err
 }

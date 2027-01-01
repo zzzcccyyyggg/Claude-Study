@@ -1,12 +1,12 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.65-offline**　[本轮变化](docs/RELEASE-0.1.65.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.65.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.66-offline**　[本轮变化](docs/RELEASE-0.1.66.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.66.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
 **当前适合本机演示和离线对照。** 真实微信、外部助手、跨机登记和整机安装还不能连续交付。完整范围和证据见[项目总览](docs/PROJECT-STATUS.md)，下一步先做 [P0 实机联调](TODO.md#p0-实机联调)。
 
-本轮补上[算力站工具链查询和断点续读](docs/PC-TOOLCHAIN.md)、[隔离区状态查询](docs/WORKSPACE-RECORD-STATUS.md)和[微信答复发送失败后的原文归档](docs/ASSISTANT-REVIEW.md#待发正文连续失败)。想看一条消息怎样走完三区，可以先跑[三段答复和 ZIP 领取](docs/ASSISTANT-RESUME-REPLY.md)。第 81、82 组分别演示中断复核和失败处理。
+本轮将归档的 `pc` 与复原客户端交替用于[同一项目的同步和冲突备份](docs/PC-SYNC.md#两套客户端交替同步)，补上[工作区组件和授权记录](docs/ISOLATION-PARITY.md#停机组件和固定任务授权)，并核对了[微信未送达存档重名时的处理](docs/WECHAT-ARCHIVE-COLLISION.md)。想看一条消息怎样走完三区，可以先跑[三段答复和 ZIP 领取](docs/ASSISTANT-RESUME-REPLY.md)。第 81、82 组分别演示中断复核和失败处理。
 
 ## 哪些来自原版
 
@@ -59,6 +59,7 @@ flowchart LR
 | 核对文件、关机与桌面命令 | `python -I -B -X utf8 scripts/pc_vm_compare.py` | [95 组原版 VM 命令](docs/PC-VM-FILE.md)与合成回复对照 |
 | 核对多站连接与端口登记 | `python -I -B -X utf8 scripts/pc_routing_compare.py` | [115 组路由和回执](docs/PC-ROUTING.md)，其中两处纠正报错站号 |
 | 查看隔离区的离线站点状态 | `python -I -B -X utf8 scripts/workspace_compute_status_compare.py --roundtrip --json` | [原版六组输入及目录往返](docs/ISOLATION-PARITY.md) |
+| 核对隔离区选择和固定任务授权 | `python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json` | [15 组原版输入和 5 轮导入导出](docs/ISOLATION-PARITY.md#停机组件和固定任务授权) |
 | 复核旧答复 | `python -I -B -X utf8 scripts/assistant_review.py` | [八对中断记录](docs/ASSISTANT-REVIEW.md)，核对重启与逐段确认 |
 | 检查中断与重启 | `python -I -B -X utf8 scripts/pc_transfer_scale.py --via-vm` | 合成文件通过共享目录和 VM 文件协议，测试 4 次中断与最终摘要 |
 | 检查源码和跨平台构建 | `python scripts/check.py` | 单元测试、静态检查、Windows x64 与 Linux amd64 / arm64 构建 |

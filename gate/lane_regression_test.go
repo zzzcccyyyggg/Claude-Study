@@ -49,7 +49,10 @@ func TestPendingRegrantBlocksSyncLane(t *testing.T) {
 	c.delivery = &policyDelivery{}
 	c.delivery.published(proto.Policy{Allowed: []string{"task"}})
 	r := c.replay
+	r.peer.mu.Lock()
 	r.peer.sess.Caps = append(r.peer.sess.Caps, "vm-project-sync")
+	r.peer.status.VMState = "running"
+	r.peer.mu.Unlock()
 	if !r.status().VMSyncSupported {
 		t.Fatal("missing sync capability")
 	}

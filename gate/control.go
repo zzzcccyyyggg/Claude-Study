@@ -305,6 +305,7 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	slots := make(chan struct{}, pcInFlight)
+	var puts pcPutWait
 	var writes sync.Mutex
 	respond := func(m, resp proto.Msg, err error, waited bool) bool {
 		writes.Lock()
@@ -315,11 +316,14 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		if err == nil {
 			c.emitTraffic(summarize(m, resp))
 		}
-		// A synchronous copy, plan or commit can outlive the five-minute
-		// idle deadline. Give its reply a fresh, bounded write window
-		// under the writer lock. The next read restores the idle budget.
-		if err == nil && waited {
-			err = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		// Reads can continue during a long duplicate check. Only the
+		// serialized writer sets the deadline for this specific reply.
+		if err == nil {
+			budget := pcControlIdle
+			if waited {
+				budget = 5 * time.Second
+			}
+			err = conn.SetWriteDeadline(time.Now().Add(budget))
 		}
 		if err != nil || proto.WriteMsg(conn, resp) != nil {
 			cancel()
@@ -332,8 +336,12 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 		resp, err := c.replay.dispatch(ctx, m)
 		respond(m, resp, err, waited)
 	}
+	// The first frame can hand this connection over to a stream or lane.
+	if conn.SetDeadline(time.Now().Add(pcControlIdle)) != nil {
+		return
+	}
 	for first := true; ; first = false {
-		if conn.SetDeadline(time.Now().Add(5*time.Minute)) != nil {
+		if !first && puts.arm(conn) != nil {
 			return
 		}
 		m, err := proto.ReadMsg(conn)
@@ -371,8 +379,18 @@ func (c *control) servePc(ctx context.Context, conn net.Conn) {
 				run(m, true)
 				continue
 			}
+			large := largePCPut(m)
+			if large {
+				puts.start()
+			}
 			workers.Add(1)
-			go func() { defer workers.Done(); run(m, false) }()
+			go func() {
+				defer workers.Done()
+				run(m, large)
+				if large && puts.finish(conn) != nil {
+					cancel()
+				}
+			}()
 		default:
 			resp, err := proto.NewMsg("error", m.ID, proto.ErrorBody{Code: "busy", Msg: "同时在途的请求太多"})
 			if !respond(m, resp, err, false) {

@@ -39,8 +39,8 @@ func toolchainField(raw json.RawMessage, dest any) bool {
 
 func decodeToolchainFrame(raw json.RawMessage, offset int64) (toolchainFrame, error) {
 	var f toolchainFrame
-	if !toolchainObject(raw) {
-		return f, errToolchainReply
+	if !nativeObject(raw) {
+		return f, errNativeReply
 	}
 	var payload string
 	fields, ok := exactPCFields(raw, "offset", "next", "done", "data", "exit")

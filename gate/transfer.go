@@ -287,8 +287,7 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 		if err != nil {
 			return
 		}
-		st := c.ready(r.status())
-		if req.ID != 0 || !st.VMSyncSupported || !slices.Contains(st.Effective, "native") {
+		if req.ID != 0 || !c.projectLaneReady() {
 			reject(req, "同步不可用")
 			return
 		}
@@ -304,8 +303,7 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 				reject(req, err.Error())
 				return
 			}
-			st = c.ready(r.status())
-			if !st.VMSyncSupported || !slices.Contains(st.Effective, "native") {
+			if !c.projectLaneReady() {
 				reject(req, "同步不可用")
 				return
 			}
@@ -317,39 +315,7 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 				return
 			}
 		case "commit":
-			var body proto.ErrorBody
-			err = q.batch.Deliver(func(off int64, data []byte, final bool) error {
-				st := c.ready(r.status())
-				if !st.VMSyncSupported || !slices.Contains(st.Effective, "native") {
-					return errors.New("同步不可用")
-				}
-				blob := vmproto.ProjectSyncRequest{Op: "blob", Project: q.Project, ID: q.ID, Hash: q.Hash, Offset: off, Data: data, Final: final}
-				resp, err := r.syncOp(ctx, req.ID, blob)
-				if err != nil {
-					return err
-				}
-				c.emitTraffic(Traffic{Request: "sync.project", Response: resp.T, Op: "xfer.blob", Offset: &off, Bytes: len(data), Final: final})
-				if resp.T != "reply" {
-					if resp.T == "error" {
-						_ = resp.Decode(&body)
-					}
-					return errors.New("分块未提交")
-				}
-				return nil
-			})
-			if err != nil {
-				if body.Code != "" {
-					_ = send(req, "error", body)
-				} else {
-					reject(req, "项目文件不完整、校验失败或无法提交")
-				}
-				return
-			}
-			stat := proto.XferStat{Kind: "sync.put", Bytes: q.Size, Ms: max(1, time.Since(q.created).Milliseconds()), At: time.Now().UTC().Format(time.RFC3339)}
-			r.peer.mu.Lock()
-			r.peer.lastXfer = &stat
-			r.peer.mu.Unlock()
-			_ = send(req, "ok", struct{}{})
+			c.commitProjectStream(ctx, conn, req, q, send, time.Now)
 			return
 		default:
 			reject(req, "传输操作无效")

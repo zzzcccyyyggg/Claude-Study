@@ -75,8 +75,8 @@ func vmAdmissionStatus(raw []byte) (proto.PcStatus, error) {
 		"station": &st.Station, "server": &st.Server, "set": &st.Set, "vm_state": &st.VMState,
 		"vm_files_supported": &st.VMFilesSupported, "vm_desktop_open_supported": &st.VMDesktopOpenSupported,
 		"vm_port_supported": &st.VMPortSupported, "vm_web_sharing": &st.VMWebSharing,
-		"vm_toolchain_supported": &st.VMToolchainSupported,
-		"stream_supported":       &st.StreamSupported, "stream_connected": &st.StreamConnected,
+		"vm_toolchain_supported": &st.VMToolchainSupported, "vm_sync_supported": &st.VMSyncSupported,
+		"stream_supported": &st.StreamSupported, "stream_connected": &st.StreamConnected,
 	}
 	for key := range fields {
 		if canonical := strings.ToLower(key); canonical != key && targets[canonical] != nil {

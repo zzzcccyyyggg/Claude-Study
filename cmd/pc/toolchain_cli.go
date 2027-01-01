@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"time"
 
 	"wscompute/proto"
 	"wscompute/vmproto"
@@ -72,98 +70,14 @@ func toolRequest(args []string) (vmproto.ToolchainRequest, error) {
 	return q, nil
 }
 
-var errToolchainReply = errors.New("本地算力站回复不对，稍后再试")
-
-func toolchainObject(raw json.RawMessage) bool {
-	b := bytes.TrimSpace(raw)
-	return len(b) != 0 && b[0] == '{'
-}
-
-func (r stationRoute) toolchainStatus(c *client) (proto.PcStatus, error) {
-	var raw json.RawMessage
-	if err := c.commandCall("status", struct{}{}, &raw, "pc ls"); err != nil {
-		return proto.PcStatus{}, err
-	}
-	if !toolchainObject(raw) {
-		return proto.PcStatus{}, errToolchainReply
-	}
-	st, err := vmAdmissionStatus(raw)
-	if err != nil {
-		return st, err
-	}
-	switch {
-	case !st.Online:
-		return st, r.portOffline()
-	case st.Paused:
-		return st, errors.New("本地算力站已暂停")
-	case !contains(st.Effective, "native"):
-		return st, errors.New("③ 原生运行：" + statusTier(st, "native"))
-	case !st.VMToolchainSupported:
-		return st, errors.New("网关或电脑上的算力站版本过旧，请升级")
-	}
-	return st, nil
-}
-
-// Listing and removing an existing installation only need an acknowledged
-// boot. A request that needs the stream must see it ready on the same station.
-func (r stationRoute) readyForToolchain(c *client, needsStream bool, clock portClock) error {
-	st, err := r.toolchainStatus(c)
-	if err != nil {
-		return err
-	}
-	if needsStream && !st.StreamSupported {
-		return errors.New("当前网关或算力站版本不支持虚拟机流连接")
-	}
-	if portBooting(st.VMState) {
-		var ack json.RawMessage
-		if err := nativeRequest(context.Background(), c, "vm.ensure", struct{}{}, &ack, 255*time.Second, clock.sleep); err != nil {
-			return commandError(err, "pc ls")
-		}
-		if !toolchainObject(ack) {
-			return errToolchainReply
-		}
-		if !needsStream {
-			return nil
-		}
-		deadline := clock.now().Add(12 * time.Second)
-		for {
-			st, err = r.toolchainStatus(c)
-			if err != nil {
-				return err
-			}
-			if !st.StreamSupported || !portBooting(st.VMState) || !clock.now().Before(deadline) {
-				break
-			}
-			clock.sleep(500 * time.Millisecond)
-		}
-	}
-	if needsStream && st.StreamSupported && st.VMState == "running" && !st.StreamConnected {
-		st, err = r.toolchainStatus(c)
-		if err != nil {
-			return err
-		}
-	}
-	switch {
-	case st.VMState == "stopping":
-		return errors.New("Linux 虚拟机正在关机，等关机完成后再运行")
-	case st.VMState != "running":
-		return errors.New("Linux 虚拟机尚未就绪，请查看算力站设置里的虚拟机状态")
-	case needsStream && !st.StreamSupported:
-		return errors.New("当前网关或算力站版本不支持虚拟机流连接")
-	case needsStream && !st.StreamConnected:
-		return errPortNotReady
-	}
-	return nil
-}
-
 func toolchainReceipt(raw json.RawMessage) (proto.ActiveJob, string, error) {
 	var job struct {
 		proto.ActiveJob
 		Step    string `json:"step"`
 		Message string `json:"message"`
 	}
-	if !toolchainObject(raw) {
-		return proto.ActiveJob{}, "", errToolchainReply
+	if !nativeObject(raw) {
+		return proto.ActiveJob{}, "", errNativeReply
 	}
 	if _, ok := exactPCFields(raw, "id", "state", "task", "step", "message"); !ok || json.Unmarshal(raw, &job) != nil {
 		return proto.ActiveJob{}, "", errors.New("算力站返回的任务编号或状态不对")
@@ -201,7 +115,8 @@ func runPCToolchain(r stationRoute, args []string, jsonOut bool) error {
 		return errors.New("工具链请求的算力站不一致")
 	}
 	clock := currentPortClock
-	if err := r.readyForToolchain(c, q.Op == "add" || q.Op == "apt", clock); err != nil {
+	supported := func(st proto.PcStatus) bool { return st.VMToolchainSupported }
+	if err := r.readyForNative(c, supported, q.Op == "add" || q.Op == "apt", clock); err != nil {
 		return err
 	}
 	if r.published {

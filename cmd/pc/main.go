@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -56,6 +57,12 @@ func (e *remoteError) Error() string {
 func (c *client) close() { _ = c.conn.Close() }
 
 func (c *client) call(kind string, body any, out any) error {
+	control, _ := c.conn.(*transferControl)
+	if control != nil {
+		if err := control.beforeRequest(c); err != nil {
+			return err
+		}
+	}
 	c.next++
 	m, err := proto.NewMsg(kind, c.next, body)
 	if err != nil {
@@ -90,6 +97,9 @@ func (c *client) call(kind string, body any, out any) error {
 	if out != nil && r.Decode(out) != nil {
 		return errors.New("算力站回复格式无效")
 	}
+	if control != nil {
+		control.lastReply = control.now()
+	}
 	return nil
 }
 
@@ -98,10 +108,14 @@ func connect(path string) (*client, error) {
 }
 
 func connectWithin(path string, timeout time.Duration) (*client, error) {
+	return connectContext(context.Background(), path, timeout)
+}
+
+func connectContext(ctx context.Context, path string, timeout time.Duration) (*client, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("套接字路径必须是绝对路径")
 	}
-	c, err := net.DialTimeout("unix", path, timeout)
+	c, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("本地算力站不在线（%w）", err)
 	}
@@ -385,7 +399,8 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 			return errors.New("exec 任务编号无效")
 		}
 	}
-	c, err := dial(route.path(route.target))
+	path := route.path(route.target)
+	c, err := dial(path)
 	if err != nil {
 		var op *net.OpError
 		if args[0] == "status" && errors.As(err, &op) && op.Op == "dial" {
@@ -394,6 +409,10 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 		return err
 	}
 	defer c.close()
+	switch args[0] {
+	case "put", "get", "sync":
+		c.watchTransferControl(path)
+	}
 	switch args[0] {
 	case "status":
 		return route.runStatus(c, jsonOut)
@@ -414,7 +433,7 @@ func runWithServices(args []string, dial, probe stationDial, load func(string) *
 	case "get":
 		err = runGet(c, args[1:], jsonOut)
 	case "sync":
-		err = runSync(c, args[1:], jsonOut)
+		err = route.runSync(c, args[1:], jsonOut)
 	case "vm":
 		return vm.run(c, route, jsonOut)
 	default:

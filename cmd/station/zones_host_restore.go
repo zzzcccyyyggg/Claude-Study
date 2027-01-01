@@ -266,6 +266,12 @@ func readRoleSnapshot(ctx context.Context, tree wxbridge.BridgeTree, requireRole
 	}
 	epoch := m.At
 	if m.Version == 0 {
+		if !withRoles {
+			tree, e = initialTaskPolicies(tree)
+			if e != nil {
+				return nil, e
+			}
+		}
 		epoch = time.Now().UTC()
 	}
 	seed := &hostSeed{Files: tree, ImportID: freshImportID()}

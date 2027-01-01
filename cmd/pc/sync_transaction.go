@@ -34,7 +34,11 @@ func syncStorageFor(c *client) syncStorage {
 		if c == nil || !filepath.IsAbs(c.route) {
 			return syncStorage{}
 		}
-		if _, ok := c.conn.(*net.UnixConn); !ok {
+		conn := c.conn
+		if control, ok := conn.(*transferControl); ok {
+			conn = control.Conn
+		}
+		if _, ok := conn.(*net.UnixConn); !ok {
 			return syncStorage{}
 		}
 		home, err := os.UserHomeDir()
@@ -48,10 +52,17 @@ func syncStorageFor(c *client) syncStorage {
 		n = 1
 	}
 	s := syncStorage{root: root, slot: n}
-	if c != nil && c.route != "" && c.route != stationSocketPath(defaultGate, n) {
-		s.route = fmt.Sprintf("endpoint-%x", sha256.Sum256([]byte(c.route)))
+	if c != nil {
+		s.route = syncCacheRoute(c.route, n)
 	}
 	return s
+}
+
+func syncCacheRoute(path string, slot int) string {
+	if path == "" || path == stationSocketPath(defaultGate, slot) {
+		return ""
+	}
+	return fmt.Sprintf("endpoint-%x", sha256.Sum256([]byte(path)))
 }
 
 func (s syncStorage) txPath(project string) string {

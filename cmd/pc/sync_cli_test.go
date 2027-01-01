@@ -82,6 +82,9 @@ func TestRunSyncSmallFileTransaction(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer b.Close()
+		if !answerSyncStatus(b) {
+			return
+		}
 		for {
 			m, err := proto.ReadMsg(b)
 			if err != nil {
@@ -112,8 +115,9 @@ func TestRunSyncSmallFileTransaction(t *testing.T) {
 			}
 		}
 	}()
-	c := &client{conn: a}
-	if err := runSyncAt(c, []string{root}, true, syncStorage{root: t.TempDir(), slot: 1}); err != nil {
+	r := syncTestRoute(1)
+	c := &client{conn: a, route: r.path(r.target)}
+	if err := r.runSyncAt(c, []string{root}, true, syncStorage{root: t.TempDir(), slot: 1}); err != nil {
 		t.Fatal(err)
 	}
 	c.close()

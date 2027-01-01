@@ -107,7 +107,10 @@ func decodeChunkData(conn net.Conn, head proto.ChunkHdr, expected int) ([]byte, 
 
 // A frame can be preceded by progress messages while the station hashes a
 // large file. Refresh only the inactivity timeout, not the logical operation.
-func receiveTransfer(conn net.Conn, want string, out any, progress func(int64)) error {
+// Repeated counters are valid when the gate has verified the full file
+// and is still waiting for the VM to acknowledge the remaining blobs.
+func receiveTransfer(conn net.Conn, want string, out any, total int64, progress func(int64)) error {
+	var previous int64
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(transferIdle)); err != nil {
 			return err
@@ -123,11 +126,12 @@ func receiveTransfer(conn net.Conn, want string, out any, progress func(int64)) 
 			var v struct {
 				Done *int64 `json:"done"`
 			}
-			if m.Decode(&v) != nil || v.Done == nil || *v.Done < 0 {
+			if _, ok := exactPCFields(m.Body, "done"); !ok || m.Decode(&v) != nil || v.Done == nil || *v.Done < previous || *v.Done > total {
 				return errors.New("传输进度无效")
 			}
+			previous = *v.Done
 			if progress != nil {
-				progress(*v.Done)
+				progress(previous)
 			}
 			continue
 		}
@@ -184,7 +188,7 @@ func (p blockPlan) uploadChecked(conn net.Conn, f *os.File, i int, want *[sha256
 	var ack struct {
 		I *int `json:"i"`
 	}
-	if err := readTransferReply(conn, "ok", &ack); err != nil {
+	if err := receiveTransfer(conn, "ok", &ack, p.size, nil); err != nil {
 		return 0, err
 	}
 	if ack.I == nil || *ack.I != i {
@@ -210,7 +214,7 @@ func (p blockPlan) download(conn net.Conn, i int) ([]byte, int, error) {
 		Z      string `json:"z"`
 		N      *int   `json:"n"`
 	}
-	if err := readTransferReply(conn, "chunk", &h); err != nil {
+	if err := receiveTransfer(conn, "chunk", &h, p.size, nil); err != nil {
 		return nil, 0, err
 	}
 	if h.I == nil || *h.I != i || h.Z != "" && (!p.compress || h.Z != "zlib") || (h.N != nil) != (h.Z != "") {
@@ -364,6 +368,9 @@ func (c *client) fileStreams(token string, count int, missing []int, work func(n
 					return fmt.Errorf("本地算力站不在线，最终回执未确认（%w）", err)
 				}
 				return err
+			}
+			if control, ok := c.conn.(*transferControl); ok {
+				control.completed = true
 			}
 			return nil
 		}

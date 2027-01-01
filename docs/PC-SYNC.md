@@ -10,6 +10,7 @@
 | --- | --- |
 | 943–951 | 仅当错误码为 `busy`、消息逐字为“每秒请求过多，请稍后再试”时重试。这一拒收发生在转发前，见 [gate/replay.go](../gate/replay.go)。首发计入最多 3 次，每次重试前等待 1 秒。普通繁忙、矛盾回执、断线和编号不符均不触发重发 |
 | 905–940、1293–1294、1369–1375、1426–1449 | Linux [摘要缓存](../cmd/pc/sync_cache.go) 核对整个项目根、相对路径、七项元数据和摘要格式。忽略读取失败，用同目录临时文件替换旧缓存，写入失败不影响同步 |
+| 954–1002、1483–1498 | 先扫描源目录，再[核对同一站点](../cmd/pc/native_admission.go)在线、未暂停、拥有 `native` 且支持 `vm_sync_supported`。虚拟机为关闭、启动中或配置中时，先请求 `vm.ensure` 并检查对象回执。同步不要求额外的 `pc-agent` 流。试运行也做此检查。失败时不会清理旧事务 |
 | 1483–1498、1519–1540、1569–1595 | [事务记录](../cmd/pc/sync_transaction.go) 对同站同项目加非阻塞排他锁，恢复上次未确认的会话。新编号先写入、截断并同步到磁盘，随后才发起 `begin` |
 | 1259–1366、1605–1628 | 拒绝家目录及其上级、登录信息目录和无效项目名。逐级检查目录与文件，拒绝特殊文件。对以 PEM 头开头的内容跨块检测私钥标记。读取上限为 256 KiB 的 UTF-8 `.pcignore`，支持目录规则、根路径、`*`、`**`、`?`、`!` 以及转义的起始 `#` 和 `!` |
 | 1369–1449 | 排除归档列出的构建和缓存目录。默认跳过各级 `.git`。最多 20 万项、单文件 2 GiB、总量 10 GiB。每个路径独立入清单，同一摘要只传一次。Linux 和 Windows 均检查硬链接总数，有别名在项目或选中范围外时停止 |
@@ -33,19 +34,38 @@
 
 Linux 在 `pc/sync/项目名.json` 中保存 `root` 以及以相对路径为键的 `files`。每个值由元数据数组和小写 SHA-256 组成。数组依次为设备号、索引节点、纳秒变更时间、纳秒修改时间、长度、原始模式和硬链接数。相同源目录可跨站复用扫描结果，同名项目换目录时重新计算。疑似 PEM 的文件仍执行完整检查。发送前和最终提交前的内容检查不依赖缓存命中结果。
 
+## 两套客户端交替同步
+
+[断网客机脚本](../scripts/pc_sync_qemu_smoke.py)核对归档摘要，只提取 `pc sync` 所需的函数、类与常量。两轮分别以 Go 和归档 Python 为主，每轮的第 3 步换另一套客户端。两套客户端都连接同一组复原的 `compute-gate`、`station` 和 `vm-agent`。两轮使用各自的空目录和全新进程。客机只启用回环接口，进程使用 UID 1000。仅规范化随时间和事务编号变化的备份目录名，并另外核对备份文件的实际字节。
+
+| 步骤 | 核对结果 |
+| --- | --- |
+| 试运行 | 29 项清单分两页，需要 5 份不同内容，目标目录不变 |
+| 首次同步 | 大文件有两个不同名字。只登记一次，2 个上传块转成连续 43 个 VM 数据帧，最后一帧标记结束。`.pcignore` 的保留例外生效 |
+| 切换客户端 | 文件完全一致，无内容上传 |
+| 修改后试运行 | 本地改写一个文件、删除一个文件，客机有独立编辑。计划显示删除 1 项、备份 1 项，目标仍不变 |
+| 正式提交 | 仅传一份新内容，客机旧稿在备份目录中逐字节保留 |
+| 带 Git 同步 | 加入 `.git/HEAD`，最终 30 项，名称与文件摘要一致 |
+
+每轮核对 6 次 `status` 均先于 `begin`、12 个清单页、6 次计划、2 次撤销和 4 次提交。大文件为 8,388,685 字节，SHA-256 为 `4987f3e181c62c2064d3952177007e553346da49ae67b0f18a958ec6dda815ba`。这是客户端行为对照，未运行原供应方网关。
+
+[提交阶段](../gate/project_progress.go)先对全部暂存块做整文件校验，再交给虚拟机。每约 5 秒，实际读到数据或收到非末帧确认时才能发进度。转交阶段可以重复已读总长，不累加为新读取量。断线、校验失败、权限撤回或虚拟机离开运行状态会阻止后续分块。最后一帧确认之前不会替换成功传输记录。[长传输和下一条请求](PC-TRANSFER.md#长传输和下一条请求)说明控制连接的处理。
+
 ## 复跑
 
 在仓库根目录使用本地 Go 工具链运行。单元测试仅使用临时目录和内存管道。Linux 的原路由测试仅在一次性客机内启用，并使用客机临时 Unix 套接字。
 
 ```powershell
-go test -count=1 ./cmd/pc -run '^Test(Sync|BuildLocalSyncProject|RunSync|UploadSyncLarge)'
+go test -count=1 ./cmd/pc -run '^Test(PCSyncAdmission|Sync|BuildLocalSyncProject|RunSync|UploadSyncLarge|TransferProgressBounds|TransferControl)'
+go test -count=1 ./gate ./station -run '^Test(ProjectCommitProgress|ProjectUploadVerifiedBytes|PCLargePut|PCShortPut)'
+python -I -B -X utf8 scripts/pc_sync_qemu_smoke.py --runtime "<本地 Linux 运行时目录>"
 go vet ./cmd/pc
 python -I -B -X utf8 scripts/pc_guest_tests.py --runtime "<本地 Linux 运行时目录>"
 ```
 
 [客机脚本](../scripts/pc_guest_tests.py) 额外覆盖其他 `pc` 功能。同步专项使用同一套无网卡 Linux amd64 运行时，UID 1000，仅有 `lo`，并设置 `PC_SYNC_RAM_TEST=1`。未登录真实站点，未使用 SSH 或上传真实项目。
 
-本轮 Windows 专项通过 21 个顶层测试，连同子测试共 52 项。另有 1 项符号链接测试因当前账号缺少创建权限而跳过。Linux 无网卡客机以 UID 1000 通过全部 27 个顶层测试，连同子测试共 63 项，包含该符号链接测试。客机和 QEMU 的退出码均为 0。Windows 和 Linux amd64 的 `go vet ./cmd/pc` 均通过。
+早期同步专项在 Windows 上通过 21 个顶层测试，连同子测试共 52 项。另有 1 项符号链接测试因当前账号缺少创建权限而跳过。Linux 无网卡客机以 UID 1000 通过全部 27 个顶层测试，连同子测试共 63 项，包含该符号链接测试。客机和 QEMU 的退出码均为 0。Windows 和 Linux amd64 的 `go vet ./cmd/pc` 均通过。
 
 - [源文件测试](../cmd/pc/sync_source_test.go) 和 [Linux 测试](../cmd/pc/sync_source_linux_test.go) 覆盖同尺寸改写、改名替换、恢复时间和权限、内外硬链接、符号链接、FIFO、套接字文件以及环境中的路由被更换。
 - [上传和事务测试](../cmd/pc/sync_upload_test.go) 使用合成登记和确认帧，检查缺块、压缩、错误确认和变更发生时机。磁盘测试实际调用 `station.ProjectUpload` 和 `vmagent.DiskProjects`，确认重复内容只传一份，第二轮不再上传。另以 27 份不同内容跨页验证试运行保留客机中的修改，正式提交将被删文件的旧内容保存在备份目录。

@@ -297,16 +297,17 @@ func TestSyncRecoveryPreservesUnresolvedID(t *testing.T) {
 		pcReply("error", `{"code":"denied","code":"sync_expired"}`),
 		{T: "disconnect"},
 	} {
-		f := pcFixture{t: t, replies: []proto.Msg{refusal}}
-		c, e := f.dial("synthetic")
+		r := syncTestRoute(s.slot)
+		f := pcFixture{t: t, replies: []proto.Msg{syncReadyReply("running"), refusal}}
+		c, e := f.dial(r.path(r.target))
 		if e != nil {
 			t.Fatal(e)
 		}
-		e = runSyncAt(c, []string{root}, true, s)
+		e = r.runSyncAt(c, []string{root}, true, s)
 		c.close()
 		calls := f.verify()
 		b, readErr := os.ReadFile(s.txPath("demo"))
-		if readErr != nil || e == nil || len(calls) != 1 || string(b) != previous {
+		if readErr != nil || e == nil || len(calls) != 2 || calls[0]["t"] != "status" || calls[1]["t"] != "sync.project" || string(b) != previous {
 			t.Fatalf("unresolved cleanup changed state: %v %v %q", calls, e, b)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/vmproto"
 )
@@ -251,15 +252,23 @@ func nativeRequest(ctx context.Context, c *client, kind string, body, out any, t
 	}
 }
 
-func runSync(c *client, args []string, jsonOut bool) error {
+func (r stationRoute) runSync(c *client, args []string, jsonOut bool) error {
 	store := syncStorageFor(c)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	store.ctx = ctx
-	return runSyncAt(c, args, jsonOut, store)
+	return r.runSyncAt(c, args, jsonOut, store)
 }
 
-func runSyncAt(c *client, args []string, jsonOut bool, store syncStorage) (resultErr error) {
+func (r stationRoute) syncSelection(c *client, store syncStorage) error {
+	if store.slot != r.target || store.route != syncCacheRoute(c.route, r.target) {
+		return errors.New("同步请求的算力站不一致")
+	}
+	return r.nativeSelection(c)
+}
+
+func (r stationRoute) runSyncAt(c *client, args []string, jsonOut bool, store syncStorage) (resultErr error) {
+	var tx *syncTransaction
 	if store.ctx != nil {
 		stop := context.AfterFunc(store.ctx, c.close)
 		defer stop()
@@ -268,7 +277,7 @@ func runSyncAt(c *client, args []string, jsonOut bool, store syncStorage) (resul
 		if resultErr != nil && store.interrupted() {
 			fmt.Fprintln(os.Stderr, "同步中断，可重跑同一条 pc sync 命令")
 			resultErr = reportedExit(130)
-		} else if syncOffline(resultErr) {
+		} else if tx != nil && syncOffline(resultErr) {
 			resultErr = &remoteError{Code: "offline", Msg: "本地算力站断开了，重跑同一条 pc sync 命令可接着传"}
 		}
 	}()
@@ -301,7 +310,22 @@ func runSyncAt(c *client, args []string, jsonOut bool, store syncStorage) (resul
 	if err != nil {
 		return err
 	}
-	tx, err := store.acquire(src.project)
+	// The native check is after a successful scan, even for a dry run.
+	// Leave the previous transaction untouched until this same gate is ready.
+	if err = r.syncSelection(c, store); err != nil {
+		return err
+	}
+	supported := func(st proto.PcStatus) bool { return st.VMSyncSupported }
+	if err = r.readyForNative(c, supported, false, currentPortClock); err != nil {
+		return err
+	}
+	if err = r.syncSelection(c, store); err != nil {
+		return err
+	}
+	if store.interrupted() {
+		return context.Canceled
+	}
+	tx, err = store.acquire(src.project)
 	if err != nil {
 		return err
 	}

@@ -60,4 +60,4 @@ python -I -B -X utf8 scripts/wechat_failure_compare.py
 go test -count=1 ./cmd/station -run "^TestNativeFailure"
 ```
 
-[失败对照脚本](../scripts/wechat_failure_compare.py)只从归档中提取 `_send_failed`、`_tell` 和重试次数。16 组原版内存用例中，8 组与离线站端配对，覆盖私聊、群聊各四种记录。对照结果包括重试、归档原文、收件人及提示内容。提示中的存档位置按离线相对路径和本地序号核对。另 8 组只在原版内存存储中设置写入错误。实测站端 104 次交互、24 个会话。[Go 测试](../cmd/station/zones_native_failure_test.go)另行核对不确定送达、撤权、分段、主机备份和 v36 的五条旧回执摘要。
+[失败对照脚本](../scripts/wechat_failure_compare.py)只从归档中提取 `_send_failed`、`_tell` 和重试次数。16 组原版内存用例中，8 组与离线站端配对，覆盖私聊、群聊各四种记录。对照结果包括重试、归档原文、收件人及提示内容。提示中的存档位置按离线相对路径和本地序号核对。正常写入的 8 组共 104 次交互、24 个会话。另 8 组原版写入异常现已与[站端同名冲突](WECHAT-ARCHIVE-COLLISION.md)逐组核对，保留历史的会话另测 4 组回滚和 4 组豁免。[Go 测试](../cmd/station/zones_native_failure_test.go)另行核对不确定送达、撤权、分段、主机备份和 v36 的五条旧回执摘要。

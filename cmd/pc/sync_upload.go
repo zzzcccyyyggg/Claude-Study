@@ -92,7 +92,7 @@ func (b syncBlob) sendLarge(c *client, reserve func() (syncPutReply, error)) err
 		if err := transferFrame(lane, "commit", struct{}{}); err != nil {
 			return err
 		}
-		return receiveTransfer(lane, "ok", &struct{}{}, progress.checking)
+		return receiveTransfer(lane, "ok", &struct{}{}, progress.total, progress.checking)
 	})
 	if err != nil {
 		return err

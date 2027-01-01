@@ -49,6 +49,8 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 | --- | --- |
 | `set-contacts ws02` | `contacts.py`、`state.py:710`、`role.py`。标准输入最多 16384 字节。校验私聊和群聊，并按 `limits.conf` 保留未安装功能的原名单。保存后同步 `contacts.json`、`target-home` 和 `off`，保留 `mode.json`。 |
 | `fw-compat` | `compat.py:247–259`、`role.py:123–154`、`features.py:25–40`。离线仅复原通信名单文件刷新，按编号处理已有控制目录。无编号参数，无请求体。 |
+| `set-component ws01 desktop\|rdp\|files on` | [components.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/components.py#L59) 中停止和失败状态只保存选择的分支。`applied` 固定为 `false`，不执行单元操作。 |
+| `compute set ws01` | [compute.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/compute.py#L816) 的固定任务授权。标准输入最多 4096 字节，写入 `policy.json`。 |
 | `set-component ws02 wxbridge on\|off` | `components.py`、`state.py:851`。只接受运行、停止或失败的通信区。`off` 文件存在表示关闭。`applied` 表示控制文件落盘完成。 |
 | `wxbridge-mode ws02 manual\|auto` | `wxmode.py`。只写带毫秒序号的 `mode.json`。空白目录如需导入 `station`，先用名单或组件命令生成完整控制文件。 |
 | `wxbridge-status ws02` | `cli.py`、`homefile.py`。从记录中的用户名找到 `home/<用户>/.wxbridge/status.json`，最多读 4096 字节，只返回允许的状态、原因、年龄和计数等字段。 |
@@ -56,6 +58,30 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 | `compute status ws01` | `compute.py:211,508,553,1011,1131–1211`。只读设置、已登记电脑和历史传输，兼容原面板的一号站顶层字段。允许查询带索引的离线副本。 |
 | `status ws01` | [只读查询指定工作区](WORKSPACE-RECORD-STATUS.md)，返回 14 个存档字段和范围标记。可读取带索引副本和副本内的内存样本。 |
 | `set-resources ws01` | `resize.py`、`resources.py`、`state.py:786`。标准输入最多 512 字节。仅停止或失败状态可调整。先改已有受管单元，最后提交清单。 |
+
+## 停机组件和固定任务授权
+
+在普通合成副本上操作。下面的例子假定 `ws01` 已经安装过桌面，当前记录为 `stopped` 或 `failed`，且主机配置明确允许 `COMPUTE=task`。示例的最后一条写入会清空这个工作区的已选档位。
+
+```powershell
+& $ctl --offline-root $root -- set-component ws01 desktop on
+& $ctl --offline-root $root -- set-component ws01 rdp on
+& $ctl --offline-root $root -- set-component ws01 files on
+& $ctl --offline-root $root -- status ws01
+'{"tiers":["task"]}' | & $ctl --offline-root $root -- compute set ws01
+& $ctl --offline-root $root -- compute status ws01
+'{"tiers":[]}' | & $ctl --offline-root $root -- compute set ws01
+```
+
+- `desktop` 和 `rdp` 需要 `setupVersion ≥ 1`，打开远程桌面前要先选中桌面。`files` 独立。成功返回 `on=true`、`applied=false`。关闭组件或在运行状态改变这三项需要实际操作服务，因此当前目录入口拒绝。微信桥有自己独立的控制文件。
+- [策略写入](../workspace/offline_task_policy.go)只允许 `[]` 或 `["task"]`。启用或清空不会创建站点、写入密钥、改变已有备注、配对期限、首选站号或伪造在线状态。主机上限不明确、输入无效、旧清单冲突、索引已存在、读入过程中清单或上限变化时拒绝写入。
+- 原版可以先有授权文件，再配对电脑。[首次导入](../cmd/station/zones_host_policy.go)仅给普通、无索引且没有其他站点记录的独立策略补一份内存空登记表。源目录不变。已有索引、历史和角色模板沿用原校验，不猜测缺失站点或配对。
+- [组件对照](../scripts/workspace_component_compare.py)共 9 组原版输入，保存 5 次、拒绝 4 次。另测 3 个关闭请求和 2 次索引保护，往返文件数为 4 → 19 → 19 → 19。[策略对照](../scripts/workspace_task_policy_compare.py)共 15 组输入，5 次写入与归档函数的文件字节一致，10 次拒绝。另测 5 次索引保护。三轮独立策略往返各 5 → 20 → 20，二号站已有登记的两轮各 9 → 21 → 21。
+
+```powershell
+python -I -B -X utf8 scripts/workspace_component_compare.py --roundtrip --json
+python -I -B -X utf8 scripts/workspace_task_policy_compare.py --roundtrip --json
+```
 
 ## 查看 Windows 电脑对应的算力站
 
@@ -130,8 +156,10 @@ go run ./cmd/station -offline-host-export (Join-Path $base 'session') (Join-Path
 - 用真实的 `station -offline-host-import` 和 `-offline-host-export` 检查旧名单导入失败，刷新后可往返导入导出，保留隐藏的群成员及独立模式请求。再核对启用全部功能后的 `ws02 → ws01` 配属、名单、已配对电脑及预留槽位。尝试写带索引的导出目录应被拒绝。
 - 创建根目录、父目录和文件符号链接、硬链接和 FIFO，检查拒绝结果及原文件。借助管道在读取清单和提交之间制造状态冲突。保持原文件描述符打开，确认三个恢复后的单元与旧文件编号不同，字节和权限相同，且另一位编辑者的清单被保留。再提交一次有效资源请求并与原版 `render.render_text` 的输出逐字节比较。
 
-完整验收会调用 `workspace-ctl` 57 次、`station` 6 次。其中五次 `compute status` 覆盖普通目录、带索引副本、合成历史记录的符号链接和硬链接拒绝，以及换回普通文件后恢复。客机内检查查询前后目录的文件内容相同。汇总中的 `comm_refresh` 记录六轮多区写入数，预期为 `[2,1,3,3,3,0]`。第一轮跳过一份被占用的名单，第二轮只补写它，随后依次验证仅群聊、重复配置、功能恢复和重复运行。
+完整验收会调用 `workspace-ctl` 72 次、`station` 9 次。原有五次 `compute status` 覆盖普通目录、带索引副本、合成历史记录的符号链接和硬链接拒绝，以及换回普通文件后恢复。客机内检查查询前后目录的文件内容相同。汇总中的 `comm_refresh` 记录六轮多区写入数，预期为 `[2,1,3,3,3,0]`。第一轮跳过一份被占用的名单，第二轮只补写它，随后依次验证仅群聊、重复配置、功能恢复和重复运行。
 
 2027-01-01 实测原版模块版本为 `5.3.30-compute55`。当时的流程运行 `workspace-ctl` 26 次、`station` 2 次，导入 7 个文件、导出 29 个文件。6 项路径拒绝检查、链接心跳过滤、名单同步失败重试和 3 个单元的回滚及重新提交均通过，客机与 QEMU 退出码均为 0。输出另含程序和客机镜像的 SHA-256。此流程没有启动 systemd 服务、安装主机账号或进行跨机配对。
 
-2027-01-02 复测同一版本的原版模块。客机无网卡，UID 为 1000。`workspace-ctl` 57 次和 `station` 6 次均完成。新增的 11 次 `status wsNN` 查询后，含 29 个文件的目录通过索引复导入。停用不可信内存样本的四种情形和五个 Go 测试均通过，六轮刷新写入 `[2,1,3,3,3,0]`。完整流程导入 7 个文件、导出 29 个文件，筛选流程分别为 5 个和 25 个。路由顺序为 `ws02 → ws01`。路径拒绝、心跳过滤、同步重试、回滚再提交和明文对照均通过。客机与 QEMU 均正常退出。
+v0.1.65 在 2027-01-02 复测同一版本的原版模块。客机无网卡，UID 为 1000。`workspace-ctl` 57 次和 `station` 6 次均完成。新增的 11 次 `status wsNN` 查询后，含 29 个文件的目录通过索引复导入。停用不可信内存样本的四种情形和五个 Go 测试均通过，六轮刷新写入 `[2,1,3,3,3,0]`。完整流程导入 7 个文件、导出 29 个文件，筛选流程分别为 5 个和 25 个。路由顺序为 `ws02 → ws01`。路径拒绝、心跳过滤、同步重试、回滚再提交和明文对照均通过。客机与 QEMU 均正常退出。
+
+v0.1.66 保留上述 57 次和 6 次调用，新增 15 次控制器调用及 3 次站端导入导出。额外的副本先拒绝单独开启远程桌面，再依次保存三个开关，按启用、清空、再启用的顺序核对授权。归档前后文件数为 5 → 20 → 20，始终没有已配对电脑。14 个顶层工作区测试和其中 6 个链接子例均实跑，无跳过。

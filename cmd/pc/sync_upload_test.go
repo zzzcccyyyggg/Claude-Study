@@ -253,7 +253,11 @@ func runSyncControlAt(t *testing.T, args []string, reply func(proto.Msg) (any, e
 	go func() {
 		defer close(done)
 		defer b.Close()
-		for id := uint64(1); ; id++ {
+		if !answerSyncStatus(b) {
+			t.Error("expected status before project synchronization")
+			return
+		}
+		for id := uint64(2); ; id++ {
 			_ = b.SetDeadline(time.Now().Add(15 * time.Second))
 			m, err := proto.ReadMsg(b)
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
@@ -288,9 +292,10 @@ func runSyncControlAt(t *testing.T, args []string, reply func(proto.Msg) (any, e
 	if open == nil {
 		open = func(string, int) (net.Conn, error) { return nil, errors.New("unexpected data connection") }
 	}
-	c := &client{conn: a, route: "synthetic", openLane: open}
+	r := syncTestRoute(store.slot)
+	c := &client{conn: a, route: r.path(r.target), openLane: open}
 	defer func() { c.close(); <-done }()
-	return capturePCStdout(t, func() error { return runSyncAt(c, args, true, store) })
+	return capturePCStdout(t, func() error { return r.runSyncAt(c, args, true, store) })
 }
 
 func TestSyncTransactionSourceAndReceiptBoundaries(t *testing.T) {

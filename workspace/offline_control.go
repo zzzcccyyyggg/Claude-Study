@@ -41,15 +41,17 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	}
 	readCompute := cmd.Name == "compute" && cmd.Option == "status"
 	readOnly := readCompute || cmd.Name == "status" || cmd.Name == "wxbridge-status"
+	recordComponent := cmd.Name == "set-component" && cmd.Option == "on" &&
+		oneOfCommandWords(cmd.Component, "desktop", "rdp", "files")
 	var limit int
 	switch {
 	case cmd.Name == "set-contacts":
 		limit = 16384
 	case cmd.Name == "set-resources":
 		limit = 512
-	case cmd.Name == "compute" && cmd.Option == "stations":
+	case cmd.Name == "compute" && (cmd.Option == "stations" || cmd.Option == "set"):
 		limit = 4096
-	case readOnly, cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode",
+	case readOnly, recordComponent, cmd.Name == "fw-compat", cmd.Name == "wxbridge-mode",
 		cmd.Name == "set-component" && cmd.Component == "wxbridge":
 	default:
 		return nil, &SetupError{2, "离线目录", "该命令不支持离线目录"}
@@ -112,6 +114,25 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return status, nil
 	}
 	ctl := offlineControl{root: root, stateDir: stateDir, state: state, manager: m}
+	if recordComponent {
+		// components.run only saves the choice on a stopped or failed unit.
+		// An off request would stop services even on a stopped workspace.
+		if rec.State != "stopped" && rec.State != "failed" {
+			return nil, &SetupError{3, "状态", "离线目录只允许在已停止或失败时记录组件开启选择"}
+		}
+		result, err := m.ApplyComponent(cmd.ID, cmd.Component, true, nil)
+		if err != nil {
+			return nil, err
+		}
+		if !result.Written || result.Applied {
+			return nil, &SetupError{3, "组件", "离线目录不能执行组件服务操作"}
+		}
+		ctl.now = clock().UTC()
+		if err := ctl.saveState(cmd.ID); err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
 	if cmd.Name == "wxbridge-mode" {
 		if rec.Role != Comm {
 			return nil, &SetupError{3, "微信桥模式", "只有通讯区有微信桥"}
@@ -156,6 +177,9 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	case "compute":
 		if readCompute {
 			return ctl.computeStatus(rec, features)
+		}
+		if cmd.Option == "set" {
+			return ctl.setTaskPolicy(rec, raw)
 		}
 		return ctl.stations(rec, raw, features.MaxStations)
 	case "set-contacts":

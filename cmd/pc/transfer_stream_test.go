@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -177,7 +178,7 @@ func TestTransferReplyValidation(t *testing.T) {
 				_ = transferFrame(p, "ok", struct{}{})
 			}()
 			var counters []int64
-			e := receiveTransfer(a, "ok", &struct{}{}, func(n int64) { counters = append(counters, n) })
+			e := receiveTransfer(a, "ok", &struct{}{}, 5, func(n int64) { counters = append(counters, n) })
 			if (e == nil) != tc.ok || tc.ok && !slices.Equal(counters, []int64{5}) {
 				t.Fatal(e, counters)
 			}
@@ -186,6 +187,51 @@ func TestTransferReplyValidation(t *testing.T) {
 				if !errors.As(e, &remote) || remote.Code != "quota" {
 					t.Fatal(e)
 				}
+			}
+		})
+	}
+}
+
+func TestTransferProgressBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		ok, terminal bool
+	}{
+		{"repeat", `{"done":5}`, true, true},
+		{"complete", `{"done":10}`, true, true},
+		{"complete-without-ack", `{"done":10}`, false, false},
+		{"decrease", `{"done":4}`, false, true},
+		{"oversize", `{"done":11}`, false, true},
+		{"null", `{"done":null}`, false, true},
+		{"alias", `{"Done":8}`, false, true},
+		{"unknown", `{"done":8,"bytes":8}`, false, true},
+		{"duplicate", `{"done":6,"done":8}`, false, true},
+		{"fraction", `{"done":7.5}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, gate := net.Pipe()
+			defer client.Close()
+			go func() {
+				defer gate.Close()
+				for _, body := range []string{`{"done":0}`, `{"done":5}`, tc.body} {
+					if transferFrame(gate, "progress", json.RawMessage(body)) != nil {
+						return
+					}
+				}
+				if tc.terminal {
+					_ = transferFrame(gate, "ok", struct{}{})
+				}
+			}()
+			var seen []int64
+			err := receiveTransfer(client, "ok", &struct{}{}, 10, func(n int64) { seen = append(seen, n) })
+			want := []int64{0, 5}
+			if tc.name == "repeat" {
+				want = append(want, 5)
+			} else if tc.name == "complete" || !tc.terminal {
+				want = append(want, 10)
+			}
+			if (err == nil) != tc.ok || !slices.Equal(seen, want) || !tc.terminal && !lostDataLane(err) {
+				t.Fatal(seen, err)
 			}
 		})
 	}

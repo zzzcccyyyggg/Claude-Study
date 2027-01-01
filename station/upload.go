@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sync"
 	"wscompute/vmproto"
@@ -84,6 +83,13 @@ func (u *ProjectUpload) Put(index int, data []byte) error {
 // Deliver checks the whole file before sending any data. The consumer must
 // process the slice synchronously because the next frame reuses its storage.
 func (u *ProjectUpload) Deliver(send func(offset int64, data []byte, final bool) error) error {
+	return u.DeliverWithProgress(nil, send)
+}
+
+// DeliverWithProgress reports cumulative bytes read from the private file.
+// Both callbacks are synchronous and must not re-enter this upload. A failed
+// progress write aborts verification before any project bytes are sent.
+func (u *ProjectUpload) DeliverWithProgress(checked func(int64) error, send func(offset int64, data []byte, final bool) error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.sealed || u.file == nil {
@@ -94,14 +100,23 @@ func (u *ProjectUpload) Deliver(send func(offset int64, data []byte, final bool)
 	}
 	u.sealed = true
 	digest := sha256.New()
-	n, err := io.Copy(digest, io.NewSectionReader(u.file, 0, u.size))
-	if err != nil {
-		return err
+	buf := make([]byte, vmproto.MaxSyncInline)
+	for off := int64(0); off < u.size; {
+		data := buf[:min(int64(len(buf)), u.size-off)]
+		if _, err := u.file.ReadAt(data, off); err != nil {
+			return err
+		}
+		_, _ = digest.Write(data)
+		off += int64(len(data))
+		if checked != nil {
+			if err := checked(off); err != nil {
+				return err
+			}
+		}
 	}
-	if n != u.size || fmt.Sprintf("%x", digest.Sum(nil)) != u.hash {
+	if fmt.Sprintf("%x", digest.Sum(nil)) != u.hash {
 		return errors.New("整份文件校验不符")
 	}
-	buf := make([]byte, vmproto.MaxSyncInline)
 	for off := int64(0); off < u.size; {
 		data := buf[:min(int64(len(buf)), u.size-off)]
 		if _, err := u.file.ReadAt(data, off); err != nil {

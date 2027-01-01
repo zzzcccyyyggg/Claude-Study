@@ -45,7 +45,7 @@ from types import SimpleNamespace
 
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestOfflineRootRecordStatus"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestOfflineRoot(RecordStatus|Component|TaskPolicy)"]
 
 def check(condition, reason):
     if not condition:
@@ -595,6 +595,53 @@ def record_status():
     return dict(index_unchanged=True, reimported=again, prefix_limits=[64,64,512],
                 refused=refused, recovered=True, resized=True)
 
+def component_and_policy():
+    # A task policy can predate the first pairing. No services or slots are
+    # created by saving component choices, reading the state, or importing it.
+    source = Path("/tmp/task-copy")
+    inventory(source, stopped=True)
+    data = load(source / STATE)
+    flags = dict(desktop=False, rdp=False, files=False, wxbridge=False)
+    data["workspaces"]["ws01"].update(components=flags, setupVersion=1)
+    write(source / STATE, data)
+    write(source / COMM / "contacts.json", dict(contacts=[dict(name="示例", agent="claude")]))
+    write(source / COMM / "target-home", b"/home/lab_work\n")
+
+    def snapshot(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    def check_policy(root, tiers):
+        view = ctl("compute", "status", "ws01", root=root)
+        check(view["server"] == ["task"] and view["set"] == tiers and not view["paired"]
+              and not view["online"] and not any(slot["paired"] or slot["waiting"] or slot["online"]
+                                                for slot in view["stations"]), "unexpected station grant")
+
+    ctl("set-component", "ws01", "rdp", "on", root=source, expected=3)
+    for component in ("desktop", "rdp", "files"):
+        result = ctl("set-component", "ws01", component, "on", root=source)
+        check(result == dict(id="ws01", component=component, on=True, applied=False), ("component", result))
+        flags[component] = True
+    record = ctl("status", "ws01", root=source)
+    check(record["state"] == "stopped" and record["components"] == lifecycle.components_view(
+        data["workspaces"]["ws01"]), ("component status", record))
+    for tiers in (["task"], [], ["task"]):
+        saved = ctl("compute", "set", "ws01", root=source, body=dict(tiers=tiers))
+        check(saved == dict(id="ws01", tiers=tiers, server=["task"]), ("policy", saved))
+        check_policy(source, tiers)
+    check(not (source / REGISTRY).exists() and not (source / RUNTIME).exists(), "created a registry")
+    before = snapshot(source)
+    store, exported = Path("/tmp/task-session"), Path("/tmp/task-restored")
+    files = [station("import", source, store), station("export", store, exported)]
+    check(snapshot(source) == before, "import wrote to source")
+    index = snapshot(exported)
+    check_policy(exported, ["task"])
+    check(ctl("status", "ws01", root=exported)["components"] == record["components"], "lost choices")
+    ctl("compute", "set", "ws01", root=exported, body=dict(tiers=[]), expected=3)
+    ctl("set-component", "ws01", "desktop", "on", root=exported, expected=3)
+    files.append(station("import", exported, Path("/tmp/task-again")))
+    check(files[1] == files[2] and snapshot(exported) == index, "edited indexed backup")
+    return dict(files=files, components=record["components"], paired=False, indexed=True)
+
 def run_record_tests():
     home = Path("/tmp/status-go")
     work = home / "workspace"
@@ -613,6 +660,12 @@ def run_record_tests():
     names = ["TestOfflineRootRecordStatus" + key for key in
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
+    for family, cases in [
+            ("Component", ["Selection", "Preconditions", "WriteGuards"]),
+            ("TaskPolicy", ["Standalone", "Paired", "RefusesUnsupported", "RefusesConflicts",
+                            "DetectsReplacement", "Links"])]:
+        names.extend("TestOfflineRoot" + family + case for case in cases)
+        links.extend(names[-1] + "/" + kind for kind in ("hard-link", "symlink"))
     check(p.returncode == 0 and not skipped and text.rstrip().endswith("PASS")
           and set(names + links).issubset(passed), ("record Go tests", p.returncode, text[-1600:]))
     return dict(passed=sum("/" not in name for name in passed), links=links, skipped=skipped)
@@ -627,12 +680,14 @@ restored = resize()
 check(COUNTS == {"workspace-ctl":46, "station":5}, ("changed original coverage", COUNTS))
 baseline = dict(COUNTS)
 records = record_status()
+check(COUNTS == {"workspace-ctl":57, "station":6}, ("changed record coverage", COUNTS))
+choices = component_and_policy()
 go_tests = run_record_tests()
 print("WORKSPACE_QEMU_SMOKE " + json.dumps(dict(uid=os.getuid(), no_nic=True, checks=COUNTS,
       original=workspace_ctl.VERSION, reference_match=True, route=["ws02","ws01"],
       import_export_files=counts, filtered_import_export_files=limited_counts, comm_refresh=refresh_counts,
       rejected=rejections, rollback_units=restored, compute_history=station_history,
-      baseline=baseline, record_status=records, record_tests=go_tests,
+      baseline=baseline, record_status=records, record_tests=go_tests, component_policy=choices,
       sync_retry=True, linked_heartbeat_filtered=True, resize_committed=True), separators=(",",":")), flush=True)
 '''.encode()
 
@@ -664,8 +719,10 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 5 and not result["record_tests"]["skipped"]
-                 and result["checks"] == {"workspace-ctl":57, "station":6}) else 1
+                 and result["record_tests"]["passed"] >= 14 and not result["record_tests"]["skipped"]
+                 and len(result["record_tests"]["links"]) == 6
+                 and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
+                 and result["checks"] == {"workspace-ctl":72, "station":9}) else 1
 
 
 if __name__ == "__main__":

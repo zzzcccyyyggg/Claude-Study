@@ -251,7 +251,7 @@ func receiveShared(c *client, d *transferDestination, remote string, meta proto.
 		if e := transferFrame(conn, "sum", struct{}{}); e != nil {
 			return e
 		}
-		return receiveTransfer(conn, "ok", &reply, progress.checking)
+		return receiveTransfer(conn, "ok", &reply, progress.total, progress.checking)
 	})
 	if err != nil {
 		return "", "", err
