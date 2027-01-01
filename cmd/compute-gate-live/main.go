@@ -178,6 +178,25 @@ func keyField(s string) (string, string) {
 	return s, ""
 }
 
+func validStationStatus(info proto.StationStatus) bool {
+	if info.UsedMB < 0 || info.LimitMB < 0 || info.LimitMB > 0 && info.UsedMB > info.LimitMB {
+		return false
+	}
+	seen := make(map[string]struct{}, len(info.Tiers))
+	for _, tier := range info.Tiers {
+		switch tier {
+		case "task", "script", "native":
+		default:
+			return false
+		}
+		if _, ok := seen[tier]; ok {
+			return false
+		}
+		seen[tier] = struct{}{}
+	}
+	return true
+}
+
 func pair(ctx context.Context, ws, dir, pairID string) error {
 	req, err := proto.ReadFrame(os.Stdin)
 	var body struct {
@@ -406,7 +425,7 @@ func (g *gate) readStation(r io.Reader) {
 				Name        string `json:"name"`
 				StationName string `json:"station_name"`
 			}
-			if json.Unmarshal(frame.Body, &info) == nil {
+			if json.Unmarshal(frame.Body, &info) == nil && validStationStatus(info.StationStatus) {
 				if info.Station == "" {
 					info.Station = info.Name
 				}

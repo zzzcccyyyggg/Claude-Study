@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"wscompute/internal/recoveredstation/proto"
 	"wscompute/pcagent"
 )
 
@@ -59,5 +60,28 @@ func TestNamedStations(t *testing.T) {
 	var node string
 	if _, err := authenticatedMode(&node, auth, keys); err == nil {
 		t.Fatal("accepted malformed ed25519 token")
+	}
+}
+
+func TestValidStationStatus(t *testing.T) {
+	base := proto.StationStatus{UsedMB: 2, LimitMB: 8, Tiers: []string{"task", "native"}}
+	for _, tc := range []struct {
+		name string
+		edit func(*proto.StationStatus)
+	}{
+		{"valid", func(*proto.StationStatus) {}},
+		{"negative used", func(s *proto.StationStatus) { s.UsedMB = -1 }},
+		{"used over limit", func(s *proto.StationStatus) { s.UsedMB = 9 }},
+		{"unknown tier", func(s *proto.StationStatus) { s.Tiers = []string{"task", "bogus"} }},
+		{"duplicate tier", func(s *proto.StationStatus) { s.Tiers = []string{"task", "task"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := base
+			got.Tiers = append([]string(nil), base.Tiers...)
+			tc.edit(&got)
+			if want := tc.name == "valid"; validStationStatus(got) != want {
+				t.Fatalf("validStationStatus(%+v) = %v, want %v", got, validStationStatus(got), want)
+			}
+		})
 	}
 }
