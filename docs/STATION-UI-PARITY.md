@@ -12,6 +12,8 @@
 
 ## 可运行入口与边界
 
+**浏览器入口**　从 v0.1.78 起，[电脑端页面](STATION-OWNER.md)把下表操作接到临时设置会话。在本机打开 `station -offline-owner` 或 `station -offline-owner mac` 打印的地址。HTTP 只接受限定的演示数据，配对和导入请求不接受用户文件。
+
 [站端离线入口](../cmd/station/ui.go) 用 `station -offline-ui` 或 `station -offline-ui-mac` 从标准输入逐行收发 JSON。它创建临时工作盘和合成的在线、已配对状态，退出时清理。下表各行均有离线入口，平台或前置条件另列。`*.go` 默认位于 `station/`，工具查询在 `vmagent/`。测试名可在对应包查找。
 
 [原覆盖表](COVERAGE.md) 的 57 次交互包括两个测试回调，表内 18 条路径合计 44 次成功响应。下表沿用该轮记录。本轮针对桌面状态和重连另做了对照，未重新统计整张表。

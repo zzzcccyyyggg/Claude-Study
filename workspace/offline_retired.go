@@ -5,7 +5,7 @@ import "os"
 // An ordinary copy can retain the former target of a communication zone
 // after a keep-home removal. Never bind the two records, return the manager,
 // or use this exception for mutation, individual status, import or replay.
-func offlineRetiredSummary(root *os.Root, raw []byte, name string) (any, error) {
+func offlineRetiredSummary(root *os.Root, raw []byte, name string, group offlinePortGroup) (any, error) {
 	m, rows, err := decodeNativeUnits(raw, false)
 	if err != nil {
 		return nil, offlineStateFailure()
@@ -29,7 +29,7 @@ func offlineRetiredSummary(root *os.Root, raw []byte, name string) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		ctl := offlineControl{root: root, manager: m, limits: limits}
+		ctl := offlineControl{root: root, manager: m, limits: limits, portGroup: group}
 		return ctl.hostStatus(ParseHostFeatures(limits))
 	}
 	return nil, offlineStateFailure()

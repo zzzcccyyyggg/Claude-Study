@@ -25,8 +25,9 @@ type offlineHostCapacity struct {
 	MinMemoryMB      int   `json:"minMemoryMB"`
 }
 
-// Use the same group inference as a fresh station import. No live manager
-// configuration is opened. A destroyed record can retain a pre-migration port.
+// A copied manager config can identify the target group before migration.
+// With no such sample, use the existing station export convention. Never
+// infer an active group from a destroyed record or from reservations alone.
 func (c *offlineControl) hostPortBase(records []Record) (int, error) {
 	first := 6768 + 1000*c.manager.PortGroup()
 	empty := true
@@ -39,7 +40,16 @@ func (c *offlineControl) hostPortBase(records []Record) (int, error) {
 		}
 		empty = false
 	}
-	if !empty || !inventoryReservedPorts.MatchString(c.limits) {
+	if c.portGroup.supplied {
+		configured := 6768 + 1000*c.portGroup.group
+		// A separate sample cannot change a group's meaning in an indexed
+		// export. On an ordinary copy a whole old group can await migration.
+		if !empty && configured != first && !offlineMutable(c.root) {
+			return 0, badGroup()
+		}
+		first = configured
+	}
+	if !empty || !c.portGroup.supplied && !inventoryReservedPorts.MatchString(c.limits) {
 		return first, nil
 	}
 	// A v1 indexed export carries the group explicitly only when no live
@@ -54,7 +64,8 @@ func (c *offlineControl) hostPortBase(records []Record) (int, error) {
 	doc := stateObject(raw)
 	var version, group int
 	if !doc.read("version", &version) || version != 1 ||
-		!doc.optional("empty_port_group", &group) || group < 0 || group > 3 {
+		!doc.optional("empty_port_group", &group) || group < 0 || group > 3 ||
+		c.portGroup.supplied && c.portGroup.group != group {
 		return 0, badGroup()
 	}
 	return 6768 + 1000*group, nil

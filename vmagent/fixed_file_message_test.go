@@ -102,7 +102,7 @@ func TestFixedFileCompletion(t *testing.T) {
 	check("ZIP打包", "failed", "找不到输入文件", "素材/不存在.txt")
 	check("ZIP解包", "failed", "找不到输入文件", "素材/不存在.zip")
 	check("自检", "done", "离线任务目录读写校验通过")
-	check("表格概览", "done", "", src)
+	check("表格概览", "done", "表格概览完成", src)
 }
 
 func TestFixedFileMismatchSource(t *testing.T) {

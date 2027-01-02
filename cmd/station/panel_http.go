@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"wscompute/station"
 	"wscompute/workspace"
@@ -30,6 +31,7 @@ type localPanel struct {
 	memoryCache     map[string]panelMemory
 	storeFailed     bool
 	ocr             *localOCR
+	owners          []*ownerHTTP
 	mu              sync.Mutex
 	host            string
 	z               *zoneSession
@@ -88,10 +90,14 @@ func servePanelTools(demo bool, ocr *localOCR, tools stationToolset) error {
 		}
 	}
 	z.tools = tools
-	return servePanelSession(z, ocr)
+	return servePanelSessionMode(z, ocr, demo && ocr == nil)
 }
 
 func servePanelSession(z *zoneSession, ocr *localOCR) error {
+	return servePanelSessionMode(z, ocr, false)
+}
+
+func servePanelSessionMode(z *zoneSession, ocr *localOCR, owners bool) error {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		z.close()
@@ -100,10 +106,26 @@ func servePanelSession(z *zoneSession, ocr *localOCR) error {
 	defer ln.Close()
 	z.processes = true
 	app := &localPanel{host: ln.Addr().String(), z: z, ocr: ocr}
-	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	if owners {
+		app.mountOwners()
+		defer app.closeOwners()
+	}
+	ctx, cancel := localPanelContext()
 	defer cancel()
 	stopPoll := app.startStationPoll(ctx)
+	err = serveLocalPanelHTTP(ctx, ln, app)
+	stopPoll()
+	app.stopComputeCache()
+	z.close()
+	return err
+}
+
+func localPanelContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+func serveLocalPanelHTTP(ctx context.Context, ln net.Listener, app http.Handler) error {
+	srv := &http.Server{Handler: app, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 130 * time.Second, MaxHeaderBytes: 16384}
 	stop := make(chan struct{})
 	go func() {
 		select {
@@ -112,26 +134,34 @@ func servePanelSession(z *zoneSession, ocr *localOCR) error {
 		case <-stop:
 		}
 	}()
-	fmt.Println("http://" + app.host + "/")
-	err = srv.Serve(ln)
+	fmt.Println("http://" + ln.Addr().String() + "/")
+	err := srv.Serve(ln)
 	close(stop)
 	_ = srv.Shutdown(context.Background())
-	stopPoll()
-	app.stopComputeCache()
-	z.close()
 	if err == http.ErrServerClosed {
 		return nil
 	}
 	return err
 }
 
-func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func localPageHeaders(w http.ResponseWriter) http.Header {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
+	return h
+}
+
+func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for _, page := range p.owners {
+		if strings.HasPrefix(r.URL.Path, page.base) {
+			page.ServeHTTP(w, r)
+			return
+		}
+	}
+	h := localPageHeaders(w)
 	apiPath := r.URL.Path
 	if r.URL.RawQuery != "" && r.Method == http.MethodGet && apiPath == "/api/client-script" {
 		apiPath += "?" + r.URL.RawQuery
@@ -174,6 +204,8 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.Set("Content-Type", types[path]+"; charset=utf-8")
 			if path == "/index.html" && p.z.store != nil {
 				data = persistentPage(data)
+			} else if path == "/index.html" && len(p.owners) != 0 {
+				data = []byte(strings.Replace(string(data), "<!--owner-demo-->", ownerDemoLinks, 1))
 			}
 			_, _ = w.Write(data)
 			return

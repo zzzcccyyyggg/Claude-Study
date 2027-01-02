@@ -129,6 +129,8 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("workspace_file_service_replay", "文件服务异常与私聊附件独立恢复，重试成功后再迁移", 93, 8, 1))
         cases.append(("wechat_group_delivery", "群中断提示与漏读提及分别核对重试、存档和失败提醒", 185, 23, 1))
         cases.append(("assistant_table_calendar", "二号站辨认日期与布尔列，统计均值并按原回合核对结果", 33, 3, 1))
+        cases.append(("wechat_echo_compare", "识别助手屏幕里的兼容字符回显，保留答复原字形和原收件人", 191, 29, 1))
+        cases.append(("assistant_table_receipts", "四类表格任务核对即时提示，重开后按原回合领取结果", 76, 6, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

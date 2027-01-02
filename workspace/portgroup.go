@@ -47,7 +47,14 @@ func ReadPortGroup(raw []byte) (int, error) {
 		return 0, nil
 	}
 	var doc map[string]json.RawMessage
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &doc) != nil || doc == nil {
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &doc) != nil {
+		return 0, badGroup()
+	}
+	return portGroupValue(doc)
+}
+
+func portGroupValue(doc map[string]json.RawMessage) (int, error) {
+	if doc == nil {
 		return 0, badGroup()
 	}
 	if b, ok := doc["portGroup"]; ok {

@@ -383,6 +383,9 @@ func run() error {
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "-offline-zones" {
 		return runZones(ctx, os.Stdin, os.Stdout, os.Args[2:]...)
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "-offline-owner" {
+		return serveOwner(os.Args[2:])
+	}
 	if len(os.Args) == 2 && os.Args[1] == "-offline-ui-mac" {
 		return platformSession(ctx, os.Stdin, os.Stdout, true)
 	}

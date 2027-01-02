@@ -134,6 +134,7 @@ type zoneSession struct {
 	observedProfile              bool
 	legacyDispatch               bool
 	usedDispatchDetail           bool
+	legacyEcho, usedEcho         bool
 	legacySlotList, usedSlotList bool
 	legacyMentions               bool
 	usedReturnedNames            bool
@@ -905,10 +906,17 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if len(t.inputs) > 0 && z.manager.AuthorizeFiles(z.comm, t.work) != nil {
 			return nil, errNoTurn
 		}
-		next, e := z.backendStep(t, *q.Backend, false)
+		// Only the backend event contains an independently observed echo.
+		// The assistant and bridge-tick fixtures make their own short key.
+		frame := *q.Backend
+		if !z.legacyEcho && q.observedEcho() {
+			frame = frame.WithEchoComparison(wxbridge.ComparisonText)
+		}
+		next, e := z.backendStep(t, frame, false)
 		if e != nil {
 			return nil, e
 		}
+		z.usedEcho = next.EchoChanged
 		t.manualBackend = true
 		return row{"action": "backend", "id": q.ID, "state": next}, nil
 	case "file-link", "file-unlink":

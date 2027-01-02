@@ -26,6 +26,7 @@ type offlineControl struct {
 	root, stateDir *os.Root
 	state          offlineFile
 	manager        *Manager
+	portGroup      offlinePortGroup
 	limits         string
 	now            time.Time
 }
@@ -61,6 +62,12 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, &SetupError{2, "离线目录", "需要一个已存在的本地绝对目录"}
 	}
 	defer root.Close()
+	// cli.main checks the configured group before invoking any handler.
+	// Invalid configuration must not create a lock or consume a request.
+	group, err := readOfflinePortGroup(root)
+	if err != nil {
+		return nil, err
+	}
 	stateDir, err := offlineDir(root, offlineStateDir, false)
 	if err != nil {
 		return nil, &SetupError{3, "状态目录", "状态目录不存在或不可用"}
@@ -87,7 +94,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	m, err := LoadNativeState(state.data)
 	if err != nil {
 		if (cmd.Name == "files-list" || cmd.Name == "host-status") && offlineMutable(root) {
-			return offlineRetiredSummary(root, state.data, cmd.Name)
+			return offlineRetiredSummary(root, state.data, cmd.Name, group)
 		}
 		return nil, offlineStateFailure()
 	}
@@ -119,7 +126,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		status.ID = cmd.ID
 		return status, nil
 	}
-	ctl := offlineControl{root: root, stateDir: stateDir, state: state, manager: m}
+	ctl := offlineControl{root: root, stateDir: stateDir, state: state, manager: m, portGroup: group}
 	if recordComponent {
 		// components.run only saves the choice on a stopped or failed unit.
 		// An off request would stop services even on a stopped workspace.
@@ -133,7 +140,9 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		if !result.Written || result.Applied {
 			return nil, &SetupError{3, "组件", "离线目录不能执行组件服务操作"}
 		}
-		ctl.now = clock().UTC()
+		if err := ctl.prepareWrite(clock); err != nil {
+			return nil, err
+		}
 		if err := ctl.saveState(cmd.ID); err != nil {
 			return nil, err
 		}
@@ -146,7 +155,10 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		if rec.State == "destroying" {
 			return nil, &SetupError{3, "状态", "这一套正在拆除"}
 		}
-		mode, err := NativeMode(cmd.Option, clock().UnixMilli())
+		if err := ctl.prepareWrite(clock); err != nil {
+			return nil, err
+		}
+		mode, err := NativeMode(cmd.Option, ctl.now.UnixMilli())
 		if err == nil {
 			err = ctl.writeMode(cmd.ID, mode)
 		}
@@ -165,7 +177,9 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 	}
 	comm := Features{features.Comm.Comm, features.Comm.Private, features.Comm.Group}
 	if cmd.Name == "fw-compat" {
-		ctl.now = clock().UTC()
+		if err := ctl.prepareWrite(clock); err != nil {
+			return nil, err
+		}
 		return ctl.refreshOfflineFiles(comm), nil
 	}
 	m.SetFeatures(comm)
@@ -179,14 +193,17 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 			return nil, &SetupError{2, "参数校验", "请求不合法"}
 		}
 	}
-	ctl.now = clock().UTC()
+	if readCompute {
+		ctl.now = clock().UTC()
+		return ctl.computeStatus(rec, features)
+	}
+	if err := ctl.prepareWrite(clock); err != nil {
+		return nil, err
+	}
 	switch cmd.Name {
 	case "set-resources":
 		return ctl.resize(rec, raw)
 	case "compute":
-		if readCompute {
-			return ctl.computeStatus(rec, features)
-		}
 		if cmd.Option == "set" {
 			return ctl.setTaskPolicy(rec, raw)
 		}

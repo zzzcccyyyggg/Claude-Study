@@ -2,6 +2,7 @@ package orca
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -70,8 +71,8 @@ func screenLine(s string) string {
 	return s
 }
 
-// Echo matching is insensitive to case, spacing, invisible separators
-// and full-width ASCII. Reply text itself never passes through this fold.
+// Preserve the original offline key for older recordings and callers that
+// have not supplied the bridge's common.squash equivalent.
 func screenFold(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
@@ -87,20 +88,20 @@ func screenFold(s string) string {
 		return unicode.ToLower(r)
 	}, s)
 }
-func screenEcho(s string) (string, bool) {
+func screenEcho(s string, fold func(string) string) (string, bool) {
 	s = strings.TrimSpace(screenLine(s))
 	r, n := utf8.DecodeRuneInString(s)
 	if strings.ContainsRune(">›❯$#", r) {
-		return screenFold(s[n:]), true
+		return fold(s[n:]), true
 	}
-	return screenFold(s), false
+	return fold(s), false
 }
 
-func promptIndex(after []string, sent []string) int {
+func promptIndex(after []string, sent []string, fold func(string) string) int {
 	key := ""
 	for _, line := range sent {
 		if strings.TrimSpace(line) != "" {
-			chars := []rune(screenFold(line))
+			chars := []rune(fold(line))
 			key = string(chars[:min(40, len(chars))])
 			break
 		}
@@ -110,7 +111,7 @@ func promptIndex(after []string, sent []string) int {
 	}
 	loose := -1
 	for i := len(after) - 1; i >= 0; i-- {
-		got, prompt := screenEcho(after[i])
+		got, prompt := screenEcho(after[i], fold)
 		if got == "" || !(strings.Contains(got, key) || utf8.RuneCountInString(got) >= 6 && strings.Contains(key, got)) {
 			continue
 		}
@@ -125,9 +126,9 @@ func promptIndex(after []string, sent []string) int {
 	return loose
 }
 
-func screenBody(before, after []string, sent string) []string {
+func screenBody(before, after []string, sent string, fold func(string) string) []string {
 	parts := strings.Split(sent, "\n")
-	if i := promptIndex(after, parts); i >= 0 {
+	if i := promptIndex(after, parts, fold); i >= 0 {
 		body := after[i+1:]
 		for _, line := range parts[1:] {
 			if len(body) == 0 {
@@ -136,8 +137,8 @@ func screenBody(before, after []string, sent string) []string {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			got, _ := screenEcho(body[0])
-			if got != screenFold(line) {
+			got, _ := screenEcho(body[0], fold)
+			if got != fold(line) {
 				break
 			}
 			body = body[1:]
@@ -164,8 +165,25 @@ func screenBody(before, after []string, sent string) []string {
 // ExtractScreen returns the raw answer for comparison. For forwarding a
 // response, use CollectScreen so that the waiting and content checks run.
 func ExtractScreen(before, after []string, sent, agent string) string {
+	return screenText(screenBody(before, after, sent, screenFold), agent)
+}
+
+// The comparison key chooses a slice of the original screen. Never render
+// the key itself. A different match can still yield the same reply if all
+// the extra lines were UI chrome, so compare the extracted text as well.
+func screenReply(before, after []string, sent, agent string, fold func(string) string) (string, bool) {
+	previous := screenBody(before, after, sent, screenFold)
+	if fold == nil {
+		return screenText(previous, agent), false
+	}
+	body := screenBody(before, after, sent, fold)
+	text := screenText(body, agent)
+	return text, !slices.Equal(body, previous) && text != screenText(previous, agent)
+}
+
+func screenText(body []string, agent string) string {
 	var visible []string
-	for _, line := range screenBody(before, after, sent) {
+	for _, line := range body {
 		line = screenLine(line)
 		if strings.TrimSpace(line) == "" {
 			if len(visible) > 0 && visible[len(visible)-1] != "" {
@@ -187,17 +205,16 @@ func ExtractScreen(before, after []string, sent, agent string) string {
 // CollectScreen consumes an idle observation. Empty screens get a grace
 // period before Split supplies its no-answer text. It does not poll or sleep.
 func CollectScreen(before, after []string, sent, agent string, elapsed time.Duration) (text string, ready bool) {
-	text, _, _, ready = collectReply(before, after, sent, agent, elapsed, false)
+	text, _, _, ready = collectReply(ExtractScreen(before, after, sent, agent), elapsed, false)
 	return text, ready
 }
 
 // Keep the pre-formatting copy only when it can change the archive.
 // Sensitive screen contents must never be passed to an archive writer.
-func collectReply(before, after []string, sent, agent string, elapsed time.Duration, oldProcess bool) (text, original string, withheld, ready bool) {
-	text = ExtractScreen(before, after, sent, agent)
-	if text == "" && elapsed < 30*time.Second {
+func collectReply(raw string, elapsed time.Duration, oldProcess bool) (text, original string, withheld, ready bool) {
+	if raw == "" && elapsed < 30*time.Second {
 		return "", "", false, false
 	}
-	text, original, withheld = formatReply(text, oldProcess)
+	text, original, withheld = formatReply(raw, oldProcess)
 	return text, original, withheld, true
 }

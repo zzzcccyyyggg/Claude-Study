@@ -26,7 +26,7 @@
 
 `data.features` 沿用 [features.py 第 16–42、65–112 行](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/features.py#L16)。`comm/private/group/valid` 描述通信功能，`compute.enabled/tiers/valid/stations` 描述算力档位和站数。缺省允许私聊和群聊、关闭算力、站数为 3。站数写错时显示 1。展示 `script` 或 `native` 配置不会开放权限，也不放宽普通导入和编辑校验。
 
-原版的[端口组](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/portgroup.py#L16)来自管理服务配置。这里不读取该配置，沿用[普通导入规则](../cmd/station/zones_host_files.go#L125)，按清单中未拆除记录的端口确定组，忽略已拆除记录的旧端口。没有此类记录且出现 `RESERVED_PORTS` 时，读取副本内可选的 `study/host.json` v1 索引的 `empty_port_group`。没有组号时按第 0 组。跨组未完成迁移或所需组号无效时返回 3。整份索引校验由 `station -offline-host-import` 负责。
+原版的[端口组](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/portgroup.py#L16)来自管理服务配置。`--offline-root` 会先核对[副本中的可选管理配置](WORKSPACE-PORT-GROUP.md)。有配置时按 `portGroup` 读取预留项。缺少该文件时沿用[普通导入规则](../cmd/station/zones_host_files.go#L125)，按清单中未拆除记录的端口确定组，忽略已拆除记录的旧端口。没有此类记录且出现 `RESERVED_PORTS` 时，读取副本内可选的 `study/host.json` v1 索引的 `empty_port_group`。没有组号时按第 0 组。跨组未完成迁移或所需组号无效时返回 3。整份索引校验由 `station -offline-host-import` 负责。
 
 ## 只读边界和复测
 

@@ -1,6 +1,6 @@
 # 验证记录与复测步骤
 
-[返回首页](../README.md) · [v0.1.77 复测结果](VALIDATION-0.1.77.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
+[返回首页](../README.md) · [v0.1.78 复测结果](VALIDATION-0.1.78.md) · [场景索引](SCENARIOS.md) · [未完成事项](../TODO.md) · [按请求读源码](ARCHITECTURE.md) · [逐项对照](COVERAGE.md)
 
 ## 仓库内可复测
 
@@ -13,13 +13,14 @@
 | 命令 | 范围 | 交互 | 有效会话 |
 |---|---|---:|---:|
 | `python scripts/three_zones.py` | 九组基础流程 | 799 | 47 |
-| `python scripts/three_zones.py --all` | [完整 105 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表八十四组流程 | 8333 | 516 |
+| `python scripts/three_zones.py --all` | [完整 107 组联调](../README.md#运行联调)，含九组基础流程、十二组测试助手配置和下表八十六组流程 | 8600 | 551 |
 | `python scripts/four_process_smoke.py` | 默认在 Linux 构建并运行 `compute-gate`、`station`、`vm-agent` 和 `pc`，另用 `pc-agent` 测试对临时路径的拒绝。须看 `skipped=false` 且 `processes` 含 `pc`。Windows 返回 `skipped=true` 和退出码 0，属于跳过 | — | — |
 | [单站五进程](PC-AGENT-LAB.md)与[三站常驻](PC-AGENT-KEEP.md) | 需要已有的无网 QEMU 运行时，在客机内实测独立 UID、晚加入、重连与锁释放 | — | — |
 | [一条命令复测 13 组 Linux 实验](OFFLINE-LAB.md) | 在已有的无网 QEMU 运行时复测隔离区、微信、电脑端与五进程，检查同名程序构建摘要 | — | — |
 | `python scripts/pc_vm_compare.py` | [95 组文件、关机和桌面请求](PC-VM-FILE.md)，使用归档函数和合成回执 | — | — |
-| [本版完整复测](VALIDATION-0.1.77.md) | 群提醒与收件、桌面和文件服务、虚拟机资源、任务结果、日期统计、六版升级与 13 组断网实验 | — | — |
-| [上版完整复测](VALIDATION-0.1.76.md) | 虚拟机与任务队列、断线提示、看守重开、服务文件、面板配属、五版旧存档和 13 组断网实验 | — | — |
+| [本版完整复测](VALIDATION-0.1.78.md) | 电脑端浏览器、端口组、微信回显、表格任务、七版升级与 13 组断网实验 | — | — |
+| [上版完整复测](VALIDATION-0.1.77.md) | 群提醒与收件、桌面和文件服务、虚拟机资源、任务结果、日期统计、六版升级与 13 组断网实验 | — | — |
+| [v0.1.76 复测](VALIDATION-0.1.76.md) | 虚拟机与任务队列、断线提示、看守重开、服务文件、面板配属、五版旧存档和 13 组断网实验 | — | — |
 | [v0.1.75 复测](VALIDATION-0.1.75.md) | 智能体状态、微信看守、群聊与中断恢复、查询、四版旧存档和 13 组断网实验 | — | — |
 | [v0.1.74 复测](VALIDATION-0.1.74.md) | 文件回执、通讯区配属和名单、群中断、三版旧存档和 13 组断网实验 | — | — |
 | [v0.1.69 复测](VALIDATION-0.1.69.md) | 通道清单和跨区取件、进程中止、固定任务回执及排队数 | — | — |
@@ -27,7 +28,7 @@
 
 `--all` 还会构建[本地测试助手](../scripts/testdata/orca/main.go)，用普通和分块附件各跑一次 `orca_tool`，再执行 `orca_worktree` 的七种配置与 `orca_targets` 的三种配置。助手按固定规则回复，算力站实际打包，原私聊领取后逐字节核对。会话数只统计有效的外层站端会话。内部工作进程、测试助手子进程、独立列表查询和被拒绝的启动都不计入。其他单项示例与 `check.py` 需另行执行。
 
-两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 97 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 99 组。默认九组的 JSON 字段保持不变。
+两种命令都支持 `--json`。例如 `python scripts/three_zones.py --all --json` 将一份 JSON 写入标准输出，过程日志写入标准错误。顶层 `events` 和 `sessions` 分别是交互数和有效会话数。`cases` 按脚本调用列出分项，普通打包用 `orca_tool`，分块打包用 `orca_tool_large`。加 `--all` 后，顶层和各分项新增 `groups`。共 99 个分项，工作树和多目标分别包含 7 组和 3 组，其他分项各 1 组，合计 99 组。默认九组的 JSON 字段保持不变。
 
 `--all` 按下表顺序运行第 22 至 99 组。管理进程原地重启不另计外层会话。
 
@@ -117,6 +118,8 @@
 | 103 | [workspace_file_service_replay](WORKSPACE-FILE-SERVICE.md) | 93 | 8 |
 | 104 | [wechat_group_delivery](WECHAT-GROUP-DELIVERY.md) | 185 | 23 |
 | 105 | [assistant_table_calendar](TABLE-CALENDAR.md) | 33 | 3 |
+| 106 | [wechat_echo_compare](WECHAT-ECHO.md) | 191 | 29 |
+| 107 | [assistant_table_receipts](FIXED-TABLE-RECEIPTS.md) | 76 | 6 |
 
 ### 分别复测
 
@@ -290,6 +293,8 @@ go test -count=1 -run '^TestBridgeCollect' ./cmd/station
 [重启测试](../cmd/station/zones_collect_recovery_test.go)检查主循环如何识别一条等候中的答复。测试先让两个独立导入的副本收到同文消息，并复用请求编号、线程与终端。甲的观察不能推进乙的队列。乙恢复完整备份后可以正常收取自己的答复。另一组保留旧版历史的格式，复测回放并拒绝格式无效的导入标识。字段和调用顺序见[助手收取流程](ASSISTANT.md#主循环收取已提交的答复)。
 
 ### 设置页回放
+
+**图形界面**可用 `go run ./cmd/station -offline-owner` 或追加 `mac`。见[使用方法](STATION-OWNER.md)、[HTTP 复测](OWNER-HTTP-CHECK.md)与[交互脚本](../scripts/owner_browser.py)。两种平台的样例不需要真实账号。下面的标准输入协议继续可用。
 
 执行 `go run ./cmd/station -offline-ui`，在同一个进程中逐行粘贴下列请求。查看每次返回的 `status` 和响应内容。结束标准输入即可退出，重新启动使用全新临时状态。
 

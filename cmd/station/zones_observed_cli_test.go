@@ -84,7 +84,11 @@ func observedCLIFile(f *collectionFlow, sent, out row, mode, name, label, detail
 	if mode == "deferred" && (out["size"] != int64(len(data)) || collected["sha256"] != digestFile(data)) {
 		f.t.Fatal("descriptor and file disagree")
 	}
-	summary := fmt.Sprintf("%s  %s  已完成\n%s：%s\n大小：%d B%s", job, task, label, path, len(data), detail)
+	message := ""
+	if task == "表格查询" {
+		message = "  表格查询完成"
+	}
+	summary := fmt.Sprintf("%s  %s  已完成%s\n%s：%s\n大小：%d B%s", job, task, message, label, path, len(data), detail)
 	stdout, _ := out["stdout"].(string)
 	if out["exit_code"] != 0 || !(stdout == summary || mode == "run" && strings.HasSuffix(stdout, "\n"+summary)) {
 		f.t.Errorf("got exit=%v stdout=%q, want terminal lines %q", out["exit_code"], stdout, summary)

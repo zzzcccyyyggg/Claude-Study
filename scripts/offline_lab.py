@@ -178,7 +178,9 @@ def metrics(name, row):
                      "TestWatchLoopMovedHome", "TestWatchLoopPartialRosterRecovery", "TestControlWatchPartialRoster",
                      "TestControlWatchTextBoundary", "TestControlWatchModeWriteRetry",
                      "TestControlWatchRosterReadFailure"}.issubset(bridge)
-                and count(tests["passed"]) >= 72, "incomplete Linux storage checks")
+                and count(tests["passed"]) >= 78
+                and len(tests["links"]) == len(set(tests["links"])) == 14
+                and {"TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks"}.issubset(tests["links"]), "incomplete Linux storage checks")
         handoff = row["watch_handoff"]
         expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
                         disabled_deferred=True, empty_deferred=True)

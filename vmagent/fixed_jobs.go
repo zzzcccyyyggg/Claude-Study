@@ -247,8 +247,8 @@ func (j *FixedJobs) work(r *taskRow) {
 		switch r.request.Task {
 		case "自检":
 			r.info.Message = "离线任务目录读写校验通过"
-		case "文件校验", "ZIP打包", "ZIP解包":
-			// These archive handlers return no overriding result note.
+		case "文件校验", "ZIP打包", "ZIP解包", "表格概览", "表格统计", "表格查询", "表格转Excel":
+			// These file and table handlers return no overriding result note.
 			// Save the default only when this worker publishes a new result.
 			r.info.Message = r.request.Task + "完成"
 		}

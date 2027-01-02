@@ -25,6 +25,15 @@ func (j *FixedJobs) enqueue(requests []station.TaskRequest, batch *scriptBatch) 
 	if !j.allowedLocked(batch != nil) {
 		return nil, fileFailure("disabled", "当前策略不允许该操作")
 	}
+	// Check already validated table requests after the permission check and
+	// before reserving history. A refusal must not evict an older receipt.
+	if batch == nil {
+		for _, q := range requests {
+			if err := j.folder.checkTableInputs(q); err != nil {
+				return nil, err
+			}
+		}
+	}
 	needed := len(j.rows) + len(requests) - station.FixedHistory
 	if needed > 0 {
 		available := 0

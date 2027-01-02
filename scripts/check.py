@@ -45,6 +45,8 @@ def main():
             stdout=subprocess.PIPE if capture else None,
         ).stdout
 
+    if shutil.which("node"):
+        run("node", "--check", "cmd/station/owner/owner.js")
     pending = run("gofmt", "-l", *PACKAGES, "scripts/testdata/orca", capture=True)
     if pending:
         raise SystemExit("Run gofmt on these files\n" + os.fsdecode(pending))
@@ -89,6 +91,10 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_file_service_replay.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_group_delivery.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_table_calendar.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_port_group_compare.py", "--roundtrip", "--json")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_echo_compare.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_table_receipts.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/owner_http_smoke.py", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_vm_capacity.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_lost_jobs.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_missing_channel.py")

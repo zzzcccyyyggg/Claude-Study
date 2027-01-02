@@ -1,5 +1,7 @@
 # pc jobs 的任务步骤和提示
 
+四类表格任务的最新提示和拒绝条件见[入队与领取](FIXED-TABLE-RECEIPTS.md)。旧记录的状态和正文仍以原任务为准。
+
 [命令入口](PC-CLI.md) · [原版明文对照](PC-SOURCE-PARITY.md) · [任务列表字段](../station/job_summary.go) · [排队数](VM-AGENT-QUEUE.md)
 
 同一项后台任务在运行中和失败后，各查一次 `pc jobs`，可以看到以下两种输出。编号和路径均为示例。

@@ -1,6 +1,6 @@
 # 复原版清晰说明
 
-当前版本是 **v0.1.77-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
+当前版本是 **v0.1.78-offline**。这份页面是进入仓库后的快速判断页，按“已经能复测、已有协议但需要上下文、尚未实机证明”三类说明现状。细项和验收条件仍以 [TODO.md](../TODO.md) 为准。
 
 ## 项目范围
 
@@ -42,7 +42,7 @@
 
 ## 本版验证范围
 
-本轮集中核对[群提醒恢复](WECHAT-GROUP-NOTICE.md)、[群提及和送达](WECHAT-GROUP-DELIVERY.md)、[桌面状态](WORKSPACE-DESKTOP-STATUS.md)、[文件服务](WORKSPACE-FILE-SERVICE.md)、[开关机与内存](VM-POWER-OBSERVATIONS.md)、[任务耗时](VM-NATIVE-JOB-MESSAGES.md)和[表格日期统计](TABLE-CALENDAR.md)。下面列出各区的主要证据。
+本轮集中核对[电脑端设置页](STATION-OWNER.md)、[端口组配置](WORKSPACE-PORT-GROUP.md)、[助手回显](WECHAT-ECHO.md)和[表格任务回执](FIXED-TABLE-RECEIPTS.md)。下面列出各区的主要证据。
 
 - [工作区副本](ISOLATION-PARITY.md)可独立刷新通信名单，也能调整组件、心跳、资源和站点备注。配置写入冲突会触发回滚验证。
 - [微信与助手](WECHAT-PARITY.md)覆盖 124 组明文输入，可恢复已经确认的请求、核查已撤销的收件人，并保留旧快照的回放规则。
@@ -56,7 +56,7 @@
 - `python -B -X utf8 scripts/three_zones.py --all --json`
 - `go test ./...`
 - `go vet ./...`
-- [逐项复测与预期输出](VALIDATION-0.1.77.md)
+- [逐项复测与预期输出](VALIDATION-0.1.78.md)
 - 断网 Linux 独立目录安装、核验、升级回退、权限修复和安全卸载报告
 
 完整报告在仓库外的 `outputs/EnvBuilder-算力站研究/原版复原/验收/` 和 `审计/` 目录。Windows 体验包和源码包位于 `dist/`，Windows 包未签名，只用于离线测试。

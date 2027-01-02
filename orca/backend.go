@@ -98,7 +98,17 @@ type Frame struct {
 	Handle   string          `json:"handle,omitempty"`
 	Retry    string          `json:"retry,omitempty"`
 	Envelope json.RawMessage `json:"envelope,omitempty"`
+	echoKey  func(string) string
 }
+
+// WithEchoComparison lets the message bridge supply its existing Unicode
+// comparison key for one synthetic after-screen, without an import cycle.
+// A recorded envelope cannot set this function or alter a pane binding.
+func (f Frame) WithEchoComparison(key func(string) string) Frame {
+	f.echoKey = key
+	return f
+}
+
 type Transition struct {
 	Next   string `json:"next"`
 	Handle string `json:"handle,omitempty"`
@@ -106,6 +116,8 @@ type Transition struct {
 	Retry  string `json:"retry,omitempty"`
 	Signal string `json:"signal,omitempty"`
 	Delay  int    `json:"delay,omitempty"`
+	// Only the recorder needs to know which extractor to replay.
+	EchoChanged bool `json:"-"`
 }
 
 func (b *Backend) Forget(session string) { delete(b.bindings, session) }
@@ -562,11 +574,17 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 		} else if !legacy && !t.idleAt.IsZero() {
 			elapsed = t.idleAt.Sub(t.submitted)
 		}
-		text, original, withheld, ready := collectReply(t.baseline, v.Lines, t.receipt.Text, t.screenAgent(), elapsed, version != currentReply)
+		var key func(string) string
+		if version == currentReply {
+			key = f.echoKey
+		}
+		raw, changed := screenReply(t.baseline, v.Lines, t.receipt.Text, t.screenAgent(), key)
+		text, original, withheld, ready := collectReply(raw, elapsed, version != currentReply)
 		if !ready {
 			t.notBefore = now.Add(3 * time.Second)
 			next := t.next("wait")
 			next.Delay = 3
+			next.EchoChanged = changed
 			return next, nil
 		}
 		if e := q.Complete(id, text); e != nil {
@@ -575,7 +593,9 @@ func (b *Backend) step(q *Bridge, now time.Time, id string, t *Turn, f Frame, ve
 		t.unabridged, t.withheld = original, withheld
 		t.baseline = nil
 		t.collectSince = nil
-		return t.next("completed"), nil
+		next := t.next("completed")
+		next.EchoChanged = changed
+		return next, nil
 	}
 	return Transition{}, ErrInvalid
 }

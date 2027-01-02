@@ -41,6 +41,9 @@ type zoneRecord struct {
 	// Only an answer which actually queued the plain private hint opts in.
 	// Earlier revision 44 replies must retain their original queue sequence.
 	MissingChannel bool `json:"MissingChannel,omitempty"`
+	// An old after-screen may include the prompt as reply text. Only
+	// responses changed by common.squash opt in to the new comparison.
+	UnicodeEcho bool `json:"UnicodeEcho,omitempty"`
 	// A lost group mention used an unbound short warning before this flag.
 	MentionNotice bool `json:"MentionNotice,omitempty"`
 	// First durable operation after adopting an older pending warning.
@@ -120,6 +123,10 @@ type zoneHistory struct {
 
 var errRestore = errors.New("恢复记录无效或与当前版本不一致")
 
+func (q zoneInput) observedEcho() bool {
+	return q.Op == "backend" && q.Backend != nil && q.Backend.Kind == "after"
+}
+
 func rowHash(v row) [32]byte {
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
@@ -129,6 +136,11 @@ func rowHash(v row) [32]byte {
 // full listing, including the unattempted tail, and the normalized source
 // and destination arguments to the same receipt as the visible result.
 func (rec zoneRecord) resultHash(result row) [32]byte {
+	// A completed transition need not contain the reply itself. Bind the
+	// comparison choice even before the first peek at the outbox.
+	if rec.UnicodeEcho {
+		result = row{"unicodeEcho": true, "result": result}
+	}
 	// The immediate answer can be identical with or without a queued hint.
 	// Bind the opt-in even if the user hasn't peeked at that hint yet.
 	if rec.MissingChannel {
@@ -339,6 +351,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		}
 		if (rec.DispatchDetail || rec.AllSlots || rec.ReturnedNames || rec.ListNames) && rec.Revision < 18 || rec.ListNames && !listFrame(rec.Request) ||
 			rec.MissingChannel && rec.Revision < 44 ||
+			rec.UnicodeEcho && (rec.Revision < 44 || !rec.Request.observedEcho()) ||
 			rec.MentionUpgrade && rec.Revision < 44 ||
 			rec.MentionNotice && (rec.Revision < 44 || rec.Request.Op != "bridge-tick" || rec.Request.Tick == nil) {
 			z.close()
@@ -349,6 +362,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			return nil, errRestore
 		}
 		z.legacyDispatch, z.usedDispatchDetail = !rec.DispatchDetail, false
+		z.legacyEcho, z.usedEcho = !rec.UnicodeEcho, false
 		z.legacySlotList, z.usedSlotList = !rec.AllSlots, false
 		z.legacyMentions, z.usedReturnedNames = !rec.ReturnedNames, false
 		z.missingChannel.expected, z.missingChannel.used = rec.MissingChannel, false
@@ -506,6 +520,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			current.SetLegacyComparison(false)
 		}
 		if e != nil || z.archiveFault || z.outcome != nil || z.usedDispatchDetail != rec.DispatchDetail || z.usedSlotList != rec.AllSlots ||
+			z.usedEcho != rec.UnicodeEcho ||
 			z.usedReturnedNames != rec.ReturnedNames || z.missingChannel.used != rec.MissingChannel || z.usedMentionNotice != rec.MentionNotice ||
 			!z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
@@ -527,6 +542,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	}
 	z.legacyCommands = false
 	z.legacyDispatch, z.usedDispatchDetail = false, false
+	z.legacyEcho, z.usedEcho = false, false
 	z.legacySlotList, z.usedSlotList = false, false
 	z.legacyMentions, z.usedReturnedNames = false, false
 	z.missingChannel.expected, z.missingChannel.used = false, false
@@ -773,6 +789,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 		}
 	}
 	z.usedDispatchDetail = false
+	z.usedEcho = false
 	z.usedSlotList = false
 	z.usedReturnedNames = false
 	z.missingChannel.used = false
@@ -821,7 +838,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
 		rec := zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
-			MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
+			UnicodeEcho: z.usedEcho, MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
 		rec.Result = rec.resultHash(result)
 		z.history.append(rec)
 		z.recordMentionUpgrade = false

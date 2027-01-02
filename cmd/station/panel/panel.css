@@ -288,3 +288,8 @@ article .resource-start{display:block;margin-top:6px}
   #summary .metric:first-child{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:10px}
   #summary .metric:nth-child(2){border-left:0}
 }
+.owner-links{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:#eef4ff;border:1px solid #d9e5fb;border-radius:12px;margin-top:22px;padding:12px 18px}
+.owner-links>div{flex:1 1 330px}
+.owner-links span{color:var(--muted);font-size:13px}
+.owner-links a{color:var(--blue);font-weight:500;text-decoration:none;white-space:nowrap}
+.owner-links a:hover,.owner-links a:focus-visible{text-decoration:underline;text-underline-offset:3px}

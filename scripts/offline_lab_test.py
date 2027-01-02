@@ -133,7 +133,8 @@ class LabTests(unittest.TestCase):
         row = guest(no_nic=True, reference_match=True,
                     binaries_sha256={name:H for name in ("station", "workspace-ctl", "wxbridge")},
                     checks={"workspace-ctl":90, "station":15}, component_policy=dict(indexed=True, paired=False),
-                    record_tests=dict(skipped=[], links=list(range(12)), passed=72), bridge_tests=passed,
+                    record_tests=dict(skipped=[], links=list(range(12)) + [
+                        "TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks"], passed=78), bridge_tests=passed,
                     compute_limits=dict(counts=[1, 0, 1, 0], restored_grant=False), watch_handoff=handoff,
                     workspace_test_sha256=H, wxbridge_test_sha256=H) | {"watch-cli_test_sha256": H}
         data = lab.read_result("workspace", json.dumps(row))["measurements"]
@@ -141,7 +142,9 @@ class LabTests(unittest.TestCase):
         for wrong in (dict(bridge_tests=passed[:-1]), dict(bridge_tests=passed+[passed[0]]),
                       dict(bridge_tests=passed[:3]+["TestOther"]+passed[4:]),
                       dict(bridge_tests=passed[1:]+["TestAnother"]), dict(wxbridge_test_sha256=""),
-                      dict(record_tests=row["record_tests"] | dict(passed=71)),
+                      dict(record_tests=row["record_tests"] | dict(passed=77)),
+                      dict(record_tests=row["record_tests"] | dict(links=list(range(14)))),
+                      dict(record_tests=row["record_tests"] | dict(links=row["record_tests"]["links"][:-1])),
                       dict(bridge_tests=passed[:14]+["TestOther"]+passed[15:]),
                       dict(bridge_tests=passed[:18]+["TestOther"]+passed[19:]),
                       dict(bridge_tests=passed[:13]+["TestOther"]+passed[14:]),

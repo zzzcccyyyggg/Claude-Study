@@ -49,7 +49,7 @@ def verify(receipt, rows, lines):
     check(receipt["exit_code"] == 0 and receipt["slot"] == 2 and receipt["task"] == "表格统计"
           and receipt["result"] == f"统计完成，共 {rows} 行，{len(lines)} 列。", "统计概要与文件不符")
     text = receipt["stdout"].splitlines()
-    check(text[0] == receipt["job"] + "  表格统计  已完成" and text[1:] == [f"数据行数：{rows}", *lines],
+    check(text[0] == receipt["job"] + "  表格统计  已完成  表格统计完成" and text[1:] == [f"数据行数：{rows}", *lines],
           ("二号站统计明细不符", text))
 
 

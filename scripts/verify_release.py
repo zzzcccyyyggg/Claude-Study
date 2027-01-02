@@ -175,6 +175,8 @@ def check_portable_sessions(root):
     from workspace_file_service_replay import exercise as file_service
     from wechat_group_delivery import exercise as group_delivery
     from assistant_table_calendar import exercise as table_calendar
+    from wechat_echo_compare import exercise as echo
+    from assistant_table_receipts import exercise as table_receipts
 
     checks = {}
     for label, exercise, expected in (("file_results", file_results, (84, 7)),
@@ -187,7 +189,9 @@ def check_portable_sessions(root):
                                       ("group_mention", group_mention, (136, 18)),
                                       ("file_service", file_service, (93, 8)),
                                       ("group_delivery", group_delivery, (185, 23)),
-                                      ("table_calendar", table_calendar, (33, 3))):
+                                      ("table_calendar", table_calendar, (33, 3)),
+                                      ("echo", echo, (191, 29)),
+                                      ("table_receipts", table_receipts, (76, 6))):
         folder = root / label
         folder.mkdir()
         with redirect_stdout(io.StringIO()):
@@ -222,6 +226,11 @@ def main():
                 summary["scenarios"] = smoke_windows(root)
                 summary["station_replies"] = sum(summary["scenarios"].values())
                 summary["portable_sessions"] = check_portable_sessions(root / "portable")
+                from owner_http_smoke import exercise as owner_smoke
+                owner = owner_smoke(root / "portable" / "station.exe")
+                need(owner["ok"] and owner["processes"] == owner["cleaned"] == 3 and owner["pages"] == 4
+                     and owner["original_paths"] == 18, "owner HTTP checks incomplete")
+                summary["owner_http"] = owner
                 summary["windows_smoke"] = True
     print(json.dumps(summary, indent=2))
 

@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,12 +21,51 @@ import (
 	"wscompute/station"
 )
 
+// checkTableInputs runs under the queue lock, after TaskRequest.Validate.
+// Only inspect metadata below the existing folder root. Never take the file
+// lane here: a publishing worker can already hold it while waiting for the
+// queue lock. The worker reopens and verifies each input when it actually runs.
+func (f *FolderService) checkTableInputs(q station.TaskRequest) error {
+	inputs := q.Args
+	var invalid error
+	switch q.Task {
+	case "表格概览", "表格统计", "表格转Excel":
+		invalid = fileFailure("badcsv", "表格任务只接受带表头的 UTF-8 逗号分隔 CSV，文件不能为空且不能超过 32 MiB")
+	case "表格查询":
+		inputs = inputs[:len(inputs)-1] // the last argument is the query
+		invalid = fileFailure("badtable", "查询接受 1 至 8 份 CSV、Parquet 或 JSON 文件，每份须在 32 MiB 以内且不能为空")
+	default:
+		return nil
+	}
+	for _, name := range inputs {
+		dir, leaf, err := f.parent(name, false)
+		var info os.FileInfo
+		if err == nil {
+			info, err = dir.Lstat(leaf)
+			dir.Close()
+		}
+		if os.IsNotExist(err) {
+			return fileFailure("notfound", "没有这个文件或文件夹")
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return errFolderSpecial
+		}
+		if info.IsDir() || info.Size() <= 0 || info.Size() > queryInputBytes {
+			return invalid
+		}
+	}
+	return nil
+}
+
 func (f *FolderService) table(ctx context.Context, id string, q station.TaskRequest) (out station.TaskResult, err error) {
-	in, st, err := f.input(q.Args[0], 32<<20)
+	in, st, err := f.input(q.Args[0], queryInputBytes)
 	if err != nil {
 		return out, err
 	}
-	data, e := readContextLimited(ctx, in, 32<<20)
+	data, e := readContextLimited(ctx, in, queryInputBytes)
 	if ce := checkedClose(in, st); ce != nil {
 		return out, ce
 	}

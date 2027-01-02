@@ -47,6 +47,9 @@ demo.cmd       打开示例环境。保持窗口开启，复制显示的 127.0.0
                点击「调度状态」查看排队情况、最近的文件收发和待领成果。
                在通讯区点「五点校准」，按橙色编号取点并保存，先后提交两屏示例。
                按 Ctrl+C 退出。已下载文件仍保留。
+owner.cmd      打开独立的 Windows 电脑端设置演示。可调整资源、模拟开关机、试用桌面和工具配置。
+owner-mac.cmd  在同一台 Windows 电脑上模拟 macOS 设置页。两种模式都只使用临时样例。
+               也可从 demo.cmd 面板的「电脑端设置演示」进入。演示不会改动工作区中的站点。
 empty.cmd      从空白主机开始。创建工作区，选择一个本地算力站，再创建指向
                该工作区的通讯区。若有多个工作区，请明确选择目标。自动配对仅建立会话。
                传递附件还需在通讯区详情中开启文件通道。仅群聊时，先在微信名单中配好群和成员。
@@ -118,6 +121,8 @@ def assemble(programs, digest):
         **{name + ".exe": programs[name] for name in PROGRAMS},
         "说明.txt": (README.format(digest=digest) + DECODER_NOTICE).replace("\n", "\r\n").encode("utf-8-sig"),
         "demo.cmd": launcher("-offline-panel demo", True),
+        "owner.cmd": launcher("-offline-owner", True),
+        "owner-mac.cmd": launcher("-offline-owner mac", True),
         "resume.cmd": launcher(r'-offline-panel-store "%LOCALAPPDATA%\Claude-Study-Session"', True),
         "empty.cmd": launcher("-offline-panel", True),
     }
