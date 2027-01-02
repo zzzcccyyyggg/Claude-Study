@@ -100,6 +100,9 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 			// OutFiles._mention sends an ordinary text. Its failure archive
 			// and follow-up still require the original file authorization.
 			part.kind, part.needsFiles = "text", true
+		} else if !z.legacyRecoveryFailure && n.recoveryText() {
+			// Dispatcher._tell and Bridge.say omit kind for these rows.
+			part.kind = "text"
 		} else if !z.legacyV37 && z.plainDispatchText(n) {
 			part.kind = "text"
 		} else if !z.legacyV36 && n.nativeID != "" && (n.nativePlainText || n.kind == "answer") {
@@ -145,6 +148,11 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part.kind, part.name = "file", t.output.Name
 	}
 	return part, nil
+}
+
+func (n *dispatchNote) recoveryText() bool {
+	return n.kind == "blocked" && n.blockedPrompt != "" && n.member != "" && n.to != n.peer ||
+		n.connectionText != nil && n.kind == n.connectionText.Kind && n.member == "" && n.to == n.peer
 }
 
 // These dispatcher messages use Outbox.put without an explicit kind.
@@ -258,6 +266,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 	}
 	var saved string
 	if result.KeepText {
+		if p.source == "notice" && z.dispatch.notes[p.position].recoveryText() {
+			z.usedRecoveryFailure = true
+		}
 		saved = z.saveFailedPart(p, q)
 	}
 	noSource := false

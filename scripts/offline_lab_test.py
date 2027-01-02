@@ -85,15 +85,35 @@ class LabTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(measured)
 
+    def selective_sample(self):
+        return dict(steps=[[k,"text"] for k in ("initial", "during-edit", "backup")],
+                    reference_match=True, statuses=[3,3], manifest_pages=[5,6,6], blobs=[4,2,0],
+                    sent_bytes=[24,7,0], commit_fields=[["empty","empty","backup_dir"]]*2,
+                    post_plan_edits=[1,1], verified_files=[4,9,9], preserved_inodes=6, backup_bytes=25,
+                    backup_sha256="76527e8689a12957a986e012fd5bbbdbd0fd9d7b8c6ae820bca33e8c6eb9b2c5")
+
+    def test_selective_sync(self):
+        row = self.selective_sample()
+        self.assertEqual(lab.check_selective_sync(row), row | {"steps": 3})
+        for key in row:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                lab.check_selective_sync({k:v for k, v in row.items() if k != key})
+        for wrong in (dict(steps=row["steps"][::-1]), dict(steps=[[]]*3), dict(reference_match=1),
+                      dict(blobs=[4,2,False]), dict(sent_bytes=[24,7,1]), dict(post_plan_edits=[1,True]),
+                      dict(commit_fields=[["empty","empty","empty"]]*2), dict(backup_sha256=H),
+                      dict(preserved_inodes=5), dict(backup_bytes=25.0), dict(verified_files=[4,8,9])):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                lab.check_selective_sync(row | wrong)
+
     def test_missing_status_or_wrong_binary(self):
         row = guest(no_nic=True, reference_match=True, steps=[1], statuses=[1, 1], progress=[0, 2], large_bytes=25,
                     reference_sha256=H, data_chunks=1, frames={"xfer.blob": 1},
-                    commit_fields=[["empty", "empty", "backup_dir", "empty"]] * 2,
+                    commit_fields=[["empty", "empty", "backup_dir", "empty"]] * 2, selective=self.selective_sample(),
                     binaries_sha256={p: H for p in lab.STACK})
         self.assertEqual(lab.read_result("sync", json.dumps(row))["measurements"]["vm_frames"], 1)
         for wrong in (dict(statuses=[0, 1]), dict(no_nic=False), dict(reference_match=False),
                       dict(binaries_sha256={}), dict(steps=[]), dict(progress=[True, 2]),
-                      dict(commit_fields=None), dict(commit_fields=[["empty"]*4]*2),
+                      dict(selective=None), dict(commit_fields=None), dict(commit_fields=[["empty"]*4]*2),
                       dict(commit_fields=[["empty","empty","backup_dir","empty"]]),
                       dict(commit_fields=[["done","empty","backup_dir","empty"]]*2)):
             with self.assertRaises(ValueError):
@@ -140,8 +160,9 @@ class LabTests(unittest.TestCase):
                     binaries_sha256={name:H for name in ("station", "workspace-ctl", "wxbridge")},
                     checks={"workspace-ctl":90, "station":15}, component_policy=dict(indexed=True, paired=False),
                     record_tests=dict(skipped=[], links=list(range(12)) + [
+                        "TestOfflineRootRecordStatusFactsLinks/hard-link", "TestOfflineRootRecordStatusFactsLinks/symbolic-links",
                         "TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks",
-                        "TestOfflineRootHostStatusCommLinks/hard-link", "TestOfflineRootHostStatusCommLinks/symlinks"], passed=91), bridge_tests=passed,
+                        "TestOfflineRootHostStatusCommLinks/hard-link", "TestOfflineRootHostStatusCommLinks/symlinks"], passed=97), bridge_tests=passed,
                     compute_limits=dict(counts=[1, 0, 1, 0], restored_grant=False), watch_handoff=handoff,
                     workspace_test_sha256=H, wxbridge_test_sha256=H) | {"watch-cli_test_sha256": H}
         data = lab.read_result("workspace", json.dumps(row))["measurements"]
@@ -149,8 +170,8 @@ class LabTests(unittest.TestCase):
         for wrong in (dict(bridge_tests=passed[:-1]), dict(bridge_tests=passed+[passed[0]]),
                       dict(bridge_tests=passed[:3]+["TestOther"]+passed[4:]),
                       dict(bridge_tests=passed[1:]+["TestAnother"]), dict(wxbridge_test_sha256=""),
-                      dict(record_tests=row["record_tests"] | dict(passed=90)),
-                      dict(record_tests=row["record_tests"] | dict(links=list(range(16)))),
+                      dict(record_tests=row["record_tests"] | dict(passed=96)),
+                      dict(record_tests=row["record_tests"] | dict(links=list(range(18)))),
                       dict(record_tests=row["record_tests"] | dict(links=row["record_tests"]["links"][:-1])),
                       dict(bridge_tests=passed[:14]+["TestOther"]+passed[15:]),
                       dict(bridge_tests=passed[:18]+["TestOther"]+passed[19:]),

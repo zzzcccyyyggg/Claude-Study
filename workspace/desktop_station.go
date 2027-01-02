@@ -90,9 +90,18 @@ func (m *Manager) DesktopStation(work string, slot int) (DesktopStation, error) 
 // request cannot attest online status. Only a subsequent station inventory
 // can confirm the new connection. Empty Tiers remains an explicit refusal.
 func (m *Manager) UpdateDesktop(work string, slot int, operation string, raw []byte, now time.Time) (DesktopStation, error) {
+	return m.UpdateDesktopIfCurrent(work, slot, operation, raw, now, nil)
+}
+
+// UpdateDesktopIfCurrent compares the optional panel precondition under the
+// same lock as the owner change. Legacy and replay requests have no guard.
+func (m *Manager) UpdateDesktopIfCurrent(work string, slot int, operation string, raw []byte, now time.Time, expected *PanelStationEdit) (DesktopStation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	old, err := m.desktopLocked(work, slot)
+	if expected != nil && (err != nil || !expected.Same(m.panelStationLocked(old))) {
+		return DesktopStation{}, ErrStaleStation
+	}
 	if err != nil {
 		return DesktopStation{}, err
 	}
@@ -108,6 +117,7 @@ func (m *Manager) UpdateDesktop(work string, slot int, operation string, raw []b
 			return DesktopStation{}, ErrInvalid
 		}
 		if next.Disconnected == off {
+			m.records[work].panelEdits.slot[slot]++
 			return old, nil
 		}
 		var state station.Status
@@ -124,6 +134,7 @@ func (m *Manager) UpdateDesktop(work string, slot int, operation string, raw []b
 	r.Online, r.Paused = online, next.Paused
 	s.rows[slot] = r
 	s.local[slot] = &next
+	m.records[work].panelEdits.slot[slot]++
 	return m.desktopLocked(work, slot)
 }
 

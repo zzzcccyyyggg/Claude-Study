@@ -100,6 +100,7 @@ type unit struct {
 	generation, targetGeneration uint64
 	history                      []string
 	stations                     stationSet
+	panelEdits                   panelStationSerial
 	setup                        setupState
 	lifecycle                    *LifecycleDetail
 	fileService                  *FileObservation // last explicit, synthetic service observation

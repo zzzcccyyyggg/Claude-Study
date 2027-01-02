@@ -1,12 +1,12 @@
 # 三区操作指南与场景索引
 
-[首页](../README.md) · [待办](../TODO.md) · [109 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
+[首页](../README.md) · [待办](../TODO.md) · [110 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
 
 本页收录离线联调的详细步骤。所有命令均从仓库根目录运行。[Linux 客机的安装与核验](HOST-INSTALL.md)是独立检查，单独统计。
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 109 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 110 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -14,7 +14,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](../third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [101 个分项](VALIDATION.md#仓库内可复测)，预期 **9,041 次交互、598 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [102 个分项](VALIDATION.md#仓库内可复测)，预期 **9,132 次交互、616 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -106,6 +106,7 @@ python scripts/three_zones.py --all
 | 107 | [四类表格任务的完成提示](FIXED-TABLE-RECEIPTS.md)，分别核对概览、统计、查询和转 Excel。旧任务按原记录领取，原 CSV 和工作簿保持可读。 |
 | 108 | [私聊附件和磁盘提醒迁移](WECHAT-PRIVATE-NOTICES.md)，已暂停时迁移六种附件异常和低磁盘提醒，核对原收件人、顺序及撤权。 |
 | 109 | [人工暂停期间的出件扫描](WECHAT-PAUSED-OUTPUTS.md)，已发布附件仍需两次稳定观察。暂停时禁止发送和领取，恢复后按原接收人确认。 |
+| 110 | [群内待确认与私聊重连](WECHAT-RECOVERY-HINTS.md)。核对提示归属、已撤权收件人和失败存档。 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -128,7 +129,7 @@ python scripts/three_zones.py --all
 
 **测试共用内存与冷启动**可分别运行 `python -I -B -X utf8 scripts/assistant_vm_capacity.py` 和 `python -I -B -X utf8 scripts/assistant_lost_jobs.py`。前者在原进程内保留正在排队的任务，后者模拟站端任务已经不可查。分别检查 247 次交互、6 个会话和 184 次交互、10 个会话。
 
-**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 109 组联调。
+**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 110 组联调。
 
 **检查二号站失败原因与回合归属**可运行 `python -I -B -X utf8 scripts/assistant_job_details.py`。脚本对照两个回合各自的 `jobs` 和 `wait`，核对撤权与重开后的任务可见范围。
 
@@ -202,7 +203,9 @@ python scripts/three_zones.py --all
 
 **要试电脑端设置**，用 `demo.cmd` 打开「电脑端设置演示」，或双击 `owner.cmd` 和 `owner-mac.cmd` 之一。两种平台使用独立临时会话，均不修改工作区已有站点。[查看操作和证据](STATION-OWNER.md)
 
-**要试一台电脑的权限**，在工作区卡片中打开「本地算力站」，再选「2 号电脑设置」。暂停或取消固定任务只影响这台电脑。恢复后，电脑和工作区都允许的任务才可提交。详见[本机设置和队列](STATION-PREFERENCES.md)。
+**要试一台电脑的权限**，在工作区卡片打开「本地算力站」，再选「2 号电脑设置」。点「暂停接单」只影响这台电脑。没有可信的运行快照或仍有任务时，页面会再次询问。恢复接单保留原先的资源和授权选择。点「暂时离线」会保留配对，请求重连后仍需模拟上线。
+
+**要核对多页操作**，在两个标签页打开同一台电脑的设置。第一张表单保存后，第二张表单再保存时应提示内容已过期。原输入仍可查看，点「放弃修改并重新读取」才会重载。详见[按站编辑](PANEL-STATION-EDIT.md)和[本机设置和队列](STATION-PREFERENCES.md)。
 
 **首次体验**可以解压 Windows x64 包，双击 `resume.cmd`，在浏览器中打开窗口打印的本机地址。先运行自检，再试试[合并两张表](ASSISTANT-JOIN.md)或打包示例文件。运行中的工作区可在详情里[模拟内存吃紧](PANEL.md#工作区内存提示)。关闭程序后重新运行，可以看见之前的名单、校准和记录。资料以明文保存在 `%LOCALAPPDATA%\Claude-Study-Session`，只用合成内容。临时体验可双击 `demo.cmd`。
 

@@ -129,6 +129,7 @@ def scenario_cases(include_all=False):
         cases.append(("assistant_table_receipts", "四类表格任务核对即时提示，重开后按原回合领取结果", 76, 6, 1))
         cases.append(("wechat_private_notices", "迁移磁盘低空间提醒和六种私聊附件异常，核对确认、过期及撤权", 303, 33, 1))
         cases.append(("wechat_paused_outputs", "人工暂停保留新出件的稳定性观察，恢复发送仍须核实原会话", 138, 14, 1))
+        cases.append(("wechat_recovery_hints", "核对群内等待人工处理和私聊重连的提示、撤权与失败归档", 91, 18, 1))
     return cases
 
 

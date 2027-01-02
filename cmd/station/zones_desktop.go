@@ -13,7 +13,7 @@ import (
 // paths locally so saving slot 2 never changes the currently selected slot.
 var desktopRoute = regexp.MustCompile("^/api/workspaces/(ws[0-9]{2,3})/stations/([123])/(state|settings|connection)$")
 
-func (z *zoneSession) desktopRequest(a *panelRequest) row {
+func (z *zoneSession) desktopRequest(a *panelRequest, expected *workspace.PanelStationEdit) row {
 	path := desktopRoute.FindStringSubmatch(a.Path)
 	if path == nil {
 		return nil
@@ -24,12 +24,14 @@ func (z *zoneSession) desktopRequest(a *panelRequest) row {
 	if op == "state" && a.Method == "GET" && len(a.Body) == 0 {
 		state, err = z.manager.DesktopStation(id, slot)
 	} else if op != "state" && a.Method == "POST" && len(a.Body) > 0 && len(a.Body) <= 4096 {
-		state, err = z.manager.UpdateDesktop(id, slot, op, a.Body, z.now)
+		state, err = z.manager.UpdateDesktopIfCurrent(id, slot, op, a.Body, z.now, expected)
 	} else {
 		return panelFailure(400, "BAD_REQUEST", 0)
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, workspace.ErrStaleStation):
+			return panelFailure(409, "STALE_STATION", 0)
 		case errors.Is(err, workspace.ErrInvalid):
 			return panelFailure(400, "BAD_REQUEST", 0)
 		case errors.Is(err, workspace.ErrNotFound):

@@ -2,6 +2,8 @@
 
 [归档命令](../recovered/original-deployment/usr/local/bin/pc) · [同步事务](../cmd/pc/sync_cli.go) · [源文件检查](../cmd/pc/sync_source.go) · [大文件上传](../cmd/pc/sync_upload.go)
 
+[按路径发布与备份](PC-SYNC-FILES.md) · [重复开始与中止](PC-SYNC-RETRY.md) · [三轮无网客机实测](PC-SYNC-OBSERVE.md) · [提交回执](PC-SYNC-COMMIT.md)
+
 直接命令为 `pc sync [--带git] [--试运行] 项目目录`，支持 `--` 结束选项。项目名取目录末段，目标显示为 `/home/dev/项目/<项目名>`。试运行仍会提交清单、读取计划，再以 `abort` 结束，不发送文件内容。正式同步可能删除目标项目中已从源目录移除的条目。
 
 ## 从归档核对的行为

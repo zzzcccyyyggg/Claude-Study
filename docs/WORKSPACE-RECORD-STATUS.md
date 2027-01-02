@@ -2,9 +2,11 @@
 
 对已有的合成目录运行 `workspace-ctl --offline-root ABS -- status ws01`。把 `ABS` 换成该目录的本地绝对路径。查询通信区时改用它的编号，例如 `ws02`。命令一次只接受一个编号，允许查询 `station -offline-host-export` 生成的带索引副本。
 
-成功时返回一行 JSON。`data.scope` 固定为 `offline-record-only`。它表示查询只覆盖清单和副本中的内存样本。`state: running` 表示保存的状态，端口号表示配置值，均不能证明实际服务正在运行或监听。
+成功时返回一行 JSON。`data.scope` 固定为 `offline-record-only`。它表示查询只覆盖清单与指定副本中的可读样本。`state: running` 表示保存的状态，端口号表示配置值，均不能证明实际服务正在运行或监听。
 
 ## 字段和来源
+
+副本提供处理器、内存、内核或系统名称等样本时，增加 [`identity.facts`](WORKSPACE-STATUS-FACTS.md)。`hostCpus` 从合成 `cpuinfo` 的处理器编号统计。没有样本时保持旧字段结构，不读取宿主机或任何机器标识。
 
 对照[原版状态入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py)第 648–710 行。除范围标记外，基础查询返回以下 14 个原版字段。副本另有可读的 `setup/agents.conf` 时，会附加 [`agents` 和 `agentsBroken`](WORKSPACE-AGENT-STATUS.md)，分别表示静态安装结果和异常编号。能核对[文件通道的服务文件](WORKSPACE-FILE-UNIT.md)时还会附加 `files`。文件缺失时 `unit.present=false`，目录未提供或无法核实时省略整个 `files`。
 

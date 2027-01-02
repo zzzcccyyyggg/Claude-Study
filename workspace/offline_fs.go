@@ -81,8 +81,8 @@ func offlineRead(dir *os.Root, name string, limit int) (offlineFile, error) {
 	return offlineBoundedRead(dir, name, limit, false)
 }
 
-// The default read requires a complete file. Only the three optional cgroup
-// samples use a bounded prefix, like the original Files.read_text(limit=...).
+// The default read requires a complete file. Optional status samples can
+// use a bounded prefix, like the original Files.read_text(limit=...).
 func offlineBoundedRead(dir *os.Root, name string, limit int, prefix bool) (offlineFile, error) {
 	return offlineOwnedRead(dir, name, limit, prefix, nil)
 }

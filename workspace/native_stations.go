@@ -223,5 +223,7 @@ func (m *Manager) loadNativeStations(workID string, files map[string][]byte, rev
 		m.offerSerial = max(m.offerSerial, s.offerSerial)
 	}
 	w.stations = s
+	// Even an identically shaped imported inventory replaces the old rows.
+	w.panelEdits.choice++
 	return nil
 }

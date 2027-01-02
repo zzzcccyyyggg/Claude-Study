@@ -46,7 +46,7 @@ from types import SimpleNamespace
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
 WX, WATCH_HOME = str(LAB / "wxbridge"), Path("/tmp/watch-store")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|LifecycleFileService|OfflineRoot(Contacts|PortGroup|DesktopStatus|HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelStationEdit|PanelWorkAllocations|LifecycleFileService|OfflineRoot(Contacts|PortGroup|DesktopStatus|HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
 WX_CLI_TEST = [str(LAB / "watch-cli.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestWatchLoop"]
 WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree|ControlWatch)"]
 
@@ -521,6 +521,9 @@ def record_status():
         # resize() writes all three templates, including the stopped unit.
         # Other fixtures have no copied service directory and must omit files.
         if root == Path("/tmp/resize"):
+            # Use only the synthetic cpuinfo and meminfo written above.
+            expected["identity"] = {"facts": dict(hostname=None, kernel=None, os=None, cpuModel=None,
+                                                   hostCpus=4, hostMemoryMB=8192, hostTimezone=None)}
             check(ws_id == "ws01" and (root / "etc/systemd/system/ws01-files.service").is_file(),
                   "missing resized file-channel unit")
             directory = root / "etc/systemd/system"
@@ -831,7 +834,9 @@ def run_record_tests():
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
     names.extend("TestOfflineRootRecordStatusCoreUnits" + case for case in ("", "Unavailable", "Symlinks"))
-    names.append("TestPanelWorkAllocations")
+    names.extend("TestOfflineRootRecordStatusFacts" + case for case in ("", "Parsing", "ReadLimit", "Links"))
+    links.extend(names[-1] + "/" + kind for kind in ("hard-link", "symbolic-links"))
+    names.extend(["TestPanelWorkAllocations", "TestPanelStationEditAtomic", "TestPanelStationEditReplacement"])
     names.extend("TestOfflineRootPortGroup" + case for case in
                  ("Selection", "Index", "Preflight", "Input", "ChangesDuringWrite", "Links"))
     links.extend("TestOfflineRootPortGroupLinks/" + case for case in ("hard-link", "symlinks"))
@@ -933,8 +938,8 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 91 and not result["record_tests"]["skipped"]
-                 and len(result["record_tests"]["links"]) == 16
+                 and result["record_tests"]["passed"] >= 97 and not result["record_tests"]["skipped"]
+                 and len(result["record_tests"]["links"]) == 18
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
                  and result["compute_limits"]["counts"] == [1, 0, 1, 0]
                  and not result["compute_limits"]["restored_grant"]

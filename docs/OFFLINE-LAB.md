@@ -35,7 +35,7 @@ python -I -B -X utf8 scripts/offline_lab.py --runtime $runtime --only workspace 
 | `vm-tests` | [VM 代理专项测试](../scripts/vm_guest_tests.py)，检查包管理、工具归档与链接保护 |
 | `station-tests` | [三区站端](../scripts/station_guest_tests.py)中选定的[面板工作区详情](PANEL-WORKSPACE-DETAIL.md)、工作区导入、电脑端界面、微信附件、[存档写到一半失败](WECHAT-ARCHIVE-COLLISION.md)、[会话中止](WECHAT-SESSION-INTERRUPT.md)、[成果领取](PC-TASK-OUTPUT.md)、[私聊对齐](WECHAT-ALIGNMENT.md)、[确认与限流](WECHAT-CONFIRMATION-CLOCK.md)、[查单](PC-JOBS-DETAILS.md)和[站端队列快照](STATION-JOB-SNAPSHOT.md)测试 |
 | `wechat-enospc` | [微信会话用尽空间](WECHAT-SESSION-ENOSPC.md)。五个写入位置、33 次独立进程、1 MiB 客机内存盘。核对实际错误码、旧会话、重新提交和重启去重。该组的 `station` 摘要也与其他实验交叉验证 |
-| `sync` | [项目同步](PC-SYNC.md#两套客户端交替同步)的完整六步流程和跨客户端交替，另核对[最终提交的回执字段](PC-SYNC-COMMIT.md) |
+| `sync` | [完整六步和跨客户端交替](PC-SYNC.md#两套客户端交替同步)、[最终回执](PC-SYNC-COMMIT.md)以及[三轮逐项发布](PC-SYNC-OBSERVE.md)。`measurements.selective` 保留核对过的条目数、传输量与备份摘要 |
 | `transfer` | [共享目录、VM 文件和两套客户端交换续传](PC-TRANSFER-LAB.md)，另测[三次独立启动](PC-TRANSFER-LAB.md#三次独立启动)和两轮跨进程换名复用 |
 | `agent` | [单站五进程](PC-AGENT-LAB.md)，检查重连、任务回执与锁释放 |
 | `keep` | [三站常驻](PC-AGENT-KEEP.md)，检查晚加入、单站重启和多站登记 |

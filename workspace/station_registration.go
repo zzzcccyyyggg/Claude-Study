@@ -154,10 +154,15 @@ func (m *Manager) registerStation(id string, q registrationRequest, now time.Tim
 			s.mode = "single"
 		}
 		s.pending[n] = stationOffer{}
+		previous := s.current()
 		s.registeredIDs[n] = q.pairID
 		s.expiry[n] = deadline
 		s.local[n] = nil
 		s.rows[n] = Station{Slot: n, Label: s.labels[n]}
+		u.panelEdits.slot[n]++
+		if previous != s.current() {
+			u.panelEdits.choice++
+		}
 		s.republish(m.profile.MaxStations)
 		return n, ""
 	}

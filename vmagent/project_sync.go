@@ -182,16 +182,45 @@ func (m *MemoryProjects) commit() error {
 	return nil
 }
 
+// proceed checks a validated request under the backend lock. Missing abort
+// and a repeated begin for this exact transaction are empty successes. Both
+// return before mutating the staged files or refreshing the last-use time.
+// DiskProjects has already retired expired and disconnected sessions here.
+func (tx *projectTransaction) proceed(q request) (bool, error) {
+	if tx == nil {
+		switch q.Op {
+		case "begin":
+			return true, nil
+		case "abort":
+			return false, nil
+		default:
+			return false, ErrExpired
+		}
+	}
+	same := q.ID == tx.id && q.Project == tx.project
+	if q.Op == "begin" {
+		if same {
+			return false, nil
+		}
+		return false, &vmproto.Error{Code: "busy", Msg: "另一项项目同步正在进行"}
+	}
+	if !same {
+		return false, ErrExpired
+	}
+	return true, nil
+}
+
 func (m *MemoryProjects) Apply(q request) (result, error) {
 	if err := q.Validate(); err != nil {
 		return result{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	tx := m.current
+	if ok, err := tx.proceed(q); !ok {
+		return result{}, err
+	}
 	if q.Op == "begin" {
-		if m.current != nil {
-			return result{}, errors.New("已有项目正在同步")
-		}
 		if m.projects == nil {
 			m.projects = map[string]manifest{}
 		}
@@ -202,10 +231,6 @@ func (m *MemoryProjects) Apply(q request) (result, error) {
 		m.current = &projectTransaction{project: q.Project, id: q.ID, entries: manifest{}, old: old, observed: maps.Clone(old)}
 		m.staged = map[string][]byte{}
 		return result{}, nil
-	}
-	tx := m.current
-	if tx == nil || tx.project != q.Project || tx.id != q.ID {
-		return result{}, ErrExpired
 	}
 	switch q.Op {
 	case "manifest":

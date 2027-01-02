@@ -61,7 +61,7 @@ def reference_bytes() -> bytes:
     return b"\n".join(parts)
 
 
-GUEST = r'''import contextlib, ctypes, hashlib, io, json, os, socket, subprocess, sys
+GUEST = r'''import base64, contextlib, ctypes, hashlib, io, json, os, re, socket, subprocess, sys, threading
 from collections import Counter
 from pathlib import Path
 
@@ -151,6 +151,201 @@ def audit_sync(work):
                 data_chunks=blocks, progress=counts["commit", "progress"])
 
 
+def invoke_sync(client, home, source, label, *args):
+    if client == "go":
+        result = subprocess.run([str(BIN["pc"]), "sync", *args, str(source)], cwd=home,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=220)
+        code, output, err = result.returncode, result.stdout.decode(), result.stderr.decode()
+    else:
+        out, diag = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(diag):
+            code = original.cmd_sync([*args, str(source)])
+        output, err = out.getvalue(), diag.getvalue()
+    check(code == 0, (label, client, code, output, err[-500:]))
+    return output
+
+
+class SyncObserver(wiring.Relay):
+    """Observe only the gate-to-station pipe in the two extra disposable stacks."""
+
+    def __init__(self, edit):
+        super().__init__()
+        self.edit = edit
+        self.edits = 0
+        self.operations = []
+        self.ids = []
+        self.payloads = []
+        self.problem = None
+
+    def start(self, source, target):
+        # In running_stack the first two directions belong to the guest mux.
+        if len(self.threads) != 2:
+            return super().start(source, target)
+        check(isinstance(source, socket.socket) and source.family == socket.AF_UNIX
+              and not isinstance(target, socket.socket), "expected existing gate control pipe")
+        thread = threading.Thread(target=self.observe, args=(source, target), daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def observe(self, source, target):
+        try:
+            with source.makefile("rb") as reader:
+                while header := reader.read(4):
+                    size = int.from_bytes(header, "big")
+                    check(len(header) == 4 and 0 < size <= 1 << 20, "bad local frame size")
+                    body = reader.read(size)
+                    check(len(body) == size, "short local frame")
+                    message = json.loads(body)
+                    if message.get("t") == "sync.project":
+                        self.record(message["body"])
+                    # Never reserialize, replace or synthesize a request or response.
+                    view = memoryview(header + body)
+                    while view:
+                        n = os.write(target.fileno(), view)
+                        check(n > 0, "station pipe closed")
+                        view = view[n:]
+        except Exception as exc:
+            self.problem = (type(exc).__name__, str(exc))
+        finally:
+            target.close()
+
+    def record(self, q):
+        op, tx = q["op"], q["id"]
+        check(q["project"] == "demo" and re.fullmatch("[0-9a-f]{32}", tx), "unexpected project")
+        if op == "begin":
+            check(tx not in self.ids and len(self.ids) < 3, "unexpected repeated transaction")
+            self.ids.append(tx)
+            self.operations.append([])
+            self.payloads.append([])
+        check(tx == self.ids[-1], "wrong project session")
+        if op == "blob":
+            data = base64.b64decode(q["data"], validate=True)
+            check(q.get("offset", 0) == 0 and q["final"] is True and
+                  hashlib.sha256(data).hexdigest() == q["hash"], "unexpected inline bytes")
+            if len(self.ids) == 2 and not self.payloads[-1]:
+                # The sender has received the plan. Pause forwarding the first
+                # replacement until the unrelated guest writes are complete.
+                check(self.operations[-1] == ["begin", "manifest", "plan"], "edit outside planned window")
+                self.edit()
+                self.edits += 1
+            self.payloads[-1].append(data)
+        self.operations[-1].append(op)
+
+
+def observe_files(client):
+    work = WORK / ("selective-" + client)
+    home = work / "local"
+    source = home / "demo"
+    guest = work / "vm-home/项目/demo"
+    endpoint = work / "gate.sock"
+    endpoints.add(str(endpoint))
+    (source / "src").mkdir(parents=True)
+    original.SOCKET = str(endpoint)
+    os.environ.update(HOME=str(home), PC_SOCKET=str(endpoint), XDG_CACHE_HOME=str(home / ".cache"))
+    initial = {"src/main": b"v1\n", "src/note": b"note v1\n",
+               "src/delete": b"drop me\n", "src/stable": b"keep\n"}
+    changed = {"src/main": b"v2\n", "src/add": b"new\n"}
+    revised = dict(initial, **changed)
+    del revised["src/delete"]
+    revised["src/copy"] = initial["src/note"]
+    for name, data in initial.items():
+        (source / name).write_bytes(data)
+    guest_edit = "计划后的客机笔记\n".encode()
+    output = bytes(range(251)) * 3 + b"\0\xff"
+    extras = {"src/build": output, "src/twin": output, "src/latest": b"new result\n",
+              "src/out/log": b"unrelated\n"}
+    steps, verified = [], []
+
+    def verify_files(values):
+        expected = {name: hashlib.sha256(data).hexdigest() for name, data in values.items()}
+        expected.update({str(Path(name).parent): "dir" for name in values})
+        check(tree(guest) == expected and all((guest / n).read_bytes() == d for n, d in values.items()),
+              ("wrong guest files", len(steps)))
+        verified.append(len(values))
+
+    def identity(name):
+        st = (guest / name).stat()
+        return st.st_dev, st.st_ino, st.st_mode
+
+    def edit():
+        check((guest / "src/note").read_bytes() == initial["src/note"] and
+              (guest / "src/main").read_bytes() == initial["src/main"], "edit must precede publication")
+        (guest / "src/note").write_bytes(guest_edit)
+        (guest / "src/build").write_bytes(output)
+        (guest / "src/latest").write_bytes(extras["src/latest"])
+        (guest / "src/temporary").unlink()
+
+    observer = SyncObserver(edit)
+    with contextlib.ExitStack() as stack:
+        # Give just this fixture the observer. The shared helper and original
+        # six-step experiment retain their normal relay and process arguments.
+        default = wiring.Relay
+        try:
+            wiring.Relay = lambda: observer
+            vm, station, gate, cleanup = stack.enter_context(wiring.running_stack(work, BIN, endpoint, cwd=work))
+        finally:
+            wiring.Relay = default
+        for process in (vm, station, gate):
+            require_uid(process.pid)
+        first = invoke_sync(client, home, source, "initial")
+        steps.append(("initial", first))
+        verify_files(initial)
+        (guest / "src/out").mkdir()
+        (guest / "src/out/log").write_bytes(extras["src/out/log"])
+        (guest / "src/build").write_bytes(b"old output")
+        (guest / "src/build").chmod(0o640)
+        os.link(guest / "src/build", guest / "src/twin")
+        (guest / "src/temporary").write_bytes(b"discard")
+        preserved = {p: identity(p) for p in (".", "src", "src/stable", "src/out", "src/out/log",
+                                               "src/build", "src/twin")}
+        note = identity("src/note")
+        (source / "src/delete").unlink()
+        for name in (*changed, "src/copy"):
+            (source / name).write_bytes(revised[name])
+        second = invoke_sync(client, home, source, "during-edit")
+        steps.append(("during-edit", second))
+        check(observer.edits == 1 and identity("src/note") == note, ("missing in-place edit", observer.problem))
+        verify_files({**revised, **extras, "src/note": guest_edit})
+        check(all(identity(p) == before for p, before in preserved.items()), "rewrote an unrelated entry")
+        third = invoke_sync(client, home, source, "backup")
+        paths = [line.split("已备份到 ", 1)[1] for line in third.splitlines() if "已备份到 " in line]
+        check(len(paths) == 1 and len(observer.ids) == 3, "expected one published backup")
+        dest = Path(paths[0])
+        check(dest.parent == Path("/home/dev/.pc/sync/盖掉之前")
+              and re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-" + observer.ids[2], dest.name), "wrong backup transaction")
+        backup = work / "vm-home" / dest.relative_to("/home/dev")
+        saved = backup / "src/note"
+        check(saved.read_bytes() == guest_edit and tree(backup) == {"src": "dir", "src/note": digest(saved)},
+              "wrong saved note or unrelated backup")
+        steps.append(("backup", third.replace(paths[0], "<backup>")))
+        verify_files({**revised, **extras})
+        check(all(identity(p) == before for p, before in preserved.items()), "replaced guest output on retry")
+        check([sorted(parts) for parts in observer.payloads] ==
+              [sorted(initial.values()), sorted(changed.values()), []], "unexpected uploaded bytes")
+    check(observer.problem is None and cleanup["socket_removed"] and cleanup["relay_threads_stopped"] and
+          cleanup["exit_codes"] == [0, 0, 0], ("selective cleanup", observer.problem, cleanup))
+    rows = [json.loads(line) for line in (work / "gate-audit.jsonl").read_text().splitlines()]
+    check(all(r["response"] != "error" and r["request"] != "sync.put" for r in rows), "rejected inline sync")
+    changes = [r for r in rows if r["request"] == "sync.project"]
+    pages = [r["entries"] for r in changes if r["op"] == "manifest"]
+    commits = [r["commit_fields"] for r in changes if r["op"] == "commit"]
+    blobs = [len(parts) for parts in observer.payloads]
+    expected = [["begin", "manifest", "plan"] + ["blob"] * n + ["commit"] for n in (4, 2, 0)]
+    actions = ["status" if r["request"] == "status" else r["op"] for r in rows
+               if r["request"] in ("status", "sync.project")]
+    check(observer.operations == expected and actions == [s for run in expected for s in ("status", *run)],
+          ("unexpected operation order", actions))
+    check(pages == [5, 6, 6] and commits == ["empty", "empty", "backup_dir"], ("wrong receipts", pages, commits))
+    for (_, text), entries, needed, deleted in zip(steps, pages, blobs, (0, 1, 0), strict=True):
+        check(text.startswith(f"已同步到 /home/dev/项目/demo，清单 {entries} 项，传输 {needed} 份内容，删除 {deleted} 项\n"),
+              "wrong public sync counts")
+    check(steps[2][1].endswith("虚拟机里改过的文件已备份到 <backup>\n  src/note\n"), "wrong public backup list")
+    return dict(steps=steps, statuses=actions.count("status"), manifest_pages=pages, blobs=blobs,
+                commit_fields=commits, post_plan_edits=observer.edits, verified_files=verified,
+                preserved_inodes=len(set(preserved.values())), backup_bytes=len(guest_edit),
+                backup_sha256=digest(saved), sent_bytes=[sum(map(len, parts)) for parts in observer.payloads])
+
+
 def exercise(client):
     work = WORK / client
     home = work / "local"
@@ -180,16 +375,7 @@ def exercise(client):
 
     def run(label, *args, reader=None):
         binary = reader or client
-        if binary == "go":
-            result = subprocess.run([str(BIN["pc"]), "sync", *args, str(source)], cwd=home, stdin=subprocess.DEVNULL,
-                                    capture_output=True, timeout=220)
-            code, output, err = result.returncode, result.stdout.decode(), result.stderr.decode()
-        else:
-            out, diag = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(diag):
-                code = original.cmd_sync([*args, str(source)])
-            output, err = out.getvalue(), diag.getvalue()
-        check(code == 0, (label, binary, code, output, err[-500:]))
+        output = invoke_sync(binary, home, source, label, *args)
         # Only the backup suffix comes from the guest clock and transaction.
         if label == "changed":
             dirs = [s.split("已备份到 ", 1)[1] for s in output.splitlines() if "已备份到 " in s]
@@ -236,13 +422,18 @@ def exercise(client):
 out = [exercise(client) for client in ("go", "archived")]
 for name in ("steps", "digest", "guest_tree", "frames", "statuses", "data_chunks", "manifest_pages", "commit_fields"):
     check(out[0][name] == out[1][name], ("comparison", name, out[0][name], out[1][name]))
+observed = [observe_files(client) for client in ("go", "archived")]
+check(observed[0] == observed[1], ("selective comparison", observed))
+selective = dict(observed[0], statuses=[r["statuses"] for r in observed],
+                 commit_fields=[r["commit_fields"] for r in observed],
+                 post_plan_edits=[r["post_plan_edits"] for r in observed], reference_match=True)
 common = out[0]
 report = dict(uid=os.getuid(), no_nic=True, steps=common["steps"], frames=common["frames"],
               manifest_pages=common["manifest_pages"], data_chunks=common["data_chunks"],
               commit_fields=[r["commit_fields"] for r in out],
               statuses=[r["statuses"] for r in out], progress=[r["progress"] for r in out],
               large_bytes=LARGE, sha256=common["digest"], final_entries=len(common["guest_tree"]),
-              reference_match=True)
+              reference_match=True, selective=selective)
 print("PC_SYNC_QEMU " + json.dumps(report, ensure_ascii=False), flush=True)
 '''.encode()
 

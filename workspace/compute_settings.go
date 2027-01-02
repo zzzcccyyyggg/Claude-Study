@@ -80,6 +80,9 @@ func (m *Manager) SetComputeTiers(id string, raw []byte) (ComputeSettings, error
 	if !m.profile.Compute || len(tiers) > 0 && tiers[0] != "task" || slices.ContainsFunc(tiers, func(v string) bool { return !slices.Contains(server, v) }) {
 		return ComputeSettings{}, ErrDenied
 	}
+	if !slices.Equal(u.stations.grant, tiers) {
+		u.panelEdits.choice++
+	}
 	u.stations.setPolicy(tiers, m.profile.MaxStations)
 	return ComputeSettings{id, slices.Clone(tiers), server}, nil
 }
@@ -114,6 +117,11 @@ func (m *Manager) RenewStation(id string, raw []byte, now time.Time) (Renewal, e
 		text := expires.Format(time.RFC3339)
 		out.Expires = &text
 	}
+	// An intervening finite or expired grant must retire a form even if
+	// the administrator subsequently restores the old deadline.
+	if row.Expired || !u.stations.expiry[slot].Equal(expires) {
+		u.panelEdits.slot[slot]++
+	}
 	row.Expired = false
 	u.stations.expiry[slot] = expires
 	u.stations.rows[slot] = row
@@ -142,6 +150,7 @@ func (m *Manager) ExpireStationSlots(now time.Time) map[string][]int {
 					changes = map[string][]int{}
 				}
 				changes[u.ID] = append(changes[u.ID], n)
+				u.panelEdits.slot[n]++
 				v.Expired = true
 				u.stations.rows[n] = v
 			}
@@ -179,6 +188,7 @@ func (m *Manager) disconnectStation(id string, raw []byte, legacy bool) (Disconn
 		return Disconnection{}, e
 	}
 	s := &u.stations
+	previous := s.current()
 	out := Disconnection{ID: id, KeysRemoved: s.clearPending(slot)}
 	for n, v := range s.rows {
 		if slot == 0 || slot == n {
@@ -189,6 +199,9 @@ func (m *Manager) disconnectStation(id string, raw []byte, legacy bool) (Disconn
 			s.registeredIDs[n] = ""
 			s.expiry[n] = time.Time{}
 		}
+	}
+	if previous != s.current() {
+		u.panelEdits.choice++
 	}
 	if len(s.rows) == 0 && s.pending == [4]stationOffer{} {
 		if legacy || s.hasPolicy() {

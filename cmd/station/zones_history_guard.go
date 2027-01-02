@@ -357,6 +357,7 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 	rec.DispatchDetail = q.Op == "backend" || q.Op == "assistant" || q.Op == "bridge-tick"
 	rec.UnicodeEcho = q.observedEcho()
 	rec.PausedOutputs = q.outputClock() && z.zoneRoute != nil && z.outputs != nil
+	rec.RecoveryFailure = q.hasDrainReceipt()
 	rec.ReturnedNames = rec.DispatchDetail || q.Op == "act"
 	rec.MissingChannel = rec.ReturnedNames && z.missingChannel.fresh[z.comm] != ""
 	for i := range rec.Result {

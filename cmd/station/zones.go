@@ -143,6 +143,8 @@ type zoneSession struct {
 	usedMentionNotice            bool
 	legacyPausedOutputs          bool
 	usedPausedOutputs            bool
+	legacyRecoveryFailure        bool
+	usedRecoveryFailure          bool
 	recordMentionUpgrade         bool
 	legacyListNames              bool
 	unboundModes                 map[string]pendingMode
@@ -886,8 +888,11 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 			if !z.legacyPair && z.pairBusy(q.API) {
 				return panelFailure(409, "BUSY", 0), nil
 			}
-			result := z.panelAPI(q.API)
-			if q.API.Method == "POST" {
+			// HTTP preconditions are transient. Replays and unmarked
+			// clients use only the original panel request.
+			expected, _ := ctx.Value(stationEditContext{}).(*workspace.PanelStationEdit)
+			result := z.panelAPIWithEdit(q.API, expected)
+			if q.API.Method == "POST" && (expected == nil || result["ok"] == true) {
 				z.prunePairs()
 			}
 			return result, nil

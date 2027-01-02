@@ -178,9 +178,10 @@ def metrics(name, row):
                      "TestWatchLoopMovedHome", "TestWatchLoopPartialRosterRecovery", "TestControlWatchPartialRoster",
                      "TestControlWatchTextBoundary", "TestControlWatchModeWriteRetry",
                      "TestControlWatchRosterReadFailure"}.issubset(bridge)
-                and count(tests["passed"]) >= 91
-                and len(tests["links"]) == len(set(tests["links"])) == 16
-                and {"TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks",
+                and count(tests["passed"]) >= 97
+                and len(tests["links"]) == len(set(tests["links"])) == 18
+                and {"TestOfflineRootRecordStatusFactsLinks/hard-link", "TestOfflineRootRecordStatusFactsLinks/symbolic-links",
+                     "TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks",
                      "TestOfflineRootHostStatusCommLinks/hard-link", "TestOfflineRootHostStatusCommLinks/symlinks"}.issubset(tests["links"]), "incomplete Linux storage checks")
         handoff = row["watch_handoff"]
         expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
@@ -222,13 +223,39 @@ def metrics(name, row):
         receipts = row.get("commit_fields")
         require(receipts == [["empty", "empty", "backup_dir", "empty"]] * 2,
                 "incomplete synchronization commit receipts")
+        files = check_selective_sync(row.get("selective"))
         progress = row["progress"]
         require(isinstance(progress, list) and len(progress) == 2
                 and all(type(x) is int and x >= 0 for x in progress), "invalid progress report")
         return dict(steps_per_run=n, progress=progress, bytes=count(row["large_bytes"]), chunks=count(row["data_chunks"]),
-                    commit_fields=receipts,
+                    commit_fields=receipts, selective=files,
                     vm_frames=count(row["frames"]["xfer.blob"]), reference_sha256=digest(row["reference_sha256"]))
     raise ValueError("unknown lab")
+
+
+def check_selective_sync(row):
+    # Keep the backup path and console text in the per-lab fixture only.
+    require(isinstance(row, dict) and row.get("reference_match") is True, "missing selective sync")
+    steps = row.get("steps")
+    require(isinstance(steps, list) and len(steps) == 3 and
+            all(isinstance(step, list) and len(step) == 2 and step[0] == name and
+                isinstance(step[1], str) and step[1].strip()
+                for step, name in zip(steps, ("initial", "during-edit", "backup"))),
+            "unexpected selective sync order")
+    result = {}
+    for key, expected in (("statuses", [3, 3]), ("manifest_pages", [5, 6, 6]), ("blobs", [4, 2, 0]),
+                          ("sent_bytes", [24, 7, 0]), ("post_plan_edits", [1, 1]), ("verified_files", [4, 9, 9])):
+        values = row.get(key)
+        require(values == expected and all(type(n) is int for n in values), "invalid file observation: " + key)
+        result[key] = values
+    commits = row.get("commit_fields")
+    require(commits == [["empty", "empty", "backup_dir"]] * 2, "unexpected selective commit receipts")
+    backup = row.get("backup_sha256")
+    require(backup == "76527e8689a12957a986e012fd5bbbdbd0fd9d7b8c6ae820bca33e8c6eb9b2c5" and
+            count(row.get("preserved_inodes")) == 6 and count(row.get("backup_bytes")) == 25,
+            "missing retained output or backup")
+    return dict(result, steps=len(steps), commit_fields=commits, backup_sha256=backup, backup_bytes=25,
+                preserved_inodes=6, reference_match=True)
 
 
 def run_lab(name, runtime, go):

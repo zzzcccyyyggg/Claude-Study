@@ -101,7 +101,15 @@ func TestDiskSessionExpiryAndMarker(t *testing.T) {
 	clock := time.Unix(1, 0)
 	d.now = func() time.Time { return clock }
 	diskStep(t, d, request{Op: "begin"}, false)
-	diskStep(t, d, request{Op: "begin"}, true)
+	active := d.tx
+	diskStep(t, d, request{Op: "begin"}, false)
+	if d.tx != active {
+		t.Fatal("duplicate begin replaced the active transaction")
+	}
+	conflict := request{Op: "begin", Project: active.project, ID: strings.Repeat("2", 32)}
+	if _, err := d.Apply(conflict); err == nil || d.tx != active {
+		t.Fatal("new transaction took over an active project")
+	}
 	stage := d.tx.stage
 	clock = clock.Add(sessionTTL + time.Second)
 	diskStep(t, d, request{Op: "plan"}, true)

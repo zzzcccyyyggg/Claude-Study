@@ -20,8 +20,8 @@
 | Go 全量测试 | 所有 Go 包通过，包含 `cmd/workspace-ctl`、`orca`、`cmd/station`、`wxbridge` |
 | 三区离线联调 | 79 组、5,990 次交互、279 个会话进程全部通过 |
 | Windows 四进程接线 | 当前 Windows 环境按设计跳过 POSIX Unix socket 实跑 |
-| 源码包 | [`dist/Claude-Study-source.zip`](../dist/Claude-Study-source.zip)，摘要见同目录的 `Claude-Study-source.zip.sha256` |
-| Windows x64 包 | [`dist/Claude-Study-Windows-x64.zip`](../dist/Claude-Study-Windows-x64.zip)，摘要见同目录的 `Claude-Study-Windows-x64.zip.sha256` |
+| 源码包 | `dist/Claude-Study-source.zip`，摘要见同目录的 `Claude-Study-source.zip.sha256` |
+| Windows x64 包 | `dist/Claude-Study-Windows-x64.zip`，摘要见同目录的 `Claude-Study-Windows-x64.zip.sha256` |
 
 ## 仍然不能宣称完成
 

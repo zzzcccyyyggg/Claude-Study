@@ -293,3 +293,13 @@ article .resource-start{display:block;margin-top:6px}
 .owner-links span{color:var(--muted);font-size:13px}
 .owner-links a{color:var(--blue);font-weight:500;text-decoration:none;white-space:nowrap}
 .owner-links a:hover,.owner-links a:focus-visible{text-decoration:underline;text-underline-offset:3px}
+
+.station-choices{display:grid;gap:8px;min-width:0;padding:12px 14px;background:#f6f8fc;border-radius:7px}
+.station-choices p{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.station-choices .hint{color:#785007}
+@media(max-width:430px){
+  #content:has(.station-choices){padding:16px;gap:12px}
+  #content:has(.station-choices) .pair label{flex:1 0 100%;min-width:0}
+  .station-choices .line{gap:6px}
+  .station-choices button{padding-inline:8px}
+}

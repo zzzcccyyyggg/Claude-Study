@@ -22,8 +22,12 @@ func TestDiskMetadataOnlyChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	diskStep(t, d, request{Op: "begin"}, false)
-	diskStep(t, d, request{Op: "manifest", Entries: []entry{file("a", "abc")}}, false)
+	// Keep this path in the write set. An equal entry has no pending
+	// operation and is covered by TestDiskProjectUnchangedMetadata.
+	replacement := file("a", "new")
+	diskStep(t, d, request{Op: "manifest", Entries: []entry{replacement}}, false)
 	diskStep(t, d, request{Op: "plan"}, false)
+	diskStep(t, d, request{Op: "blob", Hash: replacement.Hash, Data: []byte("new"), Final: true}, false)
 	// Linux records ctime, which may still be on the tick of the initial
 	// write. Establish a distinct metadata version before the single commit.
 	before, err := os.Stat(filename)

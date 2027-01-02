@@ -10,6 +10,8 @@ const failures = {
   STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",
   STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
   STALE_TARGET:"目标工作区已拆除或重新分配，请重新选择工作区。",
+  STALE_STATION:"这台电脑的配属或设置已更改。请重新读取，核对后再操作。",
+  STALE_ACTIVITY:"这台电脑的任务数有变化。请重新读取后再操作。",
   STALE_ROUTE:"当前通讯区或算力站已改变。请刷新面板，核对配属与任务后再操作。",
   OCR_INPUT:"请核对识别请求和群聊选项。",
   OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",
@@ -61,7 +63,15 @@ function notify(text){
   $("notice").hidden=false;
   noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
 }
-async function request(path,body,commID,allocation,targetAllocation){
+async function request(path,body,commID,allocation,targetAllocation,station){
+  const screen=/^\/api\/workspaces\/(ws[0-9]{2,3})\/stations\/([123])\/(state|settings|connection)$/.exec(path);
+  const online=path==="/lab/event"&&body?.op==="stations"&&body.slot!==undefined;
+  const editing=screen&&body!==undefined||online;
+  const stale=()=>Object.assign(Error(failures.STALE_STATION),{code:"STALE_STATION"});
+  // Only the form that displayed this station may write. Never fall back
+  // to the older unmarked POST after a partial, cached or late response.
+  if(editing&&(!station?.edit||station.id!==(online?body.id:screen[1])||
+      station.slot!==(online?body.slot:Number(screen[2])))||!editing&&station)throw stale();
   const listRead=path==="/api/workspaces"&&body===undefined?++targetRead:0;
   // Older HTTP clients may send a bare draft. This page must never lose
   // the precondition for a choice it showed to the user.
@@ -71,6 +81,7 @@ async function request(path,body,commID,allocation,targetAllocation){
     (["compute","jobs","wait"].includes(body?.op)||body?.op==="message"&&body.message?.sender);
   const res=await fetch(path,{method:body===undefined?"GET":"POST",
     headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{}),
+      ...(station?{"X-Local-Station-Edit":station.edit,"X-Local-Station-Activity":station.activity}:{}),
       ...(pinStation?{"X-Local-Station":String(selected.slot)}:{}),
       ...(targetAllocation?{"X-Local-Target-Allocation":targetAllocation}:{}),
       ...(allocation!==undefined?{"X-Local-Allocation":allocation}:{})},
@@ -79,6 +90,13 @@ async function request(path,body,commID,allocation,targetAllocation){
   if(path==="/lab/download"&&!res.ok&&data.error?.code==="PRECONDITION")
     throw Error("这份回执已确认、已过期或当前联系人无权领取。请刷新后核对。");
   if(!res.ok)throw Object.assign(Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。"),{code:data.error?.code});
+  if(screen&&body===undefined){
+    const edit=res.headers.get("X-Local-Station-Edit");
+    const activity=res.headers.get("X-Local-Station-Activity");
+    if(data?.id!==screen[1]||data.slot!==Number(screen[2])||!/^[A-Z2-7]{26}$/.test(edit||"")||
+       !/^(?:unknown|[0-9]{1,6},[0-9]{1,6},[0-9]{1,6})$/.test(activity||""))throw stale();
+    Object.defineProperties(data,{edit:{value:edit},activity:{value:activity}});
+  }
   if(listRead){
     for(const rec of data)if(rec.role==="work")
       Object.defineProperty(rec,"targetAllocation",{value:res.headers.get("X-Local-Target-Allocation-"+rec.id)});
@@ -758,7 +776,9 @@ function renderStationReport(box,view){
 
 async function desktopPreferences(rec,slot){
   const base="/api/workspaces/"+rec.id+"/stations/"+slot+"/";
+  const previous=content.firstElementChild;
   const d=await request(base+"state");
+  if(!dialog.open||content.firstElementChild!==previous)return;
   const cfg=d.settings, status=d.status;
   const ready=status.effective.includes("task");
   const state=d.expired?"授权到期":cfg.disconnected?"连接已关闭":!status.online?"等待电脑上线":
@@ -779,36 +799,107 @@ async function desktopPreferences(rec,slot){
     c.box.className="line";
     return c;
   };
-  const paused=toggle("暂停这台电脑",cfg.paused);
   const auto=toggle("关闭自动更新",!!cfg.update_disabled);
   const names={task:"固定任务",script:"脚本验证",native:"客机操作"};
   const tiers=d.supported.map(k=>({key:k,...toggle(names[k]||k,cfg.tiers.includes(k))}));
-  const save=()=>{
-    const body={tiers:tiers.filter(t=>t.el.checked).map(t=>t.key),
-      paused:paused.el.checked,update_disabled:auto.el.checked};
-    for(const f of limits)body[f.key]=f.el.valueAsNumber;
-    return request(base+"settings",body);
-  };
-  const onConnection=()=>update(()=>request(base+"connection",{disconnected:!cfg.disconnected}));
-  const control=line(button(cfg.disconnected?"请求重连":"暂时离线",onConnection),
-    small("保留配对和本机设置"));
-  if(!cfg.disconnected&&!status.online){
-    control.append(button("模拟电脑上线",()=>update(async()=>{
-      const current=(await request("/api/workspaces")).find(w=>w.id===rec.id);
-      const rows=inventory(current)?.stations;
-      if(!rows?.some(s=>s.slot===slot))throw Error("站点已移除，请重新加载。");
-      await eventCall("stations",{id:rec.id,mode:inventory(current).mode||current.stationMode,
-        stations:rows.map(s=>s.slot===slot?{...s,online:true}:s)});
-    })));
-  }
+  const work=d.activity==="unknown"?null:d.activity.split(",").map(Number);
+  const summary=work?"运行中 "+work[0]+" · 排队 "+work[1]+" · 取消中 "+work[2]:
+    "暂时没有这台电脑的任务数据。";
+  const current={tiers:cfg.tiers.filter(k=>d.supported.includes(k)),paused:!!cfg.paused,
+    update_disabled:!!cfg.update_disabled};
+  for(const f of limits)current[f.key]=cfg[f.key];
+  const dirty=()=>auto.el.checked!==current.update_disabled||
+    tiers.some(t=>t.el.checked!==current.tiers.includes(t.key))||
+    limits.some(f=>f.el.valueAsNumber!==current[f.key]);
   const title=line(node("strong","",d.label||("电脑 "+slot)),small(rec.id),
     spacer(),node("span","pill "+(ready?"running":""),state));
-  const tierNote=hint("工作区授权范围和本机勾选项同时生效。暂停或取消授权会停止对应的排队和运行中任务，恢复后需重新提交。");
+  const controls=node("section","station-choices");
+  const action=line(), note=hint(""), name=slot+" 号站 · 电脑设置";
+  const reload=button("重新读取",()=>run(()=>desktopPreferences(rec,slot)));
+  let stale=false;
+  const present=()=>dialog.open&&title.isConnected;
+  const post=(path,body,done)=>run(async()=>{
+    if(stale||!present())return;
+    const page=content.lastElementChild;
+    const visible=()=>present()&&page===content.lastElementChild;
+    const data=path==="online"?{op:"stations",id:rec.id,slot}:body;
+    const dest=path==="online"?"/lab/event":base+path;
+    try{
+      await request(dest,data,undefined,undefined,undefined,d);
+    }catch(e){
+      if(!visible())return;
+      if(["STALE_STATION","STALE_ACTIVITY","NOT_FOUND"].includes(e.code)){
+        stale=true;
+        render();
+      }
+      throw e;
+    }
+    if(visible())dialog.close();
+    await refresh();
+    if(!dialog.open)notify(done);
+  });
+  // The confirmation is a different page of this dialog. Keep the exact
+  // draft nodes alive so backing out cannot write or erase an edit.
+  const ask=(caption,description,proceed)=>{
+    if(busy||!present()||stale)return;
+    show(caption+"？",title,hint(description),hint("上次读取 · "+summary),
+      line(spacer(),button("返回设置",render),button("确认"+caption,proceed,"danger")));
+  };
+  const pause=button(current.paused?"恢复接单":"暂停接单",()=>{
+    if(dirty())return;
+    const save=()=>post("settings",{...current,paused:!current.paused},
+      current.paused?"已解除暂停，请核对在线状态和授权":"已暂停接单");
+    if(!current.paused&&(!work||work.some(Boolean)))
+      ask("暂停接单","暂停会停止这台电脑上排队和运行中的任务。恢复后需要重新提交。",save);
+    else return save();
+  });
+  const connection=button(cfg.disconnected?"请求重连":"暂时离线",()=>{
+    if(dirty())return;
+    const save=()=>post("connection",{disconnected:!cfg.disconnected},
+      cfg.disconnected?"已请求重连，等待电脑上线":"已离线，配对和设置已保留");
+    if(!cfg.disconnected)ask("暂时离线","隔离区将无法使用这台电脑，排队和运行中的任务将停止。保留配对，可随时请求重连。",save);
+    else return save();
+  });
+  const online=!cfg.disconnected&&!status.online&&!d.expired?
+    button("模拟电脑上线",()=>!dirty()&&post("online",null,"已模拟电脑上线")):null;
+  const actions=[pause,connection,...(online?[online]:[])];
+  action.append(...actions,spacer(),reload);
+  controls.append(line(node("strong","","固定任务"),small("上次读取")),node("p","",summary),action,note);
+  const tierNote=hint("工作区授权和本机选择都允许的档位才能使用。取消档位会停止该档位下的任务，恢复后需重新提交。");
   const resources=node("div","pair",...limits.map(c=>c.box));
-  const info=hint("离线电脑模拟 "+d.host.cpu_count+" 核、"+d.host.memory_mb+" MiB。并发数控制任务队列，资源预算和更新开关不会修改宿主机。");
-  show(slot+" 号站 · 电脑设置",title,control,
-    form("保存电脑设置",save,line(paused.box,...tiers.map(t=>t.box)),tierNote,resources,auto.box,info),
-    line(button("返回站点",()=>stations(rec))));
+  const info=hint("模拟电脑有 "+d.host.cpu_count+" 核、"+d.host.memory_mb+" MiB 内存。资源和更新选项不会修改宿主机。");
+  const save=node("button","primary","保存电脑设置");
+  save.type="submit";
+  const formBox=node("form","",line(...tiers.map(t=>t.box)),tierNote,resources,auto.box,info,
+    line(button("返回站点",()=>{if(!busy)stations(get(rec.id)||rec)}),spacer(),save));
+  function sync(){
+    const changed=dirty();
+    save.disabled=stale;
+    for(const b of actions)b.disabled=stale||changed;
+    note.hidden=!changed&&!stale;
+    note.textContent=stale?"当前内容已过期。重新读取会丢弃未保存的修改。":
+      "请先保存修改，或重新读取以放弃修改，再切换接单与连接状态。";
+    reload.textContent=changed?"放弃修改并重新读取":"重新读取";
+  }
+  function render(){
+    sync();
+    show(name,title,controls,formBox);
+  }
+  formBox.oninput=sync;
+  formBox.onchange=sync;
+  formBox.onsubmit=e=>{
+    e.preventDefault();
+    if(stale||busy||!present())return;
+    const body={tiers:tiers.filter(t=>t.el.checked).map(t=>t.key),
+      paused:current.paused,update_disabled:auto.el.checked};
+    for(const f of limits)body[f.key]=f.el.valueAsNumber;
+    const send=()=>post("settings",body,"已保存电脑设置");
+    const removed=current.tiers.filter(k=>!body.tiers.includes(k));
+    if(removed.length&&(!work||work.some(Boolean)||removed.some(k=>k!=="task")))
+      ask("关闭档位","将停止这些档位的任务 · "+removed.map(k=>names[k]||k).join("、"),send);
+    else return send();
+  };
+  render();
 }
 
 function stations(rec){

@@ -124,6 +124,7 @@ func (m *Manager) setStationsAt(id, mode string, stations []Station, now time.Ti
 	// A slot can keep its label across removal and re-registration. Seed
 	// it from the first inventory row if no saved label was supplied.
 	s := &w.stations
+	previous := s.current()
 	if s.labels == nil {
 		s.labels = make(map[int]string)
 	}
@@ -162,6 +163,9 @@ func (m *Manager) setStationsAt(id, mode string, stations []Station, now time.Ti
 		}
 	}
 	for slot, r := range rows {
+		if old, existed := s.rows[slot]; !existed || old.Expired != r.Expired {
+			w.panelEdits.slot[slot]++
+		}
 		if p := s.local[slot]; p != nil {
 			r.Online = r.Online && !p.Disconnected
 			r.Paused = p.Paused
@@ -169,6 +173,9 @@ func (m *Manager) setStationsAt(id, mode string, stations []Station, now time.Ti
 		}
 	}
 	s.mode, s.rows = mode, rows
+	if previous != s.current() {
+		w.panelEdits.choice++
+	}
 	s.republish(m.profile.MaxStations)
 	return nil
 }
@@ -197,6 +204,9 @@ func (m *Manager) UseStation(workID string, slot int) error {
 				return ErrState
 			}
 		}
+	}
+	if cur != slot {
+		w.panelEdits.choice++
 	}
 	s.preferred = slot
 	return nil

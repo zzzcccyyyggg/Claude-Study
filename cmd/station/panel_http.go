@@ -37,6 +37,7 @@ type localPanel struct {
 	z               *zoneSession
 	firstAllocation map[string]uint32
 	targets         map[string]panelTarget
+	stationEdits    map[stationEditKey]stationEditTag
 }
 
 // A number such as ws02 may be allocated again. The header distinguishes
@@ -189,6 +190,31 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var editKey stationEditKey
+	var editLabel string
+	var desktopOnline *zoneInput
+	if values := r.Header.Values(stationEditHeader); len(values) != 0 {
+		route := desktopRoute.FindStringSubmatch(apiPath)
+		if len(values) != 1 || !stationEditFormat.MatchString(values[0]) || r.Method != http.MethodPost {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		editLabel = values[0]
+		switch {
+		case route != nil && route[3] != "state":
+			editKey = stationEditKey{route[1], int(route[2][0] - '0')}
+		case apiPath == "/lab/event":
+			desktopOnline = new(zoneInput)
+		default:
+			reject(400, "BAD_REQUEST")
+			return
+		}
+	}
+	observations := r.Header.Values(stationActivityHeader)
+	if len(observations) > 0 && (editLabel == "" || len(observations) != 1 || !stationActivityFormat.MatchString(observations[0])) {
+		reject(400, "BAD_REQUEST")
+		return
+	}
 	if r.Method == http.MethodGet {
 		path := r.URL.Path
 		if path == "/" {
@@ -232,11 +258,55 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body = raw
 	}
+	if desktopOnline != nil {
+		var mark struct {
+			Op   string `json:"op"`
+			ID   string `json:"id"`
+			Slot int    `json:"slot"`
+		}
+		if station.DecodeStrict(body, &mark) != nil || mark.Op != "stations" || mark.ID == "" || mark.Slot < 1 || mark.Slot > 3 {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		editKey = stationEditKey{mark.ID, mark.Slot}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.storeFailed {
 		reject(503, "STORE_FAILED")
 		return
+	}
+	// A round trip through another communication area also invalidates
+	// an old form, even when the user selects the original area again.
+	route := p.z.zoneRoute
+	defer func() {
+		if p.z.zoneRoute != route {
+			clear(p.stationEdits)
+		}
+	}()
+	if editLabel != "" {
+		expected := p.currentStationEdit(editKey, editLabel)
+		if expected == nil {
+			reject(409, "STALE_STATION")
+			return
+		}
+		if len(observations) > 0 {
+			d, err := p.z.manager.DesktopStation(editKey.work, editKey.slot)
+			if err != nil || p.stationActivity(d) != observations[0] {
+				reject(409, "STALE_ACTIVITY")
+				return
+			}
+		}
+		if desktopOnline != nil {
+			var ok bool
+			*desktopOnline, ok = p.onlineEvent(editKey)
+			if !ok {
+				reject(409, "STALE_STATION")
+				return
+			}
+		} else {
+			r = r.WithContext(context.WithValue(r.Context(), stationEditContext{}, expected))
+		}
 	}
 	// Older clients send the original JSON alone. A marked request must
 	// match before perform can journal an event or allocate a new area.
@@ -325,6 +395,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		status := result["status"].(int)
 		if result["ok"] == true {
+			if d, ok := result["data"].(workspace.DesktopStation); ok {
+				p.projectStationEdit(h, d, r.Method == http.MethodPost, editLabel != "")
+			}
 			if r.Method == http.MethodGet {
 				result["data"] = p.projectWorkspaceRead(apiPath, result["data"])
 				if apiPath == "/api/workspaces" {
@@ -366,7 +439,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var event zoneInput
-	if station.DecodeStrict(body, &event) != nil || len(body) > 64<<10 && event.Op != "observe" || !browserEvent(event) {
+	if desktopOnline != nil {
+		event = *desktopOnline
+	} else if station.DecodeStrict(body, &event) != nil || len(body) > 64<<10 && event.Op != "observe" || !browserEvent(event) {
 		reject(400, "INVALID_EVENT")
 		return
 	}

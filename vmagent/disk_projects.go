@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,6 +25,7 @@ type DiskProjects struct {
 	mu   sync.Mutex
 	root *os.Root
 	tx   *projectTransaction
+	view *projectView
 	now  func() time.Time
 }
 
@@ -89,25 +89,32 @@ func (d *DiskProjects) SyncActive() bool {
 func (d *DiskProjects) dropProject() {
 	if tx := d.tx; tx != nil {
 		// Only directories created by beginProject can be removed here.
-		if _, err := d.root.Lstat(filepath.Join(tx.stage, "previous")); os.IsNotExist(err) && tx.stage == filepath.Join(stateDir, "work-"+tx.id) {
+		if _, err := d.root.Lstat(filepath.Join(tx.stage, "previous")); os.IsNotExist(err) && tx.stage == filepath.Join(stateDir, "work-"+tx.id) && d.view != nil && d.view.ownsStage(d.root, tx) {
 			d.root.RemoveAll(tx.stage)
 		}
-		d.tx = nil
+		d.tx, d.view = nil, nil
 	}
 }
 func (d *DiskProjects) beginProject(q request) error {
-	if d.tx != nil {
-		return &vmproto.Error{Code: "busy", Msg: "另一项项目同步正在进行"}
-	}
 	if !filepath.IsLocal(q.Project) {
 		return errors.New("invalid project")
 	}
 	tx := &projectTransaction{project: q.Project, id: q.ID, entries: manifest{}, old: manifest{}, last: d.now(),
 		stage: filepath.Join(stateDir, "work-"+q.ID), partial: map[string]*syncDigest{},
 		manifestFile: manifestPath(q.Project)}
-	file, err := d.root.Open(tx.manifestFile)
-	if err == nil {
+	view, err := beginView(d.root, tx)
+	if err != nil {
+		return err
+	}
+	if view.metadata != nil {
+		file, info, err := openCopySource(d.root, tx.manifestFile)
+		if err != nil {
+			return err
+		}
 		defer file.Close()
+		if !unchanged(view.metadata, info) {
+			return projectChanged("同步清单")
+		}
 		decode := json.NewDecoder(io.LimitReader(file, 128<<20))
 		if decode.Decode(&tx.old) != nil || tx.old == nil || decode.Decode(new(any)) != io.EOF {
 			return errors.New("已保存的同步清单无效")
@@ -122,13 +129,15 @@ func (d *DiskProjects) beginProject(q request) error {
 				return errors.New("已保存的同步清单超过上限")
 			}
 		}
-	} else if !os.IsNotExist(err) {
-		return err
 	}
 	if err = d.root.Mkdir(tx.stage, 0700); err != nil {
 		return err
 	}
-	d.tx = tx
+	view.work, err = projectDirInfo(d.root, tx.stage)
+	if err != nil {
+		return err
+	}
+	d.tx, d.view = tx, view
 	return nil
 }
 
@@ -195,12 +204,12 @@ func (d *DiskProjects) Apply(q request) (result, error) {
 	if d.tx != nil && d.now().Sub(d.tx.last) > sessionTTL {
 		d.dropProject()
 	}
+	tx := d.tx
+	if ok, err := tx.proceed(q); !ok {
+		return result{}, err
+	}
 	if q.Op == "begin" {
 		return result{}, d.beginProject(q)
-	}
-	tx := d.tx
-	if tx == nil || q.ID != tx.id || q.Project != tx.project {
-		return result{}, ErrExpired
 	}
 	tx.last = d.now()
 	switch q.Op {
@@ -214,14 +223,22 @@ func (d *DiskProjects) Apply(q request) (result, error) {
 			if q.Offset != 0 {
 				return result{}, errors.New("第一页从 0 开始")
 			}
-			observed, err := tx.inspect(d.root)
-			if err != nil {
+			if err := d.view.anchored(d.root, tx); err != nil {
 				return result{}, err
 			}
-			tx.observed = observed
-			if err = tx.plan(); err != nil {
+			// Do not expose a partial plan if a local source changes while
+			// its contents are being staged for reuse.
+			next := *tx
+			if err := next.inspect(d.root, d.view); err != nil {
 				return result{}, err
 			}
+			if err := next.plan(); err != nil {
+				return result{}, err
+			}
+			if err := next.stageLocal(d.root); err != nil {
+				return result{}, err
+			}
+			*tx = next
 		}
 		if q.Offset > int64(len(tx.items)) {
 			return result{}, errors.New("计划分页越界")
@@ -234,12 +251,15 @@ func (d *DiskProjects) Apply(q request) (result, error) {
 		}
 		return result{Size: n}, nil
 	case "blob":
+		if !d.view.ownsStage(d.root, tx) {
+			return result{}, projectChanged("同步暂存目录")
+		}
 		return result{}, tx.blob(d.root, q)
 	case "commit":
 		if !tx.planned || len(tx.needs) > 0 {
 			return result{}, &vmproto.Error{Code: "sync_incomplete", Msg: "计划需要的文件还没收齐"}
 		}
-		err := tx.commit(d.root, d.now())
+		err := tx.commit(d.root, d.view, d.now())
 		if err != nil {
 			return result{}, err
 		}
@@ -247,15 +267,4 @@ func (d *DiskProjects) Apply(q request) (result, error) {
 		return result{BackupDir: tx.backupDir}, nil
 	}
 	return result{}, errors.New("unknown sync operation")
-}
-
-func (tx *projectTransaction) ensureCurrent(root *os.Root) error {
-	observed, err := tx.inspect(root)
-	if err != nil {
-		return err
-	}
-	if !maps.Equal(observed, tx.observed) {
-		return errors.New("项目在制定同步计划后发生变化，请重新运行 pc sync")
-	}
-	return nil
 }

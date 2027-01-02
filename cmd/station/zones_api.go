@@ -71,7 +71,11 @@ func panelStepFailure(name string) bool {
 // This is synchronous playback. "completed" counts successful commands.
 // No listener, remote client or external process is needed.
 func (z *zoneSession) panelAPI(a *panelRequest) row {
-	if result := z.desktopRequest(a); result != nil {
+	return z.panelAPIWithEdit(a, nil)
+}
+
+func (z *zoneSession) panelAPIWithEdit(a *panelRequest, expected *workspace.PanelStationEdit) row {
+	if result := z.desktopRequest(a, expected); result != nil {
 		return result
 	}
 	if a.Method == "GET" {

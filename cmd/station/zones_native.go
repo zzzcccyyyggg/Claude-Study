@@ -364,7 +364,7 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool, revision uint
 	live := map[string]bool{}
 	staged := map[string]string{}
 	peers := b.PeerSlots()
-	if !checkGroupNoticeSlots(meta, tree, peers, revision) {
+	if !checkGroupNoticeSlots(meta, tree, peers, revision) || !checkRecoveryHintSlots(meta, tree, peers, revision) {
 		return errNative
 	}
 	for _, p := range peers {

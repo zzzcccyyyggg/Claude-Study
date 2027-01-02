@@ -35,6 +35,7 @@ type nativeGroupRoute struct {
 type nativeGroupWaiting struct {
 	nativeGroupRoute
 	Minutes int    `json:"minutes"`
+	Blocked string `json:"blocked,omitempty"`
 	Request string `json:"request,omitempty"`
 	Binding string `json:"binding"`
 }
@@ -94,8 +95,15 @@ func (z *zoneSession) groupAdminThread(w nativeGroupRoute, slots map[string]wxbr
 
 func (z *zoneSession) waitingThread(w nativeGroupWaiting, item nativeReply, slots map[string]wxbridge.PeerSlot) string {
 	if !groupWaitingID(item.ID) || !strings.HasPrefix(item.ID[24:], w.idBinding()) || w.Binding != w.checksum(item) ||
-		item.To != w.To || item.Kind != "" || item.Target != "" || item.Times != nil || item.Path != "" || item.Media != "" ||
-		w.Minutes < 3 || item.Text != fmt.Sprintf("[群「%s」的 %s] 还在处理（已 %d 分钟）", w.Peer, w.Agent, w.Minutes) {
+		item.To != w.To || item.Kind != "" || item.Target != "" || item.Times != nil || item.Path != "" || item.Media != "" {
+		return ""
+	}
+	if w.Blocked != "" {
+		label := blockedPromptLabel(w.Blocked)
+		if w.Minutes != 0 || label == "" || item.Text != fmt.Sprintf("[群「%s」的 %s] %s", w.Peer, w.Agent, blockedPromptText(label, w.Peer)) {
+			return ""
+		}
+	} else if w.Minutes < 3 || item.Text != fmt.Sprintf("[群「%s」的 %s] 还在处理（已 %d 分钟）", w.Peer, w.Agent, w.Minutes) {
 		return ""
 	}
 	return z.groupAdminThread(w.nativeGroupRoute, slots)
@@ -103,12 +111,13 @@ func (z *zoneSession) waitingThread(w nativeGroupWaiting, item nativeReply, slot
 
 func (z *zoneSession) nativeWaiting(meta *nativeIndex, slots map[string]wxbridge.PeerSlot, n dispatchNote, request string, allocate func(string) string) (nativeReply, error) {
 	if n.attachment != nil || n.file != nil || n.reply != nil || n.partial != nil || n.needsFiles ||
+		n.groupHint != nil || n.privateNotice != nil || n.connectionText != nil || (n.kind == "blocked") != (n.blockedPrompt != "") ||
 		n.unverifiedGroupSender || n.unaddressed || n.nativePlainText || n.marks != (wxbridge.TimingMarks{}) {
 		return nativeReply{}, errNative
 	}
 	w := nativeGroupWaiting{
 		nativeGroupRoute: z.groupRoute(n.peer, n.member, n.agent, n.to, slots),
-		Minutes:          n.waitingMinutes, Request: request,
+		Minutes:          n.waitingMinutes, Request: request, Blocked: n.blockedPrompt,
 	}
 	id := n.nativeID
 	if id == "" {
@@ -146,10 +155,15 @@ func (z *zoneSession) restoreWaiting(w nativeGroupWaiting, item nativeReply, slo
 		}
 		request = t.id
 	}
-	n := z.bridgeNotice("waiting", item.Text, w.To, w.Peer, w.Member, w.Agent, false)
+	kind := "waiting"
+	if w.Blocked != "" {
+		kind = "blocked"
+	}
+	n := z.bridgeNotice(kind, item.Text, w.To, w.Peer, w.Member, w.Agent, false)
 	if n == nil {
 		return errNative
 	}
 	n.nativeID, n.request, n.thread, n.waitingMinutes = item.ID, request, thread, w.Minutes
+	n.blockedPrompt = w.Blocked
 	return nil
 }

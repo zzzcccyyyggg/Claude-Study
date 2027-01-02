@@ -18,6 +18,7 @@ type dispatchNote struct {
 	oldMention                  *replyRoute
 	groupHint                   *nativeGroupHint
 	privateNotice               *privateNotice
+	connectionText              *nativeConnectionText
 	reply                       *replyRoute
 	nativeID, nativeFolder      string
 	partial                     *nativePartial
@@ -35,9 +36,31 @@ type dispatchNote struct {
 	unverifiedGroupSender       bool
 	nativePlainText             bool
 	waitingMinutes              int
+	blockedPrompt               string
 }
 
 const unreachableText = "暂时连不上工作区里的智能体（Orca 通道不通，或者工作区没在运行）"
+
+// Keep the terminal observation separate from its human-readable label.
+// Only the fixed Dispatcher.BLOCKED reasons are portable.
+func blockedPromptLabel(reason string) string {
+	return map[string]string{
+		"agent-approval-prompt":     "在问要不要批准执行命令或改文件",
+		"agent-interactive-prompt":  "在等你在终端里选一个选项",
+		"agent-trust-workspace":     "在问要不要信任这个目录",
+		"agent-update-prompt":       "在问要不要更新版本",
+		"agent-cwd-prompt":          "在问要不要换工作目录",
+		"agent-hooks-review-prompt": "在等你审一下 hooks",
+	}[reason]
+}
+
+func blockedPromptText(label, group string) string {
+	stop := "/停"
+	if group != "" {
+		stop += " " + group
+	}
+	return "智能体停住了：" + label + "。要你在 Orca 里它的终端上处理，或者发 " + stop + " 打断；处理完以后答复会自动发回来"
+}
 
 type dispatchBackoff struct {
 	since   time.Time
@@ -272,14 +295,8 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 		z.progress(t, "waiting", fmt.Sprintf("还在处理（已 %d 分钟）", int(z.now.Sub(d.sent)/time.Minute)), true)
 	case "blocked":
 		// The reason is an untrusted observation. Only print known labels.
-		why := map[string]string{
-			"agent-approval-prompt":     "在问要不要批准执行命令或改文件",
-			"agent-interactive-prompt":  "在等你在终端里选一个选项",
-			"agent-trust-workspace":     "在问要不要信任这个目录",
-			"agent-update-prompt":       "在问要不要更新版本",
-			"agent-cwd-prompt":          "在问要不要换工作目录",
-			"agent-hooks-review-prompt": "在等你审一下 hooks",
-		}[next.Reason]
+		why := blockedPromptLabel(next.Reason)
+		known := why != ""
 		if why == "" {
 			why = "在等人确认"
 		}
@@ -287,11 +304,13 @@ func (z *zoneSession) backendProgress(t *zoneTurn, kind string, next orca.Transi
 			if !collecting || z.cli != nil {
 				z.usedDispatchDetail = true
 			}
-			stop := "/停"
+			group := ""
 			if t.member != "" {
-				stop += " " + t.peer
+				group = t.peer
 			}
-			z.progress(t, "blocked", "智能体停住了："+why+"。要你在 Orca 里它的终端上处理，或者发 "+stop+" 打断；处理完以后答复会自动发回来", true)
+			if z.progress(t, "blocked", blockedPromptText(why, group), true) && known && group != "" {
+				z.dispatch.notes[len(z.dispatch.notes)-1].blockedPrompt = next.Reason
+			}
 		} else {
 			z.progress(t, "blocked", "智能体停住了："+why+"。请在 Orca 里核对，处理完后继续等待答复。", true)
 		}

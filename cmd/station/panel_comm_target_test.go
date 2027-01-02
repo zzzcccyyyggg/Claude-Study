@@ -103,7 +103,9 @@ const inventory=w=>w?.stationInventory??w?.compute;
 		{"async function refresh(){", "async function confirmSynthetic("},
 		{"function clearDownloads(", "async function exerciseOutput("},
 	} {
-		i, j := bytes.Index(js, []byte(bounds[0])), bytes.Index(js, []byte(bounds[1]))
+		// The form editor also has local helpers such as render(). Only
+		// top-level declarations can delimit the source used by this test.
+		i, j := bytes.Index(js, []byte("\n"+bounds[0])), bytes.Index(js, []byte("\n"+bounds[1]))
 		if i < 0 || j <= i {
 			t.Fatalf("missing panel functions %q", bounds)
 		}

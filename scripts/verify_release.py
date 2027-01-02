@@ -179,6 +179,7 @@ def check_portable_sessions(root):
     from assistant_table_receipts import exercise as table_receipts
     from wechat_private_notices import exercise as private_notices
     from wechat_paused_outputs import exercise as paused_outputs
+    from wechat_recovery_hints import exercise as recovery_hints
 
     checks = {}
     for label, exercise, expected in (("file_results", file_results, (84, 7)),
@@ -195,7 +196,8 @@ def check_portable_sessions(root):
                                       ("echo", echo, (191, 29)),
                                       ("table_receipts", table_receipts, (76, 6)),
                                       ("private_notices", private_notices, (303, 33)),
-                                      ("paused_outputs", paused_outputs, (138, 14))):
+                                      ("paused_outputs", paused_outputs, (138, 14)),
+                                      ("recovery_hints", recovery_hints, (91, 18))):
         folder = root / label
         folder.mkdir()
         with redirect_stdout(io.StringIO()):

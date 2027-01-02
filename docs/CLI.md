@@ -40,7 +40,7 @@ go run ./cmd/workspace-ctl --offline compute status ws02
 
 成功回执会标记 `mode: "offline-plan"`、`execution: "not-executed"`、`hostEffects: "none"`、`requiresRoot: true` 和 `requiresHostState: true`。这表示原版操作需要特权主机环境，当前入口只完成参数解析和边界说明。省略 `--offline` 会返回固定的入口边界错误。
 
-这个入口不能代替原始部署中的 root、systemd、网络命名空间、账号和挂载操作。真实主机控制仍按 [`TODO.md` 的 S7](../TODO.md#s7-原版命令边界与主机控制入口) 进行实机验收。
+这个入口不能代替原始部署中的 root、systemd、网络命名空间、账号和挂载操作。真实主机控制仍按 [`TODO.md` 的 S7](../TODO.md#p2-原版差异与兼容性) 进行实机验收。
 
 ## 显式目标根的固定执行计划
 

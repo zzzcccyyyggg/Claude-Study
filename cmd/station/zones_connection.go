@@ -219,7 +219,10 @@ func (z *zoneSession) connectionMessage(r *wxbridge.Result) {
 		r.Reply = "微信桥还没连上工作区，这条没有转过去：" + x.active.Text
 	}
 	r.Action, r.ReplyTo = "reply", r.Peer
-	z.bridgeNotice("not-ready", r.Reply, r.Peer, r.Peer, r.Sender, r.Agent, false)
+	n := z.bridgeNotice("not-ready", r.Reply, r.Peer, r.Peer, r.Sender, r.Agent, false)
+	if n != nil && r.Sender == "" {
+		n.connectionText = &nativeConnectionText{Kind: "not-ready", Why: x.active.Why, Resume: r.Command == "resume"}
+	}
 }
 
 // While disconnected a status reply can reach only the original chat.

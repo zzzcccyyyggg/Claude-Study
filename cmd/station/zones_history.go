@@ -51,6 +51,9 @@ type zoneRecord struct {
 	// Only an actual background scan changes a paused clock event.
 	// Old transcripts keep their original poller and queue positions.
 	PausedOutputs bool `json:"PausedOutputs,omitempty"`
+	// Older drains treated pending connection and group confirmation
+	// prompts as notices. Only a second definite failure changes state.
+	RecoveryFailure bool `json:"RecoveryFailure,omitempty"`
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
@@ -135,6 +138,10 @@ func (q zoneInput) outputClock() bool {
 		q.Op == "advance" && (q.Mode == "" || q.Mode == "unread")
 }
 
+func (q zoneInput) hasDrainReceipt() bool {
+	return q.Op == "drain" || q.Op == "bridge-tick" && q.Tick != nil && q.Tick.Receipt != nil
+}
+
 func rowHash(v row) [32]byte {
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
@@ -164,6 +171,10 @@ func (rec zoneRecord) resultHash(result row) [32]byte {
 		// A first stability scan usually leaves the visible result
 		// unchanged. Bind the actual clock input as well as the opt-in.
 		result = row{"pausedOutputs": true, "request": rec.Request, "result": result}
+	}
+	if rec.RecoveryFailure {
+		// The receipt still says "failed" even if no archive was kept.
+		result = row{"recoveryFailure": true, "request": rec.Request, "result": result}
 	}
 	// Different rosters and station limits can yield identical change counts.
 	// Bind the normalized observation to the receipt, including failed writes.
@@ -367,6 +378,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			rec.UnicodeEcho && (rec.Revision < 44 || !rec.Request.observedEcho()) ||
 			rec.MentionUpgrade && rec.Revision < 44 ||
 			rec.PausedOutputs && (rec.Revision < 44 || !rec.Request.outputClock()) ||
+			rec.RecoveryFailure && (rec.Revision < 44 || !rec.Request.hasDrainReceipt()) ||
 			rec.MentionNotice && (rec.Revision < 44 || rec.Request.Op != "bridge-tick" || rec.Request.Tick == nil) {
 			z.close()
 			return nil, errRestore
@@ -382,6 +394,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.missingChannel.expected, z.missingChannel.used = rec.MissingChannel, false
 		z.legacyMentionNotice, z.usedMentionNotice = !rec.MentionNotice, false
 		z.legacyPausedOutputs, z.usedPausedOutputs = !rec.PausedOutputs, false
+		z.legacyRecoveryFailure, z.usedRecoveryFailure = !rec.RecoveryFailure, false
 		z.legacyListNames = !rec.ListNames
 		if !currentFiles && rec.Revision >= 14 {
 			z.upgradePendingFiles()
@@ -537,6 +550,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		if e != nil || z.archiveFault || z.outcome != nil || z.usedDispatchDetail != rec.DispatchDetail || z.usedSlotList != rec.AllSlots ||
 			z.usedEcho != rec.UnicodeEcho ||
 			z.usedPausedOutputs != rec.PausedOutputs ||
+			z.usedRecoveryFailure != rec.RecoveryFailure ||
 			z.usedReturnedNames != rec.ReturnedNames || z.missingChannel.used != rec.MissingChannel || z.usedMentionNotice != rec.MentionNotice ||
 			!z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
@@ -564,6 +578,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.missingChannel.expected, z.missingChannel.used = false, false
 	z.legacyMentionNotice, z.usedMentionNotice = false, false
 	z.legacyPausedOutputs, z.usedPausedOutputs = false, false
+	z.legacyRecoveryFailure, z.usedRecoveryFailure = false, false
 	z.legacyListNames = false
 	z.legacyEvents = false
 	z.legacyDelivery = false
@@ -812,6 +827,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	z.missingChannel.used = false
 	z.usedMentionNotice = false
 	z.usedPausedOutputs = false
+	z.usedRecoveryFailure = false
 	z.modeRead, z.modeUsed = nil, false
 	defer func() { z.modeRead, z.modeUsed = nil, false }()
 	oldMode := ""
@@ -856,8 +872,9 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
 		rec := zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
-			PausedOutputs: z.usedPausedOutputs,
-			UnicodeEcho:   z.usedEcho, MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
+			PausedOutputs:   z.usedPausedOutputs,
+			RecoveryFailure: z.usedRecoveryFailure,
+			UnicodeEcho:     z.usedEcho, MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
 		rec.Result = rec.resultHash(result)
 		z.history.append(rec)
 		z.recordMentionUpgrade = false

@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.79-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.79.md)和[复测记录](docs/VALIDATION-0.1.79.md)。
+当前基线为 **v0.1.80-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.80.md)和[复测记录](docs/VALIDATION-0.1.80.md)。
 
 [P0 实机联调](#p0-实机联调) · [P1 故障恢复](#p1-故障恢复与完整运行环境) · [P2 兼容性](#p2-原版差异与兼容性) · [已验收的离线功能](#已完成的离线基线)
 
@@ -43,11 +43,13 @@
 - [ ] S3 已按[本地管道实际写入量](docs/GATE-UPLOAD-INTERRUPT.md)记录上传。继续对照原网关在短写、通道重置和回执丢失时的读入量与站端落盘量。交付仍需回执和文件校验。
 - [ ] S5 用固定样本对照原工具的类型推断、联表、空字符串与长表头导出。内置查询已覆盖[整列文本和数字比较](docs/QUERY-TEXT-EXTREMA.md)，仍缺原机混合类型、日期转换和转义零字符的对照。
 - [ ] M1 在带有稳定实例标识的管理环境中验证工作区拆除并复用同一编号的情况。[本地面板](docs/PANEL-TARGET-ALLOCATION.md)已能拒绝两次刷新之间的同号替换。旧客户端只提交编号，仍有误选风险。
+- [ ] M1 实机验证[按站编辑](docs/PANEL-STATION-EDIT.md)在多窗口、重连与持续上报时的时序。离线计数仅表示最近一次可用上报，不能排除同一数量下任务发生替换。
+- [ ] E2 [逐项发布项目](docs/PC-SYNC-FILES.md)仍需验证进程被终止、系统掉电、跨进程观察到部分结果时的恢复。保留冲突文件，不能自动把它们判为暂存垃圾。
 - [ ] W2 在测试账号核对[群中断提示](docs/WECHAT-GROUP-NOTICE.md)和[漏读提及](docs/WECHAT-GROUP-MENTION.md)能否到达。仅凭旧摘要无法知道当时谁在发言，也无法证明当时的名单与导入名单相同。对照两种[发送失败](docs/WECHAT-GROUP-DELIVERY.md)的存档与停发时机。
 - [ ] H2 对照同一工作区的[静态智能体清单](docs/WORKSPACE-AGENT-STATUS.md)与实际运行、升级和修复结果。单有命令文件和缓存版本不能证明登录或运行成功。
 - [ ] W2 在真实看守进程上测量[名单重载](docs/WECHAT-WATCH-RELOAD.md)与模式并发时的时差、写入中断后的恢复和心跳。离线已覆盖正常 30 秒、空名单 5 秒的比较时点。
 - [ ] E2 核验算力站进程退出时尚未领取的后台任务。[原进程仍在](docs/PC-JOB-REGRANT.md)时，重新授权后可以领取。[冷启动无法查单](docs/ASSISTANT-LOST-JOBS.md)时，只提示结果未知。仍需实机判断断开后站端任务是否继续运行。
-- [ ] W3 对照文件通道关闭与从未配置时的回复。现有离线实现仅在有首次配属证据时说明原因。普通导入后没有创建历史，不能仅凭开关判断。带补充提示的新记录还需验证旧程序能否读取。
+- [ ] W3 继续核对[首次配属文件通道提示](docs/WECHAT-MISSING-CHANNEL-OLD-READ.md)的旧程序续写兼容性。只读复测表明 v0.1.75 拒绝有该标记的记录，v0.1.76 与 v0.1.79 均可打开。普通导入缺少创建历史，仍不能仅凭开关推断原因。
 
 ## 代理生命周期补充
 
@@ -89,6 +91,10 @@
 - [x] [第 107 组 · 四类表格任务的完成提示](docs/FIXED-TABLE-RECEIPTS.md)　分别核对概览、统计、查询和转 Excel。旧任务按原记录领取，原 CSV 和工作簿保持可读。
 - [x] [第 108 组 · 私聊附件和磁盘提醒迁移](docs/WECHAT-PRIVATE-NOTICES.md)　已暂停时迁移六种附件异常和低磁盘提醒，核对原收件人、顺序及撤权。
 - [x] [第 109 组 · 人工暂停期间的出件扫描](docs/WECHAT-PAUSED-OUTPUTS.md)　已发布附件仍需两次稳定观察。暂停时禁止发送和领取，恢复后按原接收人确认。
+- [x] [第 110 组 · 群与私聊恢复提示](docs/WECHAT-RECOVERY-HINTS.md)　重开保留原会话，收件人撤权时拒绝迁移，第二次明确失败只归档一次。
+- [x] [已配属电脑设置](docs/PANEL-STATION-EDIT.md)　直接暂停、恢复、暂时离线和请求重连。旧标签页、重复提交和错误站号均有复测。
+- [x] [工作区系统信息](docs/WORKSPACE-STATUS-FACTS.md)　合成主机样本按归档字段读取，无样本时兼容旧输出。
+- [x] [项目文件](docs/PC-SYNC-OBSERVE.md)　未跟踪产物与备份逐字节核对。[同项目同编号](docs/PC-SYNC-RETRY.md)重复发起不清空进度。
 - [x] [清单与单元](docs/WORKSPACE-CORE-UNITS.md)　区分三个核心单元、[桌面未安装和文件缺失](docs/WORKSPACE-DESKTOP-STATUS.md)。[通信包清单](docs/WORKSPACE-COMM-STATUS.md)支持保留原文的部署清单，不下载安装包。
 - [x] [名单输入](docs/WORKSPACE-CONTACTS-INPUT.md)　直接命令接受可空的模型和强度，区分私聊和群错误。已验证旧索引拒写和名单字节。
 - [x] [项目提交](docs/PC-SYNC-COMMIT.md)　原版两种成功回执、旧版完成标志、未确认事务保留和显式再试。

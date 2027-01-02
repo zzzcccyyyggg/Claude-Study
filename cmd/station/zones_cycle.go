@@ -147,11 +147,13 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 		if b.Recheck && b.Result == "reload" && restored {
 			text := "工作区已重新连通，离线期间的消息请重新发送。"
 			if l.connection != nil {
-				text = "微信桥已经连上工作区，可以发了。没连上那段时间发的话没有转过去，要的话请重发"
+				text = privateConnectedText
 			}
 			for _, p := range contacts {
 				if member, told := l.told[p.Name]; told && (l.connection == nil || !p.Group) && p.Group == (member != "") && z.permitted(&zoneTurn{peer: p.Name, work: z.work, member: member}) {
-					z.bridgeNotice("connected", text, p.Name, p.Name, member, p.Agent, false)
+					if n := z.bridgeNotice("connected", text, p.Name, p.Name, member, p.Agent, false); n != nil && l.connection != nil {
+						n.connectionText = &nativeConnectionText{Kind: "connected"}
+					}
 				}
 			}
 		}

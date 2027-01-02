@@ -6,24 +6,25 @@ import "os"
 // status command does not return private contacts, and a saved "running"
 // state cannot establish that any service or listener is currently live.
 type offlineRecordView struct {
-	Scope        string              `json:"scope"`
-	ID           string              `json:"id"`
-	Port         int                 `json:"port"`
-	State        string              `json:"state"`
-	FailedStep   *string             `json:"failedStep"`
-	CPUs         int                 `json:"cpus"`
-	MemoryMB     int                 `json:"memoryMB"`
-	MemoryNow    *MemoryReading      `json:"memoryNow"`
-	RDPPort      int                 `json:"rdpPort"`
-	NoVNCPort    int                 `json:"novncPort"`
-	SetupVersion int                 `json:"setupVersion"`
-	SetupMissing []string            `json:"setupMissing"`
-	Components   map[string]bool     `json:"components"`
-	Link         *Link               `json:"link"`
-	Xfer         *Xfer               `json:"xfer"`
-	Units        []fileUnitMetadata  `json:"units,omitempty"`
-	Files        *offlineRecordFiles `json:"files,omitempty"`
-	Desktop      *offlineDesktopView `json:"desktop,omitempty"`
+	Scope        string                 `json:"scope"`
+	ID           string                 `json:"id"`
+	Port         int                    `json:"port"`
+	State        string                 `json:"state"`
+	FailedStep   *string                `json:"failedStep"`
+	CPUs         int                    `json:"cpus"`
+	MemoryMB     int                    `json:"memoryMB"`
+	MemoryNow    *MemoryReading         `json:"memoryNow"`
+	RDPPort      int                    `json:"rdpPort"`
+	NoVNCPort    int                    `json:"novncPort"`
+	SetupVersion int                    `json:"setupVersion"`
+	SetupMissing []string               `json:"setupMissing"`
+	Components   map[string]bool        `json:"components"`
+	Link         *Link                  `json:"link"`
+	Xfer         *Xfer                  `json:"xfer"`
+	Units        []fileUnitMetadata     `json:"units,omitempty"`
+	Files        *offlineRecordFiles    `json:"files,omitempty"`
+	Desktop      *offlineDesktopView    `json:"desktop,omitempty"`
+	Identity     *offlineStatusIdentity `json:"identity,omitempty"`
 	*offlineAgentReport
 }
 
@@ -44,6 +45,7 @@ func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRec
 	if rec.State == "running" {
 		v.MemoryNow = offlineMemoryNow(root, rec.ID)
 	}
+	v.Identity = offlineRecordIdentity(root)
 	v.offlineAgentReport = offlineAgents(root, rec, setup.version)
 	if units, err := offlineDir(root, offlineSystemUnits, false); err == nil {
 		defer units.Close()
