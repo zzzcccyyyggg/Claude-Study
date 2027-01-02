@@ -36,12 +36,8 @@ ASSISTANT_CASES = (
 )
 
 
-def exercise(binary, root, *, include_all=False):
-    """Use a new directory for each scenario, sharing only the executable."""
-    if not __debug__:
-        raise RuntimeError("验收时请勿使用 -O")
-    print("仅使用合成消息和临时目录，不会打开已有会话。")
-    results = {}
+def scenario_cases(include_all=False):
+    """Declarations shared by the runner and the documentation check."""
     cases = [(*case, 1) for case in CASES]
     if include_all:
         cases.extend(ASSISTANT_CASES)
@@ -131,6 +127,18 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_table_calendar", "二号站辨认日期与布尔列，统计均值并按原回合核对结果", 33, 3, 1))
         cases.append(("wechat_echo_compare", "识别助手屏幕里的兼容字符回显，保留答复原字形和原收件人", 191, 29, 1))
         cases.append(("assistant_table_receipts", "四类表格任务核对即时提示，重开后按原回合领取结果", 76, 6, 1))
+        cases.append(("wechat_private_notices", "迁移磁盘低空间提醒和六种私聊附件异常，核对确认、过期及撤权", 303, 33, 1))
+        cases.append(("wechat_paused_outputs", "人工暂停保留新出件的稳定性观察，恢复发送仍须核实原会话", 138, 14, 1))
+    return cases
+
+
+def exercise(binary, root, *, include_all=False):
+    """Use a new directory for each scenario, sharing only the executable."""
+    if not __debug__:
+        raise RuntimeError("验收时请勿使用 -O")
+    print("仅使用合成消息和临时目录，不会打开已有会话。")
+    results = {}
+    cases = scenario_cases(include_all)
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -159,13 +159,25 @@ func statusWithInventory(s HostStatusSnapshot, inv InventoryReport, features Hos
 	out.collectChecks(s, platform)
 	desktop := CheckHostPackages(HostPackageRequest{Version: platform.Version, Installed: s.Installed, ChromeFiles: s.ChromeFiles})
 	out.DesktopPackages = HostStatusDesktopPackages{desktop.PackagesMissing, desktop.VersionProblems, desktop.ChromeDeb, desktop.Ready}
-	comm := CheckCommPackages(CommPackageRequest{Spec: []byte(s.CommSpec), Cached: s.Cached, BridgeInstalled: s.BridgeInstalled})
-	out.CommPackages = HostStatusCommPackages{Ready: comm.Ready, Missing: comm.Missing, WechatVersion: comm.WechatVersion, BridgeInstalled: comm.BridgeInstalled}
-	switch comm.Failure {
-	case "missing-spec":
-		out.CommPackages.Problem = "没有通讯区软件清单（这台服务器装的 workspace-ctl 不支持通讯区）"
-	case "invalid-spec":
-		out.CommPackages.Problem = "通讯区软件清单不对（重新安装 workspace-ctl）"
-	}
+	spec, specErr := ParseCommSpec([]byte(s.CommSpec))
+	out.CommPackages = commSpecStatus(spec, specErr, commFileSet(s.Cached), s.BridgeInstalled)
 	return out, nil
+}
+
+// Metadata only. Planning an upload is a separate operation. In particular,
+// a missing wheel must not suppress later missing items in the status reply.
+func commSpecStatus(spec CommSpec, err error, cached map[string]bool, bridge bool) HostStatusCommPackages {
+	out := HostStatusCommPackages{Missing: []string{}}
+	switch err {
+	case nil:
+		out.Missing = missingCommFiles(spec.items(), cached)
+		out.WechatVersion = &spec.Wechat.Version
+		out.BridgeInstalled = &bridge
+		out.Ready = len(out.Missing) == 0 && bridge
+	case ErrCommSpecMissing:
+		out.Problem = "没有通讯区软件清单（这台服务器装的 workspace-ctl 不支持通讯区）"
+	default:
+		out.Problem = "通讯区软件清单不对（重新安装 workspace-ctl）"
+	}
+	return out
 }

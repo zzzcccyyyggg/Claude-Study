@@ -177,6 +177,8 @@ def check_portable_sessions(root):
     from assistant_table_calendar import exercise as table_calendar
     from wechat_echo_compare import exercise as echo
     from assistant_table_receipts import exercise as table_receipts
+    from wechat_private_notices import exercise as private_notices
+    from wechat_paused_outputs import exercise as paused_outputs
 
     checks = {}
     for label, exercise, expected in (("file_results", file_results, (84, 7)),
@@ -191,7 +193,9 @@ def check_portable_sessions(root):
                                       ("group_delivery", group_delivery, (185, 23)),
                                       ("table_calendar", table_calendar, (33, 3)),
                                       ("echo", echo, (191, 29)),
-                                      ("table_receipts", table_receipts, (76, 6))):
+                                      ("table_receipts", table_receipts, (76, 6)),
+                                      ("private_notices", private_notices, (303, 33)),
+                                      ("paused_outputs", paused_outputs, (138, 14))):
         folder = root / label
         folder.mkdir()
         with redirect_stdout(io.StringIO()):
@@ -207,11 +211,13 @@ def main():
                    help="Build both packages in a temporary source tree. Also smoke-test rebuilt programs on Windows.")
     p.add_argument("--git", action="store_true", help="Require the exact paths and bytes staged in the local Git index.")
     args = p.parse_args()
+    from verify_scenarios import verify as verify_scenarios
+    scenarios = verify_scenarios()
     names = sorted(sources(ROOT))
     need(REQUIRED.issubset(names), "required source files missing")
     index = git_blobs(names) if args.git else None
     digests = {name: checked_package(name) for name in (ARCHIVE, NAME)}
-    summary = dict(sha256=digests, source_files=len(names), git=args.git, rebuilt=False, windows_smoke=False)
+    summary = dict(sha256=digests, source_files=len(names), scenario_manifest=scenarios, git=args.git, rebuilt=False, windows_smoke=False)
     with tempfile.TemporaryDirectory(prefix="verify-study-") as tmp:
         root = Path(tmp).resolve() / "Claude-Study"
         check_source(names, root if args.rebuild else None, index)

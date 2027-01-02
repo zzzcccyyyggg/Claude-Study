@@ -306,6 +306,9 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 		}
 		if issue := z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file"); issue != nil {
 			issue.groupHint = p.groupHint
+			if p.kind == "file" && !noSource && p.member == "" && p.peer == to {
+				issue.privateNotice = &privateNotice{Reason: result.Reason, Name: p.name}
+			}
 			if p.reply != nil && p.reply.GroupNotice != "" {
 				// The secondary notice references a private failed delivery.
 				// Retain its owner until it is dismissed or withdrawn.

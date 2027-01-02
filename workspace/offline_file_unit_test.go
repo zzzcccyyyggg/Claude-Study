@@ -67,9 +67,17 @@ func TestOfflineRootFileUnitStaticObservation(t *testing.T) {
 		if string(raw) != `{"unit":{"name":"ws07-files.service","present":true},"port":2222,"syncDir":"data"}` {
 			t.Fatal("unexpected file channel detail", string(raw))
 		}
-		w.Files = nil
+		if len(w.Units) != 3 || len(c.Units) != 3 || w.Units[1].Present == nil || c.Units[1].Present == nil ||
+			*w.Units[1].Present || !*c.Units[1].Present {
+			t.Fatal("another workspace's core unit affected this record")
+		}
+		if w.Desktop == nil || !w.Desktop.Installed || !w.Desktop.On || !w.Desktop.RDPOn ||
+			len(w.Desktop.Units) != 3 || c.Desktop == nil || c.Desktop.Installed || len(c.Desktop.Units) != 0 {
+			t.Fatal("file samples changed the recorded desktop installation")
+		}
+		w.Files, w.Units, w.Desktop = nil, nil, nil
 		if !reflect.DeepEqual(before, w) {
-			t.Fatal("record changed beyond optional file metadata")
+			t.Fatal("record changed beyond optional unit metadata")
 		}
 	}
 	if !bytes.Equal(offlineTestGet(t, root, testStatePath), state) ||

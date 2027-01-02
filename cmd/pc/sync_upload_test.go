@@ -248,6 +248,11 @@ func runSyncControl(t *testing.T, args []string, reply func(proto.Msg) (any, err
 
 func runSyncControlAt(t *testing.T, args []string, reply func(proto.Msg) (any, error), open func(string, int) (net.Conn, error), store syncStorage) (string, error) {
 	t.Helper()
+	return runSyncControlOutputAt(t, args, reply, open, store, true)
+}
+
+func runSyncControlOutputAt(t *testing.T, args []string, reply func(proto.Msg) (any, error), open func(string, int) (net.Conn, error), store syncStorage, asJSON bool) (string, error) {
+	t.Helper()
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -295,7 +300,7 @@ func runSyncControlAt(t *testing.T, args []string, reply func(proto.Msg) (any, e
 	r := syncTestRoute(store.slot)
 	c := &client{conn: a, route: r.path(r.target), openLane: open}
 	defer func() { c.close(); <-done }()
-	return capturePCStdout(t, func() error { return r.runSyncAt(c, args, true, store) })
+	return capturePCStdout(t, func() error { return r.runSyncAt(c, args, asJSON, store) })
 }
 
 func TestSyncTransactionSourceAndReceiptBoundaries(t *testing.T) {
@@ -367,8 +372,16 @@ func TestSyncTransactionSourceAndReceiptBoundaries(t *testing.T) {
 			case "missing-done", "bad-backup":
 				want = "begin manifest plan blob commit"
 			}
-			if strings.Join(ops, " ") != want || (err == nil) != (when == "dry") || when != "dry" && out != "" {
+			success := when == "dry" || when == "missing-done"
+			if strings.Join(ops, " ") != want || (err == nil) != success || (out != "") != success {
 				t.Fatalf("transaction %v, result=%q error=%v", ops, out, err)
+			}
+			if success {
+				var report syncReport
+				if json.Unmarshal([]byte(out), &report) != nil || report.Entries != 1 || report.Needed != 1 ||
+					report.Bytes != int64(len(data)) || report.DryRun != (when == "dry") {
+					t.Fatalf("wrong sync report: %q", out)
+				}
 			}
 		})
 	}

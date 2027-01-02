@@ -139,11 +139,15 @@ def audit_sync(work):
     check(counts["sync.put", "reply"] == 1 and counts["commit", "ok"] == 1
           and counts["chunk", "ok"] == blocks, ("frames", counts))
     check(ops["blob"] == 6 and len(ops) == 7, ("content", ops))
+    commits = [r.get("commit_fields") for r in project if r["op"] == "commit"]
+    check(commits == ["empty", "empty", "backup_dir", "empty"], ("unexpected commit receipts", commits))
+    check(not any("commit_fields" in r for r in rows
+                  if r["request"] != "sync.project" or r["op"] != "commit"), "receipt metadata on other operations")
     received = [(r["offset"], r["bytes"], r.get("final", False)) for r in project if r["op"] == "xfer.blob"]
     expected = [(start, min(INLINE, LARGE - start), start + INLINE >= LARGE)
                 for start in range(0, LARGE, INLINE)]
     check(received == expected, ("VM content offsets", received))
-    return dict(frames=ops, manifest_pages=pages, statuses=counts["status", "reply"],
+    return dict(frames=ops, commit_fields=commits, manifest_pages=pages, statuses=counts["status", "reply"],
                 data_chunks=blocks, progress=counts["commit", "progress"])
 
 
@@ -230,11 +234,12 @@ def exercise(client):
 
 
 out = [exercise(client) for client in ("go", "archived")]
-for name in ("steps", "digest", "guest_tree", "frames", "statuses", "data_chunks", "manifest_pages"):
+for name in ("steps", "digest", "guest_tree", "frames", "statuses", "data_chunks", "manifest_pages", "commit_fields"):
     check(out[0][name] == out[1][name], ("comparison", name, out[0][name], out[1][name]))
 common = out[0]
 report = dict(uid=os.getuid(), no_nic=True, steps=common["steps"], frames=common["frames"],
               manifest_pages=common["manifest_pages"], data_chunks=common["data_chunks"],
+              commit_fields=[r["commit_fields"] for r in out],
               statuses=[r["statuses"] for r in out], progress=[r["progress"] for r in out],
               large_bytes=LARGE, sha256=common["digest"], final_entries=len(common["guest_tree"]),
               reference_match=True)

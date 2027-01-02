@@ -10,6 +10,8 @@
 {"ok":true,"data":{"scope":"offline-record-only","capacity":{"memAvailableMB":null,"maxRunning":0,"maxShared":1,"reservedPorts":[],"cpuCores":null,"memTotalMB":null,"memReserveMB":768,"memAllocatableMB":null,"memCommittedMB":6144,"defaultCpus":2,"defaultMemoryMB":3072,"minMemoryMB":1024},"features":{"comm":true,"private":true,"group":false,"valid":true,"compute":{"enabled":true,"tiers":["task"],"valid":true,"stations":2}}}}
 ```
 
+如果已有[通信软件清单](WORKSPACE-COMM-STATUS.md)，还会返回 `data.commPackages`，指出缺哪些文件和能否确认桥程序具备执行位。缺少清单时沿用原有输出。
+
 ## 如何读容量
 
 | `data.capacity` 字段 | 来源与含义 |

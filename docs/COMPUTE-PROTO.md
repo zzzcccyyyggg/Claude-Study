@@ -67,6 +67,6 @@ fmt.Println(got.T, got.ID, used) // status 1 25
 
 1. 核对两份服务器明文的 SHA-256。用 Python 语法树定位 [`compute.py` 的 `_query_gate`、`_gate_body`](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/compute.py#L968) 和 [`computeproto.py` 的分帧、读取与请求](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/computeproto.py#L14)，只把所需定义的原字节送入客机。
 2. 在客机中把 `ws01` 的一号站映射到当轮的临时套接字，用本地文件检查代替原来的主机文件接口。连接、超时、编码、发送和读回应答由归档函数处理。网关、站端和 VM 代理均为复原的 Go 程序。
-3. 三轮启动前和退出后，路径不存在，六次查询均得到 `None`。在线时五次检查与 Go 的 `pc --json status` 使用同一个套接字。对照在线标志、站端版本、虚拟机状态、有效能力、负载、排队数、上限和已用空间。动态延迟值不要求相等。
+3. 三轮启动前和退出后，路径不存在，六次查询均得到 `None`。在线时七次检查与 Go 的 `pc --json status` 使用同一个套接字。对照在线标志、站端版本、虚拟机状态、有效能力、负载、排队数、上限和已用空间。动态延迟值不要求相等。
 
-实验中隔离区读到的用量依次为 2、2、1、1、0 MiB。报告的 `reopened.workspace_mb`、`reopened.used_mb` 和 `reopened.absent` 分别记录两种入口及路径缺失的次数。`workspace_sources` 保留两份原文件摘要。实验没有执行真实账户查询、配对或网络连接，也不验证三秒超时的实际耗时。
+实验中隔离区读到的用量依次为 2、2、3、1、1、2、0 MiB。报告的 `reopened.workspace_mb`、`reopened.used_mb` 和 `reopened.absent` 分别记录两种入口及路径缺失的次数。`workspace_sources` 保留两份原文件摘要。实验没有执行真实账户查询、配对或网络连接，也不验证三秒超时的实际耗时。

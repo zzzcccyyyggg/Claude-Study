@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -351,13 +350,11 @@ func (c *offlineControl) syncControl(id string) error {
 }
 
 func (c *offlineControl) contacts(rec Record, raw []byte, features CommFeatures) (any, error) {
-	if len(raw) == 0 {
-		return nil, &SetupError{2, "参数校验", "没有名单"}
+	people, rooms, err := parseOfflineContacts(raw)
+	if err != nil {
+		return nil, err
 	}
-	if !json.Valid(raw) || !pairedRosterEscapes(raw) {
-		return nil, &SetupError{2, "参数校验", "名单不是 JSON"}
-	}
-	if err := c.manager.SetContactsJSON(rec.ID, raw); err != nil {
+	if err := c.manager.SetContacts(rec.ID, people, rooms); err != nil {
 		if errors.Is(err, ErrDenied) {
 			msg := features.Describe()
 			if features.Comm && !features.Private {

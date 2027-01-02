@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"wscompute/proto"
 	"wscompute/station"
@@ -22,12 +23,17 @@ type FolderService struct {
 	// ArchivePath may be set before serving to remove a private staging
 	// prefix. It affects ZIP names only. Reads still use the original paths.
 	ArchivePath func(string) string
-	tools       *desktopTools
-	parts       *os.Root
-	running     map[string]*folderTransfer
-	known       map[string]string
-	now         func() time.Time
-	nextSweep   time.Time
+	// AllowReuse may further restrict which ordinary uploads can share
+	// a local source on a desktop used by multiple independent batches.
+	// Set it once, before serving. A nil callback keeps desktop scope.
+	AllowReuse func(from, to string) bool
+	tools      *desktopTools
+	parts      *os.Root
+	running    map[string]*folderTransfer
+	life       sync.Mutex
+	closed     bool
+	now        func() time.Time
+	nextSweep  time.Time
 }
 
 func OpenFolderService(area *FileArea) (*FolderService, error) {
@@ -35,9 +41,17 @@ func OpenFolderService(area *FileArea) (*FolderService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FolderService{FileArea: area, parts: parts, running: make(map[string]*folderTransfer), known: make(map[string]string), now: time.Now}, nil
+	return &FolderService{FileArea: area, parts: parts, running: make(map[string]*folderTransfer), now: time.Now}, nil
 }
 func (f *FolderService) Close() error {
+	// Join an active ordinary file operation without waiting for an
+	// unrelated fixed task or guest copy on the shared FileArea.
+	f.life.Lock()
+	defer f.life.Unlock()
+	if f.closed {
+		return nil
+	}
+	f.closed = true
 	for token := range f.running {
 		f.release(token)
 	}
@@ -89,6 +103,11 @@ func (f *FolderService) Handle(ctx context.Context, m proto.Msg) (proto.Msg, err
 		defer func() { <-f.lane }()
 	case <-ctx.Done():
 		return folderReply(m.ID, nil, ctx.Err())
+	}
+	f.life.Lock()
+	defer f.life.Unlock()
+	if f.closed {
+		return folderReply(m.ID, nil, os.ErrClosed)
 	}
 	f.expire()
 	if ctx.Err() != nil {
@@ -332,6 +351,7 @@ func (f *FolderService) remove(ctx context.Context, rel string, recursive bool) 
 		return out, errFolderSpecial
 	}
 	f.account(-count.Bytes)
+	f.relocateHashes(rel, "")
 	out.Removed = count.Dirs + count.Files + 1
 	return out, nil
 }
@@ -384,10 +404,6 @@ func (f *FolderService) move(q station.MoveReq) (any, error) {
 	if err := f.desktop.Rename(src, dst); err != nil {
 		return nil, err
 	}
-	for sha, p := range f.known {
-		if p == a || strings.HasPrefix(p, a+"/") {
-			f.known[sha] = b + strings.TrimPrefix(p, a)
-		}
-	}
+	f.relocateHashes(a, b)
 	return map[string]bool{"moved": true}, nil
 }

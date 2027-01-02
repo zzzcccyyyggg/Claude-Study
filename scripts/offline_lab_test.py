@@ -61,8 +61,9 @@ class LabTests(unittest.TestCase):
             lab.read_result("pc-tests", json.dumps(row))
 
     def test_transfer_reopened_usage(self):
-        measured = dict(launches=3, calls=14, bytes=[1048577, 1048577, 1048576, 1048576, 0],
-                        used_mb=[2, 2, 1, 1, 0], workspace_mb=[2, 2, 1, 1, 0], absent=6,
+        measured = dict(launches=3, calls=22, bytes=[1048577, 1048577, 2097153, 1048576, 1048576, 2097152, 0],
+                        used_mb=[2, 2, 3, 1, 1, 2, 0], workspace_mb=[2, 2, 3, 1, 1, 2, 0], absent=6,
+                        reuse_frames=[1, 1],
                         jobs=dict(go_calls=6, archived_calls=2, rows=[2, 3]))
         row = guest(no_nic=True, reference_match=True, go=dict(calls=10, vm_calls=4, cross_calls=3),
                     workspace_sources={"compute.py": H, "computeproto.py": H},
@@ -71,11 +72,12 @@ class LabTests(unittest.TestCase):
         def read(value):
             return lab.read_result("transfer", json.dumps(row | dict(reopened=value)))
         self.assertEqual(read(measured)["measurements"]["reopened"], measured)
-        for wrong in (None, {}, measured | dict(calls=13), measured | dict(launches=2),
-                      measured | dict(used_mb=[2, 0, 0, 0, 0]), measured | dict(bytes=[1048577]),
-                      measured | dict(workspace_mb=[2, 0, 1, 1, 0]), measured | dict(absent=5),
+        for wrong in (None, {}, measured | dict(calls=21), measured | dict(launches=2),
+                      measured | dict(used_mb=[2, 2, 2, 1, 1, 2, 0]), measured | dict(bytes=[1048577]),
+                      measured | dict(workspace_mb=[2, 2, 3, 1, 1, 1, 0]), measured | dict(absent=5),
                       measured | dict(jobs=None), measured | dict(jobs=measured["jobs"] | dict(rows=[2, 2])),
-                      measured | dict(used_mb=[2, 2, 1, 1, False])):
+                      measured | dict(reuse_frames=[1, 2]), measured | dict(reuse_frames=[True, 1]),
+                      measured | dict(used_mb=[2, 2, 3, 1, 1, 2, False])):
             with self.assertRaises(ValueError):
                 read(wrong)
         for sources in (None, {"compute.py": H}, {"compute.py": H, "computeproto.py": "bad"}):
@@ -86,10 +88,14 @@ class LabTests(unittest.TestCase):
     def test_missing_status_or_wrong_binary(self):
         row = guest(no_nic=True, reference_match=True, steps=[1], statuses=[1, 1], progress=[0, 2], large_bytes=25,
                     reference_sha256=H, data_chunks=1, frames={"xfer.blob": 1},
+                    commit_fields=[["empty", "empty", "backup_dir", "empty"]] * 2,
                     binaries_sha256={p: H for p in lab.STACK})
         self.assertEqual(lab.read_result("sync", json.dumps(row))["measurements"]["vm_frames"], 1)
         for wrong in (dict(statuses=[0, 1]), dict(no_nic=False), dict(reference_match=False),
-                      dict(binaries_sha256={}), dict(steps=[]), dict(progress=[True, 2])):
+                      dict(binaries_sha256={}), dict(steps=[]), dict(progress=[True, 2]),
+                      dict(commit_fields=None), dict(commit_fields=[["empty"]*4]*2),
+                      dict(commit_fields=[["empty","empty","backup_dir","empty"]]),
+                      dict(commit_fields=[["done","empty","backup_dir","empty"]]*2)):
             with self.assertRaises(ValueError):
                 lab.read_result("sync", json.dumps(row | wrong))
 
@@ -134,7 +140,8 @@ class LabTests(unittest.TestCase):
                     binaries_sha256={name:H for name in ("station", "workspace-ctl", "wxbridge")},
                     checks={"workspace-ctl":90, "station":15}, component_policy=dict(indexed=True, paired=False),
                     record_tests=dict(skipped=[], links=list(range(12)) + [
-                        "TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks"], passed=78), bridge_tests=passed,
+                        "TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks",
+                        "TestOfflineRootHostStatusCommLinks/hard-link", "TestOfflineRootHostStatusCommLinks/symlinks"], passed=91), bridge_tests=passed,
                     compute_limits=dict(counts=[1, 0, 1, 0], restored_grant=False), watch_handoff=handoff,
                     workspace_test_sha256=H, wxbridge_test_sha256=H) | {"watch-cli_test_sha256": H}
         data = lab.read_result("workspace", json.dumps(row))["measurements"]
@@ -142,8 +149,8 @@ class LabTests(unittest.TestCase):
         for wrong in (dict(bridge_tests=passed[:-1]), dict(bridge_tests=passed+[passed[0]]),
                       dict(bridge_tests=passed[:3]+["TestOther"]+passed[4:]),
                       dict(bridge_tests=passed[1:]+["TestAnother"]), dict(wxbridge_test_sha256=""),
-                      dict(record_tests=row["record_tests"] | dict(passed=77)),
-                      dict(record_tests=row["record_tests"] | dict(links=list(range(14)))),
+                      dict(record_tests=row["record_tests"] | dict(passed=90)),
+                      dict(record_tests=row["record_tests"] | dict(links=list(range(16)))),
                       dict(record_tests=row["record_tests"] | dict(links=row["record_tests"]["links"][:-1])),
                       dict(bridge_tests=passed[:14]+["TestOther"]+passed[15:]),
                       dict(bridge_tests=passed[:18]+["TestOther"]+passed[19:]),

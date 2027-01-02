@@ -236,6 +236,11 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		if n.cursor.started {
 			return errNative
 		}
+		if !backup && n.privateNotice == nil && (n.kind == "disk-low" || n.kind == "delivery-issue") {
+			// An ordinary export cannot carry an unsent/ source. A generic
+			// alert about it must stay with the full history.
+			return errNative
+		}
 		if !backup && !z.legacyV42 && n.kind == "model-hint" && n.to != n.peer {
 			item, err := z.nativeHint(meta, peers, n, allocate)
 			if err != nil {
@@ -257,14 +262,19 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			return errNative
 		}
 		missing := !backup && !z.legacyV41 && n.missingOutput()
-		if missing && !includeFiles {
+		// Old full backups compare their original projection. Reuse a
+		// previously imported native binding when making a new backup.
+		private := n.privateNotice != nil && (!backup || privateNoticeID(n.nativeID))
+		if (missing || private && n.needsFiles) && !includeFiles {
 			return errNative
 		}
-		if n.reply != nil || missing {
+		if n.reply != nil || missing || private {
 			id := n.nativeID
 			if id == "" {
 				preferred := n.id
-				if missing {
+				if private {
+					preferred = z.privateNoticePrefix(n.to, peers[n.to].Slot, n.agent, n.text, n.privateNotice) + digestFile([]byte(preferred))[:32]
+				} else if missing {
 					preferred = z.missingOutputPrefix(n.peer, peers[n.peer].Slot, n.file.Name) + preferred
 				} else if n.reply.GroupNotice != "" {
 					preferred = z.groupNoticePrefix(n.to, peers[n.to].Slot, peers[n.reply.Subject].Slot, n.reply.GroupNotice, n.text) + digestFile([]byte(preferred))[:32]
@@ -435,6 +445,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			}
 		}
 		if groupNoticeID(item.ID) != (meta.Replies[item.ID].Route.GroupNotice != "") {
+			return errNative
+		}
+		if privateNoticeID(item.ID) != (meta.Replies[item.ID].Notice != nil) {
 			return errNative
 		}
 		if !backup && !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
@@ -728,6 +741,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 		if groupNoticeID(item.ID) != (meta.Replies[item.ID].Route.GroupNotice != "") {
 			return errNative
 		}
+		if privateNoticeID(item.ID) != (meta.Replies[item.ID].Notice != nil) {
+			return errNative
+		}
 		if !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
 			return errNative
 		}
@@ -786,7 +802,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				return errNative
 			}
 			kind := "reply"
-			if c.Route.GroupNotice != "" {
+			if c.Notice != nil {
+				kind = c.Notice.kind()
+			} else if c.Route.GroupNotice != "" {
 				kind = "mention-off-screen"
 				if item.Kind == "notice" {
 					kind = "restarted"
@@ -799,7 +817,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				return errNative
 			}
 			n.nativeID = item.ID
-			if c.Missing != "" {
+			if c.Notice != nil {
+				n.privateNotice = c.Notice
+			} else if c.Missing != "" {
 				n.file = &wxbridge.FileDecision{Peer: c.To, Name: c.Missing, Status: "drop", Reason: "not-found"}
 			} else {
 				n.reply = &c.Route

@@ -46,7 +46,7 @@ from types import SimpleNamespace
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
 WX, WATCH_HOME = str(LAB / "wxbridge"), Path("/tmp/watch-store")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|LifecycleFileService|OfflineRoot(PortGroup|DesktopStatus|HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|LifecycleFileService|OfflineRoot(Contacts|PortGroup|DesktopStatus|HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
 WX_CLI_TEST = [str(LAB / "watch-cli.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestWatchLoop"]
 WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree|ControlWatch)"]
 
@@ -523,7 +523,16 @@ def record_status():
         if root == Path("/tmp/resize"):
             check(ws_id == "ws01" and (root / "etc/systemd/system/ws01-files.service").is_file(),
                   "missing resized file-channel unit")
+            directory = root / "etc/systemd/system"
+            expected["units"] = [dict(name=name, present=(directory / name).is_file()
+                                      and not (directory / name).is_symlink()) for name in info["units"]]
+            check([u["present"] for u in expected["units"]] == [False, True, False],
+                  "resized main service should be the only core unit")
             expected["files"] = dict(unit=dict(name="ws01-files.service", present=True), port=2222, syncDir="data")
+            # A legacy row has no successful desktop setup, even though
+            # resizing leaves a trusted directory with other unit files.
+            check(not lifecycle._has_desktop(rec), "unexpected setup in resize fixture")
+            expected["desktop"] = dict(installed=False, on=False, rdpOn=False, units=[], novnc=dict(deployed=False))
         got = ctl("status", ws_id, root=root)
         check(got == expected, ("record status differs", ws_id, got, expected))
         return got
@@ -821,11 +830,13 @@ def run_record_tests():
     names = ["TestOfflineRootRecordStatus" + key for key in
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
+    names.extend("TestOfflineRootRecordStatusCoreUnits" + case for case in ("", "Unavailable", "Symlinks"))
     names.append("TestPanelWorkAllocations")
     names.extend("TestOfflineRootPortGroup" + case for case in
                  ("Selection", "Index", "Preflight", "Input", "ChangesDuringWrite", "Links"))
     links.extend("TestOfflineRootPortGroupLinks/" + case for case in ("hard-link", "symlinks"))
-    names.extend("TestOfflineRootDesktopStatus" + case for case in ("Choices", "NoVNC", "IndependentSamples"))
+    names.extend("TestOfflineRootDesktopStatus" + case for case in
+                 ("Choices", "NoVNC", "IndependentSamples", "NegativeSamples", "BeforeSetup", "NegativeSymlinks"))
     names.extend("TestLifecycleFileService" + case for case in
                  ("Unavailable", "StrictReceipts", "RetryAndStageOrder", "Resolution", "IndependentLink", "OldProjection"))
     names.append("TestOfflineRootRecordStatusConfiguredAgents")
@@ -856,6 +867,9 @@ def run_record_tests():
     names.extend("TestOfflineRootHostStatus" + case for case in
                  ("RecordProjection", "MissingZeroInvalid", "EmptyAndMixedGroups", "RefusesUnsafeInput"))
     links.extend(names[-1] + "/" + kind for kind in ("hard-link", "linked-proc"))
+    names.extend("TestOfflineRootContacts" + key for key in ("NullableFields", "Diagnostics", "HiddenLists", "Compatibility"))
+    names.extend("TestOfflineRootHostStatusComm" + key for key in ("Manifest", "Cache", "Links"))
+    links.extend(names[-1] + "/" + kind for kind in ("hard-link", "symlinks"))
     names.extend("TestOfflineRootRetiredSummary" + case for case in
                  ("Closed", "RequiresClosedEvidence", "NoOtherEntry", "LinkedMarkers"))
     check(p.returncode == 0 and not skipped and text.rstrip().endswith("PASS")
@@ -919,8 +933,8 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 78 and not result["record_tests"]["skipped"]
-                 and len(result["record_tests"]["links"]) == 14
+                 and result["record_tests"]["passed"] >= 91 and not result["record_tests"]["skipped"]
+                 and len(result["record_tests"]["links"]) == 16
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
                  and result["compute_limits"]["counts"] == [1, 0, 1, 0]
                  and not result["compute_limits"]["restored_grant"]

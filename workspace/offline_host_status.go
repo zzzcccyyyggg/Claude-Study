@@ -5,9 +5,10 @@ import "unicode/utf8"
 // Keep the wire type separate from HostStatusReport and InventoryCapacity.
 // In particular, missing live service counts must not look like two zeros.
 type offlineHostView struct {
-	Scope    string              `json:"scope"`
-	Capacity offlineHostCapacity `json:"capacity"`
-	Features HostStatusFeatures  `json:"features"`
+	Scope        string              `json:"scope"`
+	Capacity     offlineHostCapacity `json:"capacity"`
+	Features     HostStatusFeatures  `json:"features"`
+	CommPackages *offlineCommStatus  `json:"commPackages,omitempty"`
 }
 
 type offlineHostCapacity struct {
@@ -92,7 +93,8 @@ func (c *offlineControl) hostStatus(features HostFeatures) (offlineHostView, err
 		Limits: c.limits, CPUCores: offlineProcessors(sample("cpuinfo")), MemInfo: sample("meminfo"),
 	}, records, first)
 	return offlineHostView{
-		Scope: "offline-record-only",
+		Scope:        "offline-record-only",
+		CommPackages: offlineCommPackages(c.root),
 		Features: HostStatusFeatures{
 			CommFeatures: features.Comm,
 			Compute:      HostStatusCompute{ComputeFeatures: features.Compute, Stations: features.MaxStations},

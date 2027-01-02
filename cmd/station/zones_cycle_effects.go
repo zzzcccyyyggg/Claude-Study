@@ -131,7 +131,9 @@ func (z *zoneSession) housekeep(out row, free *int64) {
 	}
 	out["housekeeping"] = row{"dropped": len(h.Drop), "low": h.Low, "notices": len(h.Notices)}
 	for _, n := range h.Notices {
-		z.bridgeNotice("disk-low", n.Text, n.To, n.To, "", "", false)
+		if note := z.bridgeNotice("disk-low", n.Text, n.To, n.To, "", "", false); note != nil && free != nil {
+			note.privateNotice = &privateNotice{Reason: "disk-low", FreeMB: *free}
+		}
 	}
 }
 

@@ -45,6 +45,7 @@ def main():
             stdout=subprocess.PIPE if capture else None,
         ).stdout
 
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/verify_scenarios.py", "--json")
     if shutil.which("node"):
         run("node", "--check", "cmd/station/owner/owner.js")
     pending = run("gofmt", "-l", *PACKAGES, "scripts/testdata/orca", capture=True)
@@ -83,6 +84,9 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_record_status_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_files_list_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_file_unit_compare.py", "--json")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_core_unit_compare.py", "--json")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_comm_status_compare.py", "--json")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_contacts_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_watch_reload.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_group_restart.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_group_mention.py")
@@ -94,6 +98,8 @@ def main():
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/workspace_port_group_compare.py", "--roundtrip", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_echo_compare.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_table_receipts.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_private_notices.py")
+    run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/wechat_paused_outputs.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/owner_http_smoke.py", "--json")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_vm_capacity.py")
     run(sys.executable, "-I", "-B", "-X", "utf8", "scripts/assistant_lost_jobs.py")

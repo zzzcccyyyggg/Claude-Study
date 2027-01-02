@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"time"
 	"wscompute/gate"
 	"wscompute/proto"
@@ -135,6 +136,12 @@ func openStationFolder(tools stationToolset) (*vmagent.FolderService, func(), er
 		return nil, nil, e
 	}
 	f.ArchivePath = pcArchivePath
+	// Deduplicate within one live, generated input batch only. A shared
+	// station disk may also hold files for another turn or a VM result.
+	f.AllowReuse = func(from, to string) bool {
+		prefix := strings.TrimSuffix(from, pcArchivePath(from))
+		return prefix != "" && prefix == strings.TrimSuffix(to, pcArchivePath(to))
+	}
 	cleanup := func() { f.Close(); area.Close(); d.Close(); os.RemoveAll(dir) }
 	if e = tools.bind(f); e != nil {
 		cleanup()

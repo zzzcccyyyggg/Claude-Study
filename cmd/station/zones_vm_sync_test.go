@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -17,9 +18,19 @@ import (
 func guestProjectOp(t *testing.T, s *localSlot, req vmproto.ProjectSyncRequest) vmproto.ProjectSyncResult {
 	t.Helper()
 	var task labTask
-	var reply vmproto.ProjectSyncResult
-	if err := s.call(&task, "sync.project", req, &reply); err != nil || !slices.Equal(task.Trace, []string{"sync.project"}) {
+	var raw json.RawMessage
+	if err := s.call(&task, "sync.project", req, &raw); err != nil || !slices.Equal(task.Trace, []string{"sync.project"}) {
 		t.Fatal(req.Op, err, task.Trace)
+	}
+	var reply vmproto.ProjectSyncResult
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		t.Fatal(req.Op, err)
+	}
+	if req.Op == "commit" {
+		want, err := json.Marshal(vmproto.ProjectSyncResult{BackupDir: reply.BackupDir})
+		if err != nil || !bytes.Equal(raw, want) {
+			t.Fatalf("unexpected commit body %s, want %s", raw, want)
+		}
 	}
 	return reply
 }
@@ -66,7 +77,7 @@ func guestProjectCommit(t *testing.T, s *localSlot, id string, data []byte, back
 		offset = end
 	}
 	result := guestProjectOp(t, s, vmproto.ProjectSyncRequest{Op: "commit", Project: req.Project, ID: id})
-	if !result.Done || (result.BackupDir != "") != backup {
+	if result.Done || (result.BackupDir != "") != backup {
 		t.Fatal("unexpected commit receipt", result)
 	}
 	return result
@@ -224,7 +235,7 @@ func TestZoneVMGuestSyncBlockTransfer(t *testing.T) {
 		t.Fatal("cannot transfer explicitly requested project blocks", trace, err)
 	}
 	req.Op = "commit"
-	if result := guestProjectOp(t, s, req); !result.Done || result.BackupDir != "" {
+	if result := guestProjectOp(t, s, req); result.Done || result.BackupDir != "" {
 		t.Fatal(result)
 	}
 	req.ID = "cccccccccccccccccccccccccccccccc"

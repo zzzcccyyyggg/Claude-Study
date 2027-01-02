@@ -243,6 +243,8 @@ class Observer(socketserver.BaseRequestHandler):
                         row["grant"] = result["conns"]
                     if op == "put":
                         row["same"] = bool(result.get("same"))
+                        if "from" in result:
+                            row.update(source=result["from"], done=result.get("done"))
                     elif not result.get("size"):
                         check(result.get("data") == "", "missing inline empty data")
                 elif op == "want":
@@ -549,6 +551,7 @@ def reopened_usage():
         archived_mb, absent = [], 0
         ctx = SimpleNamespace(files=SimpleNamespace(exists=os.path.exists))
         previous, tasks = None, None
+        reused = []
         for index in range(3):
             stage = root / str(index)
             stage.mkdir()
@@ -606,6 +609,44 @@ def reopened_usage():
                 if index == 0:
                     tasks = compare_live_jobs(gate, local, env)
                 if index:
+                    # The old stack is gone. The two independent clients must
+                    # each obtain a fresh path with just one control request.
+                    endpoint = stage / "copy-observer/gate.sock"
+                    endpoints.add(str(endpoint))
+                    old_name, new_name = "素材/one.bin", "素材/副本.bin"
+                    source = str(local / "one.bin")
+                    with observe(endpoint, gate) as tap:
+                        calls += 1
+                        if index == 1:
+                            child = subprocess.run([str(BIN["pc"]), "--json", "put", source, new_name],
+                                                   cwd=local, env=dict(env, PC_SOCKET=str(endpoint)),
+                                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                            check(not child.returncode, ("reopened put", child.stderr[-160:]))
+                            reply = json.loads(child.stdout)
+                            check(reply["path"] == new_name and reply["same"] is True and reply["from"] == old_name
+                                  and reply["size"] == 1<<20 and reply["sha256"] == digest(content["one.bin"]),
+                                  ("wrong reuse receipt",reply))
+                        else:
+                            reference.SOCKET = str(endpoint)
+                            out, err = io.StringIO(), io.StringIO()
+                            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                                rc = reference.cmd_put([source, new_name])
+                            check(rc == 0 and all(v in out.getvalue() for v in (old_name, new_name, "没有再传")),
+                                  ("wrong archived reuse receipt",rc,out.getvalue()[-220:],err.getvalue()[-120:]))
+                        with tap.wait:
+                            check(tap.wait.wait_for(lambda: tap.active == 0, timeout=15), "reuse still active")
+                        check(not tap.errors and len(tap.rows)==1 and tap.rows[0]["op"]=="put"
+                              and tap.rows[0].get("done") is True and tap.rows[0].get("source")==old_name
+                              and not tap.rows[0].get("same") and "grant" not in tap.rows[0],
+                              ("reuse requested upload or wrong source",tap.rows[:3],tap.errors))
+                        reused.append(len(tap.rows))
+                    endpoints.remove(str(endpoint))
+                    area = station_home / ".pc/offline-station"
+                    check(not os.path.samefile(area / old_name, area / new_name), "shared hard link used as a copy")
+                    content["副本.bin"] = content["one.bin"]
+                    observe_space()
+                    check(cli("rm", new_name)["removed"] == 1, "could not remove independent copy")
+                    del content["副本.bin"]
                     name = "extra.bin" if index == 1 else "one.bin"
                     check(cli("rm", "素材/"+name)["removed"] == 1, "unexpected removal count")
                     del content[name]
@@ -613,10 +654,10 @@ def reopened_usage():
             check(not gate.exists() and archived_status._gate_body(ctx, "ws01") is None, "stale status after exit")
             absent += 1
         check(absent == 6 and archived_mb == counts, "incomplete workspace relay check")
-        check(calls == 14 and samples == [1048577,1048577,1048576,1048576,0]
-              and counts == [2,2,1,1,0], "incomplete disk observations")
+        check(calls == 22 and samples == [1048577,1048577,2097153,1048576,1048576,2097152,0]
+              and reused == [1,1] and counts == [2,2,3,1,1,2,0], "incomplete disk observations")
         return dict(launches=3, calls=calls, bytes=samples, used_mb=counts,
-                    workspace_mb=archived_mb, absent=absent, jobs=tasks)
+                    workspace_mb=archived_mb, absent=absent, jobs=tasks, reuse_frames=reused)
 
 def run(client):
     with TemporaryDirectory(dir=ROOT) as tmp:

@@ -23,7 +23,9 @@ type FileArea struct {
 	store   *DiskProjects
 	desktop *os.Root
 	// Serialize commits with quota checks. Waiting for the copy lane is cancellable.
-	lane  chan struct{}
+	lane chan struct{}
+	// The folder service serializes these optional copy hints on lane.
+	known map[string]folderHash
 	mu    sync.Mutex
 	added int64
 	quota int64

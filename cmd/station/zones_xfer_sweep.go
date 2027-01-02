@@ -152,7 +152,9 @@ func (z *zoneSession) missingStage(peer, member, agent, name string, standalone 
 		to = z.wechat.PrimaryContact()
 		text = "群「" + peer + "」" + text
 	}
-	z.bridgeNotice("delivery-issue", text, to, peer, member, agent, true)
+	if note := z.bridgeNotice("delivery-issue", text, to, peer, member, agent, true); note != nil && standalone && member == "" {
+		note.privateNotice = &privateNotice{Reason: "missing", Name: name}
+	}
 }
 
 func (z *zoneSession) sweepStage() int {

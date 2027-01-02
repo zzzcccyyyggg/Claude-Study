@@ -193,7 +193,7 @@ func digestReader(ctx context.Context, r io.Reader) (string, error) {
 
 // install writes and verifies a private file, rechecks the destination and
 // publishes only whole, valid data. Existing files survive every failed check.
-func (f *FolderService) install(ctx context.Context, x *folderTransfer, src io.Reader, hash string) error {
+func (f *FolderService) install(ctx context.Context, x *folderTransfer, src io.Reader, hash string, verifySource func() error) error {
 	if !f.room(x.size, x.orig) {
 		return errFolderQuota
 	}
@@ -218,6 +218,11 @@ func (f *FolderService) install(ctx context.Context, x *folderTransfer, src io.R
 	if !unchanged(x.orig, now) {
 		return errFolderChanged
 	}
+	if verifySource != nil {
+		if err = verifySource(); err != nil {
+			return err
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -232,7 +237,7 @@ func (f *FolderService) install(ctx context.Context, x *folderTransfer, src io.R
 		return err
 	}
 	f.account(delta)
-	f.known[hash] = x.path
+	f.rememberHash(x.path, x.size, hash, true)
 	return nil
 }
 func (f *FolderService) put(ctx context.Context, q proto.PutReq) (proto.PutReply, error) {
@@ -283,7 +288,7 @@ func (f *FolderService) put(ctx context.Context, q proto.PutReq) (proto.PutReply
 				return out, errFolderChanged
 			}
 			if got == q.Sha256 {
-				f.known[got] = rel
+				f.rememberHash(rel, q.Size, got, true)
 				return proto.PutReply{Same: true}, nil
 			}
 		}
@@ -296,28 +301,15 @@ func (f *FolderService) put(ctx context.Context, q proto.PutReq) (proto.PutReply
 	}
 	x := &folderTransfer{path: rel, orig: info, size: q.Size, last: f.now()}
 	if q.Size <= station.InlineBytes {
-		if err = f.install(ctx, x, bytes.NewReader(q.Data), q.Sha256); err != nil {
+		if err = f.install(ctx, x, bytes.NewReader(q.Data), q.Sha256, nil); err != nil {
 			return out, err
 		}
 		return proto.PutReply{Done: true}, nil
 	}
-	if from := f.known[q.Sha256]; from != "" && from != rel {
-		in, other, e := f.source(from)
-		if e == nil {
-			if other.Size() == q.Size {
-				e = f.install(ctx, x, in, q.Sha256)
-			} else {
-				e = errFolderChanged
-			}
-			in.Close()
-			if e == nil {
-				return proto.PutReply{Done: true, From: from}, nil
-			}
-			if e != errFolderChecksum && e != errFolderChanged {
-				return out, e
-			}
-		}
-		delete(f.known, q.Sha256)
+	if from, e := f.copySame(ctx, x, q.Sha256); e != nil {
+		return out, e
+	} else if from != "" {
+		return proto.PutReply{Done: true, From: from}, nil
 	}
 	if q.Xfer == "" || len(f.running) >= station.MaxTransfers || f.running[q.Xfer] != nil {
 		return out, errFolderBusy
@@ -451,8 +443,12 @@ func restoreFolderRecord(raw []byte, want *station.PutRecord, done []bool) bool 
 	return delim(']') && station.ExpandRanges(ranges, done) == nil
 }
 
+func folderPartKey(rel string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(rel)))
+}
+
 func (f *FolderService) prepare(x *folderTransfer, sha string) error {
-	x.key = fmt.Sprintf("%x", sha256.Sum256([]byte(x.path)))
+	x.key = folderPartKey(x.path)
 	x.record = &station.PutRecord{V: 1, Path: x.path, Size: x.size, Sha256: sha, Chunk: station.ChunkSize}
 	x.done = make([]bool, station.FolderBlocks(x.size))
 	x.next = map[int]int{}
@@ -593,7 +589,7 @@ func (f *FolderService) slice(ctx context.Context, q station.FileSlice) (any, er
 				return nil, fileFailure("notdone", "分块尚未收齐")
 			}
 		}
-		e := f.install(ctx, x, f.checkingReader(ctx, io.NewSectionReader(x.file, 0, x.size)), x.record.Sha256)
+		e := f.install(ctx, x, f.checkingReader(ctx, io.NewSectionReader(x.file, 0, x.size)), x.record.Sha256, nil)
 		f.release(q.Xfer)
 		if e == nil || errors.Is(e, errFolderChecksum) {
 			_ = f.parts.Remove(x.key + ".part")
@@ -632,7 +628,7 @@ func (f *FolderService) download(ctx context.Context, q station.FileSlice, x *fo
 		if err != nil || !check() {
 			return nil, errFolderChanged
 		}
-		f.known[sha] = x.path
+		f.rememberHash(x.path, x.size, sha, false)
 		f.release(q.Xfer)
 		return proto.SumReply{Size: x.size, Sha256: sha}, nil
 	}

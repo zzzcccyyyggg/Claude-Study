@@ -141,6 +141,8 @@ type zoneSession struct {
 	missingChannel               missingChannelState
 	legacyMentionNotice          bool
 	usedMentionNotice            bool
+	legacyPausedOutputs          bool
+	usedPausedOutputs            bool
 	recordMentionUpgrade         bool
 	legacyListNames              bool
 	unboundModes                 map[string]pendingMode
@@ -1047,7 +1049,7 @@ func (z *zoneSession) step(ctx context.Context, q zoneInput) (row, error) {
 		if z.wechat == nil || z.yield.Blocked() || !z.runtimeReady(z.comm, z.work) {
 			return row{"action": "flushed", "items": rows}, nil
 		}
-		if z.outputs != nil && z.wechat.Mode() == "auto" && z.ingressReady() {
+		if z.outputs != nil && z.ingressReady() {
 			z.pollOutputs(ctx)
 		}
 		for _, r := range z.wechat.FlushPending(z.now, false, q.Mode == "unread") {

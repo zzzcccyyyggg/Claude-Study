@@ -128,6 +128,15 @@ func (h *Housekeeper) Check(now time.Time, force bool, freeMB *int64, contacts [
 	return h.CheckAt(now, now, force, freeMB, contacts, entries)
 }
 
+// DiskNoticeText renders only an observed low-space reading. A directory
+// import can validate a queued notice without taking a new disk sample.
+func DiskNoticeText(freeMB int64) string {
+	if freeMB < 0 || freeMB >= diskLowMB {
+		return ""
+	}
+	return fmt.Sprintf("通讯区的磁盘快满了（还剩 %d MB）。满了以后微信收不了图片、微信桥存不下消息。请管理员清理一下：在通讯区桌面的微信里清掉聊天记录里的图片和文件缓存，或者给这台服务器腾出空间", freeMB)
+}
+
 // CheckAt separates the scheduler clock from wall time. Pass nil for an
 // unavailable disk observation and only active private names as contacts.
 // Force bypasses the scan interval but never bypasses the reminder limit.
@@ -147,7 +156,7 @@ func (h *Housekeeper) CheckAt(clock, wall time.Time, force bool, freeMB *int64, 
 		return out
 	}
 	h.told, h.toldAt = true, clock
-	text := fmt.Sprintf("通讯区的磁盘快满了（还剩 %d MB）。满了以后微信收不了图片、微信桥存不下消息。请管理员清理一下：在通讯区桌面的微信里清掉聊天记录里的图片和文件缓存，或者给这台服务器腾出空间", *freeMB)
+	text := DiskNoticeText(*freeMB)
 	for _, contact := range contacts {
 		if validLabel(contact) {
 			out.Notices = append(out.Notices, HousekeepingNotice{To: contact, Kind: "notice", Text: text})

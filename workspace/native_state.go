@@ -171,6 +171,12 @@ func (m *Manager) NativeState() ([]byte, error) {
 	return json.Marshal(map[string]any{"version": 1, "workspaces": rows})
 }
 
+// state.derive fixes both the names and the order. They never come from
+// the input record's "units" field, including for a custom workspace user.
+func nativeCoreUnits(id string) []string {
+	return []string{id + "-net.service", id + ".service", id + "-proxy.service"}
+}
+
 func (u *unit) nativeRecord() map[string]any {
 	id := u.ID
 	network := fmt.Sprintf("10.200.%d.", id[3]-'1')
@@ -188,7 +194,7 @@ func (u *unit) nativeRecord() map[string]any {
 	out := map[string]any{
 		"id": id, "user": u.User, "home": "/home/" + u.User, "netns": id, "cidr": network + "0/24",
 		"hostIp": network + "1", "nsIp": network + "2", "hostVeth": "veth-" + id,
-		"units": []string{id + "-net.service", id + ".service", id + "-proxy.service"},
+		"units": nativeCoreUnits(id),
 		"port":  u.Port, "cpus": u.CPUs, "memoryMB": u.MemoryMB, "state": u.State, "homeKept": u.HomeKept,
 		"createdAt": created, "updatedAt": updated, "failedStep": nil, "setupVersion": u.setup.version,
 		"setupMissing": append([]string{}, u.setup.missing...), "identity": nil, "components": components,

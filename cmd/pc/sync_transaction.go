@@ -212,18 +212,22 @@ func syncCallProject(c *client, base vmproto.ProjectSyncRequest) syncProjectCall
 		timeout := 45 * time.Second
 		if q.Op == "plan" || q.Op == "commit" {
 			timeout = 31 * time.Minute
-		}
-		if q.Op == "plan" {
 			// Preserve omitted versus explicit null fields through validation.
 			var raw json.RawMessage
 			if err := syncRequest(c, "sync.project", q, &raw, timeout, time.Sleep); err != nil {
 				return err
 			}
-			page, err := decodeSyncPlanReply(raw, q.Offset)
+			var result vmproto.ProjectSyncResult
+			var err error
+			if q.Op == "plan" {
+				result, err = decodeSyncPlanReply(raw, q.Offset)
+			} else {
+				result, err = vmproto.DecodeProjectCommitReply(raw)
+			}
 			if err != nil {
 				return err
 			}
-			*out = page
+			*out = result
 			return nil
 		}
 		// Never inherit a preceding page's Done flag or item list.

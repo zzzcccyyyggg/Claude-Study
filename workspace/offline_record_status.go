@@ -21,6 +21,7 @@ type offlineRecordView struct {
 	Components   map[string]bool     `json:"components"`
 	Link         *Link               `json:"link"`
 	Xfer         *Xfer               `json:"xfer"`
+	Units        []fileUnitMetadata  `json:"units,omitempty"`
 	Files        *offlineRecordFiles `json:"files,omitempty"`
 	Desktop      *offlineDesktopView `json:"desktop,omitempty"`
 	*offlineAgentReport
@@ -46,6 +47,11 @@ func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRec
 	v.offlineAgentReport = offlineAgents(root, rec, setup.version)
 	if units, err := offlineDir(root, offlineSystemUnits, false); err == nil {
 		defer units.Close()
+		// lifecycle.status exposes present separately from active/sub/load.
+		// A missing file is false. An untrusted observation stays unknown.
+		for _, name := range nativeCoreUnits(rec.ID) {
+			v.Units = append(v.Units, fileUnitMetadata{Name: name, Present: offlineRegularSample(units, name)})
+		}
 		v.Files = offlineStatusFilesFromUnits(units, rec)
 		v.Desktop = offlineStatusDesktop(units, rec, setup.version)
 	}

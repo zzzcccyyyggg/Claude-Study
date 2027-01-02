@@ -10,14 +10,15 @@ import (
 // The native drain consumes only id, to and text. Keep our authorization
 // data outside sendq. Reloading a reply must never execute the command again.
 type nativeTextReply struct {
-	To          string     `json:"to"`
-	Slot        string     `json:"slot"`
-	Member      string     `json:"member,omitempty"`
-	Agent       string     `json:"agent,omitempty"`
-	SubjectSlot string     `json:"subject_slot,omitempty"`
-	Route       replyRoute `json:"route"`
-	Missing     string     `json:"missing,omitempty"`
-	SHA256      string     `json:"sha256"`
+	To          string         `json:"to"`
+	Slot        string         `json:"slot"`
+	Member      string         `json:"member,omitempty"`
+	Agent       string         `json:"agent,omitempty"`
+	SubjectSlot string         `json:"subject_slot,omitempty"`
+	Route       replyRoute     `json:"route"`
+	Missing     string         `json:"missing,omitempty"`
+	Notice      *privateNotice `json:"notice,omitempty"`
+	SHA256      string         `json:"sha256"`
 }
 
 // A missing-file message is plain text on the wire. Require its offline
@@ -57,7 +58,13 @@ func (z *zoneSession) nativeTextReply(meta *nativeIndex, peers map[string]wxbrid
 	}
 	item := nativeReply{ID: id, To: n.to, Text: n.text}
 	c := nativeTextReply{To: n.to, Slot: peers[n.to].Slot, Member: n.member, Agent: n.agent}
-	if !z.legacyV41 && n.missingOutput() {
+	if n.privateNotice != nil {
+		if n.kind != n.privateNotice.kind() || n.file != nil || n.request != "" || n.reply != nil ||
+			n.groupHint != nil || n.unaddressed || n.nativePlainText {
+			return nativeReply{}, errNative
+		}
+		item.Kind, c.Route.Files, c.Notice = "notice", n.needsFiles, n.privateNotice
+	} else if !z.legacyV41 && n.missingOutput() {
 		c.Route.Files, c.Missing = true, n.file.Name
 	} else {
 		if n.file != nil || n.request != "" || n.reply == nil || n.needsFiles != n.reply.Files {
@@ -98,6 +105,9 @@ func (z *zoneSession) validTextReply(c nativeTextReply, item nativeReply, peers 
 	rec, ok := z.chatRoutes().Get(z.comm)
 	if !ok || !c.Route.allowed(rec, c.To) {
 		return false
+	}
+	if c.Notice != nil {
+		return z.validPrivateNotice(c, item, to)
 	}
 	if c.Route.GroupNotice != "" {
 		group, found := peers[c.Route.Subject]

@@ -244,7 +244,7 @@ func (d *DiskProjects) Apply(q request) (result, error) {
 			return result{}, err
 		}
 		d.dropProject()
-		return result{BackupDir: tx.backupDir, Done: true}, nil
+		return result{BackupDir: tx.backupDir}, nil
 	}
 	return result{}, errors.New("unknown sync operation")
 }

@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.78-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.78.md)和[复测记录](docs/VALIDATION-0.1.78.md)。
+当前基线为 **v0.1.79-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.79.md)和[复测记录](docs/VALIDATION-0.1.79.md)。
 
 [P0 实机联调](#p0-实机联调) · [P1 故障恢复](#p1-故障恢复与完整运行环境) · [P2 兼容性](#p2-原版差异与兼容性) · [已验收的离线功能](#已完成的离线基线)
 
@@ -24,6 +24,11 @@
 详细验收条件仍按下面的 P0、P1、P2 顺序维护。发现新的缺口时，先归入这张表，再补到对应编号，避免未完成事项散落在各文档中。
 
 ## 下一步核验
+
+- [ ] 同步计划和提交应只处理新旧清单涉及的路径，验证客机新建无关产物时的原位保留、目录冲突、并发写入和失败回滚。当前仍会检查完整项目树。
+- [ ] 管理同一站点的两个标签页同时编辑时，旧表单保存前要复核站点身份与当前配置。独立电脑端演示的过时工作盘保护不覆盖工作区表单。
+- [ ] 普通迁移继续核对群助手等待人工处理提示和网络恢复提示，原授权、群成员或收件人变化时不能转送。普通提醒所需的归属索引缺失或仍依赖 `unsent/` 的记录应保留完整备份。
+- [ ] 使用真实分开的客户机、站端和客机验证[同步版本组合](docs/PC-SYNC-COMMIT.md)以及[断电后重开同一站盘](docs/PC-UPLOAD-REUSE.md)的行为。旧客户端需要先更新。
 
 - [ ] 在可重置设备上核验块设备写满、同步或改名失败、真实掉电后的收件去重与待确认答复。已测单文件上限、[进程中止](docs/WECHAT-SESSION-INTERRUPT.md)和[客机内存盘空间耗尽](docs/WECHAT-SESSION-ENOSPC.md)。
 - [ ] 取同一测试工作区的[静态文件通道清单](docs/WORKSPACE-FILES-LIST.md)和[服务文件记录](docs/WORKSPACE-FILE-UNIT.md)，与实际安装、开关、权限、连接结果逐项核对。确认配属变化后旧联系人和错误窗口都不能领取。
@@ -82,6 +87,12 @@
 - [x] [第 105 组 · 表格统计的日期与布尔列](docs/TABLE-CALENDAR.md)　二号站前台和后台分别统计。不同会话不能代领，混合列保留文本。
 - [x] [第 106 组 · 助手回显与回复边界](docs/WECHAT-ECHO.md)　只在识别回显时做字符归一。保留回复原字形，不把上一轮的出件提示发给当前会话。
 - [x] [第 107 组 · 四类表格任务的完成提示](docs/FIXED-TABLE-RECEIPTS.md)　分别核对概览、统计、查询和转 Excel。旧任务按原记录领取，原 CSV 和工作簿保持可读。
+- [x] [第 108 组 · 私聊附件和磁盘提醒迁移](docs/WECHAT-PRIVATE-NOTICES.md)　已暂停时迁移六种附件异常和低磁盘提醒，核对原收件人、顺序及撤权。
+- [x] [第 109 组 · 人工暂停期间的出件扫描](docs/WECHAT-PAUSED-OUTPUTS.md)　已发布附件仍需两次稳定观察。暂停时禁止发送和领取，恢复后按原接收人确认。
+- [x] [清单与单元](docs/WORKSPACE-CORE-UNITS.md)　区分三个核心单元、[桌面未安装和文件缺失](docs/WORKSPACE-DESKTOP-STATUS.md)。[通信包清单](docs/WORKSPACE-COMM-STATUS.md)支持保留原文的部署清单，不下载安装包。
+- [x] [名单输入](docs/WORKSPACE-CONTACTS-INPUT.md)　直接命令接受可空的模型和强度，区分私聊和群错误。已验证旧索引拒写和名单字节。
+- [x] [项目提交](docs/PC-SYNC-COMMIT.md)　原版两种成功回执、旧版完成标志、未确认事务保留和显式再试。
+- [x] [换名复用](docs/PC-UPLOAD-REUSE.md)　保留同一站盘时重启后可核实同一内容并生成另一份独立文件。三区共享站盘仅允许同批次复用。
 - [x] [电脑端设置](docs/STATION-OWNER.md)　演示面板及独立入口均可使用。两种平台样例覆盖 18 条原始请求路径。真实浏览器点按、配置草稿、二次确认和旧盘拒绝分别复测。
 - [x] [端口组配置](docs/WORKSPACE-PORT-GROUP.md)　副本含有配置时按原文检查。无效值会在写入前报错，无配置保留旧读取方式。
 - [x] [桌面与远程桌面设置](docs/WORKSPACE-DESKTOP-STATUS.md)、[名单检查时序](docs/WECHAT-WATCH-RELOAD.md)、[任务退出码与耗时](docs/VM-NATIVE-JOB-MESSAGES.md)和[虚拟机重复采样](docs/VM-POWER-OBSERVATIONS.md)已做离线对照。

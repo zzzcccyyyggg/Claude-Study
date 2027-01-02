@@ -18,6 +18,12 @@ from wechat_session_interrupt import write_overlay
 
 REQUIRED = set("""
 TestNativeArchiveCollision TestNativeArchiveShortWrite
+TestNativePrivateNoticeReplay TestNativePrivateNoticeStageExpiry TestNativePrivateNoticeWithdraw
+TestNativePrivateNoticeBindings TestNativePrivateNoticeScope TestNativePrivateNoticeLegacyBackup
+TestLocalSlotChunkDedupAndGrant TestLocalSlotReuseBatchScope TestLocalSlotReuseWorkspaceScope
+TestZoneSyncCommitReceipt
+TestPausedOutputClocks TestPausedOutputBoundaries TestPausedOutputFetchRetry TestPausedOutputGrantAfterStaging
+TestPausedOutputPermissions TestPausedOutputOwnership TestPausedOutputReplay
 TestPCTableAdmission TestPCTableMessageHistory
 TestUnicodeEchoSelection TestUnicodeEchoGracePeriod TestUnicodeEchoFixture TestUnicodeEchoHistory44
 TestOwnerHTTPSettingsAndPower TestOwnerHTTPDemoIsolationAndCleanup TestOwnerHTTPPendingEvents
@@ -68,7 +74,7 @@ TestAnswerSourceProgressV37Retry TestAnswerSourceProgressBoundaries
 """.split())
 
 MARK = "STATION_GUEST_TESTS "
-GUEST = r'''import os, subprocess, json
+GUEST = r'''import os, subprocess, json, time
 from pathlib import Path
 
 if os.listdir("/sys/class/net") != ["lo"]:
@@ -82,17 +88,22 @@ if os.getuid() != 1000 or os.getgid() != 1000 or os.getgroups() or any(
         if line.startswith("CapEff:")):
     raise RuntimeError("unexpected test identity")
 env = dict(HOME="/tmp", TMPDIR="/tmp", PATH="/usr/bin:/bin", GOMAXPROCS="2", LANG="C.UTF-8", GOMEMLIMIT="128MiB")
+# This is one deadline for the entire emulated suite, including the
+# repeated private-notice cold starts. Match the PC suite's wall budget.
+start = time.monotonic()
 run = subprocess.run(["/lab/station.test", "-test.v", "-test.count=1",
-                      "-test.run=^(__STATION_TESTS__)$", "-test.timeout=180s"],
-                     env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
+                      "-test.run=^(__STATION_TESTS__)$", "-test.timeout=360s"],
+                     env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=380)
 text = run.stdout.decode("utf-8", "replace")
 if run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):
     print("\n".join(line for line in text.splitlines() if line.lstrip().startswith(("--- SKIP: ", "--- FAIL: ")))[:1200])
     print("\n".join(line for line in text.splitlines() if not line.strip().startswith(("===", "--- PASS: ", "zones_native_archive_collision_test.go:")))[-1900:])
-    raise RuntimeError(("failed", run.returncode, run.stderr[-180:]))
+    running = [v for v in text.splitlines() if v.startswith("=== RUN ")]
+    raise RuntimeError(("failed", run.returncode, running[-1:], run.stderr[:440], run.stderr[-180:]))
 passed = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
 rows = [json.loads(line.partition("archive-short ")[2]) for line in text.splitlines() if "archive-short " in line]
-print("STATION_GUEST_TESTS " + json.dumps(dict(uid=os.getuid(), no_nic=True, passed=passed, rows=rows)), flush=True)
+print("STATION_GUEST_TESTS " + json.dumps(dict(uid=os.getuid(), no_nic=True, passed=passed, rows=rows,
+                                              suite_seconds=round(time.monotonic()-start, 2))), flush=True)
 '''.encode()
 # Keep the guest selection and post-run validation identical. Prefixes such
 # as Reopen also match ReopenedDraft, a separate Node.js browser fixture.
@@ -131,7 +142,7 @@ def main():
         subprocess.run([args.go, "test", "-c", "-overlay", str(overlay), "-o", str(binary), "./cmd/station"], cwd=ROOT,
                        check=True, env=build_environment(), stdin=subprocess.DEVNULL, timeout=240)
         payload = binary.read_bytes()
-    result = run_guest(runtime, args.go, (), GUEST, MARK, executables={"station.test": payload}, timeout=250)
+    result = run_guest(runtime, args.go, (), GUEST, MARK, executables={"station.test": payload}, timeout=440)
     result["test_sha256"] = hashlib.sha256(payload).hexdigest()
     print(json.dumps(verify(result), indent=2))
     return 0

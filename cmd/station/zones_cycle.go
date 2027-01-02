@@ -137,6 +137,12 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 	if b.FlushBefore {
 		r.flush(false, b.HoldBefore)
 	}
+	// OutFiles has its own clock. Manual mode and an idle or held
+	// desktop suppress delivery, not staging an already published file.
+	// Reconstructing the prefix of an interrupted input is not a new poll.
+	if manual && m == nil && b.ExitCode == 0 && z.outputs != nil && ready && !l.blocked {
+		z.pollOutputs(ctx)
+	}
 	if b.Done {
 		if b.Recheck && b.Result == "reload" && restored {
 			text := "工作区已重新连通，离线期间的消息请重新发送。"

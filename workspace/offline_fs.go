@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -181,4 +182,39 @@ func offlineWrite(dir *os.Root, name string, limit int, data []byte) error {
 		return err
 	}
 	return offlineReplace(dir, name, before, data)
+}
+
+// offlineRegularSample tests a constant or validated basename under a
+// pinned directory. Missing and non-regular entries are negative observations.
+// Return unknown for shared files or access errors. Never read file contents.
+func offlineRegularSample(dir *os.Root, name string) *bool {
+	info, err := dir.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return new(bool)
+	}
+	if err != nil {
+		return nil
+	}
+	if !info.Mode().IsRegular() || bridgeHomeLink(info) {
+		return new(bool)
+	}
+	var file *os.File
+	if runtime.GOOS == "windows" {
+		// On Unix Lstat already includes the link count. Windows needs
+		// a handle to the same file. Only its metadata is consulted.
+		file, err = dir.OpenFile(name, offlineReadFlags, 0)
+		if err != nil {
+			return nil
+		}
+		defer file.Close()
+		opened, err := file.Stat()
+		if err != nil || !opened.Mode().IsRegular() || bridgeHomeLink(opened) || !os.SameFile(info, opened) {
+			return nil
+		}
+	}
+	if !offlineSingleLink(file, info) {
+		return nil
+	}
+	present := true
+	return &present
 }

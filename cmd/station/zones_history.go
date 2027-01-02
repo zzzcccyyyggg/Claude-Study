@@ -48,6 +48,9 @@ type zoneRecord struct {
 	MentionNotice bool `json:"MentionNotice,omitempty"`
 	// First durable operation after adopting an older pending warning.
 	MentionUpgrade bool `json:"MentionUpgrade,omitempty"`
+	// Only an actual background scan changes a paused clock event.
+	// Old transcripts keep their original poller and queue positions.
+	PausedOutputs bool `json:"PausedOutputs,omitempty"`
 	// List extraction changed, but older screenshots must select the same chat.
 	ListNames   bool `json:"ListNames,omitempty"`
 	GatewayPoll bool `json:"GatewayPoll,omitempty"`
@@ -127,6 +130,11 @@ func (q zoneInput) observedEcho() bool {
 	return q.Op == "backend" && q.Backend != nil && q.Backend.Kind == "after"
 }
 
+func (q zoneInput) outputClock() bool {
+	return q.Op == "bridge-tick" && q.Tick != nil ||
+		q.Op == "advance" && (q.Mode == "" || q.Mode == "unread")
+}
+
 func rowHash(v row) [32]byte {
 	b, _ := json.Marshal(v)
 	return sha256.Sum256(b)
@@ -151,6 +159,11 @@ func (rec zoneRecord) resultHash(result row) [32]byte {
 	}
 	if rec.MentionNotice {
 		result = row{"mentionNotice": true, "result": result}
+	}
+	if rec.PausedOutputs {
+		// A first stability scan usually leaves the visible result
+		// unchanged. Bind the actual clock input as well as the opt-in.
+		result = row{"pausedOutputs": true, "request": rec.Request, "result": result}
 	}
 	// Different rosters and station limits can yield identical change counts.
 	// Bind the normalized observation to the receipt, including failed writes.
@@ -353,6 +366,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 			rec.MissingChannel && rec.Revision < 44 ||
 			rec.UnicodeEcho && (rec.Revision < 44 || !rec.Request.observedEcho()) ||
 			rec.MentionUpgrade && rec.Revision < 44 ||
+			rec.PausedOutputs && (rec.Revision < 44 || !rec.Request.outputClock()) ||
 			rec.MentionNotice && (rec.Revision < 44 || rec.Request.Op != "bridge-tick" || rec.Request.Tick == nil) {
 			z.close()
 			return nil, errRestore
@@ -367,6 +381,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		z.legacyMentions, z.usedReturnedNames = !rec.ReturnedNames, false
 		z.missingChannel.expected, z.missingChannel.used = rec.MissingChannel, false
 		z.legacyMentionNotice, z.usedMentionNotice = !rec.MentionNotice, false
+		z.legacyPausedOutputs, z.usedPausedOutputs = !rec.PausedOutputs, false
 		z.legacyListNames = !rec.ListNames
 		if !currentFiles && rec.Revision >= 14 {
 			z.upgradePendingFiles()
@@ -521,6 +536,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 		}
 		if e != nil || z.archiveFault || z.outcome != nil || z.usedDispatchDetail != rec.DispatchDetail || z.usedSlotList != rec.AllSlots ||
 			z.usedEcho != rec.UnicodeEcho ||
+			z.usedPausedOutputs != rec.PausedOutputs ||
 			z.usedReturnedNames != rec.ReturnedNames || z.missingChannel.used != rec.MissingChannel || z.usedMentionNotice != rec.MentionNotice ||
 			!z.matchesResult(rec, result) || failedWithoutChanges(rec.Request, result) {
 			z.close()
@@ -547,6 +563,7 @@ func restoreZonesChecked(ctx context.Context, blob []byte, verify func(*zoneSess
 	z.legacyMentions, z.usedReturnedNames = false, false
 	z.missingChannel.expected, z.missingChannel.used = false, false
 	z.legacyMentionNotice, z.usedMentionNotice = false, false
+	z.legacyPausedOutputs, z.usedPausedOutputs = false, false
 	z.legacyListNames = false
 	z.legacyEvents = false
 	z.legacyDelivery = false
@@ -794,6 +811,7 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 	z.usedReturnedNames = false
 	z.missingChannel.used = false
 	z.usedMentionNotice = false
+	z.usedPausedOutputs = false
 	z.modeRead, z.modeUsed = nil, false
 	defer func() { z.modeRead, z.modeUsed = nil, false }()
 	oldMode := ""
@@ -838,7 +856,8 @@ func (z *zoneSession) event(ctx context.Context, q zoneInput) (row, error) {
 			q.Tick = &bridgeTickInput{ElapsedMS: q.Tick.ElapsedMS}
 		}
 		rec := zoneRecord{Dispatch: true, GatewayPoll: gatewayPoll, DispatchDetail: z.usedDispatchDetail, AllSlots: z.usedSlotList, ReturnedNames: z.usedReturnedNames, ListNames: listFrame(q),
-			UnicodeEcho: z.usedEcho, MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
+			PausedOutputs: z.usedPausedOutputs,
+			UnicodeEcho:   z.usedEcho, MissingChannel: z.missingChannel.used, MentionNotice: z.usedMentionNotice, MentionUpgrade: z.recordMentionUpgrade, Revision: zoneRevision, PairRestart: z.pairs.recordRestart, Request: q, Outcome: z.outcome, Mode: z.modeRead}
 		rec.Result = rec.resultHash(result)
 		z.history.append(rec)
 		z.recordMentionUpgrade = false

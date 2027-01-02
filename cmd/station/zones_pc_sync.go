@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
@@ -292,6 +293,13 @@ func (s *localSlot) sendPCProject(ctx context.Context, task *labTask, project st
 		}
 		q.Project, q.ID = project, tx.id
 		v.ops = append(v.ops, q.Op)
+		if q.Op == "commit" {
+			var raw json.RawMessage
+			if err := s.nativeRequest(ctx, task, "sync.project", q, &raw); err != nil {
+				return r, err
+			}
+			return vmproto.DecodeProjectCommitReply(raw)
+		}
 		err := s.nativeRequest(ctx, task, "sync.project", q, &r)
 		return r, err
 	}
@@ -345,7 +353,6 @@ func (s *localSlot) sendPCProject(ctx context.Context, task *labTask, project st
 	if err != nil {
 		return nil, err
 	}
-	s.unfinished = nil
 	if !r.Done || (len(v.backups) != 0) != (r.BackupDir != "") {
 		return nil, errNoTurn
 	}
@@ -357,5 +364,8 @@ func (s *localSlot) sendPCProject(ctx context.Context, task *labTask, project st
 		}
 		v.backupDir = r.BackupDir
 	}
+	// Preserve the pending ID on any unconfirmed outcome, including a
+	// syntactically valid backup that belongs to a different transaction.
+	s.unfinished = nil
 	return v, nil
 }

@@ -150,16 +150,9 @@ func CheckCommPackages(q CommPackageRequest) CommPackagePlan {
 	}
 	p.WechatVersion = &spec.Wechat.Version
 	p.BridgeInstalled = &q.BridgeInstalled
-	present := map[string]bool{}
-	for _, name := range q.Cached {
-		present[name] = true
-	}
-	items := append([]CommPackage{spec.Wechat}, spec.Wheels...)
-	for _, item := range items {
-		if !present[item.File] {
-			p.Missing = append(p.Missing, item.File)
-		}
-	}
+	present := commFileSet(q.Cached)
+	items := spec.items()
+	p.Missing = missingCommFiles(items, present)
 	p.Ready = len(p.Missing) == 0 && q.BridgeInstalled
 	verified := 0
 	for _, item := range items {
@@ -181,4 +174,26 @@ func CheckCommPackages(q CommPackageRequest) CommPackagePlan {
 	}
 	p.CanPrepare = p.Failure == ""
 	return p
+}
+
+func (s CommSpec) items() []CommPackage {
+	return append([]CommPackage{s.Wechat}, s.Wheels...)
+}
+
+func commFileSet(names []string) map[string]bool {
+	present := make(map[string]bool, len(names))
+	for _, name := range names {
+		present[name] = true
+	}
+	return present
+}
+
+func missingCommFiles(items []CommPackage, present map[string]bool) []string {
+	missing := []string{}
+	for _, item := range items {
+		if !present[item.File] {
+			missing = append(missing, item.File)
+		}
+	}
+	return missing
 }

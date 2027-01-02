@@ -84,9 +84,13 @@ func TestLocalSlotChunkDedupAndGrant(t *testing.T) {
 		t.Fatal(job, err)
 	}
 	s.gateway.State.Policy.Set = []string{"task"}
-	for i := range 2 {
-		job, err := s.run(ctx, "文件校验", files)
-		if err != nil || !strings.Contains(job.Text, digestFile(files[0].Data)) || slices.Contains(job.Trace, "chunk") != (i == 0) {
+	// Reuse only when the caller explicitly keeps the same input batch.
+	// Independent unscoped invocations start fresh batches.
+	batch := &uploadAttempt{batch: s.seq + 1}
+	for i, attempt := range []*uploadAttempt{batch, batch, nil, nil} {
+		files[0].Name = fmt.Sprintf("重复-%d.txt", i)
+		job, err := s.executeFixed(ctx, false, attempt, "文件校验", files)
+		if err != nil || !strings.Contains(job.Text, digestFile(files[0].Data)) || slices.Contains(job.Trace, "chunk") != (i != 1) {
 			t.Fatal(i, job, err)
 		}
 	}

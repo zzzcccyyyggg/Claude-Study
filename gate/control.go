@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wscompute/proto"
+	"wscompute/vmproto"
 )
 
 var workspaceAccount = regexp.MustCompile("^(ws[0-9]{2,3})c$")
@@ -93,16 +94,17 @@ func (l *controlListener) removeOwned() error {
 // Traffic records structural metadata for the offline comparison. File contents,
 // command arguments, and job output are deliberately left out.
 type Traffic struct {
-	Request  string `json:"request"`
-	Response string `json:"response"`
-	Op       string `json:"op,omitempty"`
-	Entries  int    `json:"entries,omitempty"`
-	Items    int    `json:"items,omitempty"`
-	Offset   *int64 `json:"offset,omitempty"`
-	Lane     *int   `json:"lane,omitempty"`
-	Bytes    int    `json:"bytes,omitempty"`
-	Final    bool   `json:"final,omitempty"`
-	ID       uint64 `json:"id,omitempty"`
+	Request      string `json:"request"`
+	Response     string `json:"response"`
+	Op           string `json:"op,omitempty"`
+	Entries      int    `json:"entries,omitempty"`
+	Items        int    `json:"items,omitempty"`
+	Offset       *int64 `json:"offset,omitempty"`
+	Lane         *int   `json:"lane,omitempty"`
+	Bytes        int    `json:"bytes,omitempty"`
+	Final        bool   `json:"final,omitempty"`
+	ID           uint64 `json:"id,omitempty"`
+	CommitFields string `json:"commit_fields,omitempty"`
 	// Seq is assigned by the gate immediately before an event reaches the
 	// audit callback. It is monotonic for one local gate listener and is
 	// intentionally separate from the request ID, which may repeat.
@@ -120,7 +122,34 @@ func summarize(m, reply proto.Msg) Traffic {
 		_ = m.Decode(&q)
 		_ = reply.Decode(&out)
 	}
-	return Traffic{Request: m.T, Response: reply.T, Op: auditOperation(m.T, q.Op), Entries: len(q.Entries), Items: len(out.Items), Offset: q.Offset, ID: m.ID}
+	t := Traffic{Request: m.T, Response: reply.T, Op: auditOperation(m.T, q.Op), Entries: len(q.Entries), Items: len(out.Items), Offset: q.Offset, ID: m.ID}
+	if m.T == "sync.project" && q.Op == "commit" && reply.T == "reply" && reply.ID == m.ID {
+		t.CommitFields = auditCommitFields(reply.Body)
+	}
+	return t
+}
+
+// Record the shape of a matched local receipt, never its directory name.
+// This observation does not acknowledge a transaction for either peer.
+func auditCommitFields(body []byte) string {
+	result, err := vmproto.DecodeProjectCommitReply(body)
+	if err != nil {
+		return ""
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	if fields["done"] != nil {
+		if result.BackupDir != "" {
+			return "done+backup_dir"
+		}
+		return "done"
+	}
+	if result.BackupDir != "" {
+		return "backup_dir"
+	}
+	return "empty"
 }
 
 // auditOperation keeps the small operation vocabulary useful for diagnostics
@@ -173,6 +202,10 @@ func sanitizeTraffic(t Traffic) Traffic {
 		if t.Op != "" {
 			t.Op = "unknown"
 		}
+	}
+	if t.Request != "sync.project" || t.Op != "commit" || t.Response != "reply" ||
+		!slices.Contains([]string{"empty", "backup_dir", "done", "done+backup_dir"}, t.CommitFields) {
+		t.CommitFields = ""
 	}
 	if t.Entries < 0 {
 		t.Entries = 0

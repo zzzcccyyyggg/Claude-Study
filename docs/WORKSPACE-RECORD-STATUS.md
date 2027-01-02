@@ -15,6 +15,8 @@
 | `rdpPort`、`novncPort` | [原版编号推导](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/state.py)采用基数 33890、35890，加上编号减一。自定义用户名和清单中的路径不影响结果。 |
 | `setupVersion`、`setupMissing` | 已保存的环境安装版本和按原版顺序排列的缺项。缺少安装记录时分别返回 0 和空数组。 |
 | `components`、`link`、`xfer` | 工作区报告 `desktop`、`rdp`、`files` 三个开关，两项通道均为 `null`。通信区还报告 `wxbridge`、`link.enabled/paired` 和 `xfer.enabled/keyed`。没有通信区通道记录时，相应开关为 `false`。 |
+| `units` | 有可信单元目录时依次列出[网络、主服务和转发文件](WORKSPACE-CORE-UNITS.md)，不根据文件猜测服务是否运行。 |
+| `desktop` | [桌面状态](WORKSPACE-DESKTOP-STATUS.md)把安装记录、原开关和四个单元文件分开。仅安装前的记录才会返回空单元列表。 |
 
 ### 内存样本
 

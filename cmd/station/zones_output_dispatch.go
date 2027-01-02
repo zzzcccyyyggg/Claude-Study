@@ -41,13 +41,47 @@ func (z *zoneSession) listOutputs(ctx context.Context) ([]orca.FileMeta, error) 
 }
 
 func (z *zoneSession) fetchOutput(ctx context.Context, peer string, e *outputEntry) ([]byte, error) {
-	if z.outputs.fault == "fetch" || !z.authorized(&zoneTurn{work: z.work, peer: peer}) || !slices.Contains(z.outputOwners(e), peer) {
+	if !z.authorized(&zoneTurn{work: z.work, peer: peer}) {
+		return nil, errNoTurn
+	}
+	return z.readPublishedOutput(ctx, peer, e)
+}
+
+// The regular /取 and answer paths require authorized (including auto
+// mode). Only a timed scan with verified candidates may stage while paused.
+func (z *zoneSession) readPublishedOutput(ctx context.Context, peer string, e *outputEntry) ([]byte, error) {
+	if z.outputs.fault == "fetch" || !slices.Contains(z.outputOwners(e), peer) {
 		return nil, errNoTurn
 	}
 	if transferFailureCode(z.outputs.fault) {
 		return nil, xfer.Error(z.outputs.fault)
 	}
 	return z.outputClient().GetVerified(ctx, e.item, e.digest)
+}
+
+func (z *zoneSession) pausedOutputCandidates() map[string][]string {
+	d := z.outputs
+	if z.legacyPausedOutputs || !d.started || d.server == nil || z.loop.blocked ||
+		!z.ingressReady() || z.manager.AuthorizeFiles(z.comm, z.work) != nil {
+		return nil
+	}
+	candidates := make(map[string][]string)
+	for name, e := range d.entries {
+		if e.state != "pending" && e.state != "retry" && e.state != "waiting" {
+			continue
+		}
+		// Keep the original publication roster. A missing grant must not
+		// turn a multi-recipient ambiguity into a single-recipient send.
+		owners := z.outputOwners(e)
+		if len(owners) == 0 || slices.ContainsFunc(owners, func(peer string) bool {
+			return !slices.Contains(e.contacts, peer) || !z.wechat.UniquePeerSlot(peer) ||
+				!z.permitted(&zoneTurn{work: z.work, peer: peer})
+		}) {
+			continue
+		}
+		candidates[name] = owners
+	}
+	return candidates
 }
 
 func (z *zoneSession) pollOutputs(ctx context.Context) {
@@ -60,6 +94,14 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 	if !d.poller.Due(z.now) {
 		return
 	}
+	var paused map[string][]string
+	if z.wechat.Mode() == "manual" {
+		paused = z.pausedOutputCandidates()
+		if len(paused) == 0 {
+			return
+		}
+		z.usedPausedOutputs = true
+	}
 	var items []orca.FileMeta
 	code := ""
 	if z.manager.AuthorizeFiles(z.comm, z.work) != nil {
@@ -69,6 +111,8 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 		items, err = z.listOutputs(ctx)
 		if err != nil {
 			code = z.outputCode(err, "list")
+		} else if paused != nil {
+			items = slices.DeleteFunc(items, func(item orca.FileMeta) bool { return len(paused[item.Name]) == 0 })
 		}
 	}
 	r := d.poller.Poll(z.now, items, code)
@@ -82,7 +126,10 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 			_ = d.poller.Skip(meta)
 			continue
 		}
-		owners := z.outputOwners(e)
+		owners := paused[meta.Name]
+		if paused == nil {
+			owners = z.outputOwners(e)
+		}
 		// Preserve the stable candidate set, including throughout fetch retries.
 		e.owners, e.fixed, e.legacyPending = owners, true, false
 		if len(owners) == 0 {
@@ -107,7 +154,13 @@ func (z *zoneSession) pollOutputs(ctx context.Context) {
 			continue
 		}
 		peer := owners[0]
-		data, err := z.fetchOutput(ctx, peer, e)
+		var data []byte
+		var err error
+		if paused != nil {
+			data, err = z.readPublishedOutput(ctx, peer, e)
+		} else {
+			data, err = z.fetchOutput(ctx, peer, e)
+		}
 		failure := ""
 		if err != nil {
 			failure = z.outputCode(err, "fetch")

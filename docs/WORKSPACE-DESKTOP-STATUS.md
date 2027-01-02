@@ -25,26 +25,38 @@ workspace-ctl --offline-root ABS -- status ws01
 }
 ```
 
-- `components` 保留所有原选择。`desktop.on` 取桌面选择，`desktop.rdpOn` 只有在桌面和 RDP 同时开启时才为真。两者都只反映配置。`installed` 依据记录的 `setupVersion >= 1`。
-- `units` 按桌面、xrdp、RDP 转发排序。`novnc.deployed` 单独核对浏览器入口的单元文件。旧安装可能没有该文件。这里的 `false` 只说明副本的指定位置没有相应普通文件。
+- `components` 保留所有原选择。完成过安装后，`desktop.on` 取桌面选择，`desktop.rdpOn` 只有在桌面和 RDP 同时开启时才为真。两者都只反映配置。
+- `desktop.units` 按桌面、xrdp、RDP 转发排序。`desktop.novnc.deployed` 单独核对浏览器入口的单元文件。主服务的顶层 `units` 和文件通道的 `files` 各自独立。
 - 仍保留 `rdpPort` 和 `novncPort`。查询不会推断监听、健康度、进程状态、登录或鉴权结果，不返回单元内容、用户目录、联系人或内部地址。停止和失败记录也可查到静态信息。
 
 ## 副本的证据范围
 
-只检查 `ABS/etc/systemd/system` 下由已校验编号推导的四个文件名。至少一个是单一链接的普通文件且四项均能判断时才追加 `desktop`。空文件也算普通文件。缺项、末级符号链接或同名目录算未发现。父路径经过链接、样本存在多个硬链接或无法核实任一项时，省略整个 `desktop`。同目录的[文件通道状态](WORKSPACE-FILE-UNIT.md)独立判断。查询只看元数据，不读取服务文件内容，不写入副本。
+先检查副本内的 `ABS/etc/systemd/system`。没有这个目录、父路径经过链接或目录不可核实时，保留旧副本的响应结构，省略 `desktop`。省略表示这次没有可用的桌面样本。能打开可信目录时，按以下顺序判断。
 
-原版会返回实时状态，未完成安装时会返回 `installed: false` 并跳过桌面单元检查。离线查询也跳过检查，此时保留原有 `setupVersion` 和原 JSON 结构。没有本区桌面样本时同样省略 `desktop`。这是兼容旧副本的范围限制，不能由省略推断桌面未安装或不可用。
+| 记录和副本 | 返回的 `desktop` |
+| --- | --- |
+| `setupVersion` 缺失或为 0 | `installed`、`on`、`rdpOn` 和 `novnc.deployed` 均为 `false`，`units` 是 `[]`。跳过四个文件名，即使有残留文件也一样。 |
+| `setupVersion >= 1`，目录为空、只有其他编号或其他服务文件 | `installed: true`，按已保存的配置给出两个开关。三个 `present` 和 `novnc.deployed` 都为 `false`。 |
+| `setupVersion >= 1`，桌面关闭 | `installed: true`，`on` 和 `rdpOn` 为 `false`。仍逐一检查四个文件，保留原来的 `components.rdp`。 |
+| `setupVersion >= 1`，某个桌面文件有多个硬链接或读取元数据失败 | 整个 `desktop` 省略。仍独立判断[主单元](WORKSPACE-CORE-UNITS.md)和[文件通道](WORKSPACE-FILE-UNIT.md)。 |
 
-依据为归档 [lifecycle.py 的安装与开关规则](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py#L37)、[桌面与 noVNC 状态](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py#L593)、[单区查询](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py#L648)、[state.py 的单元命名](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/state.py#L151)及 [runner.py 的普通文件判定](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/runner.py#L106)。
+例如，已安装的工作区只备份了文件通道单元，依旧可以看到桌面开关。此时四个文件标记均为 `false`，它们只能说明副本中未找到相应的普通文件，无法证明原机器已卸载桌面。查询只检查由已校验编号推导的文件名。空文件算普通文件。末级符号链接、同名目录和缺项算未发现。查询不读取单元内容，不创建写锁，不改写清单或索引。
+
+原版 [state.py 第 491 行](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/state.py#L491) 将缺失的安装版本按 0 处理。[lifecycle.py 第 37–44 行](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py#L37) 用该版本判断安装，缺失的开关默认开启。[第 593–640 行](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py#L593) 在安装前直接返回空单元列表，安装后查询全部四项，没有要求至少找到一个文件。文件名取自 [state.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/state.py#L151)，普通文件依据 [runner.py](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/runner.py#L106)。缺目录和共享文件时省略是离线副本的保守限制。
 
 ## 复测
 
 ```text
 python -I -B -X utf8 scripts/workspace_desktop_status_compare.py --json
-go test -count=1 ./workspace ./cmd/workspace-ctl -run "^TestOfflineRoot(DesktopStatus|CLI|Agent|FileUnit|RecordStatus|Component|Resize|FilesList)"
+python -I -B -X utf8 scripts/workspace_core_unit_compare.py --json
+python -I -B -X utf8 scripts/workspace_file_unit_compare.py --json
+python -I -B -X utf8 scripts/workspace_record_status_compare.py --roundtrip --json
+python -I -B -X utf8 scripts/workspace_component_compare.py --roundtrip --json
+go test -count=1 ./workspace ./cmd/workspace-ctl
 ```
 
-脚本核对归档清单后只抽取固定函数和常量。文件判断来自合成目录的内存快照，运行状态与监听查询由返回空值的桩代替。只比对原函数返回的静态字段。编译的本地命令执行 13 次查询，每次对比完整 JSON 及副本文件内容和修改时间。
+脚本核对归档清单后只抽取固定函数、常量和普通文件判定表达式。文件判断来自合成目录的内存快照，运行状态与监听查询由返回空值的桩代替。每次查询核对完整的离线 JSON 和副本字节、修改时间。
 
-- 9 次原文对照覆盖四种桌面与 RDP 开关组合、旧安装无 noVNC、同名目录、仅桌面单元、仅 noVNC 单元和通信区默认选择及失败状态。
-- 4 次兼容检查覆盖缺少目录、仅有文件通道、其他编号的样本和安装前的残留文件。Go 回归另查保存开关后重开、硬链接、两种通道独立性和只读查询。符号链接分支仅在 Unix 上执行。
+- Windows 实测桌面专项 24 次。20 次直接核对原函数字段，含已安装但四项均未找到 8 次、安装前 3 次、保留部分或全部单元 9 次。其余 3 次核对无目录或目录位置为普通文件的兼容输出，1 次核对已安装且文件共享时保留未知。
+- 主单元 22 次、文件通道 23 次均通过。另用不含单元目录的合成副本核对状态和组件设置，站端导入、导出、重开后各为 4、19、19 个文件，查询不改变索引。
+- 新增 `TestOfflineRootDesktopStatusNegativeSamples`、`BeforeSetup` 和 `NegativeSymlinks` 三项。Windows 跳过最后一项，原有测试中的符号链接分支也只在 Unix 检查。无网 Linux 客机已实跑三项检查，包括符号链接。

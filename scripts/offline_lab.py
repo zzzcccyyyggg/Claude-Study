@@ -178,9 +178,10 @@ def metrics(name, row):
                      "TestWatchLoopMovedHome", "TestWatchLoopPartialRosterRecovery", "TestControlWatchPartialRoster",
                      "TestControlWatchTextBoundary", "TestControlWatchModeWriteRetry",
                      "TestControlWatchRosterReadFailure"}.issubset(bridge)
-                and count(tests["passed"]) >= 78
-                and len(tests["links"]) == len(set(tests["links"])) == 14
-                and {"TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks"}.issubset(tests["links"]), "incomplete Linux storage checks")
+                and count(tests["passed"]) >= 91
+                and len(tests["links"]) == len(set(tests["links"])) == 16
+                and {"TestOfflineRootPortGroupLinks/hard-link", "TestOfflineRootPortGroupLinks/symlinks",
+                     "TestOfflineRootHostStatusCommLinks/hard-link", "TestOfflineRootHostStatusCommLinks/symlinks"}.issubset(tests["links"]), "incomplete Linux storage checks")
         handoff = row["watch_handoff"]
         expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
                         disabled_deferred=True, empty_deferred=True)
@@ -202,9 +203,9 @@ def metrics(name, row):
         require(jobs == {"go_calls": 6, "archived_calls": 2, "rows": [2, 3]} and
                 all(type(v) is int for v in (jobs["go_calls"], jobs["archived_calls"], *jobs["rows"])),
                 "incomplete job comparison")
-        used = [2, 2, 1, 1, 0]
-        expected = {"launches": 3, "calls": 14, "bytes": [1048577, 1048577, 1048576, 1048576, 0],
-                    "used_mb": used, "workspace_mb": used, "absent": 6}
+        used = [2, 2, 3, 1, 1, 2, 0]
+        expected = {"launches": 3, "calls": 22, "bytes": [1048577, 1048577, 2097153, 1048576, 1048576, 2097152, 0],
+                    "used_mb": used, "workspace_mb": used, "absent": 6, "reuse_frames": [1, 1]}
         require(reopened == expected and
                 all(type(number) is int for value in reopened.values()
                     for number in (value if isinstance(value, list) else [value])),
@@ -218,10 +219,14 @@ def metrics(name, row):
     if name == "sync":
         n = count(len(row["steps"]))
         require(row["statuses"] == [n, n], "missing preflight status")
+        receipts = row.get("commit_fields")
+        require(receipts == [["empty", "empty", "backup_dir", "empty"]] * 2,
+                "incomplete synchronization commit receipts")
         progress = row["progress"]
         require(isinstance(progress, list) and len(progress) == 2
                 and all(type(x) is int and x >= 0 for x in progress), "invalid progress report")
         return dict(steps_per_run=n, progress=progress, bytes=count(row["large_bytes"]), chunks=count(row["data_chunks"]),
+                    commit_fields=receipts,
                     vm_frames=count(row["frames"]["xfer.blob"]), reference_sha256=digest(row["reference_sha256"]))
     raise ValueError("unknown lab")
 

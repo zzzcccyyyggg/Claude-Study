@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ from workspace_record_status_compare import SCOPE, STAMP, STATE, query, records,
 UNITS = "etc/systemd/system"
 
 
-def return_expr(filename, function, owner=None):
+def archived_function(filename, function, owner=None):
     path = SOURCE / filename
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -32,6 +33,11 @@ def return_expr(filename, function, owner=None):
     if owner:
         parent, = (n for n in parent.body if isinstance(n, ast.ClassDef) and n.name == owner)
     fn, = (n for n in parent.body if isinstance(n, ast.FunctionDef) and n.name == function)
+    return fn
+
+
+def return_expr(filename, function, owner=None):
+    fn = archived_function(filename, function, owner)
     result, = (s.value for s in fn.body if isinstance(s, ast.Return))
     return result
 
@@ -42,23 +48,22 @@ def literal_field(node, key):
     return field
 
 
+def require_expression(value, expected):
+    check(ast.dump(value) == ast.dump(ast.parse(expected, mode="eval").body), expected)
+
+
 def expression(value, expected):
     # Compile only an exact, reviewed return expression. Reject changes
     # including added calls. Neither original module nor function is run.
-    check(ast.dump(value) == ast.dump(ast.parse(expected, mode="eval").body), expected)
+    require_expression(value, expected)
     return compile(ast.Expression(value), "<archived file unit selector>", "eval")
 
 
-def reference():
-    cfg = selected("config.py", "SYSTEMD_DIR")
-    check(cfg.SYSTEMD_DIR == "/" + UNITS, "unexpected sample layout")
-    unit = literal_field(return_expr("files.py", "status"), "unit")
-    present = expression(literal_field(unit, "present"),
-                         'bool(ctx.files.is_regular_file(config.SYSTEMD_DIR + "/" + info["filesUnit"]))')
+def sample_context():
     ordinary = expression(return_expr("runner.py", "is_regular_file", "Files"),
                           "os.path.isfile(path) and not os.path.islink(path)")
 
-    def project(name, sample):
+    def context(name, sample):
         # Pure memory predicates. The archived expression has no access to
         # the real os module, file contents, live service state or users.
         def is_regular(path):
@@ -68,15 +73,100 @@ def reference():
                                  islink=lambda _: False)
             return eval(ordinary, {"__builtins__": {}, "os": SimpleNamespace(path=fs), "path": path})
 
-        ctx = SimpleNamespace(files=SimpleNamespace(is_regular_file=is_regular))
+        return SimpleNamespace(files=SimpleNamespace(is_regular_file=is_regular))
+    return context
+
+
+def reference():
+    cfg = selected("config.py", "SYSTEMD_DIR")
+    check(cfg.SYSTEMD_DIR == "/" + UNITS, "unexpected sample layout")
+    unit = literal_field(return_expr("files.py", "status"), "unit")
+    present = expression(literal_field(unit, "present"),
+                         'bool(ctx.files.is_regular_file(config.SYSTEMD_DIR + "/" + info["filesUnit"]))')
+    context = sample_context()
+
+    def project(name, sample):
+        ctx = context(name, sample)
         return eval(present, {"__builtins__": {"bool": bool}, "info": {"filesUnit": name},
                               "config": cfg, "ctx": ctx})
+    return project
+
+
+def core_reference():
+    cfg = selected("config.py", "IDS USER_NAME_RE USER_LIKE_ID_RE RESERVED_USERS "
+                   "ETC_DIR SYSTEMD_DIR RDP_PORT_BASE NOVNC_PORT_BASE RDP_DIR_NAME RDP_DIR "
+                   "FILES_USER_SUFFIX FILES_HOME_DIR SSH_DIR EGRESS_USER_SUFFIX EGRESS_DIR MIHOMO_USER_SUFFIX "
+                   "MIHOMO_PORT_BASE IDENTITY_DIR", tuple=tuple, range=range, frozenset=frozenset, re=re)
+    state = selected("state.py", "derive derive_for valid_user", config=cfg)
+    check(cfg.SYSTEMD_DIR == "/" + UNITS, "unexpected sample layout")
+    # Keep only the iteration order, name and is_regular_file selector.
+    # Never run lifecycle.status, its live unit query or any other statement.
+    fn = archived_function("lifecycle.py", "status")
+    loop, = (s for s in fn.body if isinstance(s, ast.For))
+    call, = (s.value for s in loop.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call))
+    check(isinstance(loop.target, ast.Name) and loop.target.id == "name" and len(call.args) == 1
+          and not call.keywords, "unexpected lifecycle unit selector")
+    require_expression(loop.iter, 'info["units"]')
+    require_expression(call.func, "units.append")
+    require_expression(literal_field(call.args[0], "name"), "name")
+    result, = (s.value for s in fn.body if isinstance(s, ast.Return))
+    require_expression(literal_field(result, "units"), "units")
+    assign, = (s for s in loop.body if isinstance(s, ast.Assign) and len(s.targets) == 1
+               and isinstance(s.targets[0], ast.Name) and s.targets[0].id == "path")
+    path = expression(assign.value, 'config.SYSTEMD_DIR + "/" + name')
+    present = expression(literal_field(call.args[0], "present"), "bool(ctx.files.is_regular_file(path))")
+    context = sample_context()
+
+    def project(ws_id, rows, sample):
+        result = []
+        ctx = SimpleNamespace(store=rows)
+        for name in state.derive_for(ctx, ws_id)["units"]:
+            filename = eval(path, {"__builtins__": {}, "name": name, "config": cfg})
+            exists = eval(present, {"__builtins__": {"bool": bool}, "path": filename, "ctx": context(name, sample)})
+            result.append(dict(name=name, present=exists))
+        return result
+    return project
+
+
+def desktop_reference():
+    cfg = selected("config.py", "IDS USER_NAME_RE USER_LIKE_ID_RE RESERVED_USERS RDP_PORT_BASE NOVNC_PORT_BASE "
+                   "ETC_DIR RDP_DIR_NAME RDP_DIR FILES_USER_SUFFIX FILES_HOME_DIR SSH_DIR EGRESS_USER_SUFFIX "
+                   "EGRESS_DIR MIHOMO_USER_SUFFIX MIHOMO_PORT_BASE IDENTITY_DIR SYSTEMD_DIR RDP_NS_PORT",
+                   tuple=tuple, range=range, frozenset=frozenset, re=re)
+    state = selected("state.py", "valid_user derive _components COMPONENTS _COMPONENTS_BEFORE_WXBRIDGE", config=cfg)
+    # No runner, filesystem or socket API is available to the extracted code.
+    # Both live observations return empty values and have no part in the comparison.
+    lifecycle = selected("lifecycle.py", "_has_desktop component_on _is_simple_running _desktop_status _novnc_status",
+                         config=cfg, systemctl_show=lambda runner, name: {}, _listen_strings=lambda *a, **kw: [])
+    check(cfg.SYSTEMD_DIR == "/" + UNITS, "unexpected unit directory")
+
+    context = sample_context()
+
+    def project(ws_id, row, sample):
+        info = state.derive(ws_id, row.get("user"))
+        visits = []
+
+        def regular(path):
+            visits.append(path)
+            return context(path.rsplit("/", 1)[1], sample).files.is_regular_file(path)
+
+        ctx = SimpleNamespace(files=SimpleNamespace(is_regular_file=regular), runner=None)
+        rec = dict(row, components=state._components(row))
+        result = lifecycle._desktop_status(ctx, rec, info)
+        keys = ("desktopUnit", "xrdpUnit", "rdpUnit", "novncUnit")
+        wanted = [cfg.SYSTEMD_DIR + "/" + info[k] for k in keys] if result["installed"] else []
+        check(visits == wanted, (ws_id, "unexpected unit selectors"))
+        return dict(installed=result["installed"], on=result["on"], rdpOn=result["rdpOn"],
+                    units=[dict(name=u["name"], present=u["present"]) for u in result["units"]],
+                    novnc=dict(deployed=result["novnc"]["deployed"]))
+
     return project
 
 
 def compare(binary):
     root = binary.parent / "copy"
     files, record, present = files_reference(), record_reference(), reference()
+    core, desktop = core_reference(), desktop_reference()
     rows = records()
     rows["ws01"]["components"]["files"] = False
     rows["ws01"].update(id="ws08", units={"files": "ws02-files.service"})
@@ -109,6 +199,11 @@ def compare(binary):
         count["lists"] += 1
         for ws_id in status_ids:
             view = record(ws_id, rows[ws_id], {})
+            if Path(UNITS) in before:
+                view["units"] = core(ws_id, rows, before)
+                view["desktop"] = desktop(ws_id, rows[ws_id], before)
+                check([u["present"] for u in view["units"]] ==
+                      [False, ws_id == "ws02" and case != "empty_sample", False], "unexpected core fixture")
             meta = by_id[ws_id]
             if "present" in meta["unit"]:
                 view["files"] = {k: meta[k] for k in ("unit", "port", "syncDir")}
@@ -142,17 +237,21 @@ def compare(binary):
     return dict(scope=SCOPE, queries=count["lists"] + count["statuses"], **count, cases=cases, read_only=True)
 
 
-def exercise():
+def build_and_compare(compare_fn, prefix):
     env = dict(os.environ, GOPROXY="off", GONOPROXY="none", GOSUMDB="off", GOVCS="*:off",
                GOTOOLCHAIN="local", GOWORK="off", GOENV="off", GOTELEMETRY="off", CGO_ENABLED="0",
                GOFLAGS="-buildvcs=false -trimpath -mod=readonly")
     for key in ("GOOS", "GOARCH"):
         env.pop(key, None)
-    with tempfile.TemporaryDirectory(prefix="file-unit-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         binary = Path(tmp).resolve() / ("workspace-ctl.exe" if os.name == "nt" else "workspace-ctl")
         subprocess.run(["go", "build", "-o", binary, "./cmd/workspace-ctl"], cwd=ROOT, env=env,
                        stdin=subprocess.DEVNULL, check=True)
-        return compare(binary)
+        return compare_fn(binary)
+
+
+def exercise():
+    return build_and_compare(compare, "file-unit-")
 
 
 if __name__ == "__main__":

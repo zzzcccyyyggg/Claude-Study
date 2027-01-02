@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.78-offline**　[本轮变化](docs/RELEASE-0.1.78.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.78.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.79-offline**　[本轮变化](docs/RELEASE-0.1.79.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.79.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
@@ -16,7 +16,7 @@
 
 前两项都在浏览器中打开终端给出的本机地址。**要改某一台工作区电脑的权限**，请用三区面板中的「本地算力站」。首页的「电脑端设置演示」有独立样例，不会改变工作区已有站点。
 
-本版另外核对了[端口组配置](docs/WORKSPACE-PORT-GROUP.md)、[助手回显导致的旧答复混入](docs/WECHAT-ECHO.md)、[表格入队和完成提示](docs/FIXED-TABLE-RECEIPTS.md)。想看任务排队、重启、群提醒和文件领取，参阅[场景索引](docs/SCENARIOS.md)。
+本版修复了[项目提交成功却报失败](docs/PC-SYNC-COMMIT.md)，补上[文件换名复用](docs/PC-UPLOAD-REUSE.md)、[微信提醒迁移](docs/WECHAT-PRIVATE-NOTICES.md)、[人工暂停时出件](docs/WECHAT-PAUSED-OUTPUTS.md)和[名单空字段](docs/WORKSPACE-CONTACTS-INPUT.md)。使用独立组件时请先升级 PC 和助手接收端，或整套更新。原先只认 `done:true` 的旧版客户端会把新版 VM 的正常同步回执误判为失败。
 
 ## 哪些来自原版
 
@@ -59,14 +59,18 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 107 组，8,600 次交互，551 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 109 组，9,041 次交互，598 个外层会话 |
 | 检查源码和跨平台构建 | `python scripts/check.py` | 单元测试、静态检查、Windows x64 与 Linux amd64 / arm64 构建 |
 | 核对服务器明文 | `python -I -B -X utf8 scripts/verify_original_deployment.py --syntax` | 验证 129 个文件的清单及 84 份 Python 语法 |
 | 检查断网 Linux 客机 | `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --jobs 2` | [13 组验收与结果判读](docs/OFFLINE-LAB.md)。需自备运行时并替换示例路径 |
 | 检查电脑端 HTTP | `python -I -B -X utf8 scripts/owner_http_smoke.py --json` | [18 个原路径](docs/OWNER-HTTP-CHECK.md)，4 个页面会话，3 个临时进程 |
 | 检查静态端口组 | `python -I -B -X utf8 scripts/workspace_port_group_compare.py --roundtrip --json` | [59 次命令和 4 次站端调用](docs/WORKSPACE-PORT-GROUP.md) |
+| 对照通信包清单 | `python -I -B -X utf8 scripts/workspace_comm_status_compare.py --json` | [32 次查询，含留存的 10 项软件清单](docs/WORKSPACE-COMM-STATUS.md) |
+| 对照私聊和群名单 | `python -I -B -X utf8 scripts/workspace_contacts_compare.py --roundtrip --json` | [44 次命令和 4 次站端调用](docs/WORKSPACE-CONTACTS-INPUT.md) |
 | 核对助手回显 | `python -I -B -X utf8 scripts/wechat_echo_compare.py` | [第 106 组](docs/WECHAT-ECHO.md)，191 次交互，29 个会话 |
 | 核对表格回执 | `python -I -B -X utf8 scripts/assistant_table_receipts.py` | [第 107 组](docs/FIXED-TABLE-RECEIPTS.md)，76 次交互，6 个会话 |
+| 私聊附件和磁盘提醒迁移 | `python -I -B -X utf8 scripts/wechat_private_notices.py` | [第 108 组](docs/WECHAT-PRIVATE-NOTICES.md)，303 次交互，33 个会话 |
+| 人工暂停期间的出件扫描 | `python -I -B -X utf8 scripts/wechat_paused_outputs.py` | [第 109 组](docs/WECHAT-PAUSED-OUTPUTS.md)，138 次交互，14 个会话 |
 
 <details>
 <summary>展开查看其余单项命令</summary>
@@ -107,6 +111,6 @@ flowchart LR
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。在 Windows 上还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序，并用重建包内的 `station.exe` 运行第 95 至 107 组和[电脑端回归](docs/OWNER-HTTP-CHECK.md)。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
+运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。在 Windows 上还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序，并用重建包内的 `station.exe` 运行第 95 至 109 组和[电脑端回归](docs/OWNER-HTTP-CHECK.md)。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
 
 `main` 分支维护复原源码、明文归档、合成样例和验证脚本。原版程序、安装包、完整反汇编、私有运行时、模型、真实聊天记录及凭据均不随包分发。

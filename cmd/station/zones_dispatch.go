@@ -17,6 +17,7 @@ type dispatchNote struct {
 	// notice. Capture the original roster separately until the upgrade.
 	oldMention                  *replyRoute
 	groupHint                   *nativeGroupHint
+	privateNotice               *privateNotice
 	reply                       *replyRoute
 	nativeID, nativeFolder      string
 	partial                     *nativePartial
