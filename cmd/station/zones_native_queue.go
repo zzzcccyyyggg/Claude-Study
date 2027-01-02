@@ -92,6 +92,11 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 		}
 	}
 	for _, n := range z.dispatch.notes {
+		if !backup && n.kind == "mention-off-screen" && (n.reply == nil || n.reply.GroupNotice == "") {
+			// Earlier history can replay this warning, but the original
+			// message did not contain a separately verified group.
+			return errNative
+		}
 		if !backup && !z.legacyV35 && n.unverifiedGroupSender {
 			return errNative
 		}
@@ -261,6 +266,8 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 				preferred := n.id
 				if missing {
 					preferred = z.missingOutputPrefix(n.peer, peers[n.peer].Slot, n.file.Name) + preferred
+				} else if n.reply.GroupNotice != "" {
+					preferred = z.groupNoticePrefix(n.to, peers[n.to].Slot, peers[n.reply.Subject].Slot, n.reply.GroupNotice, n.text) + digestFile([]byte(preferred))[:32]
 				}
 				id = allocate(preferred)
 			}
@@ -426,6 +433,9 @@ func (z *zoneSession) exportNativeQueues(tree wxbridge.BridgeTree, meta *nativeI
 			if _, ok := meta.GroupHints[item.ID]; !ok {
 				return errNative
 			}
+		}
+		if groupNoticeID(item.ID) != (meta.Replies[item.ID].Route.GroupNotice != "") {
+			return errNative
 		}
 		if !backup && !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
 			return errNative
@@ -715,6 +725,9 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 			return errNative
 		}
 		seenIDs[item.ID] = true
+		if groupNoticeID(item.ID) != (meta.Replies[item.ID].Route.GroupNotice != "") {
+			return errNative
+		}
 		if !z.legacyV41 && missingOutputID(item.ID) != (meta.Replies[item.ID].Missing != "") {
 			return errNative
 		}
@@ -773,7 +786,12 @@ func (z *zoneSession) loadNativeQueues(tree wxbridge.BridgeTree, peers []wxbridg
 				return errNative
 			}
 			kind := "reply"
-			if c.Missing != "" {
+			if c.Route.GroupNotice != "" {
+				kind = "mention-off-screen"
+				if item.Kind == "notice" {
+					kind = "restarted"
+				}
+			} else if c.Missing != "" {
 				kind = "output"
 			}
 			n := z.bridgeNotice(kind, item.Text, item.To, item.To, c.Member, c.Agent, c.Route.Files)

@@ -11,15 +11,18 @@ import (
 	"time"
 
 	"wscompute/proto"
+	"wscompute/station"
+	"wscompute/vmagent"
 	"wscompute/vmproto"
 )
 
 const pcToolTask = "虚拟机工具链"
 
 type pcToolReceipt struct {
-	turn  string
-	job   proto.ActiveJob
-	check pcCheckResult
+	turn    string
+	job     proto.ActiveJob
+	check   pcCheckResult
+	message string // only a validated exit summary, scoped to this turn
 }
 
 func pcToolID(id string) bool {
@@ -100,7 +103,7 @@ func (s *localSlot) hasPCReceipt(turn string) bool {
 
 // Only the requesting assistant can see these guest receipts. They never
 // enter the fixed queue, the general jobs endpoint or durable history.
-func (z *zoneSession) pcToolJobs(ctx context.Context, t *zoneTurn, n int) []proto.ActiveJob {
+func (z *zoneSession) pcToolJobs(ctx context.Context, t *zoneTurn, n int) []station.JobSummary {
 	s := z.slots[n]
 	if s == nil || !s.hasPCReceipt(t.id) || !s.vmEnabled || !vmFilesAllowed(s.gateway.LocalStatus()) {
 		return nil
@@ -108,7 +111,7 @@ func (z *zoneSession) pcToolJobs(ctx context.Context, t *zoneTurn, n int) []prot
 	if owner, slot, err := z.pcGuestOwner(ctx, zoneInput{Op: "pc-tool-wait", ID: t.id, Slot: n}); err != nil || slot != n || owner != t {
 		return nil
 	}
-	var out []proto.ActiveJob
+	var out []station.JobSummary
 	for i := len(s.toolJobs) - 1; i >= 0; i-- {
 		r := &s.toolJobs[i]
 		if r.turn != t.id {
@@ -117,7 +120,7 @@ func (z *zoneSession) pcToolJobs(ctx context.Context, t *zoneTurn, n int) []prot
 		if r.liveCheck() && s.checkStatus(ctx, new(labTask), r, "wait") != nil {
 			continue
 		}
-		out = append(out, r.job)
+		out = append(out, station.JobSummary{ActiveJob: r.job, Message: r.message})
 	}
 	return out
 }
@@ -161,7 +164,7 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 				if r.job.Task != pcToolTask || q.Op != "pc-tool-wait" {
 					return nil, errNoTurn
 				}
-				return s.toolOutput(run, t, slot, q.Op, r.job, new(labTask))
+				return s.toolOutput(run, t, slot, q.Op, r, new(labTask))
 			}
 		}
 		return nil, errNoTurn
@@ -198,8 +201,8 @@ func (z *zoneSession) pcToolchain(ctx context.Context, q zoneInput) (row, error)
 	if !pcToolID(job.ID) || job.Task != pcToolTask || job.State != "done" && job.State != "failed" || slices.ContainsFunc(s.toolJobs, func(r pcToolReceipt) bool { return r.job.ID == job.ID }) {
 		return nil, errNoTurn
 	}
-	s.rememberPCReceipt(pcToolReceipt{turn: t.id, job: job})
-	out, err := s.toolOutput(run, t, n, q.Op, job, task)
+	receipt := s.rememberPCReceipt(pcToolReceipt{turn: t.id, job: job})
+	out, err := s.toolOutput(run, t, n, q.Op, receipt, task)
 	if err != nil {
 		return nil, err
 	}
@@ -304,13 +307,45 @@ type pcReadOutput struct {
 	} `json:"exit"`
 }
 
-func (s *localSlot) toolOutput(ctx context.Context, t *zoneTurn, n int, op string, job proto.ActiveJob, task *labTask) (row, error) {
+func (s *localSlot) toolOutput(ctx context.Context, t *zoneTurn, n int, op string, receipt *pcToolReceipt, task *labTask) (row, error) {
 	if !s.vmEnabled || s.proxy != nil || !vmFilesAllowed(s.gateway.LocalStatus()) {
 		return nil, errNoTurn
 	}
-	return pcReadToolOutput(t, n, op, job, task, func(req vmproto.ExecRead, r *pcReadOutput) error {
+	return receipt.readOutput(t, n, op, task, func(req vmproto.ExecRead, r *pcReadOutput) error {
 		return s.nativeRequest(ctx, task, "exec.read", req, r)
 	})
+}
+
+// Save the display text only after the original page, exit and (for local
+// checks) private-output validations succeed. A status poll alone, including
+// one inside jobs, cannot supply an exit code or duration.
+func (receipt *pcToolReceipt) readOutput(t *zoneTurn, n int, op string, task *labTask, read func(vmproto.ExecRead, *pcReadOutput) error) (row, error) {
+	if receipt == nil || t == nil || t.id == "" || receipt.turn != t.id {
+		return nil, errNoTurn
+	}
+	var terminal *pcReadOutput
+	out, err := pcReadToolOutput(t, n, op, receipt.job, task, func(q vmproto.ExecRead, page *pcReadOutput) error {
+		if err := read(q, page); err != nil {
+			return err
+		}
+		if page.Done {
+			terminal = page
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if receipt.job.Task == pcExecTask {
+		out, err = receipt.finishCheck(out)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// pcReadToolOutput requires these exact fields before returning success.
+	x := terminal.Exit
+	receipt.message = vmagent.NativeExitMessage(vmproto.ExecExit{Code: *x.Code, DurationMs: *x.Duration, TimedOut: bool(x.TimedOut), Cancelled: bool(x.Cancelled)})
+	return out, nil
 }
 
 func pcReadToolOutput(t *zoneTurn, n int, op string, job proto.ActiveJob, task *labTask, read func(vmproto.ExecRead, *pcReadOutput) error) (row, error) {

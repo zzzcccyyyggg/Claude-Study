@@ -1,10 +1,10 @@
 # 整套项目能做什么
 
-[v0.1.76-offline 清晰版说明](RECONSTRUCTION-STATUS.md) · [项目总览](PROJECT-STATUS.md) · [未完成事项与验收条件](../TODO.md) · [运行联调](../README.md#运行联调) · [按区域查证据](ZONE-COVERAGE.md) · [按电脑端命令查证据](COVERAGE.md) · [验证方法](VALIDATION.md)
+[v0.1.77-offline 清晰版说明](RECONSTRUCTION-STATUS.md) · [项目总览](PROJECT-STATUS.md) · [未完成事项与验收条件](../TODO.md) · [运行联调](../README.md#运行联调) · [按区域查证据](ZONE-COVERAGE.md) · [按电脑端命令查证据](COVERAGE.md) · [验证方法](VALIDATION.md)
 
-当前版本是 **v0.1.76-offline**。可用的是三个区域在本机协作的离线实现。适合验证任务从哪个会话进入、交给哪个工作区和哪台电脑、谁可以收到结果，以及中断后如何接续。还不能直接用来部署一套接入真实微信和外部助手的服务。`workspace-ctl --offline`、`--plan-target` 和 `--target-root --plan` 只用于检查命令计划。固定 `files-list` 和 `host-clean` 只读扫描可返回目标根内的相对路径，原始命令输出不会进入 JSON。
+当前版本是 **v0.1.77-offline**。可用的是三个区域在本机协作的离线实现。适合验证任务从哪个会话进入、交给哪个工作区和哪台电脑、谁可以收到结果，以及中断后如何接续。还不能直接用来部署一套接入真实微信和外部助手的服务。`workspace-ctl --offline`、`--plan-target` 和 `--target-root --plan` 只用于检查命令计划。固定 `files-list` 和 `host-clean` 只读扫描可返回目标根内的相对路径，原始命令输出不会进入 JSON。
 
-本版变化包括[虚拟机与任务共享内存](STATION-VM-CAPACITY.md)、[任务中断后的私聊提示](ASSISTANT-LOST-JOBS.md)、[文件通道的服务文件](WORKSPACE-FILE-UNIT.md)、[看守重载](WECHAT-WATCH-RELOAD.md)和[面板配属](PANEL-TARGET-ALLOCATION.md)。
+本版变化包括[群提醒恢复](WECHAT-GROUP-NOTICE.md)、[群提及和送达](WECHAT-GROUP-DELIVERY.md)、[桌面状态](WORKSPACE-DESKTOP-STATUS.md)、[文件服务](WORKSPACE-FILE-SERVICE.md)、[开关机与内存](VM-POWER-OBSERVATIONS.md)、[任务耗时](VM-NATIVE-JOB-MESSAGES.md)和[表格日期统计](TABLE-CALENDAR.md)。
 
 ## 从一次请求看各环节
 

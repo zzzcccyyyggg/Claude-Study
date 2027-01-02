@@ -100,7 +100,12 @@ func (p *Power) observedVMState(state VMState) {
 	switch state {
 	case VMStateRunning:
 		p.state = "running"
-		p.allocate()
+		// A state sample has no resource fields. Only an unobserved
+		// guest needs an initial allocation. A live guest keeps its
+		// boot settings, including while recovering from a failed stop.
+		if p.allocationMB == 0 && p.cpus == 0 {
+			p.allocate()
+		}
 	case VMStateOff:
 		p.state = "off"
 		p.allocationMB, p.cpus = 0, 0
@@ -108,6 +113,12 @@ func (p *Power) observedVMState(state VMState) {
 	case VMStateStopping:
 		p.state = "stopping"
 	case VMStatePaused, VMStateCrashed:
+		// Neither observation confirms a completed shutdown. A guest
+		// with an outstanding charge must not become eligible for reset.
+		if p.ReservedMB() != 0 {
+			p.state = "stopping"
+			return
+		}
 		p.state = "error"
 		p.allocationMB, p.cpus = 0, 0
 		p.applied = proto.WorkspaceRegion{}
@@ -143,6 +154,9 @@ func (p *Power) ManualContext(ctx context.Context, now time.Time, action string,
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	seq, err := p.BeginManual(now, action, confirm, access, a)
 	if err != nil {
 		return nil, err
@@ -155,23 +169,21 @@ func (p *Power) ManualContext(ctx context.Context, now time.Time, action string,
 		}
 		return states, err
 	}
-	advance := func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_, err := p.AdvanceManual(now, seq, nil)
-		if err == nil {
-			states = append(states, p.State())
-		}
-		return err
-	}
 	if action == "restart" {
 		if err := p.lifecycleStop(ctx); err != nil {
 			return fail(err)
 		}
-		if err := advance(); err != nil {
-			return fail(err)
+		// The old guest has stopped. Cancellation here abandons only
+		// the new boot. Never commit against a superseding request.
+		if err := ctx.Err(); err != nil && p.manual != nil && p.manualSeq == seq {
+			p.manual = nil
+			p.observedVMState(VMStateOff)
+			return append(states, p.State()), err
 		}
+		if _, err := p.AdvanceManual(now, seq, nil); err != nil {
+			return states, err
+		}
+		states = append(states, p.State())
 		if err := p.lifecycleEnsure(ctx); err != nil {
 			return fail(err)
 		}

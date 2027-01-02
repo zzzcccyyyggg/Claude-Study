@@ -6,23 +6,24 @@ import (
 )
 
 // LifecycleDetail describes synthetic stage receipts only. No addresses,
-// commands, service names, or caller-provided failure text are retained.
+// commands, caller-provided service names or failure text are retained.
 type LifecycleDetail struct {
-	Operation        string   `json:"operation,omitempty"`
-	Trace            []string `json:"trace,omitempty"`
-	FailedAt         string   `json:"failedAt,omitempty"`
-	Network          bool     `json:"network"`
-	Port             bool     `json:"port"`
-	Forward          bool     `json:"forward"`
-	Enabled          bool     `json:"enabled"`
-	DesktopInstalled bool     `json:"desktopInstalled"`
-	Desktop          bool     `json:"desktop"`
-	DesktopOK        bool     `json:"desktopOK"`
-	RDP              bool     `json:"rdp"`
-	RDPPort          bool     `json:"rdpPort"`
-	RDPForward       bool     `json:"rdpForward"`
-	BrowserDeployed  bool     `json:"browserDeployed"`
-	Browser          bool     `json:"browser"`
+	Operation        string             `json:"operation,omitempty"`
+	Trace            []string           `json:"trace,omitempty"`
+	FailedAt         string             `json:"failedAt,omitempty"`
+	Network          bool               `json:"network"`
+	Port             bool               `json:"port"`
+	Forward          bool               `json:"forward"`
+	Enabled          bool               `json:"enabled"`
+	DesktopInstalled bool               `json:"desktopInstalled"`
+	Desktop          bool               `json:"desktop"`
+	DesktopOK        bool               `json:"desktopOK"`
+	RDP              bool               `json:"rdp"`
+	RDPPort          bool               `json:"rdpPort"`
+	RDPForward       bool               `json:"rdpForward"`
+	BrowserDeployed  bool               `json:"browserDeployed"`
+	Browser          bool               `json:"browser"`
+	Files            *FileServiceStatus `json:"files,omitempty"`
 }
 
 // OrcaLifecycleObservation is returned only when explicitly requested.
@@ -49,6 +50,7 @@ type lifecycleReceipt struct {
 	observeLinks                                 bool
 	forwarderFault                               string
 	inventory                                    *LinkReconcileInput
+	files                                        *FileObservation
 	failAt                                       string
 	exitCode                                     int
 	firewallFailed, controlChanged, browserReady bool
@@ -62,17 +64,24 @@ func parseLifecycle(raw []byte, start bool, deployed bool) (lifecycleReceipt, er
 	if len(raw) > 65<<10 {
 		return q, badLifecycleInput()
 	}
-	var inventory json.RawMessage
+	var inventory, files json.RawMessage
 	fields := map[string]any{"failAt": &q.failAt, "exitCode": &q.exitCode, "observeLinks": &q.observeLinks, "forwarderFault": &q.forwarderFault}
 	if start {
 		fields["linkInventory"] = &inventory
 		fields["firewallFailed"] = &q.firewallFailed
 		fields["controlChanged"] = &q.controlChanged
 		fields["browserReady"] = &q.browserReady
+		fields["files"] = &files
 	}
 	seen, err := requestFields(raw, fields)
 	if err != nil || len(raw)-len(inventory) > 1024 {
 		return q, badLifecycleInput()
+	}
+	if seen["files"] {
+		q.files = parseFileService(files)
+		if q.files == nil || q.failAt != "" || q.firewallFailed {
+			return q, badLifecycleInput()
+		}
 	}
 	if seen["forwarderFault"] && (q.failAt != "" || start && !oneOfCommandWords(q.forwarderFault, "write", "conflict", "reload", "enable", "start", "inactive") || !start && q.forwarderFault != "stop") {
 		return q, badLifecycleInput()
@@ -110,6 +119,10 @@ func (u *unit) liveDetail() LifecycleDetail {
 
 func (u *unit) lifecycleView() LifecycleView {
 	d := u.liveDetail()
+	if u.fileService != nil {
+		files := u.fileService.status(fileMetadata(u.Record).Unit.Name)
+		d.Files = &files
+	}
 	d.DesktopInstalled = u.setup.version >= 1
 	d.DesktopOK = d.DesktopInstalled && (!u.Components["desktop"] ||
 		d.Desktop && (!u.Components["rdp"] || d.RDP && d.RDPPort && d.RDPForward && (!d.BrowserDeployed || d.Browser)))
@@ -237,11 +250,15 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 	}
 	before := u.lifecycleView()
 	d := before.Lifecycle
+	d.Files = nil // derived independently of the main service stages
 	q, err := parseLifecycle(raw, start, d.BrowserDeployed)
 	if err != nil {
 		return before, err
 	}
 	if u.Role != Comm && (q.forwarderFault != "" || q.inventory != nil) {
+		return before, badLifecycleInput()
+	}
+	if q.files != nil && !u.Components["files"] {
 		return before, badLifecycleInput()
 	}
 	stages := u.stages(start, q)
@@ -274,6 +291,8 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 	d.Trace, d.Operation, d.FailedAt = nil, op, ""
 	for _, stage := range stages {
 		if !start && stage.key == "forward" {
+			// files.stop precedes the Orca and main forwarders.
+			u.fileService = nil
 			if failure := m.stopForwarder(u, q.forwarderFault, &link.Trace); failure != nil {
 				d.FailedAt = "orcalink"
 				u.failLifecycle(failure)
@@ -295,6 +314,9 @@ func (m *Manager) transitionObserved(id string, raw []byte, start bool) (Lifecyc
 		d.complete(u, stage.key, start)
 	}
 	if err == nil && start {
+		// files.start runs after enable, even when already running.
+		// Its outcome does not gate the main service or the forwarder.
+		u.fileService = q.files
 		link.Active = m.ensureForwarderWithReconcile(u, q.forwarderFault, &link.Trace, func() {
 			obs := q.inventory
 			if obs == nil {

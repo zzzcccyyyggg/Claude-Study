@@ -92,6 +92,10 @@ func (z *zoneSession) pendingPart(id string) (drainPart, error) {
 		part = drainPart{groupHint: n.groupHint, reply: n.reply, needsFiles: n.needsFiles, cursor: &n.cursor, marks: n.marks, peer: n.peer, member: n.member, agent: n.agent, to: n.to, kind: "notice", text: n.text, source: "notice", position: pos, count: 1}
 		if n.kind == "ack" {
 			part.kind = "ack"
+		} else if n.reply != nil && n.reply.GroupNotice != "" && n.kind != "mention-off-screen" {
+			// Both _recover_inflight and _send_failed set kind="notice".
+			// Their ownership metadata does not turn them into replies.
+			part.kind = "notice"
 		} else if !z.legacyV41 && n.missingOutput() {
 			// OutFiles._mention sends an ordinary text. Its failure archive
 			// and follow-up still require the original file authorization.
@@ -302,6 +306,11 @@ func (z *zoneSession) finishPart(p drainPart, q zoneInput, result wxbridge.Drain
 		}
 		if issue := z.bridgeNotice("delivery-issue", text, to, p.peer, p.member, p.agent, p.needsFiles || p.kind == "file"); issue != nil {
 			issue.groupHint = p.groupHint
+			if p.reply != nil && p.reply.GroupNotice != "" {
+				// The secondary notice references a private failed delivery.
+				// Retain its owner until it is dismissed or withdrawn.
+				issue.reply = p.reply
+			}
 		}
 	}
 }

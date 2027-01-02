@@ -22,6 +22,7 @@ type offlineRecordView struct {
 	Link         *Link               `json:"link"`
 	Xfer         *Xfer               `json:"xfer"`
 	Files        *offlineRecordFiles `json:"files,omitempty"`
+	Desktop      *offlineDesktopView `json:"desktop,omitempty"`
 	*offlineAgentReport
 }
 
@@ -43,7 +44,11 @@ func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRec
 		v.MemoryNow = offlineMemoryNow(root, rec.ID)
 	}
 	v.offlineAgentReport = offlineAgents(root, rec, setup.version)
-	v.Files = offlineStatusFiles(root, rec)
+	if units, err := offlineDir(root, offlineSystemUnits, false); err == nil {
+		defer units.Close()
+		v.Files = offlineStatusFilesFromUnits(units, rec)
+		v.Desktop = offlineStatusDesktop(units, rec, setup.version)
+	}
 	return v
 }
 

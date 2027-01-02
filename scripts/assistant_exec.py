@@ -57,8 +57,16 @@ def projects(step):
 
 def history(step, key, jobs):
     mine = pc(step, key, [*SECOND, "jobs"], "jobs")
-    check(mine["slot"] == 2 and [j["id"] for j in mine["jobs"]] == [r["job"] for r in jobs]
-          and all(j["task"] == TASK and j["state"] == r["state"] for j, r in zip(mine["jobs"], jobs)), mine)
+    expected = [dict(id=r["job"], task=TASK, state=r["state"]) for r in jobs]
+    lines = []
+    for r in jobs:
+        # A cancelled worker's exit may differ from the PC client's code 1.
+        match = re.search(r" 退出码 (-?\d+)", r["stderr"].splitlines()[-1])
+        check(match is not None and type(r["duration_ms"]) is int and r["duration_ms"] >= 0, r)
+        state = "已取消  已取消，" if r["state"] == "cancelled" else "已完成  "
+        lines.append(f"{r['job']}  {TASK}  {state}退出码 {match[1]}，用时 {r['duration_ms']} 毫秒")
+    check(mine["slot"] == 2 and mine["jobs"] == expected and mine["exit_code"] == 0
+          and mine["stdout"] == ("\n".join(lines) if lines else "还没有任务"), mine)
     default = pc(step, key, ["pc", "jobs"], "jobs")
     check(default["slot"] == 1 and not default["jobs"], default)
 

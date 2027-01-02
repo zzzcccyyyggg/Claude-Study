@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -60,6 +61,10 @@ func TestDesktopJobListDetails(t *testing.T) {
 	if err != nil || reply.T != "reply" || reply.Decode(&native) != nil || native.ID == "" || native.State != "done" {
 		t.Fatal(reply, err)
 	}
+	output, err := history.Read(t.Context(), vmproto.ExecRead{ID: native.ID})
+	if err != nil || !output.Done || output.Exit == nil || output.Exit.Code != 0 || len(output.Data) == 0 {
+		t.Fatal(output, err)
+	}
 	run, err := proto.NewMsg("run", 2, station.TaskRequest{Task: "自检"})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +86,8 @@ func TestDesktopJobListDetails(t *testing.T) {
 	}
 	recorded := []proto.ActiveJob{{ID: "before", Task: "自检", State: "cancelled"}}
 	check(recorded, []map[string]string{
-		{"id": native.ID, "task": native.Task, "state": native.State},
+		{"id": native.ID, "task": native.Task, "state": native.State,
+			"message": fmt.Sprintf("退出码 0，用时 %d 毫秒", output.Exit.DurationMs)},
 		{"id": fixed[0].ID, "task": "自检", "state": "done", "message": "离线任务目录读写校验通过"},
 		{"id": "before", "task": "自检", "state": "cancelled"},
 	})

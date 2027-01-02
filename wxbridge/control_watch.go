@@ -165,10 +165,17 @@ func (w *ControlWatch) Poll(s *Store, now time.Time) (ControlStep, error) {
 		return ControlStep{WatchStep: wait}, nil
 	}
 	phase := readLaunch
+	// Commit the advanced deadline only when the observation succeeds.
+	// A failed mode write or unreadable control file must not skip a retry.
+	timer := w.timer
 	if w.watch.Running() {
-		phase = readActive
-		if w.idle {
+		switch {
+		case w.idle:
 			phase = readIdle
+		case timer.pollConfig(now):
+			phase = readRecheck
+		default:
+			phase = readActive
 		}
 	}
 	roster, err := s.watchControl(w.control, phase)
@@ -178,6 +185,7 @@ func (w *ControlWatch) Poll(s *Store, now time.Time) (ControlStep, error) {
 	if roster.missingControl {
 		return ControlStep{}, os.ErrNotExist
 	}
+	w.timer = timer
 	worker := w.watch.Poll(now, roster.Off, false)
 	step := ControlStep{WatchStep: worker}
 	if worker.Run {
@@ -188,7 +196,7 @@ func (w *ControlWatch) Poll(s *Store, now time.Time) (ControlStep, error) {
 		switch {
 		case roster.Off:
 			step.WorkerExit = 3
-		case (w.idle || w.timer.pollConfig(now)) && roster.signature != w.signature:
+		case (phase == readRecheck || phase == readIdle) && roster.signature != w.signature:
 			step.WorkerExit = 4
 		}
 		next := w.watch.CompleteFor(now, worker.Generation, CycleStep{ExitCode: step.WorkerExit}, w.idle, roster.Off)

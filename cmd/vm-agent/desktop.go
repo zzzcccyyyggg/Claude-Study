@@ -237,14 +237,9 @@ func (d *desktop) reply(m proto.Msg, kind string, body any) error {
 }
 
 // A direct replay combines VM jobs, fixed jobs and recorded rows in that
-// order. Only the fixed queue supplies step and message.
+// order. A recorded row has no local exit, even if an ID is reused.
 func (d *desktop) publishJobs(m proto.Msg, recorded []proto.ActiveJob) error {
-	vm, fixed := d.jobs.List(false), d.fixed.Summaries()
-	rows := make([]station.JobSummary, 0, len(vm)+len(fixed)+len(recorded))
-	for _, job := range vm {
-		rows = append(rows, station.JobSummary{ActiveJob: job})
-	}
-	rows = append(rows, fixed...)
+	rows := append(d.jobs.Summaries(), d.fixed.Summaries()...)
 	for _, job := range recorded {
 		rows = append(rows, station.JobSummary{ActiveJob: job})
 	}

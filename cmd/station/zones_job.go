@@ -101,9 +101,7 @@ func (z *zoneSession) jobsFor(ctx context.Context, q zoneInput, owner *zoneTurn)
 		}
 	}
 	if owner != nil {
-		for _, item := range z.pcToolJobs(ctx, owner, slot.Slot) {
-			visible = append(visible, station.JobSummary{ActiveJob: item})
-		}
+		visible = append(visible, z.pcToolJobs(ctx, owner, slot.Slot)...)
 	}
 	// Preserve the three-field structured view after filtering. Neither
 	// archived output bodies nor another turn's details belong in this list.

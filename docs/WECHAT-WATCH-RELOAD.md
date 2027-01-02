@@ -36,7 +36,7 @@ python -I -B -X utf8 scripts/wechat_watch_reload.py
 
 [写锁繁忙时](../cmd/wxbridge/watch_loop.go#L57)，已启动的看守继续持有 `watch.lock`，每 50 毫秒重试，最多 20 次。重试总计最多额外等待 1 秒，不消耗 `--ticks` 观察次数。写锁恢复时再读取当前控制文件。持续繁忙时返回 1 并释放看守锁，不处理本轮请求。目录和标记核对失败直接退出。上述重试只适用于两次离线观察之间的状态目录写锁，属于本地存储的处理规则。
 
-[每轮检查](../wxbridge/control_watch.go#L155)复用已有的 [Watch](../wxbridge/watch.go) 和[名单检查计时](../wxbridge/cycle.go#L132)。工作循环先处理模式，再检查名单变化。空名单等待分支在发现新名单时也不处理模式，须等下一次启动。[名单读取](../wxbridge/store_mode.go#L42)把 CRLF 和单独的 CR 转为 LF 后，在内存中比较名单摘要。仅修改其他空白也会触发重载。控制目录中的名单文件缺失时沿用现有回退规则。指定目录不存在、名单无法核实或保存失败时，多轮命令报错退出，可修正后重新运行。
+[每轮检查](../wxbridge/control_watch.go#L155)复用已有的 [Watch](../wxbridge/watch.go) 和[名单检查计时](../wxbridge/cycle.go#L132)。正常运行时先看关闭标记，再处理模式，最后才在到期时比较名单。空名单等待分支在发现新名单时也不处理模式，须等下一次启动。[名单读取](../wxbridge/store_mode.go#L95)把 CRLF 和单独的 CR 转为 LF 后，在内存中比较文本摘要。仅修改其他空白也会触发重载。控制目录中的名单文件缺失时，启动与状态查询沿用现有回退规则。指定目录不存在、启动时名单无法核实或保存失败时，多轮命令报错退出，可修正后重新运行。
 
 `watch.json` 只记录看守的阶段变化与最近启动。`worker_exit` 表示模拟工作循环的退出码，`exit_code` 表示看守自身的退出码。`phase=running` 仅表示能继续检查离线控制文件。离线看守不写 `status.json`，不产生微信心跳，也不把联系人、群成员或名单摘要写进观察记录。看守结束后，最近记录仍在，不能据此判断进程存活。
 
@@ -53,12 +53,33 @@ python -I -B -X utf8 scripts/wechat_watch_reload.py
 | 75、76 | 启动前自动模式序号 4 覆盖序号 3，随后再次放入旧序号 3 | 第三轮直接处理序号 4。旧请求不会再切回人工模式 |
 | 105 | 仅在乙的 JSON 末尾加一个空格 | 名单文本变了，按时请求重载。回执仍为 4 |
 
-这里的关键是工作循环**启动时**有没有可用会话。正常循环遇到临时空名单仍先检查模式申请，到了检查期限再比较名单。以空名单启动的循环会等待名单变化，保留模式请求供下一轮读取。测试只使用可解析的名单，未模拟文件写到一半的情况。
+这里的关键是工作循环**启动时**有没有可用会话。正常循环遇到临时空名单仍先检查模式申请，到了检查期限再比较名单。以空名单启动的循环会等待名单变化，保留模式请求供下一轮读取。这组测试只使用可解析的名单。
+
+## 名单写到一半时
+
+[正常循环](../wxbridge/store_mode.go#L95)在 30 秒期限前不打开名单文件，单独处理合法模式。到期只比较名单文本，JSON 解析留到重新启动。空名单每 5 秒只比文本。两种循环发现变化都返回工作循环退出码 4，5 秒后重新读取当时的文件。比较时临时出现的名单不能成为新一轮的授权依据。
+
+[半写时序](../wxbridge/control_watch_reload_test.go#L13)用 18 个独立观察点核对以下情况。
+
+| 合成秒数 | 结果 |
+| --- | --- |
+| 0、1、18、29、30 | 甲启动，JSON 截断、联系人重复时仍按序切换模式。恢复原文本且只换成 CRLF，第 30 秒不重载 |
+| 31、59、60 | 文件变空，随后只剩半截。旧序号 2 不覆盖 4。到期先受理 5，再请求重载 |
+| 65、70、75 | 私聊关闭且没有群。重复名称触发重载，序号 6、7 均未消费。乙启动时直接处理序号 8 |
+| 76、81 | 半写时出现关闭标记，退出码 3 优先。重新开启后才处理 9 |
+| 110、111、116 | 正常运行时出现空名单，到期时换成重复名称。先处理 11，再以修好的仅群名单启动并处理 12 |
+| 146、151 | 零字节文件与合法空名单不同。前者触发重载，后者启动后进入等待，序号 14 保持待处理 |
+
+[入口恢复测试](../cmd/wxbridge/watch_loop_reload_test.go)模拟两次有界命令。第一轮 32 次观察，第 30 秒先应用序号 2，名单仍有变化。第 35 秒重启时仍未写完，命令返回 1 并释放锁，序号 3 保持待处理。修复为关闭私聊后第二轮观察 3 次。等待期间再次遇到半写只安排重载，下一轮从最新的乙名单启动并应用序号 4。查询立即按最新名单隐藏旧私聊。合成的发送队列、历史联系人、标题和状态快照均逐字节保留。
+
+[边界与重试](../wxbridge/control_watch_reload_test.go#L42)覆盖文件消失、截断的 UTF-8、空文件、开关关闭、中文字符计数、名单路径类型错误和模式文件写入失败。原文读取按换行归一化后的前 16384 个字符比较。比较阶段文件缺失或无法解码对应原文的 None，空文件对应空字符串。离线保留 64 KiB 读取上限、私有目录和普通文件检查。直接调用 Poll 时，如果模式写入或名单读取失败，本次到期检查仍可重试。多轮命令遇到此类错误会退出，需要纠正后重新运行。
+
+**离线边界**　原版 [basic_config](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L345) 在启用的私聊名单无效时可能退回历史配置、诊断或默认主控。多轮离线入口在启动时继续拒绝此类无效输入，禁止把旧人名当作有效授权。启用的私聊有效而群有误时沿用原先的[名单规则](WECHAT-WATCH-MODE.md)。本次只变更多轮控制检查。单轮命令、当前状态查询、发送和队列授权逻辑未改。看守不持有收件人，不替换队列里的目标。测试只核对合成时序和文件状态，未验证真实消息送达。
 
 ## 原版依据和验证边界
 
 - 原[入口脚本](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge#L53)用独占句柄防止重复启动，遇到退出码 3 等待重新开启，其他退出后等待 5 秒。[名单读取](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L184)采用文本模式，[构造工作循环](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L507)时保存名单内容。[空名单循环](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/run.py#L528)先检查关闭，再检查名单变化。正常的[工作轮次](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L387)先检查关闭与[模式请求](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L307)，到期再核对名单。重载与关闭的[退出码](../recovered/original-deployment/usr/local/lib/workspace-mgr/wxbridge/wxbridge_lib/bridge.py#L1207)不同。
-- [原文对照脚本](../scripts/wechat_watch_reload.py#L30)核验归档摘要后仅编译固定的名单解析、模式请求和控制分支，使用内存存储与合成时钟。[原有 18 次](../wxbridge/control_watch_test.go#L33)和[新增 12 次](../wxbridge/control_watch_test.go#L61)分别从独立空目录开始。[脚本](../scripts/wechat_watch_reload.py#L63)逐条核对两个时间表、启动代次、运行阶段、工作循环退出码、等待时间、暂停标记与模式回执。合计 30 次观察，7 次进入原版空名单判断，21 次进入正常轮次判断，另 2 次按入口脚本的关闭规则核对。外层启动、等待间隔和代次按源码建模，没有执行原 shell、完整主循环或桌面操作。
+- [原文对照脚本](../scripts/wechat_watch_reload.py#L30)核验归档摘要后仅编译固定的名单解析、文本读取、模式请求和控制分支。文本读取只连接到内存替身。原有 [18 次与 12 次](../wxbridge/control_watch_test.go#L33)加上[半写 18 次](../wxbridge/control_watch_reload_test.go#L13)，合计 48 次观察。逐条核对启动代次、运行阶段、工作循环退出码、等待时间、暂停标记与模式回执。原版空名单判断 10 次、正常轮次判断 36 次，另外 2 次按入口关闭规则核对。脚本还固定了原版回调的 19 个比较时点，其中包括刚进入空名单时的首次判断。Go 在该时点直接使用刚读取的启动文本。外层启动、等待间隔和代次按源码建模，没有执行原 shell、完整主循环或桌面操作。
 - [入口测试](../cmd/wxbridge/watch_loop_test.go#L34)用 37 次观察覆盖合成的 60 秒、4 次启动、2 次名单重载和人工切换。[中断测试](../cmd/wxbridge/watch_loop_test.go#L182)只启动自己的测试子进程，双方通过管道握手，确认锁和模式回执已生效后，子进程自行退出并跳过延迟清理。父进程核对重开后可重新持锁，旧模式请求没有改回用户的手动选择。另已在临时目录用编译后的离线命令完成上述 3 次观察。
 - [重开测试](../wxbridge/control_watch_test.go#L210)覆盖缺失的多级路径、空目录、其他已登记目录、损坏的标记和恢复原目录临时写入。[写锁测试](../cmd/wxbridge/watch_loop_test.go#L282)用合成时钟复测占用 350 毫秒后恢复、持续饱和后退出、等待期间不重复启动，以及结束后可重开。Windows 下若持有 `watch.lock` 时系统拒绝重命名父目录，[实际移位测试](../cmd/wxbridge/watch_loop_test.go#L363)会注明原因并跳过，可在无网 Linux 临时目录运行同一用例 `TestWatchLoopMovedHome`。
 - 这次验证覆盖两轮观察之间的进程退出。写入途中断电、真实后台进程、诊断锁持有者、微信界面和投递仍未验证。[无署名旧群标记](WECHAT-GROUP-RESTART.md)只带时间与摘要，群槽号能关联群名，无法证明中断时的私聊主控。没有根据当前名单顺序推断旧收件人，也没有重发旧消息。

@@ -106,6 +106,9 @@ func (z *zoneSession) installHostRoster(c workspace.Record, raw []byte) bool {
 	if x := l.connection; x != nil {
 		z.wechat.SetConnection(x.active)
 	}
+	// control contains the contact lists only. Keep the verified
+	// endpoints for pending notices bound to both workspaces.
+	next.ID, next.Target = c.ID, c.Target
 	z.revokeProgress(prev, next)
 	z.discardWithdrawn(prev, next)
 	return true

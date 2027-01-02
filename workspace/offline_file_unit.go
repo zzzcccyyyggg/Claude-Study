@@ -16,13 +16,8 @@ type offlineRecordFiles struct {
 	SyncDir string           `json:"syncDir"`
 }
 
-func offlineStatusFiles(root *os.Root, rec Record) *offlineRecordFiles {
-	dir, err := offlineDir(root, offlineSystemUnits, false)
-	if err != nil {
-		return nil
-	}
-	defer dir.Close()
-	meta := offlineFileMetadata(dir, rec)
+func offlineStatusFilesFromUnits(units *os.Root, rec Record) *offlineRecordFiles {
+	meta := offlineFileMetadata(units, rec)
 	if meta.Unit.Present == nil {
 		return nil
 	}

@@ -75,7 +75,12 @@ def history(step, key, other, mine, theirs):
     for owner, jobs in ((key, mine), (other, [theirs])):
         rows = pc(step, owner, [*SECOND, "jobs"], "jobs")
         expected = [dict(id=r["job"], task=r["task"], state=r["state"]) for r in reversed(jobs)]
-        check(rows["slot"] == 2 and rows["jobs"] == expected, rows)
+        # The fixture returns code 0 or 1. Compare the original millisecond
+        # receipt, not the seconds rounded to two decimals in stderr.
+        lines = [r["stderr"].splitlines()[0] + f"  退出码 {r['exit_code']}，用时 {r['duration_ms']} 毫秒"
+                 for r in reversed(jobs)]
+        check(rows["slot"] == 2 and rows["jobs"] == expected
+              and rows["exit_code"] == 0 and rows["stdout"] == "\n".join(lines), rows)
     deny(step, key, ["wait", theirs["job"]])
     deny(step, other, ["wait", mine[0]["job"]])
     for owner, prior in ((key, mine[0]), (key, mine[-1]), (other, theirs)):

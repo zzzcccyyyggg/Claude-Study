@@ -255,8 +255,7 @@ func (z *zoneSession) bridgeTick(ctx context.Context, t *bridgeTickInput, m *int
 			b.HoldAfter = true
 		}
 		if after.ViaMention != "" && frame["alignment"] == "lost" && !s.frame.freshMention {
-			admin := z.wechat.PrimaryContact()
-			z.bridgeNotice("mention-off-screen", "群「"+s.who+"」的提醒已不在当前画面，请联系发言人再 @ 一次。", admin, admin, "", "", false)
+			z.notifyOffscreenMention(s.who)
 		}
 	}
 	if b.FlushAfter {

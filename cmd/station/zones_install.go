@@ -26,7 +26,7 @@ func hostInstallPlan(ctx context.Context, src string) (*hostinstall.Plan, error)
 		return nil, err
 	}
 	defer z.close()
-	if z.manager.HostRefreshPending() || z.manager.HasPendingComponents() || z.hostContactsPending() {
+	if z.manager.HostRefreshPending() || z.manager.HasPendingComponents() || z.manager.HasFileServiceObservations() || z.hostContactsPending() {
 		return nil, errHostTree
 	}
 	records := z.manager.List()

@@ -2,7 +2,7 @@
 
 [首页](README.md) · [状态快照](docs/STATUS-SNAPSHOT.md) · [清晰版说明](docs/RECONSTRUCTION-STATUS.md) · [项目总览](docs/PROJECT-STATUS.md) · [当前能做什么](docs/STATUS.md) · [分区逐项证据](docs/ZONE-COVERAGE.md#按原模块盘点) · [站端逐项证据](docs/COVERAGE.md)
 
-当前基线为 **v0.1.76-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.76.md)和[复测记录](docs/VALIDATION-0.1.76.md)。
+当前基线为 **v0.1.77-offline**。本机能从合成消息一路跑到算力站回执，并能在无网 Linux 客机复测多进程、目录权限和工具配置。明文归档、开源移植、二进制行为复原分别记录证据。详见[本轮变化](docs/RELEASE-0.1.77.md)和[复测记录](docs/VALIDATION-0.1.77.md)。
 
 [P0 实机联调](#p0-实机联调) · [P1 故障恢复](#p1-故障恢复与完整运行环境) · [P2 兼容性](#p2-原版差异与兼容性) · [已验收的离线功能](#已完成的离线基线)
 
@@ -28,12 +28,15 @@
 - [ ] 在可重置设备上核验块设备写满、同步或改名失败、真实掉电后的收件去重与待确认答复。已测单文件上限、[进程中止](docs/WECHAT-SESSION-INTERRUPT.md)和[客机内存盘空间耗尽](docs/WECHAT-SESSION-ENOSPC.md)。
 - [ ] 取同一测试工作区的[静态文件通道清单](docs/WORKSPACE-FILES-LIST.md)和[服务文件记录](docs/WORKSPACE-FILE-UNIT.md)，与实际安装、开关、权限、连接结果逐项核对。确认配属变化后旧联系人和错误窗口都不能领取。
 - [ ] 在专用测试电脑验证任务排队与取消的实时显示。对照直连和经由站端的排队数，确认初始化读数与[预留内存释放](docs/STATION-VM-CAPACITY.md)的时间点。逐类核验原版工具产生的文件和回执，保留超限与失败用例。
+- [ ] S2 对照实际关闭失败、暂停和唤醒后的[内存预留与桌面生效时间](docs/VM-POWER-OBSERVATIONS.md)。区分同一轮运行的重复采样和一次成功重启。
+- [ ] S5 将[日期与布尔统计](docs/TABLE-CALENDAR.md)中的分数日舍入、大小写、非标准日期与原工具逐项对照。固定样本已验证整日平均值。
+- [ ] H4 对照实际服务和监听端口，核验[文件服务独立启动](docs/WORKSPACE-FILE-SERVICE.md)与微信内部互传各自的可用时机。测试重试和组件切换后在面板及命令行看到的状态。
 - [ ] S3 已按[本地管道实际写入量](docs/GATE-UPLOAD-INTERRUPT.md)记录上传。继续对照原网关在短写、通道重置和回执丢失时的读入量与站端落盘量。交付仍需回执和文件校验。
 - [ ] S5 用固定样本对照原工具的类型推断、联表、空字符串与长表头导出。内置查询已覆盖[整列文本和数字比较](docs/QUERY-TEXT-EXTREMA.md)，仍缺原机混合类型、日期转换和转义零字符的对照。
 - [ ] M1 在带有稳定实例标识的管理环境中验证工作区拆除并复用同一编号的情况。[本地面板](docs/PANEL-TARGET-ALLOCATION.md)已能拒绝两次刷新之间的同号替换。旧客户端只提交编号，仍有误选风险。
-- [ ] W2 结合可核实的旧名单验证同时启用私聊和群聊时，无署名的旧群标记如何通知原主控。当前仅群模式记录中断，不推断发话人。
+- [ ] W2 在测试账号核对[群中断提示](docs/WECHAT-GROUP-NOTICE.md)和[漏读提及](docs/WECHAT-GROUP-MENTION.md)能否到达。仅凭旧摘要无法知道当时谁在发言，也无法证明当时的名单与导入名单相同。对照两种[发送失败](docs/WECHAT-GROUP-DELIVERY.md)的存档与停发时机。
 - [ ] H2 对照同一工作区的[静态智能体清单](docs/WORKSPACE-AGENT-STATUS.md)与实际运行、升级和修复结果。单有命令文件和缓存版本不能证明登录或运行成功。
-- [ ] W2 对照[名单重载和模式请求](docs/WECHAT-WATCH-RELOAD.md)并发变化后的回执顺序，测量等待名单、恢复收件和真实心跳的时间差。离线版每轮验证名单，遇到写了一半的名单可能比原版提前退出。
+- [ ] W2 在真实看守进程上测量[名单重载](docs/WECHAT-WATCH-RELOAD.md)与模式并发时的时差、写入中断后的恢复和心跳。离线已覆盖正常 30 秒、空名单 5 秒的比较时点。
 - [ ] E2 核验算力站进程退出时尚未领取的后台任务。[原进程仍在](docs/PC-JOB-REGRANT.md)时，重新授权后可以领取。[冷启动无法查单](docs/ASSISTANT-LOST-JOBS.md)时，只提示结果未知。仍需实机判断断开后站端任务是否继续运行。
 - [ ] W3 对照文件通道关闭与从未配置时的回复。现有离线实现仅在有首次配属证据时说明原因。普通导入后没有创建历史，不能仅凭开关判断。带补充提示的新记录还需验证旧程序能否读取。
 
@@ -68,6 +71,12 @@
 - [x] [第 98 组](docs/STATION-VM-CAPACITY.md)让二号站的虚拟机和自检共享内存。关机和调整额度可以唤醒原任务，撤权与取消分别确认结果。
 - [x] [第 99 组](docs/ASSISTANT-LOST-JOBS.md)重开后仅向原私聊提示一次。相同提示分别确认，升级前后没有重派。原进程尚在时可[恢复权限后领取](docs/PC-JOB-REGRANT.md)。
 - [x] [第 100 组](docs/WECHAT-MISSING-CHANNEL.md)只给首次配属、未开通文件的原私聊补一次文字提示。撤权和同号重建后旧回执失效，旧版答复不补发。
+- [x] [第 101 组 · 旧群消息处理中断](docs/WECHAT-GROUP-NOTICE.md)　用保存的名单和两个槽号表核实主控。只提醒一次，缺少归属证据时跳过。
+- [x] [第 102 组 · 群提及已滚出屏幕](docs/WECHAT-GROUP-MENTION.md)　按七组画面确认是否漏读，保留主控与群归属，连续迁移后拒绝旧回执。
+- [x] [第 103 组 · 文件服务单独失败](docs/WORKSPACE-FILE-SERVICE.md)　工作区已启动时独立记录文件服务，带历史恢复后，原私聊仍能领取待发附件。
+- [x] [第 104 组 · 群提醒投递失败](docs/WECHAT-GROUP-DELIVERY.md)　两次失败后，中断提示直接结束，漏读提醒只存一次，失败说明不再触发提醒。
+- [x] [第 105 组 · 表格统计的日期与布尔列](docs/TABLE-CALENDAR.md)　二号站前台和后台分别统计。不同会话不能代领，混合列保留文本。
+- [x] [桌面与远程桌面设置](docs/WORKSPACE-DESKTOP-STATUS.md)、[名单检查时序](docs/WECHAT-WATCH-RELOAD.md)、[任务退出码与耗时](docs/VM-NATIVE-JOB-MESSAGES.md)和[虚拟机重复采样](docs/VM-POWER-OBSERVATIONS.md)已做离线对照。
 - [x] 同号工作区重建后，[面板](docs/PANEL-TARGET-ALLOCATION.md)清除原选择，保留正在填写的内容。[隔离区](docs/WORKSPACE-FILE-UNIT.md)可从副本核实服务文件是否存在。
 - [x] [微信看守](docs/WECHAT-WATCH-RELOAD.md)可等待写锁、重载名单并重开原目录。[上传中断](docs/GATE-UPLOAD-INTERRUPT.md)按管道实际接收字节计数，仍单独校验最终回执。
 - [x] [群聊自检](docs/PANEL-GROUP-TRIAL.md)按群和发话人核对回执。切站后回原站继续，私聊主控换序或下载清单不可读时保留待领 CSV。

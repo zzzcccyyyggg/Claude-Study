@@ -170,6 +170,11 @@ def check_portable_sessions(root):
     from assistant_vm_capacity import exercise as vm_capacity
     from assistant_lost_jobs import exercise as lost_jobs
     from wechat_missing_channel import exercise as missing_channel
+    from wechat_group_restart import exercise as group_restart
+    from wechat_group_mention import exercise as group_mention
+    from workspace_file_service_replay import exercise as file_service
+    from wechat_group_delivery import exercise as group_delivery
+    from assistant_table_calendar import exercise as table_calendar
 
     checks = {}
     for label, exercise, expected in (("file_results", file_results, (84, 7)),
@@ -177,7 +182,12 @@ def check_portable_sessions(root):
                                       ("query_extrema", query_extrema, (56, 3)),
                                       ("vm_capacity", vm_capacity, (247, 6)),
                                       ("lost_jobs", lost_jobs, (184, 10)),
-                                      ("missing_channel", missing_channel, (109, 6))):
+                                      ("missing_channel", missing_channel, (109, 6)),
+                                      ("group_restart", group_restart, (103, 15)),
+                                      ("group_mention", group_mention, (136, 18)),
+                                      ("file_service", file_service, (93, 8)),
+                                      ("group_delivery", group_delivery, (185, 23)),
+                                      ("table_calendar", table_calendar, (33, 3))):
         folder = root / label
         folder.mkdir()
         with redirect_stdout(io.StringIO()):

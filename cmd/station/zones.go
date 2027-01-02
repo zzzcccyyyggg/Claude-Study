@@ -138,6 +138,9 @@ type zoneSession struct {
 	legacyMentions               bool
 	usedReturnedNames            bool
 	missingChannel               missingChannelState
+	legacyMentionNotice          bool
+	usedMentionNotice            bool
+	recordMentionUpgrade         bool
 	legacyListNames              bool
 	unboundModes                 map[string]pendingMode
 	legacyMessages, legacyReply  bool

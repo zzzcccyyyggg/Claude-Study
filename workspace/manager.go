@@ -102,6 +102,7 @@ type unit struct {
 	stations                     stationSet
 	setup                        setupState
 	lifecycle                    *LifecycleDetail
+	fileService                  *FileObservation // last explicit, synthetic service observation
 	locale                       localeState
 	openPorts                    openPortSet
 	operatorGrants               []int

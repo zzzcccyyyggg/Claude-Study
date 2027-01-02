@@ -17,11 +17,11 @@ type Viewer struct {
 }
 
 type viewerWindow struct {
-	owner            *Power
-	boot, connection uint64
-	initial, session string
-	last             time.Time
-	tabs             map[string]viewerTab
+	owner                    *Power
+	boot, manual, connection uint64
+	initial, session         string
+	last                     time.Time
+	tabs                     map[string]viewerTab
 }
 
 type viewerDisplay struct {
@@ -53,7 +53,7 @@ func (v *Viewer) Sync(now time.Time, ui *VMUI, m *Maintenance) bool {
 		return false
 	}
 	if v.Unsupported || !viewerReady(ui) || w.owner != ui.Power ||
-		w.boot != ui.Power.manualSeq || w.connection != ui.ConnectionEpoch() {
+		w.manual != ui.Power.manualSeq || w.boot != ui.Power.bootSeq || w.connection != ui.ConnectionEpoch() {
 		v.window = nil
 		return false
 	}
@@ -110,7 +110,7 @@ func (v *Viewer) Handle(now time.Time, ui *VMUI, m *Maintenance, method, path, k
 		if w != nil {
 			return uiError(409, "专用查看窗口已打开")
 		}
-		v.window = &viewerWindow{owner: ui.Power, boot: ui.Power.manualSeq, connection: ui.ConnectionEpoch(),
+		v.window = &viewerWindow{owner: ui.Power, boot: ui.Power.bootSeq, manual: ui.Power.manualSeq, connection: ui.ConnectionEpoch(),
 			initial: rand.Text(), last: now, tabs: make(map[string]viewerTab)}
 		return uiJSON(map[string]string{"url": "about:blank#" + v.window.initial})
 	case "/claim":
@@ -190,7 +190,7 @@ func (v *Viewer) ticket(now time.Time, ui *VMUI, m *Maintenance, body []byte) VM
 		if m == nil || !m.desktopReady {
 			return uiError(409, "虚拟机未连接桌面层，请在算力站设置中安装桌面")
 		}
-		if m.desktopSeq == ui.Power.manualSeq {
+		if m.desktopSeq == ui.Power.bootSeq {
 			return uiError(409, "虚拟机没有挂上桌面。请保存工作，在算力站设置页的「Linux 虚拟机」重启虚拟机")
 		}
 		for _, old := range v.window.tabs {

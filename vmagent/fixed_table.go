@@ -182,6 +182,7 @@ type column struct {
 	n              int64
 	typ            string
 	lo, hi         string
+	daySum         int64
 	min, max, sum  float64
 	intMin, intMax int64
 	intSum         big.Int
@@ -199,7 +200,7 @@ func (c *column) add(s string) {
 	}
 	c.card.add(s)
 	c.n++
-	if c.typ == "VARCHAR" {
+	if c.typ == "VARCHAR" || c.addDateOrBool(s) {
 		return
 	}
 	value, err := strconv.ParseFloat(s, 64)
@@ -253,9 +254,12 @@ func (c *column) summary(name string, rows int64) station.CSVColumnStats {
 	switch c.typ {
 	case "":
 		col.Type = "VARCHAR"
-	case "VARCHAR":
+	case "VARCHAR", "DATE", "BOOLEAN":
 		col.Min = smallValue(c.lo)
 		col.Max = smallValue(c.hi)
+		if c.typ == "DATE" {
+			col.Avg = smallValue(c.meanDate())
+		}
 	case "BIGINT":
 		col.Min = smallValue(strconv.FormatInt(c.intMin, 10))
 		col.Max = smallValue(strconv.FormatInt(c.intMax, 10))

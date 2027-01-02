@@ -32,8 +32,11 @@ var errNative = errors.New("通信区目录不完整、包含不支持的状态�
 // These files are carried in the initial history, independently of event
 // records. Restarts never reopen the source directory.
 type bridgeSeed struct {
-	ImportID string              `json:"import_id,omitempty"`
-	Files    wxbridge.BridgeTree `json:"files"`
+	// Old seeds did not queue notices for unsigned group markers. Preserve
+	// their original replay even after the first post-upgrade operation.
+	GroupNotices bool                `json:"group_notices,omitempty"`
+	ImportID     string              `json:"import_id,omitempty"`
+	Files        wxbridge.BridgeTree `json:"files"`
 }
 
 func validImportID(id string) bool {
@@ -286,16 +289,19 @@ func (z *zoneSession) routeSnapshotWithTurns(host, includeFiles, backup, include
 }
 
 func (z *zoneSession) loadBridgeSeed(seed *bridgeSeed) error {
-	return z.loadNativeRoute(seed, false)
+	return z.loadNativeRoute(seed, false, zoneRevision)
 }
 
-func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
+func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool, revision uint8) error {
 	tree := seed.Files
 	if e := validateNative(tree); e != nil {
 		return e
 	}
 	meta, e := readNativeIndex(tree)
 	if e != nil || !meta.At.IsZero() && !z.now.Equal(meta.At) {
+		return errNative
+	}
+	if seed.GroupNotices && (revision < 44 || seed.ImportID == "" || meta.Version != 0 || len(tree[nativeControl]) == 0 || !rawGroupMarkers(tree)) {
 		return errNative
 	}
 	// The host's control directory may expose only an enabled subset of
@@ -358,6 +364,9 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 	live := map[string]bool{}
 	staged := map[string]string{}
 	peers := b.PeerSlots()
+	if !checkGroupNoticeSlots(meta, tree, peers, revision) {
+		return errNative
+	}
 	for _, p := range peers {
 		live[peerPath(p, ".")] = true
 		if data, ok := tree[peerPath(p, "route.json")]; ok {
@@ -439,6 +448,9 @@ func (z *zoneSession) loadNativeRoute(seed *bridgeSeed, host bool) error {
 			z.notifyIntake(b.RecoverInflightJSON(z.now, p.Name, "", p.Group, data))
 		}
 	}
+	if seed.GroupNotices {
+		z.queueGroupRestarts(tree, peers)
+	}
 	return nil
 }
 
@@ -512,7 +524,7 @@ func transferBridge(ctx context.Context, op, src, dest string, w io.Writer) erro
 		if !meta.At.IsZero() {
 			z.now = meta.At.UTC()
 		}
-		seed := &bridgeSeed{Files: tree, ImportID: freshImportID()}
+		seed := &bridgeSeed{Files: tree, ImportID: freshImportID(), GroupNotices: meta.Version == 0 && rawGroupMarkers(tree)}
 		z.history = &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Epoch: z.now, Bridge: seed}
 		if !z.history.chargeSeed() {
 			return errHistoryCapacity

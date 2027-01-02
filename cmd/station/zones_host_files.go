@@ -19,8 +19,11 @@ var errHostReplay = errors.New("当前会话仍有不能单独迁移的记录，
 // One snapshot at the head of the host history. Neither subsequent requests
 // nor recovery can reopen the directory where the snapshot originated.
 type hostSeed struct {
-	ImportID string              `json:"import_id,omitempty"`
-	Files    wxbridge.BridgeTree `json:"files"`
+	// Old seeds did not queue notices for unsigned group markers. Preserve
+	// their original replay even after the first post-upgrade operation.
+	GroupNotices bool                `json:"group_notices,omitempty"`
+	ImportID     string              `json:"import_id,omitempty"`
+	Files        wxbridge.BridgeTree `json:"files"`
 }
 
 type hostManifest struct {
@@ -180,7 +183,7 @@ func (z *zoneSession) projectHostFormat(backup, includeFiles, includeTurns bool)
 // Replay the older rule as a whole when validating a backup made before
 // native target support. Those backups kept custom routes only in history.
 func (z *zoneSession) projectHostTargets(backup, includeFiles, includeTurns, includeTargets bool) (wxbridge.BridgeTree, error) {
-	if !backup && (z.manager.HasPendingComponents() || z.hostContactsPending()) {
+	if !backup && (z.manager.HasPendingComponents() || z.manager.HasFileServiceObservations() || z.hostContactsPending()) {
 		return nil, errHostTree
 	}
 	state, e := z.manager.NativeState()

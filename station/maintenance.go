@@ -118,7 +118,7 @@ func (m *Maintenance) desktopLayerStatus(ui *VMUI) string {
 		return "preparing"
 	case !m.desktopReady:
 		return "missing"
-	case ui.Power.State() == "running" && ui.Power.manualSeq != m.desktopSeq:
+	case ui.Power.State() == "running" && ui.Power.bootSeq != m.desktopSeq:
 		return "attached"
 	default:
 		return "ready"
@@ -157,7 +157,9 @@ func (m *Maintenance) prepare(ui *VMUI, body []byte) VMUIReply {
 		if !checkedAssets(m.Desktop, m.Desktop) {
 			return uiError(409, "桌面下载或校验没有成功。检查网络和磁盘空间后再点一次，会接着上次下载")
 		}
-		m.desktopSeq = ui.Power.manualSeq
+		// Installing a layer during a booted session takes effect only
+		// after the next successful boot, regardless of who initiated it.
+		m.desktopSeq = ui.Power.bootSeq
 		m.desktopReady = true
 	}
 	return uiJSON(m.View(ui))

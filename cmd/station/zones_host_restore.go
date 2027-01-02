@@ -23,6 +23,9 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 	if e != nil {
 		return nil, e
 	}
+	if seed.GroupNotices && (revision < 44 || seed.ImportID == "" || index.Version != 0 || !rawGroupMarkers(tree)) {
+		return nil, errHostTree
+	}
 	if index.History || index.Roles || !hostTime(epoch) || index.Version != 0 && !epoch.Equal(index.At) {
 		return nil, errHostTree
 	}
@@ -134,6 +137,7 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 			continue
 		}
 		control := takeHostPrefix(rest, hostControl(c.ID))
+		savedRoster := len(control["contacts.json"]) > 0
 		if len(control) == 0 {
 			// Equivalent to sync_control on a host with a missing mount.
 			control, e = m.NativeControl(c.ID)
@@ -184,7 +188,9 @@ func restoreNativeHost(ctx context.Context, seed *hostSeed, epoch time.Time, rev
 		if assigned {
 			z.serial = next
 		}
-		if e = z.loadNativeRoute(&bridgeSeed{Files: route, ImportID: seed.ImportID}, true); e != nil {
+		_, indexed := route["snapshot.json"]
+		recoverGroup := seed.GroupNotices && savedRoster && feats.Group && feats.Private && !indexed && rawGroupMarkers(route)
+		if e = z.loadNativeRoute(&bridgeSeed{Files: route, ImportID: seed.ImportID, GroupNotices: recoverGroup}, true, revision); e != nil {
 			return nil, e
 		}
 		if revision >= 44 && index.Version == 0 && feats.Group && !feats.Private {
@@ -285,7 +291,7 @@ func readRoleSnapshot(ctx context.Context, tree wxbridge.BridgeTree, requireRole
 		}
 		epoch = time.Now().UTC()
 	}
-	seed := &hostSeed{Files: tree, ImportID: freshImportID()}
+	seed := &hostSeed{Files: tree, ImportID: freshImportID(), GroupNotices: m.Version == 0 && rawGroupMarkers(tree)}
 	history := &zoneHistory{Version: 1, QueueClock: true, SeedRevision: zoneRevision, Host: seed, Epoch: epoch}
 	if !history.chargeSeed() {
 		return nil, errHistoryCapacity

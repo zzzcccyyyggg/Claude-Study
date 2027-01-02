@@ -169,14 +169,16 @@ def metrics(name, row):
                 "workspace checks failed")
         require(limits["counts"] == [1, 0, 1, 0] and limits["restored_grant"] is False, "unexpected grants")
         bridge = row["bridge_tests"]
-        require(len(set(bridge)) == len(bridge) >= 26 and "TestModeTreeLinuxLinksAndPipes" in bridge
+        require(len(set(bridge)) == len(bridge) >= 31 and "TestModeTreeLinuxLinksAndPipes" in bridge
                 and "TestStoreSymlinks" in bridge and "TestStoreModeWriteRetry" in bridge
                 and "TestStoreModePrivateRosterBoundary" in bridge
                 and {"TestControlWatchTimeline", "TestControlWatchOwnership", "TestWatchLoopExplicit",
                      "TestWatchLoopReload", "TestWatchLoopInvalid", "TestWatchLoopProcessReopen",
                      "TestControlWatchReopenStore", "TestControlWatchRosterReversion", "TestWatchLoopStoreContention",
-                     "TestWatchLoopMovedHome"}.issubset(bridge)
-                and count(tests["passed"]) >= 63, "incomplete Linux storage checks")
+                     "TestWatchLoopMovedHome", "TestWatchLoopPartialRosterRecovery", "TestControlWatchPartialRoster",
+                     "TestControlWatchTextBoundary", "TestControlWatchModeWriteRetry",
+                     "TestControlWatchRosterReadFailure"}.issubset(bridge)
+                and count(tests["passed"]) >= 72, "incomplete Linux storage checks")
         handoff = row["watch_handoff"]
         expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
                         disabled_deferred=True, empty_deferred=True)

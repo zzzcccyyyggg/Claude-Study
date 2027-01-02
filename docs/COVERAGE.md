@@ -47,7 +47,7 @@
 | `pc tasks` | 1 | 0 | [助手清单](ASSISTANT-VM.md)按原版顺序列出 34 项，用法按参数形式核对 |
 | `pc run` | 43 | 16 | 下表按任务细分 |
 | `pc script` | 3 | 3 | [助手核对单项与批次](ASSISTANT-SCRIPTS.md)，逆序收取，按提交顺序答复。无通用程序运行时 |
-| `pc jobs` | 8 | 0 | [固定任务步骤与 VM 队列](PC-JOBS-DETAILS.md) |
+| `pc jobs` | 8 | 0 | [固定任务步骤与 VM 队列](PC-JOBS-DETAILS.md)、[虚拟机退出提示](VM-NATIVE-JOB-MESSAGES.md) |
 | `pc wait` | 4 | 4 | 轮询、退出结果与日志 |
 | `pc cancel` | 3 | 0 | 取消、已结束状态 |
 | `pc 站` | 1 | 0 | 原版三站列表、未配对及暂停状态 |

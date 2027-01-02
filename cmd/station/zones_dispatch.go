@@ -13,6 +13,9 @@ import (
 // Per-turn final replies and their attachments stay on the original queue. A shared order allows a caller to drain
 // both streams without changing the older, final-replies-only peek operation.
 type dispatchNote struct {
+	// During old log replay a missing-mention warning was only a private
+	// notice. Capture the original roster separately until the upgrade.
+	oldMention                  *replyRoute
 	groupHint                   *nativeGroupHint
 	reply                       *replyRoute
 	nativeID, nativeFolder      string
@@ -333,6 +336,9 @@ func (z *zoneSession) dispatchFront() (int, *zoneTurn, error) {
 	var note *dispatchNote
 	// A paused file link must not starve later text acknowledgments.
 	index := slices.IndexFunc(d.notes, func(n dispatchNote) bool {
+		if n.reply != nil && n.reply.GroupNotice != "" && !z.replyAllowed(n.reply, n.to) {
+			return false
+		}
 		// An early ack can outlive the request after /停.
 		if !z.legacyV35 && n.unverifiedGroupSender {
 			return false
@@ -459,6 +465,11 @@ func (z *zoneSession) revokeProgress(old, next workspace.Record) {
 	// the prompt. A sent receipt still describes the original submission.
 	for i := range d.notes {
 		n := &d.notes[i]
+		if grant := n.oldMention; grant != nil && grant.GroupNotice != "" && !grant.allowed(next, n.to) {
+			// Preserve the historical outcome, but never revive a withdrawn
+			// binding even if the old names are subsequently restored.
+			n.oldMention = &replyRoute{}
+		}
 		if n.kind != "confirm-prompt" || n.member == "" {
 			continue
 		}

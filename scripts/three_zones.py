@@ -124,6 +124,11 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_vm_capacity", "二号站内存预留、后台排队、关机唤醒、撤权和原会话取消", 247, 6, 1))
         cases.append(("assistant_lost_jobs", "冷启动按原请求提示二号站任务结果未知，迁移与撤权后不重发", 184, 10, 1))
         cases.append(("wechat_missing_channel", "私聊首次配属未开文件通道，确认正文后只提示一次，撤权与同号重建隔离", 109, 6, 1))
+        cases.append(("wechat_group_restart", "群消息中断时只通知主控，重开与迁移不重发", 103, 15, 1))
+        cases.append(("wechat_group_mention", "群提及滚出画面后提醒主控，跨目录迁移并复核名单变更", 136, 18, 1))
+        cases.append(("workspace_file_service_replay", "文件服务异常与私聊附件独立恢复，重试成功后再迁移", 93, 8, 1))
+        cases.append(("wechat_group_delivery", "群中断提示与漏读提及分别核对重试、存档和失败提醒", 185, 23, 1))
+        cases.append(("assistant_table_calendar", "二号站辨认日期与布尔列，统计均值并按原回合核对结果", 33, 3, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

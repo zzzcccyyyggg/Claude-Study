@@ -146,16 +146,21 @@ func (b *Bridge) RecoverInflight(now time.Time, m InflightMark) InflightNotice {
 	if inflightExpired(now, m.T) {
 		return InflightNotice{}
 	}
+	return b.inflightNotice(m, "restarted", "notice", restartText(m.Group, InflightGist(m.Text)))
+}
+
+const restartTail = "时意外停了（多半是通讯区内存不够，被系统停掉了），已经重新起来。这条可能没有转给智能体，需要的话请重发"
+
+func restartText(group bool, gist string) string {
 	what := "一条消息"
-	if gist := InflightGist(m.Text); gist != "" {
+	if gist != "" {
 		what = "「" + gist + "」"
 	}
 	whose := "你的"
-	if m.Group {
+	if group {
 		whose = "群里的"
 	}
-	text := "微信桥处理" + whose + what + "时意外停了（多半是通讯区内存不够，被系统停掉了），已经重新起来。这条可能没有转给智能体，需要的话请重发"
-	return b.inflightNotice(m, "restarted", "notice", text)
+	return "微信桥处理" + whose + what + restartTail
 }
 
 // RecoverInflightJSON reads the earlier per-conversation {t,text} format.
@@ -172,8 +177,56 @@ func (b *Bridge) RecoverInflightJSON(now time.Time, peer, sender string, group b
 // CurrentInflightGist checks an old two-field marker for a status observation
 // only. It neither supplies a sender nor grants permission to issue a notice.
 func CurrentInflightGist(now time.Time, raw []byte) bool {
+	_, ok := savedInflightGist(now, raw)
+	return ok
+}
+
+func savedInflightGist(now time.Time, raw []byte) (string, bool) {
 	t, text, ok := decodeInflightJSON(raw, true)
-	return ok && !inflightExpired(now, t) && !strings.ContainsRune(text, utf8.RuneError) && InflightGist(text) == text
+	return text, ok && !inflightExpired(now, t) && validSavedGist(text)
+}
+
+func validSavedGist(text string) bool {
+	return !strings.ContainsRune(text, utf8.RuneError) && InflightGist(text) == text
+}
+
+// SavedGroupRestart renders only the private restart warning for a verified
+// original group directory. The caller must verify the saved roster and both
+// slot owners. No sender is available for a turn, command or group message.
+func (b *Bridge) SavedGroupRestart(now time.Time, group string, raw []byte) (to, text string) {
+	gist, ok := savedInflightGist(now, raw)
+	if !ok {
+		return "", ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.admin == nil || b.holdPrivate || b.holdGroups || inflightSensitive(b.admin.name) || inflightSensitive(group) {
+		return "", ""
+	}
+	for _, p := range b.routes {
+		if p.group() && p.name == group {
+			return b.admin.name, groupRestartText(group, gist)
+		}
+	}
+	return "", ""
+}
+
+func groupRestartText(group, gist string) string {
+	return "[群「" + group + "」] " + restartText(true, gist)
+}
+
+// ValidGroupRestartText accepts exactly a rendered restart notice, including
+// the empty-preview variant. The index must independently authorize the route.
+func ValidGroupRestartText(group, text string) bool {
+	if group == "" || inflightSensitive(group) {
+		return false
+	}
+	if text == groupRestartText(group, "") {
+		return true
+	}
+	body, ok := strings.CutPrefix(text, "[群「"+group+"」] 微信桥处理群里的「")
+	gist, end := strings.CutSuffix(body, "」"+restartTail)
+	return ok && end && gist != "" && validSavedGist(gist) && text == groupRestartText(group, gist)
 }
 
 // decodeInflightJSON keeps recovery on the old two-field format while

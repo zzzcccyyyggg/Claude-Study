@@ -31,7 +31,8 @@ type Power struct {
 	lastUse            time.Time
 	allocationMB, cpus int
 	applied            proto.WorkspaceRegion
-	manualSeq          uint64
+	manualSeq          uint64 // includes interrupted attempts
+	bootSeq            uint64 // completed or newly observed boots only
 	manual             *manualTransition
 	lifecycle          VMLifecycle
 	target             VMTarget
@@ -67,6 +68,7 @@ func (p *Power) ResourceLimits() Settings {
 }
 
 func (p *Power) allocate() {
+	p.bootSeq++
 	p.allocationMB = p.limits.VMResources(p.profile.Host, p.profile.Preferences).MemoryMB
 	p.cpus = p.limits.guestCPUs(p.profile.Host)
 	p.applied = p.profile.Region

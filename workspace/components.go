@@ -180,6 +180,11 @@ func (m *Manager) ApplyComponent(id, name string, on bool, raw []byte) (Componen
 		u.lifecycle = &d
 	}
 	u.Components[name] = on
+	if name == "files" && len(plan) > 0 {
+		// A fresh attempt replaces the startup observation. Component
+		// failures are tracked by the existing pending-selection path.
+		u.fileService = nil
+	}
 	v.Written = true
 	v.Trace = append(v.Trace, "save")
 	for _, s := range plan {

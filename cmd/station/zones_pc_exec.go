@@ -210,11 +210,7 @@ func (s *localSlot) collectCheck(ctx context.Context, t *zoneTurn, n int, op str
 		}
 		return checkJobLine(op, t, n, r.job, trace), nil
 	}
-	out, err := s.toolOutput(ctx, t, n, op, r.job, trace)
-	if err != nil {
-		return nil, err
-	}
-	return r.finishCheck(out)
+	return s.toolOutput(ctx, t, n, op, r, trace)
 }
 
 func (r *pcToolReceipt) finishCheck(out row) (row, error) {

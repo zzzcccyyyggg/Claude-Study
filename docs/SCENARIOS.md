@@ -1,12 +1,12 @@
 # 三区操作指南与场景索引
 
-[首页](../README.md) · [待办](../TODO.md) · [100 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
+[首页](../README.md) · [待办](../TODO.md) · [105 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
 
 本页收录离线联调的详细步骤。所有命令均从仓库根目录运行。[Linux 客机的安装与核验](HOST-INSTALL.md)是独立检查，单独统计。
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 100 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 105 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -14,7 +14,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](../third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [92 个分项](VALIDATION.md#仓库内可复测)，预期 **7,783 次交互、449 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [97 个分项](VALIDATION.md#仓库内可复测)，预期 **8,333 次交互、516 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -97,6 +97,11 @@ python scripts/three_zones.py --all
 | 98 | [共用内存](STATION-VM-CAPACITY.md)，二号站先开虚拟机、再排自检。关机或调高额度后接续原任务，也可单独取消 |
 | 99 | [提交后中断](ASSISTANT-LOST-JOBS.md)，二号站接单后丢失回执。重开时仅向原私聊提示，确认及迁移不重复派单 |
 | 100 | [未开通文件时的提示](WECHAT-MISSING-CHANNEL.md)，私聊先确认正文，再单独确认原因。撤权、同号重建及重开都不能用旧回执代替新回执 |
+| 101 | [旧群消息处理中断](WECHAT-GROUP-NOTICE.md)，用保存的名单和两个槽号表核实主控。只提醒一次，缺少归属证据时跳过。 |
+| 102 | [群提及已滚出屏幕](WECHAT-GROUP-MENTION.md)，按七组画面确认是否漏读，保留主控与群归属，连续迁移后拒绝旧回执。 |
+| 103 | [文件服务单独失败](WORKSPACE-FILE-SERVICE.md)，工作区已启动时独立记录文件服务，带历史恢复后，原私聊仍能领取待发附件。 |
+| 104 | [群提醒投递失败](WECHAT-GROUP-DELIVERY.md)，两次失败后，中断提示直接结束，漏读提醒只存一次，失败说明不再触发提醒。 |
+| 105 | [表格统计的日期与布尔列](TABLE-CALENDAR.md)，二号站前台和后台分别统计。不同会话不能代领，混合列保留文本。 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -119,7 +124,7 @@ python scripts/three_zones.py --all
 
 **测试共用内存与冷启动**可分别运行 `python -I -B -X utf8 scripts/assistant_vm_capacity.py` 和 `python -I -B -X utf8 scripts/assistant_lost_jobs.py`。前者在原进程内保留正在排队的任务，后者模拟站端任务已经不可查。分别检查 247 次交互、6 个会话和 184 次交互、10 个会话。
 
-**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 100 组联调。
+**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 105 组联调。
 
 **检查二号站失败原因与回合归属**可运行 `python -I -B -X utf8 scripts/assistant_job_details.py`。脚本对照两个回合各自的 `jobs` 和 `wait`，核对撤权与重开后的任务可见范围。
 
@@ -330,6 +335,11 @@ flowchart LR
 | [共用内存、调额和取消](STATION-VM-CAPACITY.md) | `python scripts/assistant_vm_capacity.py` |
 | [冷启动后提示结果未知](ASSISTANT-LOST-JOBS.md) | `python scripts/assistant_lost_jobs.py` |
 | [私聊只配会话，未开文件通道](WECHAT-MISSING-CHANNEL.md) | `python scripts/wechat_missing_channel.py` |
+| [旧群消息处理中断](WECHAT-GROUP-NOTICE.md) | `python scripts/wechat_group_restart.py` |
+| [群提及已滚出屏幕](WECHAT-GROUP-MENTION.md) | `python scripts/wechat_group_mention.py` |
+| [文件服务单独失败](WORKSPACE-FILE-SERVICE.md) | `python scripts/workspace_file_service_replay.py` |
+| [群提醒投递失败](WECHAT-GROUP-DELIVERY.md) | `python scripts/wechat_group_delivery.py` |
+| [表格统计的日期与布尔列](TABLE-CALENDAR.md) | `python scripts/assistant_table_calendar.py` |
 | [两位助手核对列统计、交付 CSV 和 Excel](ASSISTANT-TABLES.md) | `python scripts/assistant_tables.py` |
 | [收件清理后按原任务交付](ASSISTANT-INTAKE.md) | `python scripts/assistant_intake.py` |
 | [私聊首段已确认，迁移其余正文与 ZIP 领取提示](ASSISTANT-PARTIAL.md) | `python scripts/assistant_partial.py` |

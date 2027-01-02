@@ -83,6 +83,9 @@ func fileObservation(u *unit) FileObservation {
 	if !u.Components["files"] || u.State == "allocating" || u.State == "provisioning" {
 		return FileObservation{}
 	}
+	if u.fileService != nil {
+		return *u.fileService
+	}
 	if u.State == "running" && u.serviceLive && !u.pendingComponents["files"] {
 		return FileObservation{Active: "active", Sub: "running", Present: true, Listening: true}
 	}
@@ -91,16 +94,11 @@ func fileObservation(u *unit) FileObservation {
 
 // caller holds m.mu. Address and port are metadata of the simulated record.
 func (m *Manager) fileSummary(u *unit, o FileObservation) FilesInfoResult {
-	if o.Active == "" {
-		o.Active = "unknown"
-	}
-	if o.Sub == "" {
-		o.Sub = "unknown"
-	}
 	meta := fileMetadata(u.Record)
+	service := o.status(meta.Unit.Name)
 	state := FileChannelStatus{
-		Unit:    FileUnit{Name: meta.Unit.Name, Active: o.Active, Sub: o.Sub, Present: o.Present},
-		OK:      o.Active == "active" && o.Sub == "running" && o.Listening,
+		Unit:    service.Unit,
+		OK:      service.OK,
 		Address: meta.Address, Port: meta.Port,
 		User: meta.User, WorkspaceUser: meta.WorkspaceUser, SyncDir: meta.SyncDir, Keys: []FileGrant{},
 	}

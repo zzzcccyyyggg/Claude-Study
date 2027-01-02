@@ -90,6 +90,12 @@ func (p *Power) AdvanceManual(now time.Time, seq uint64, failure error) (bool, e
 	}
 	if failure != nil {
 		p.manual = nil
+		// A failed stop or the first part of a failed restart never
+		// proves the previous guest is gone. Keep its charge until an
+		// observation or a successful stop resolves the transition.
+		if p.state == "stopping" && p.ReservedMB() != 0 {
+			return true, failure
+		}
 		p.state = "error"
 		p.allocationMB, p.cpus = 0, 0
 		p.applied = proto.WorkspaceRegion{}
@@ -109,6 +115,7 @@ func (p *Power) AdvanceManual(now time.Time, seq uint64, failure error) (bool, e
 	case "starting":
 		p.state = "configuring"
 	case "configuring":
+		p.bootSeq++
 		p.applied = tx.region
 		p.Touch(now)
 		p.manual = nil

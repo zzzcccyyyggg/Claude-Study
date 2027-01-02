@@ -46,7 +46,7 @@ from types import SimpleNamespace
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
 WX, WATCH_HOME = str(LAB / "wxbridge"), Path("/tmp/watch-store")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|OfflineRoot(HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|LifecycleFileService|OfflineRoot(DesktopStatus|HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
 WX_CLI_TEST = [str(LAB / "watch-cli.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestWatchLoop"]
 WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree|ControlWatch)"]
 
@@ -782,7 +782,8 @@ def run_bridge_tests():
     text = p.stdout.decode("utf-8", "replace")
     passed = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
     required = {"TestControlWatchTimeline", "TestControlWatchOwnership", "TestControlWatchReopenStore",
-                "TestControlWatchRosterReversion",
+                "TestControlWatchRosterReversion", "TestControlWatchPartialRoster",
+                "TestControlWatchTextBoundary", "TestControlWatchModeWriteRetry", "TestControlWatchRosterReadFailure",
                 "TestModeTreeLinuxLinksAndPipes", "TestModeTreeLinuxReplacedRoots",
                 "TestStoreModeWriteRetry", "TestStoreModeExplicitControl", "TestStoreModePrivateRosterBoundary",
                 "TestStoreNamesAndLinks", "TestStoreSymlinks", "TestStoreRestart"}
@@ -797,7 +798,7 @@ def run_bridge_tests():
     check(cli.returncode == 0 and text.rstrip().endswith("PASS") and "--- SKIP:" not in text
           and {"TestWatchLoopExplicit", "TestWatchLoopReload", "TestWatchLoopInvalid",
                "TestWatchLoopProcessReopen", "TestWatchLoopStoreContention",
-               "TestWatchLoopMovedHome"}.issubset(cases) and len(set(cases)) == len(cases),
+               "TestWatchLoopMovedHome", "TestWatchLoopPartialRosterRecovery"}.issubset(cases) and len(set(cases)) == len(cases),
           ("watch cli tests", cli.returncode, text[-1400:]))
     return passed + cases
 
@@ -821,6 +822,9 @@ def run_record_tests():
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
     names.append("TestPanelWorkAllocations")
+    names.extend("TestOfflineRootDesktopStatus" + case for case in ("Choices", "NoVNC", "IndependentSamples"))
+    names.extend("TestLifecycleFileService" + case for case in
+                 ("Unavailable", "StrictReceipts", "RetryAndStageOrder", "Resolution", "IndependentLink", "OldProjection"))
     names.append("TestOfflineRootRecordStatusConfiguredAgents")
     names.extend("TestOfflineRootFileUnit" + case for case in
                  ("StaticObservation", "ComponentChoice", "Unavailable", "Symlinks",

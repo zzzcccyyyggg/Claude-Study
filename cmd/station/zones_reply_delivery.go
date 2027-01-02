@@ -10,6 +10,7 @@ import (
 // A private query about a group is a private reply, not a message from
 // a member. Remember the subject separately from the destination.
 type replyRoute struct {
+	GroupNotice  string `json:"group_notice,omitempty"`
 	Subject      string `json:"subject,omitempty"`
 	Self         string `json:"self,omitempty"`
 	Agent        string `json:"agent,omitempty"`
@@ -40,6 +41,10 @@ func (z *zoneSession) mayQueryGroup(r wxbridge.Result) bool {
 }
 
 func (p replyRoute) allowed(rec workspace.Record, to string) bool {
+	if p.GroupNotice != "" {
+		link, ok := groupNoticeBinding(rec, to, p.Subject)
+		return ok && p == link
+	}
 	if p.Subject == "" {
 		return p.Self == "" && p.Agent == ""
 	}
@@ -51,6 +56,12 @@ func (p replyRoute) allowed(rec workspace.Record, to string) bool {
 }
 
 func (z *zoneSession) replyAllowed(p *replyRoute, to string) bool {
+	if p != nil && p.GroupNotice != "" {
+		profile := z.manager.HostProfile()
+		if !profile.Group || !profile.Private || z.wechat.PrimaryContact() != to {
+			return false
+		}
+	}
 	if p == nil || p.Subject == "" {
 		return true
 	}

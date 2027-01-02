@@ -1,4 +1,4 @@
-"""Compare two independent synthetic control watch timelines with fixed archived Python branches."""
+"""Compare three independent synthetic control watch timelines with fixed archived Python branches."""
 
 import ast
 import hashlib
@@ -57,6 +57,26 @@ def guards():
     return env["idle"], env["tick"], bridge, roster
 
 
+def roster_text():
+    """Bind run.contacts_text to one in-memory file, with no filesystem access."""
+    fixture = SimpleNamespace(value="")
+
+    def join(directory, name):
+        if directory is not fixture or name != "contacts.json":
+            raise AssertionError("unexpected control leaf")
+        return fixture
+
+    def read(leaf, *, encoding):
+        if leaf is not fixture or encoding != "utf-8":
+            raise AssertionError("unexpected input")
+        return io.StringIO(fixture.value, newline=None)
+
+    source = extract("run.py", "contacts_text", "", control_dir=lambda: fixture,
+                     os=SimpleNamespace(path=SimpleNamespace(join=join)), open=read,
+                     OSError=OSError, UnicodeError=UnicodeError)
+    return fixture, source.contacts_text
+
+
 # Each timeline starts with an empty store and an independent worker clock.
 # Pin the observation instants too, so a skipped boundary cannot be masked
 # by an extra observation on another branch.
@@ -67,6 +87,16 @@ TIMELINES = {
     "TestControlWatchRosterReversion": (
         (0, 10, 29, 30, 31, 59, 60, 65, 70, 75, 76, 105),
         {"idle": 2, "tick": 10, "off": 0}, 3),
+    "TestControlWatchPartialRoster": (
+        (0, 1, 18, 29, 30, 31, 59, 60, 65, 70, 75, 76, 81, 110, 111, 116, 146, 151),
+        {"idle": 3, "tick": 15, "off": 0}, 6),
+}
+
+# Calls to the original change predicate, including the first idle observation.
+CHECKS = {
+    "TestControlWatchTimeline": (5, 10, 15, 50, 85, 115, 120),
+    "TestControlWatchRosterReversion": (30, 60, 65, 70, 105),
+    "TestControlWatchPartialRoster": (30, 60, 65, 70, 111, 146, 151),
 }
 
 
@@ -75,6 +105,13 @@ def compare(rows, name="TestControlWatchTimeline"):
     if tuple(row["second"] for row in rows) != seconds:
         raise AssertionError(f"incomplete or shifted timeline: {name}")
     idle, tick, bridge, roster = guards()
+    fixture, read_text = roster_text()
+    checked = []
+
+    def changed():
+        checked.append(at)
+        return read_text() != signature
+
     files = {}
     store = SimpleNamespace(load=lambda k, default: files.get(k, default),
                             save=lambda k, data: files.update({k: data}),
@@ -89,22 +126,22 @@ def compare(rows, name="TestControlWatchTimeline"):
         at, step = row["second"], row["step"]
         if at < deadline:
             raise AssertionError(f"early observation at {at}")
-        # Match the text mode used by contacts_text(), entirely in memory.
-        text = io.StringIO(row["contacts"], newline=None).read(16384)
-        # Validate every fixture, including transient replacements. Only
-        # the launch branch may change the working roster and its signature.
-        contacts = roster.parse_contacts(text)
-        groups = roster.parse_groups(text, contacts)
-        if contacts is None or groups is None:
-            raise ValueError(f"invalid synthetic roster in {name} at {at}")
+        # Parse only at launch. During a live tick the original guard
+        # chooses whether to compare text, even if it is incomplete JSON.
+        fixture.value = row["contacts"]
         launch = not live and not row["off"]
         if launch:
-            live, empty, signature = True, not (contacts or groups), text
+            signature = read_text()
+            contacts = roster.parse_contacts(signature)
+            groups = roster.parse_groups(signature, contacts)
+            if contacts is None or groups is None:
+                raise ValueError(f"invalid synthetic launch roster in {name} at {at}")
+            live, empty = True, not (contacts or groups)
             worker.cfg_checked_at = at
             generation += 1
         # These closures are called only during this observation.
         worker.control_off = lambda: row["off"]
-        worker.config_changed = lambda: text != signature
+        worker.config_changed = changed
         worker.control_mode = lambda: row["mode"]
         worker.clock = lambda: at
         code = 0
@@ -134,6 +171,8 @@ def compare(rows, name="TestControlWatchTimeline"):
                step.get("worker_exit", 0), step["wait_ms"], row["paused"], row["receipt"])
         if got != want:
             raise AssertionError(f"{name} at {at}: {got} != {want}")
+    if tuple(checked) != CHECKS[name]:
+        raise AssertionError(f"unexpected roster comparison times for {name}: {checked}")
     if counts != expected or generation != launches:
         raise AssertionError(f"incomplete {name}: {counts}, {generation}")
     return counts
@@ -161,5 +200,5 @@ if __name__ == "__main__":
     if not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")
     result = exercise()
-    print(f"通过 {sum(result.values())} 次合成观察（原有 18 次，新增 12 次），原版空名单判断 {result['idle']} 次、正常轮次判断 "
+    print(f"通过 {sum(result.values())} 次合成观察（基础 18 次、替换恢复 12 次、半写和重载 18 次），原版空名单判断 {result['idle']} 次、正常轮次判断 "
           f"{result['tick']} 次，另核对关闭时不启动 {result['off']} 次。")

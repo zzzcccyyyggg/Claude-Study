@@ -33,7 +33,11 @@ func (j *LocalJobs) StationRequest(ctx context.Context, m vmproto.Msg, recorded 
 	var err error
 	switch m.T {
 	case "jobs":
-		return vmproto.NewMsg("reply", m.ID, map[string]any{"jobs": append(j.List(false), recorded...)})
+		rows := j.Summaries()
+		for _, job := range recorded {
+			rows = append(rows, station.JobSummary{ActiveJob: job})
+		}
+		return vmproto.NewMsg("reply", m.ID, station.JobsReply{Jobs: rows})
 	case "toolchain":
 		var q vmproto.ToolchainRequest
 		if station.DecodeStrict(m.Body, &q) != nil {
@@ -72,10 +76,13 @@ func (j *LocalJobs) StationRequest(ctx context.Context, m vmproto.Msg, recorded 
 			} else {
 				result, err = j.execSignal(signal)
 			}
+			if job, ok := result.(proto.ActiveJob); ok && err == nil {
+				result = j.nativeSummary(job)
+			}
 		} else {
 			for _, job := range j.List(false) {
 				if job.ID == q.ID {
-					return vmproto.NewMsg("reply", m.ID, job)
+					return vmproto.NewMsg("reply", m.ID, j.nativeSummary(job))
 				}
 			}
 			return fail("not_found", "no such command")

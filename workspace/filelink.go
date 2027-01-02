@@ -163,7 +163,8 @@ func (m *Manager) deliverFileGrant(c, w *unit, fault string) (map[string]any, *S
 	if c.State != "running" || w.State != "running" || !c.serviceLive {
 		return nil, fileLinkError(3, "通讯区和它的目标工作区都要在运行")
 	}
-	if fault == "stopped" || !fileObservation(w).Listening {
+	// filelink._files_unit_running checks the service, not its listener.
+	if fault == "stopped" || !w.serviceLive || !fileObservation(w).running() {
 		return nil, fileLinkError(3, "目标工作区的文件通道没有在运行")
 	}
 	if fault == "noHost" {

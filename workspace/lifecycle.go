@@ -49,6 +49,7 @@ func (u *unit) move(state string) {
 		u.serviceLive = false
 		if state == "destroyed" {
 			u.pendingComponents = nil
+			u.fileService = nil
 		}
 	}
 	u.history = append(u.history, state)
@@ -161,6 +162,7 @@ func (m *Manager) Start(id string) error {
 		return e
 	}
 	u.move("starting")
+	u.fileService = nil
 	m.ensureForwarder(u, "", nil)
 	u.move("running")
 	return nil
@@ -176,6 +178,7 @@ func (m *Manager) Stop(id string) error {
 		return ErrState
 	}
 	u.move("stopping")
+	u.fileService = nil
 	_ = m.stopForwarder(u, "", nil)
 	u.move("stopped")
 	return nil
