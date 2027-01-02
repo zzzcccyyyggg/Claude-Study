@@ -122,22 +122,29 @@ class LabTests(unittest.TestCase):
 
     def test_workspace_watch_handoff(self):
         passed = ["TestModeTreeLinuxLinksAndPipes", "TestStoreSymlinks", "TestStoreModeWriteRetry",
-                  "TestStoreModePrivateRosterBoundary"]
+                  "TestStoreModePrivateRosterBoundary", "TestControlWatchTimeline", "TestControlWatchOwnership",
+                  "TestWatchLoopExplicit", "TestWatchLoopReload", "TestWatchLoopInvalid", "TestWatchLoopProcessReopen",
+                  "TestControlWatchReopenStore", "TestWatchLoopStoreContention", "TestWatchLoopMovedHome",
+                  "TestControlWatchRosterReversion"]
         passed.extend("TestStore%d" % i for i in range(12))
         handoff = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
                        disabled_deferred=True, empty_deferred=True)
         row = guest(no_nic=True, reference_match=True,
                     binaries_sha256={name:H for name in ("station", "workspace-ctl", "wxbridge")},
                     checks={"workspace-ctl":90, "station":15}, component_policy=dict(indexed=True, paired=False),
-                    record_tests=dict(skipped=[], links=list(range(12)), passed=56), bridge_tests=passed,
+                    record_tests=dict(skipped=[], links=list(range(12)), passed=63), bridge_tests=passed,
                     compute_limits=dict(counts=[1, 0, 1, 0], restored_grant=False), watch_handoff=handoff,
-                    workspace_test_sha256=H, wxbridge_test_sha256=H)
+                    workspace_test_sha256=H, wxbridge_test_sha256=H) | {"watch-cli_test_sha256": H}
         data = lab.read_result("workspace", json.dumps(row))["measurements"]
-        self.assertEqual((data["applied"], data["bridge_tests"]), (4, 16))
+        self.assertEqual((data["applied"], data["bridge_tests"]), (4, 26))
         for wrong in (dict(bridge_tests=passed[:-1]), dict(bridge_tests=passed+[passed[0]]),
                       dict(bridge_tests=passed[:3]+["TestOther"]+passed[4:]),
                       dict(bridge_tests=passed[1:]+["TestAnother"]), dict(wxbridge_test_sha256=""),
-                      dict(record_tests=row["record_tests"] | dict(passed=55)),
+                      dict(record_tests=row["record_tests"] | dict(passed=62)),
+                      dict(bridge_tests=passed[:13]+["TestOther"]+passed[14:]),
+                      dict(bridge_tests=passed[:12]+["TestMoved"]+passed[13:]),
+                      dict(bridge_tests=passed[:9]+["TestOther"]+passed[10:]),
+                      {"watch-cli_test_sha256": ""},
                       dict(watch_handoff=handoff | dict(status=True)),
                       dict(watch_handoff=handoff | dict(empty_deferred=False)),
                       dict(watch_handoff=handoff | dict(applied=3)),
@@ -147,11 +154,17 @@ class LabTests(unittest.TestCase):
                 lab.read_result("workspace", json.dumps(row | wrong))
 
     def test_invalid_archive_observation(self):
-        row = guest(no_nic=True, reference_match=True, test_count=1, skipped_tests=[], test_sha256=H,
-                    passed=["TestNativeArchiveShortWrite"], short_writes=4, stored_rollbacks=4)
+        names = sorted(lab.STATION_TESTS)
+        self.assertIn("TestNativeArchiveShortWrite", names)
+        self.assertIn("TestPanelTargetAllocationReopen", names)
+        self.assertNotIn("TestPanelTargetAllocationReopenedDraft", names)
+        row = guest(no_nic=True, reference_match=True, test_count=len(names), skipped_tests=[], test_sha256=H,
+                    passed=names, short_writes=4, stored_rollbacks=4)
         lab.read_result("station-tests", json.dumps(row))
         for wrong in (dict(skipped_tests=["anything"]), dict(short_writes=0), dict(stored_rollbacks=3),
-                      dict(passed=[]), dict(test_count=2), dict(reference_match=False)):
+                      dict(passed=[]), dict(test_count=2), dict(reference_match=False),
+                      dict(passed=names[:-1]+[names[0]]), dict(passed=names[:-1]+["TestOther"]),
+                      dict(passed=names[1:], test_count=len(names)-1)):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 lab.read_result("station-tests", json.dumps(row | wrong))
 

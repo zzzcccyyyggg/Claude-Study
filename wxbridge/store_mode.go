@@ -1,6 +1,8 @@
 package wxbridge
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,26 +15,38 @@ import (
 type WatchRoster struct {
 	Contacts            []string
 	Local, NoPeers, Off bool
+	missingControl      bool
+	signature           [sha256.Size]byte
 }
+
+type watchRead uint8
+
+const (
+	readStatus watchRead = iota
+	readLaunch
+	readActive
+	readIdle
+)
 
 // StatusRoster never applies mode requests, even when one is pending.
 func (s *Store) StatusRoster(control string) (WatchRoster, error) {
-	return s.watchControl(control, false)
+	return s.watchControl(control, readStatus)
 }
 
 // PollModeRequest reads the same roster used by the worker. Only an active
 // tick may consume a sequence. Later local overrides retain the receipt.
 func (s *Store) PollModeRequest(control string) (WatchRoster, error) {
-	return s.watchControl(control, true)
+	return s.watchControl(control, readLaunch)
 }
 
-func (s *Store) watchControl(control string, poll bool) (WatchRoster, error) {
+func (s *Store) watchControl(control string, phase watchRead) (WatchRoster, error) {
 	var state WatchRoster
 	if !filepath.IsAbs(control) {
 		return state, ErrStoreUnsafe
 	}
 	dir, err := walkStoreDir(control, false)
 	if errors.Is(err, os.ErrNotExist) {
+		state.missingControl = true
 		return state, nil
 	}
 	if err != nil {
@@ -66,7 +80,7 @@ func (s *Store) watchControl(control string, poll bool) (WatchRoster, error) {
 	_, err = dir.Lstat("contacts.json")
 	if errors.Is(err, os.ErrNotExist) {
 		state.Local = true
-		if !poll {
+		if phase == readStatus {
 			return state, nil
 		}
 	} else if err != nil {
@@ -108,9 +122,19 @@ func (s *Store) watchControl(control string, poll bool) (WatchRoster, error) {
 			}
 		}
 		state.NoPeers = len(cfg.Peers) == 0
+		if phase != readStatus {
+			// Python opens contacts.json as text. CRLF and bare CR both
+			// become LF. Retain only the digest in memory, never on disk.
+			if bytes.IndexByte(raw, '\r') >= 0 {
+				raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+				raw = bytes.ReplaceAll(raw, []byte("\r"), []byte("\n"))
+			}
+			state.signature = sha256.Sum256(raw)
+		}
 	}
-	// run.main waits for the roster to change when no peers are enabled.
-	if !poll || state.NoPeers {
+	// run.idle never applies a mode, even on the tick detecting a change.
+	// Bridge.tick applies it before its periodic configuration check.
+	if phase == readStatus || phase == readIdle || phase == readLaunch && state.NoPeers {
 		return state, nil
 	}
 	return state, s.applyModeLocked(dir)

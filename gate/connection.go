@@ -103,7 +103,11 @@ func (g *Gate) failAll() {
 		close(ch)
 	}
 }
-func (g *Gate) stationLoop() error {
+func (g *Gate) stationLoop() error { return g.stationLoopNotify(nil) }
+
+// Only a disposable replay needs the signal. Do not block the reader on
+// a status notification, and do not add an acknowledgement to the wire.
+func (g *Gate) stationLoopNotify(changed chan<- struct{}) error {
 	defer g.failAll()
 	defer g.sess.Close()
 	for {
@@ -127,6 +131,10 @@ func (g *Gate) stationLoop() error {
 				g.revokeStreamLocked()
 			}
 			g.mu.Unlock()
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
 		case "progress":
 			// A caller that opted into progress has two buffered places.
 			// Coalesce while it is busy, always reserving one for the final

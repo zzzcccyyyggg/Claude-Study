@@ -23,7 +23,7 @@ func offlineRetiredSummary(root *os.Root, raw []byte, name string) (any, error) 
 	}
 	switch name {
 	case "files-list":
-		return offlineFilesList(m.List()), nil
+		return offlineFilesList(root, m.List()), nil
 	case "host-status":
 		limits, err := offlineLimits(root)
 		if err != nil {

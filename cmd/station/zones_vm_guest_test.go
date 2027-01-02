@@ -130,8 +130,8 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 		t.Fatal(e)
 	}
 	zoneGuestControl(t, n, "vm.stop", struct{}{}, "busy")
-	set(false, nil)
-	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "disabled")
+	set(false, &proto.WorkspaceRegion{Timezone: "Asia/Shanghai", Locale: "zh_CN.UTF-8"})
+	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "disabled", "stopping", "off")
 	zoneGuestControl(t, n, "toolchain", map[string]string{"op": "list"}, "disabled")
 	zoneGuestControl(t, n, "exec.read", map[string]string{"id": "vm-abcdefghijklmnopqrstuvwxyz"}, "disabled")
 	if _, e := stream.Read(make([]byte, 1)); e == nil || errors.Is(e, io.EOF) {
@@ -139,7 +139,7 @@ func TestZoneVMGuestControlAndPolicy(t *testing.T) {
 	}
 	refused("put.atomic:1:/home/dev/已撤销")
 	set(true, nil)
-	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "")
+	zoneGuestControl(t, n, "vm.ensure", struct{}{}, "", "starting", "running")
 	refused("get.sized:/home/dev/半份")
 	zoneGuestControl(t, n, "vm.stop", struct{}{}, "", "stopping", "off")
 }
@@ -335,6 +335,11 @@ func TestZoneVMGuestPolicyBeforeNextFile(t *testing.T) {
 			t.Fatal("revoked", i, err)
 		}
 		set("task", "native")
+		s, err = n.streams.Open(ctx, target)
+		if s != nil || !errors.As(err, &refused) {
+			t.Fatal("regrant started a stopped guest", i, err)
+		}
+		zoneGuestControl(t, n, "vm.ensure", struct{}{}, "", "stopping", "off", "starting", "running")
 		s, err = n.streams.Open(ctx, target)
 		if err != nil {
 			t.Fatal("restored", i, err)

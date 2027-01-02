@@ -51,6 +51,21 @@ func NewPower(profile DesktopProfile, initial proto.StationStatus, now time.Time
 	}
 	return p
 }
+
+// SetResourceLimits changes the next boot's local resources. An existing
+// allocation stays charged until StopContext has actually completed.
+func (p *Power) SetResourceLimits(s Settings) {
+	p.limits.MaxJobs, p.limits.CPUPercent, p.limits.MemoryMB = s.MaxJobs, s.CPUPercent, s.MemoryMB
+}
+
+// ResourceLimits projects only host-clamped numeric fields. Policy and
+// recorded activity must not become new queue permissions or jobs.
+func (p *Power) ResourceLimits() Settings {
+	h := p.profile.Host
+	s := p.limits.Limits(h.MemoryMB, h.CPUCount)
+	return Settings{MaxJobs: s.MaxJobs, CPUPercent: s.CPUPercent, MemoryMB: s.MemoryMB}
+}
+
 func (p *Power) allocate() {
 	p.allocationMB = p.limits.VMResources(p.profile.Host, p.profile.Preferences).MemoryMB
 	p.cpus = p.limits.guestCPUs(p.profile.Host)
@@ -132,6 +147,19 @@ func (p *Power) Ensure(now time.Time) ([]string, error) {
 
 // EnsureContext invokes the optional host lifecycle before committing local state.
 func (p *Power) EnsureContext(ctx context.Context, now time.Time) ([]string, error) {
+	return p.EnsureWithReservation(ctx, now, nil)
+}
+
+// VMReservation serializes a cold boot against the fixed task queue.
+// Its owner releases the charge after the guest has actually shut down.
+type VMReservation interface {
+	ReserveVM(mb int) error
+	ReleaseVM()
+}
+
+// EnsureWithReservation does not charge an existing guest a second time.
+// A failed start releases only the charge acquired by this attempt.
+func (p *Power) EnsureWithReservation(ctx context.Context, now time.Time, queue VMReservation) ([]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -165,7 +193,16 @@ func (p *Power) EnsureContext(ctx context.Context, now time.Time) ([]string, err
 	if v.MemoryMB < MinGuestMB {
 		return nil, &PowerError{"memory", "算力站内存上限不足以容纳虚拟机和 QEMU"}
 	}
+	reserve := queue != nil && p.ReservedMB() == 0
+	if reserve {
+		if err := queue.ReserveVM(v.MemoryMB + QEMUReserveMB); err != nil {
+			return nil, err
+		}
+	}
 	if err := p.lifecycleEnsure(ctx); err != nil {
+		if reserve {
+			queue.ReleaseVM()
+		}
 		return nil, err
 	}
 	p.allocate()

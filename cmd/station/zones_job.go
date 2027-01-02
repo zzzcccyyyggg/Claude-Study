@@ -325,6 +325,9 @@ func (z *zoneSession) stationAction(ctx context.Context, q zoneInput) (row, erro
 				if !slotJobPending(job.State) {
 					break
 				}
+				if job.State == "queued" && s.guestHoldsQueue() {
+					return nil, errStillQueued
+				}
 				select {
 				case <-run.Done():
 					return nil, run.Err()

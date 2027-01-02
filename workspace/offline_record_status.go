@@ -6,21 +6,22 @@ import "os"
 // status command does not return private contacts, and a saved "running"
 // state cannot establish that any service or listener is currently live.
 type offlineRecordView struct {
-	Scope        string          `json:"scope"`
-	ID           string          `json:"id"`
-	Port         int             `json:"port"`
-	State        string          `json:"state"`
-	FailedStep   *string         `json:"failedStep"`
-	CPUs         int             `json:"cpus"`
-	MemoryMB     int             `json:"memoryMB"`
-	MemoryNow    *MemoryReading  `json:"memoryNow"`
-	RDPPort      int             `json:"rdpPort"`
-	NoVNCPort    int             `json:"novncPort"`
-	SetupVersion int             `json:"setupVersion"`
-	SetupMissing []string        `json:"setupMissing"`
-	Components   map[string]bool `json:"components"`
-	Link         *Link           `json:"link"`
-	Xfer         *Xfer           `json:"xfer"`
+	Scope        string              `json:"scope"`
+	ID           string              `json:"id"`
+	Port         int                 `json:"port"`
+	State        string              `json:"state"`
+	FailedStep   *string             `json:"failedStep"`
+	CPUs         int                 `json:"cpus"`
+	MemoryMB     int                 `json:"memoryMB"`
+	MemoryNow    *MemoryReading      `json:"memoryNow"`
+	RDPPort      int                 `json:"rdpPort"`
+	NoVNCPort    int                 `json:"novncPort"`
+	SetupVersion int                 `json:"setupVersion"`
+	SetupMissing []string            `json:"setupMissing"`
+	Components   map[string]bool     `json:"components"`
+	Link         *Link               `json:"link"`
+	Xfer         *Xfer               `json:"xfer"`
+	Files        *offlineRecordFiles `json:"files,omitempty"`
 	*offlineAgentReport
 }
 
@@ -42,6 +43,7 @@ func offlineRecordStatus(root *os.Root, rec Record, setup setupState) offlineRec
 		v.MemoryNow = offlineMemoryNow(root, rec.ID)
 	}
 	v.offlineAgentReport = offlineAgents(root, rec, setup.version)
+	v.Files = offlineStatusFiles(root, rec)
 	return v
 }
 

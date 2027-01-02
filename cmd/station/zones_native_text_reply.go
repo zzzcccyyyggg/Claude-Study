@@ -75,6 +75,11 @@ func (z *zoneSession) validTextReply(c nativeTextReply, item nativeReply, peers 
 	if !ok || !c.Route.allowed(rec, c.To) {
 		return false
 	}
+	if c.Route.Unconfigured {
+		return c.Route == (replyRoute{Unconfigured: true}) && !to.Group && c.Member == "" && c.Agent == "" &&
+			c.SubjectSlot == "" && c.Missing == "" && item.Text == wxbridge.MentionListFailure("not-configured") &&
+			z.fileChannelOff()
+	}
 	if c.Missing != "" {
 		return !z.legacyV41 && !to.Group && c.Member == "" && c.Agent == "" && c.SubjectSlot == "" &&
 			c.Route == (replyRoute{Files: true}) && z.storedFiles(c.To) &&

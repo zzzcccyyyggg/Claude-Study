@@ -36,10 +36,11 @@ const replies=require("node:readline").createInterface({input:process.stdin,crlf
 const input=replies[Symbol.asyncIterator](), trace=[];
 async function fetch(path,req){
   process.stdout.write(JSON.stringify({path,...req})+"\n");
-  const {code,data,allocation}=JSON.parse((await input.next()).value);
+  const {code,data,headers}=JSON.parse((await input.next()).value);
+  const response=new Map(Object.entries(headers).map(([k,v])=>[k.toLowerCase(),v.join(", ")]));
   const body=req.body&&JSON.parse(req.body);
   trace.push({path,body,data,code,want:req.want||200,headers:req.headers});
-  return {ok:code>=200&&code<300,json:async()=>data,headers:{get:key=>key==="X-Local-Allocation"?allocation:null}};
+  return {ok:code>=200&&code<300,json:async()=>data,headers:{get:key=>response.get(key.toLowerCase())??null}};
 }
 ` + panelCommDOM)
 	// Initialize the hidden and disabled states of actual markup, including
@@ -120,11 +121,11 @@ document.getElementById=id=>{assert.ok(Object.hasOwn(ids,id),"missing element "+
 		if q.Want == 0 {
 			q.Want = 200
 		}
-		if q.Want != 200 && q.Want != 409 {
+		if q.Want != 200 && q.Want != 202 && q.Want != 409 {
 			t.Fatalf("unsupported expected response %d", q.Want)
 		}
 		w := panelRecord(t, p, r, q.Want)
-		if err := writer.Encode(row{"code": w.Code, "data": json.RawMessage(w.Body.Bytes()), "allocation": w.Header().Get("X-Local-Allocation")}); err != nil {
+		if err := writer.Encode(row{"code": w.Code, "data": json.RawMessage(w.Body.Bytes()), "headers": w.Header()}); err != nil {
 			t.Fatal(err)
 		}
 	}

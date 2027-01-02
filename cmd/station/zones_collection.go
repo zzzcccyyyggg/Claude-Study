@@ -269,6 +269,9 @@ func (z *zoneSession) createWithPair(a *panelRequest, fixture *pairFixture) row 
 		}
 	}
 	result, _ := m.Get(id)
+	if rec.Role == workspace.Comm && result.Xfer != nil && *result.Xfer == (workspace.Xfer{}) {
+		z.rememberNewComm(id, rec.Target)
+	}
 	out := panelOK(n, z.panelItem(result, m.List()))
 	out["status"] = 202
 	return out

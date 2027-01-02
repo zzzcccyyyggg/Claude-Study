@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pc_agent_qemu_smoke import CHECKS as AGENT_CHECKS
 from pc_keep_qemu_smoke import verify_report as verify_keep
 from qemu_lab import ROOT, find_runtime
+from station_guest_tests import REQUIRED as STATION_TESTS
 from wechat_session_enospc import verify as verify_enospc
 
 
@@ -156,8 +157,8 @@ def metrics(name, row):
     require(row["reference_match"] is True, "reference comparison failed")
     if name == "station-tests":
         size = count(row["test_count"])
-        require(row["skipped_tests"] == [] and len(set(row["passed"])) == len(row["passed"]) == size
-                and "TestNativeArchiveShortWrite" in row["passed"], "incomplete station test run")
+        require(row["skipped_tests"] == [] and len(row["passed"]) == size == len(STATION_TESTS)
+                and set(row["passed"]) == STATION_TESTS, "incomplete station test run")
         require(count(row["short_writes"]) == count(row["stored_rollbacks"]) == 4, "missing archive checks")
         return dict(tests=size, test_sha256=digest(row["test_sha256"]),
                     short_writes=row["short_writes"], stored_rollbacks=row["stored_rollbacks"])
@@ -168,10 +169,14 @@ def metrics(name, row):
                 "workspace checks failed")
         require(limits["counts"] == [1, 0, 1, 0] and limits["restored_grant"] is False, "unexpected grants")
         bridge = row["bridge_tests"]
-        require(len(set(bridge)) == len(bridge) >= 16 and "TestModeTreeLinuxLinksAndPipes" in bridge
+        require(len(set(bridge)) == len(bridge) >= 26 and "TestModeTreeLinuxLinksAndPipes" in bridge
                 and "TestStoreSymlinks" in bridge and "TestStoreModeWriteRetry" in bridge
                 and "TestStoreModePrivateRosterBoundary" in bridge
-                and count(tests["passed"]) >= 56, "incomplete Linux storage checks")
+                and {"TestControlWatchTimeline", "TestControlWatchOwnership", "TestWatchLoopExplicit",
+                     "TestWatchLoopReload", "TestWatchLoopInvalid", "TestWatchLoopProcessReopen",
+                     "TestControlWatchReopenStore", "TestControlWatchRosterReversion", "TestWatchLoopStoreContention",
+                     "TestWatchLoopMovedHome"}.issubset(bridge)
+                and count(tests["passed"]) >= 63, "incomplete Linux storage checks")
         handoff = row["watch_handoff"]
         expected = dict(watch=7, pause=7, status=1, applied=4, duplicate_ignored=True,
                         disabled_deferred=True, empty_deferred=True)
@@ -179,6 +184,7 @@ def metrics(name, row):
                 and all(type(handoff[k]) is type(v) for k, v in expected.items()), "watch handoff incomplete")
         return dict(ctl=count(checks["workspace-ctl"]), station=count(checks["station"]),
                     bridge_tests=len(bridge), bridge_test_sha256=digest(row["wxbridge_test_sha256"]),
+                    watch_cli_test_sha256=digest(row["watch-cli_test_sha256"]),
                     watch=handoff["watch"], pause=handoff["pause"], status=handoff["status"],
                     applied=handoff["applied"],
                     tests=count(tests["passed"]), links=count(len(tests["links"])),

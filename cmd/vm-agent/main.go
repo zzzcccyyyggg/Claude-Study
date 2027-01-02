@@ -44,22 +44,39 @@ func (d *desktop) applyPolicy(m proto.Msg) error {
 func (d *desktop) applyPolicyContext(ctx context.Context, m proto.Msg) error {
 	var p proto.Policy
 	if m.T != "policy" || m.ID != 0 || station.DecodeStrict(m.Body, &p) != nil {
-		d.fileAccess(false)
+		d.nativeAccess(false)
 		d.jobs.SetNativeAllowed(false)
+		if d.fixed != nil {
+			d.fixed.SetPermissions(false, false)
+		}
 		return errors.New("invalid station policy")
 	}
 	allowed := slices.Contains(p.Allowed, "native")
+	validRegion := p.Region == nil || vmagent.ValidGuestRegion(*p.Region)
+	if d.fixed != nil {
+		allowed = allowed && d.supports("native")
+		task := d.supports("task") && slices.Contains(p.Allowed, "task")
+		script := d.supports("script") && slices.Contains(p.Allowed, "script")
+		if validRegion {
+			d.fixed.SetPermissions(task, script)
+		} else {
+			d.fixed.RestrictPermissions(task, script)
+		}
+	}
 	// Invalid region data cannot grant native access or replace a live setup.
 	// A withdrawal still cancels workers even if the attached region is invalid.
 	if !allowed {
-		d.fileAccess(false)
+		d.nativeAccess(false)
 		d.jobs.SetNativeAllowed(false)
+		if err := d.stopRevoked(ctx); err != nil {
+			return err
+		}
 	}
-	if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
+	if !validRegion {
 		return nil
 	}
 	if allowed {
-		d.fileAccess(true)
+		d.nativeAccess(true)
 		d.jobs.SetNativeAllowed(true)
 	}
 	if p.Region == nil {
@@ -151,11 +168,9 @@ func run() error {
 			return err
 		}
 		defer folder.Close()
-		maxJobs := 4
-		if initial.Workload != nil {
-			maxJobs = initial.Workload.MaxJobs
+		if err = d.attachFixed(folder); err != nil {
+			return err
 		}
-		d.fixed = vmagent.NewFixedJobs(folder, maxJobs)
 		defer d.fixed.Close()
 	}
 	if err = d.publishLocked(d.power.State()); err != nil {

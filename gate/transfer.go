@@ -285,10 +285,17 @@ func (c *control) serveXfer(ctx context.Context, conn net.Conn, m proto.Msg) {
 	}()
 	c.emitTraffic(Traffic{Request: "xfer.pc", Response: "attached", Lane: &attach.N, Op: q.folder})
 	if q.folder != "" {
-		// send closes over conn, so replies and data use the same meter.
 		// Local assistant transfers publish verified file sizes separately.
 		if ctx.Value(localUpload{}) == nil && ctx.Value(localDownload{}) == nil {
-			conn = &folderLaneMeter{Conn: conn, meter: &q.meter, download: q.folder == "get"}
+			switch q.folder {
+			case "put":
+				var finish func()
+				conn, finish = q.meter.receiveUpload(ctx, conn, r.peer.sess.Done())
+				defer finish()
+			case "get":
+				// send closes over conn, so all download replies count too.
+				conn = &folderDownloadMeter{Conn: conn, meter: &q.meter}
+			}
 		}
 		c.serveFolderTransfer(ctx, conn, q, attach.Xfer, send)
 		return

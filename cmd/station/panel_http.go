@@ -34,6 +34,7 @@ type localPanel struct {
 	host            string
 	z               *zoneSession
 	firstAllocation map[string]uint32
+	targets         map[string]panelTarget
 }
 
 // A number such as ws02 may be allocated again. The header distinguishes
@@ -205,6 +206,23 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(503, "STORE_FAILED")
 		return
 	}
+	// Older clients send the original JSON alone. A marked request must
+	// match before perform can journal an event or allocate a new area.
+	if labels := r.Header.Values(panelTargetHeader); len(labels) != 0 {
+		if r.Method != http.MethodPost || apiPath != "/api/workspaces" {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		draft, err := workspace.ParsePanelCreate(body)
+		if err != nil || draft.Request.Role != workspace.Comm {
+			reject(400, "BAD_REQUEST")
+			return
+		}
+		if len(labels) != 1 || !p.currentTarget(draft.Request.Target, labels[0]) {
+			reject(409, "STALE_TARGET")
+			return
+		}
+	}
 	if r.Method == http.MethodPost && apiPath == "/lab/memory" {
 		result, status, code := p.observeMemory(body)
 		if code != "" {
@@ -277,6 +295,9 @@ func (p *localPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if result["ok"] == true {
 			if r.Method == http.MethodGet {
 				result["data"] = p.projectWorkspaceRead(apiPath, result["data"])
+				if apiPath == "/api/workspaces" {
+					p.projectTargets(h)
+				}
 			}
 			if r.Method == http.MethodGet && apiPath == "/api/host/clean" {
 				scan, ok := result["data"].(workspace.HostCleanScan)

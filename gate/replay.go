@@ -15,17 +15,18 @@ import (
 // Replay joins the recovered message handlers for offline client verification.
 // In the product, the station keeps the job list and handles sync requests.
 type Replay struct {
-	State             Snapshot
-	Jobs              []proto.ActiveJob
-	window            requestWindow
-	store             vmagent.MemoryProjects
-	peer              *Gate
-	control           *control
-	transfers         transfers
-	localToolReceipts bool
-	localScripts      bool
-	localChecks       bool
-	localCapacity     []string
+	State              Snapshot
+	Jobs               []proto.ActiveJob
+	window             requestWindow
+	store              vmagent.MemoryProjects
+	peer               *Gate
+	control            *control
+	transfers          transfers
+	localToolReceipts  bool
+	localScripts       bool
+	localChecks        bool
+	localCapacity      []string
+	localStatusChanged chan struct{}
 }
 
 // AttachLocal is explicit test wiring. A station fixture stands in for the
@@ -73,7 +74,8 @@ func (r *Replay) AttachLocal(c net.Conn) error {
 		r.localCapacity = slices.Clone(st.Tiers)
 	}
 	r.peer = &Gate{sess: s, status: &st, since: time.Now()}
-	go func() { _ = r.peer.stationLoop() }()
+	r.localStatusChanged = make(chan struct{}, 1)
+	go r.peer.stationLoopNotify(r.localStatusChanged)
 	return nil
 }
 

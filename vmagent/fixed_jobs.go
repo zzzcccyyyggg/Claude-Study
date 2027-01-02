@@ -25,7 +25,8 @@ type FixedJobs struct {
 	rows                 []*taskRow
 	changes              chan struct{}
 	workers              sync.WaitGroup
-	limit, running       int
+	limits               station.Settings // numeric ceilings only, never permissions
+	reservedMB, running  int
 	closed               bool
 	denyTask, denyScript bool
 }
@@ -34,7 +35,8 @@ func NewFixedJobs(folder *FolderService, limit int) *FixedJobs {
 	if limit == 0 {
 		limit = 4
 	}
-	return &FixedJobs{folder: folder, limit: min(max(1, limit), 16), changes: make(chan struct{}, 1)}
+	limits := station.Settings{MaxJobs: limit}.Limits(0, 0)
+	return &FixedJobs{folder: folder, limits: limits, changes: make(chan struct{}, 1)}
 }
 func (j *FixedJobs) Changes() <-chan struct{} { return j.changes }
 func (j *FixedJobs) notify() {
@@ -105,8 +107,11 @@ func (j *FixedJobs) scheduleLocked() {
 	if j.closed {
 		return
 	}
+	// The configured limit is still reported while guest memory leaves no
+	// slot. Queued rows retain their IDs and their original batch order.
+	limit := j.limits.TaskBudget(0, 0, j.reservedMB, 0).Jobs
 	for _, r := range j.rows {
-		if j.running >= j.limit {
+		if j.running >= limit {
 			return
 		}
 		if r.info.State != "queued" {
@@ -286,19 +291,23 @@ func (j *FixedJobs) SetPermissions(task, script bool) {
 	j.setPermissionsLocked(task, script)
 }
 
+// RestrictPermissions applies withdrawals from a policy whose region was
+// rejected. It cannot turn an invalid region into a new permission.
+func (j *FixedJobs) RestrictPermissions(task, script bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.setPermissionsLocked(task && !j.denyTask, script && !j.denyScript)
+}
+
 // SetLocalPolicy serializes a synthetic owner's job ceiling and permissions
 // with queue admission and result publication. A lower limit drains existing
 // work; a withdrawn permission also cancels already admitted work.
 func (j *FixedJobs) SetLocalPolicy(limit int, task, script bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.setPermissionsLocked(task, script)
-	limit = min(max(limit, 1), 16)
-	if j.limit != limit {
-		j.limit = limit
-		j.scheduleLocked()
-		j.notify()
-	}
+	cfg := j.limits
+	cfg.MaxJobs = min(max(limit, 1), 16)
+	j.applyLimitsLocked(cfg, task, script)
 }
 
 func (j *FixedJobs) setPermissionsLocked(task, script bool) {

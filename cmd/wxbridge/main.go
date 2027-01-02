@@ -26,6 +26,7 @@ type cli struct {
 	in       io.Reader
 	out, err io.Writer
 	now      func() time.Time
+	sleep    func(time.Duration)
 }
 
 func main() {
@@ -61,6 +62,9 @@ func (c *cli) run(argv []string) int {
 	case "pause":
 		return c.pause(home, args[1:])
 	case "watch", "start":
+		if args[0] == "watch" && len(args) > 1 && args[1] == "--ticks" {
+			return c.watchTicks(home, args[2:], explicitHome)
+		}
 		return c.watch(home, args[1:], explicitHome)
 	case "diag":
 		return c.diag(home, args[1:])
@@ -85,6 +89,10 @@ func parseHome(argv []string, errOut io.Writer) (string, []string, bool, int) {
 		dir = os.Getenv("WXBRIDGE_HOME")
 	}
 	explicit := dir != ""
+	if !explicit && fs.Arg(0) == "watch" && fs.Arg(1) == "--ticks" {
+		fmt.Fprintln(errOut, "多轮看守需显式指定 --home 或 WXBRIDGE_HOME")
+		return "", nil, false, 2
+	}
 	if dir == "" {
 		if u, err := user.Current(); err == nil && u.HomeDir != "" {
 			dir = filepath.Join(u.HomeDir, ".wxbridge")
@@ -101,6 +109,13 @@ func parseHome(argv []string, errOut io.Writer) (string, []string, bool, int) {
 
 func (c *cli) open(dir string) (*wxbridge.Store, int) {
 	s, err := wxbridge.OpenStore(dir)
+	// A watch observation briefly holds the store's writer lock. Give a
+	// concurrent pause or status command time to cross that short write.
+	// A busy store alone is not evidence that a watcher owns watch.lock.
+	for i := 0; i < 20 && errors.Is(err, wxbridge.ErrStoreBusy); i++ {
+		time.Sleep(10 * time.Millisecond)
+		s, err = wxbridge.OpenStore(dir)
+	}
 	if err != nil {
 		fmt.Fprintln(c.err, "无法打开离线状态目录：", err)
 		return nil, 1
@@ -226,7 +241,7 @@ func (c *cli) watch(dir string, args []string, explicitHome bool) int {
 		case "--once":
 			once = true
 		default:
-			return c.usage("用法：wxbridge watch [--once]")
+			return c.usage("用法：wxbridge watch [--once | --ticks 次数]")
 		}
 	}
 	s, code := c.open(dir)
@@ -234,13 +249,18 @@ func (c *cli) watch(dir string, args []string, explicitHome bool) int {
 		return code
 	}
 	defer s.Close()
+	guard, code := c.watchLock(s, "")
+	if guard == nil {
+		return code
+	}
+	defer guard.Close()
 	if controlOff() {
 		_ = s.Save("watch.json", wxbridge.WatchStep{Phase: "disabled", Code: 0})
 		fmt.Fprintln(c.out, "微信桥已被管理员关闭")
 		return 0
 	}
-	// The command is a single offline observation. The Store lock prevents
-	// two live invocations from acting on the same state directory. Watch's
+	// The command is a single offline observation. The watch lock prevents
+	// a second invocation from consuming a running loop's requests. Watch's
 	// unexported runtime fields intentionally are not reconstructed from the
 	// JSON observation written by a previous invocation.
 	var w wxbridge.Watch
@@ -409,6 +429,6 @@ func (c *cli) usage(reason string) int {
 	if reason != "" {
 		fmt.Fprintln(c.err, reason)
 	}
-	fmt.Fprintln(c.err, "用法：wxbridge [--home DIR] version|status|pause|watch|diag|calibrate|worktree")
+	fmt.Fprintln(c.err, "用法：wxbridge [--home DIR] version|status|pause|start|watch|diag|calibrate|worktree")
 	return 2
 }

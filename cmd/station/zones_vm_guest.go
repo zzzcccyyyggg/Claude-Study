@@ -16,6 +16,12 @@ import (
 	"wscompute/vmproto"
 )
 
+// The desktop fixture exposes 4 GiB and accepts at most 2048 MB for the
+// station. In its entire bootable range (1536..2048), the recovered default
+// always gives the guest 1024 MB. Keep that allocation explicit for the
+// serialized operator console as well as the worker process.
+const zoneGuestMemoryMB = station.MinGuestMB
+
 // A disposable guest lives as long as its explicitly enabled local station.
 // Power cycling replaces its setup session but keeps the same private disk.
 // The only two endpoints are the control connection and mux file streams.
@@ -25,6 +31,7 @@ type zoneVMGuest struct {
 	jobs          *vmagent.LocalJobs
 	guest         *vmagent.GuestSession
 	power         *station.Power
+	fixed         *vmagent.FixedJobs
 	region        proto.WorkspaceRegion
 	grants        grants
 	policyApplied chan<- struct{}
@@ -32,6 +39,27 @@ type zoneVMGuest struct {
 	mu     sync.Mutex
 	copies map[uint32]context.CancelFunc
 }
+
+// A synchronous call would monopolize the single console that can stop
+// this fixture's VM. Leave the turn available for an explicit background
+// submission or retry. Never infer another station's allocation from status.
+func (s *localSlot) guestHoldsQueue() bool {
+	if s == nil || !s.vmEnabled || s.proxy != nil {
+		return false
+	}
+	st := s.gateway.LocalStatus()
+	w := st.Workload
+	if st.VMState != "running" || w == nil || w.MemoryMB <= 0 || w.MaxJobs <= 0 {
+		return false
+	}
+	cfg := station.Settings{MaxJobs: w.MaxJobs, MemoryMB: w.MemoryMB}
+	return cfg.TaskBudget(0, 0, zoneGuestMemoryMB+station.QEMUReserveMB, 0).Jobs == 0
+}
+
+var (
+	errQueueHeld   = errors.New("虚拟机占用内存，前台任务尚未提交。可用 --bg 排队，或先关机、调高内存上限。")
+	errStillQueued = errors.New("虚拟机占用内存，原任务仍在排队。请关机或调高内存上限后用原编号查询。")
+)
 
 func zoneVMFileCapabilities() []string {
 	return []string{"stream", "workspace-region", "vm-project-sync", "vm-toolchain", "vm-files", "vm-port"}
@@ -74,9 +102,11 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 		closeDisk()
 		return nil, nil, err
 	}
+	memory := zoneGuestMemoryMB
 	profile := station.DesktopProfile{
-		Host:   station.HostFacts{CPUCount: 4, MemoryMB: 8192, FreeBytes: 32 << 30, HasDisk: true},
-		Region: proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"},
+		Host:        station.HostFacts{CPUCount: 8, MemoryMB: 4096, FreeBytes: 32 << 30, HasDisk: true},
+		Preferences: station.VMResourcePatch{MemoryMB: &memory},
+		Region:      proto.WorkspaceRegion{Timezone: "UTC", Locale: "C.UTF-8"},
 	}
 	initial := proto.StationStatus{VMState: "off", Tiers: []string{"native"}, Workload: &proto.Workload{MaxJobs: 4, CPUPercent: 50, MemoryMB: 2048}}
 	g := &zoneVMGuest{area: area, disk: disk, jobs: jobs, region: profile.Region, grants: grants{native: true},
@@ -113,10 +143,28 @@ func openZoneVMGuest() (*nativeLink, func(), error) {
 	}
 	link.streams = local
 	link.policyApplied = applied
+	link.fixture = g
 	return link, cleanup, nil
 }
 
+// Bind only the disposable in-process guest to this station's fixed task
+// queue. Neither status fields nor messages from a guest can set a limit.
+func (g *zoneVMGuest) bindQueue(q *vmagent.FixedJobs) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fixed = q
+}
+
+func (g *zoneVMGuest) releaseQueue() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed != nil {
+		g.fixed.ReleaseVM()
+	}
+}
+
 func (g *zoneVMGuest) serve(ms *mux.Session) {
+	defer g.releaseQueue()
 	control := ms.ControlConn()
 	defer control.Close()
 	hello := proto.Hello{Role: "station", Min: 1, Max: 1, Caps: zoneVMFileCapabilities()}
@@ -144,7 +192,7 @@ func (g *zoneVMGuest) serve(ms *mux.Session) {
 		if e != nil || g.handle(ctx, sess, m) != nil {
 			return
 		}
-		if (m.T == "policy" || m.T == ownerGuestPause) && g.policyApplied != nil {
+		if m.T == "policy" && g.policyApplied != nil {
 			select {
 			case g.policyApplied <- struct{}{}:
 			case <-ms.Done():
@@ -199,19 +247,21 @@ func (g *zoneVMGuest) configure(ctx context.Context, state string) error {
 	return nil
 }
 
+// Cold boots and region refreshes share the same reservation boundary.
+func (g *zoneVMGuest) ensure(ctx context.Context) ([]string, error) {
+	if g.fixed == nil {
+		return g.power.EnsureContext(ctx, time.Now())
+	}
+	g.power.SetResourceLimits(g.fixed.ResourceLimits())
+	return g.power.EnsureWithReservation(ctx, time.Now(), g.fixed)
+}
+
 func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var states []string
 	var err error
 	var result any = struct{}{}
-	ownerStop := m.T == ownerGuestPause
-	if ownerStop {
-		if g.policyApplied == nil || m.ID != 0 {
-			return errors.New("unexpected owner event")
-		}
-		m.T = "policy"
-	}
 	switch m.T {
 	case "policy":
 		next := g.grants
@@ -219,10 +269,15 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		if e != nil {
 			return e
 		}
-		if ownerStop && (next.native || p.Region != nil) {
-			return errors.New("invalid owner pause")
+		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
+			// A rejected region cannot grant access or swallow the off event.
+			if next.native {
+				return nil
+			}
+			p.Region = nil
 		}
-		if !next.native {
+		overBudget := g.fixed != nil && g.power.ReservedMB() > g.fixed.ResourceLimits().MemoryMB
+		if !next.native || overBudget {
 			g.grants = next
 			g.jobs.SetNativeAllowed(false)
 			for _, cancel := range g.copies {
@@ -234,26 +289,22 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 				g.guest.Close()
 				g.guest = nil
 			}
-			if ownerStop {
-				states, err = g.power.StopContext(ctx, station.GuestActivity{})
+			states, err = g.power.StopContext(ctx, station.GuestActivity{})
+			if err != nil {
+				return err
 			}
-		}
-		if p.Region != nil && !vmagent.ValidGuestRegion(*p.Region) {
-			return nil
 		}
 		g.grants = next
 		if next.native {
 			g.jobs.SetNativeAllowed(true)
 		}
 		if p.Region != nil && *p.Region != g.region {
-			states, err = g.power.SetRegionContext(ctx, time.Now(), *p.Region)
-			if err != nil {
-				return err
+			changes, e := g.power.SetRegionContext(ctx, time.Now(), *p.Region)
+			if e != nil {
+				return e
 			}
+			states = append(states, changes...)
 			g.region = *p.Region
-		}
-		if next.native && g.guest == nil && g.power.State() == "running" && len(states) == 0 {
-			return g.configure(ctx, "running")
 		}
 	case "vm.ensure", "vm.stop":
 		if !g.grants.native {
@@ -263,7 +314,7 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 			return sendFailure(s, m.ID, "badrequest", "开关机请求无效")
 		}
 		if m.T == "vm.ensure" {
-			states, err = g.power.EnsureContext(ctx, time.Now())
+			states, err = g.ensure(ctx)
 		} else {
 			if g.disk.SyncActive() {
 				return sendFailure(s, m.ID, "busy", "项目同步尚未结束")
@@ -366,6 +417,9 @@ func (g *zoneVMGuest) handle(ctx context.Context, s *proto.Session, m proto.Msg)
 		}
 		if err = g.publish(s, state); err != nil {
 			return err
+		}
+		if state == "off" && g.fixed != nil {
+			g.fixed.ReleaseVM()
 		}
 	}
 	if m.T == "policy" {

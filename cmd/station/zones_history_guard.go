@@ -356,6 +356,7 @@ func (z *zoneSession) eventMemberBudget(q zoneInput, members int) (int64, bool) 
 	rec.AllSlots = q.Op == "admin" || q.Op == "panel-api"
 	rec.DispatchDetail = q.Op == "backend" || q.Op == "assistant" || q.Op == "bridge-tick"
 	rec.ReturnedNames = rec.DispatchDetail || q.Op == "act"
+	rec.MissingChannel = rec.ReturnedNames && z.missingChannel.fresh[z.comm] != ""
 	for i := range rec.Result {
 		rec.Result[i] = 255
 	}

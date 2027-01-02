@@ -208,6 +208,9 @@ func (z *zoneSession) pcImageRun(ctx context.Context, q zoneInput) (row, error) 
 		if e != nil {
 			return nil, e
 		}
+		if q.Mode != "background" && s.guestHoldsQueue() {
+			return nil, errQueueHeld
+		}
 		if z.store != nil {
 			z.fenced = true
 			if e = z.save(z.store, q.ID); e != nil {

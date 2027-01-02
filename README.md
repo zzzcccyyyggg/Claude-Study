@@ -1,6 +1,6 @@
 # Claude-Study · 三区离线复原版
 
-**v0.1.75-offline**　[本轮变化](docs/RELEASE-0.1.75.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.75.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
+**v0.1.76-offline**　[本轮变化](docs/RELEASE-0.1.76.md) · [源码来源](docs/ORIGINAL-DEPLOYMENT-ARCHIVE.md) · [复测记录](docs/VALIDATION-0.1.76.md) · [使用指南](docs/SCENARIOS.md) · [未完成事项](TODO.md)
 
 这套程序把微信通信区、隔离区和算力站放在一起运行。可以从一条模拟私聊开始，让指定工作区把附件交给一台电脑打包，再以原联系人的身份领取 ZIP。文件会实际读写、打包和校验。微信收发与助手答复使用测试输入。
 
@@ -9,6 +9,8 @@
 完整的文件交付可看[第 85 组跨区取件](docs/WORKSPACE-FILES-DELIVERY.md)。乙区私聊提交一份 CSV，一号站打包，重启后仍由原会话领取。要看失败时各方能看到什么，可运行[第 86 组双助手查单](docs/PC-JOBS-DETAILS.md#第-86-组查单)。同站一项成功、一项失败，两次查询只显示各自任务的说明。
 
 还可以从群里发起[一次自检](docs/PANEL-GROUP-TRIAL.md)，观察消息交给哪个工作区、在哪台电脑执行、回给谁。多个工作区需要[明确配属](docs/PANEL-COMM-CREATE.md)。若在另一个窗口切换了电脑，先切回原站，再点「待处理」继续原任务。
+
+若想看任务为什么排队，运行[第 98 组](docs/STATION-VM-CAPACITY.md)。两位助手共用二号站，先启动的虚拟机占满额度，自检在关机后沿用原编号继续。若任务已经提交、回执还没拿到就重启，见[第 99 组](docs/ASSISTANT-LOST-JOBS.md)。原私聊只收到一次结果未知的提示。
 
 ## 哪些来自原版
 
@@ -58,7 +60,10 @@ flowchart LR
 | 目的 | 命令 | 预期结果 |
 | --- | --- | --- |
 | 验证基础流程 | `python scripts/three_zones.py` | 9 组，799 次交互，47 个会话 |
-| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 97 组，7,242 次交互，427 个外层会话 |
+| 跑完整的离线联调 | `python scripts/three_zones.py --all` | 100 组，7,783 次交互，449 个外层会话 |
+| 查看有文字却没有附件的原因 | `python -I -B -X utf8 scripts/wechat_missing_channel.py` | [第 100 组](docs/WECHAT-MISSING-CHANNEL.md)，首次配属尚未开通文件时仅向原私聊解释一次 |
+| 提交后中断，重开并核对私聊提示 | `python -I -B -X utf8 scripts/assistant_lost_jobs.py` | [第 99 组](docs/ASSISTANT-LOST-JOBS.md)，迁移、撤权或同文回复都不会自动重派 |
+| 看虚拟机如何影响自检排队 | `python -I -B -X utf8 scripts/assistant_vm_capacity.py` | [第 98 组](docs/STATION-VM-CAPACITY.md)，降额、加额、关机、取消与撤权 |
 | 查批次和日期范围，重启后领取 CSV | `python -I -B -X utf8 scripts/assistant_query_extrema.py` | [第 97 组](docs/QUERY-TEXT-EXTREMA.md)，二号站处理两次查询，原私聊取回两份文件 |
 | 只读核对隔离区智能体状态 | `python -I -B -X utf8 scripts/workspace_agent_status_compare.py --json` | [25 次查询](docs/WORKSPACE-AGENT-STATUS.md)，其中 22 次与归档函数对照 |
 | 核对管理面板的入口和回执 | `python -I -B -X utf8 scripts/panel_examples.py --json` | [40 条原版路由和 7 条扩展示例](docs/ORIGINAL-MANAGEMENT-API-AUDIT.md#如何复查) |
@@ -86,6 +91,6 @@ flowchart LR
 
 ### 打包到另一台 Windows 电脑
 
-运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。在 Windows 上还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序，并用重建包内的 `station.exe` 运行第 95、96、97 组。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
+运行 `python -B -X utf8 scripts/package_windows.py`，从 `dist/` 取得源码包、Windows x64 体验包及各自的 `.sha256`。再运行 `python -I -B -X utf8 scripts/verify_release.py --rebuild`，用干净目录重建两个包并比较字节。在 Windows 上还会检查 `station`、`compute-station`、`workspace-ctl` 和 `wxbridge` 四个程序，并用重建包内的 `station.exe` 运行第 95 至 100 组。体验包未签名，解压后可直接试用。[各个启动脚本的用途](docs/SCENARIOS.md#打包到另一台-windows-电脑)
 
 `main` 分支维护复原源码、明文归档、合成样例和验证脚本。原版程序、安装包、完整反汇编、私有运行时、模型、真实聊天记录及凭据均不随包分发。

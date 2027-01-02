@@ -38,6 +38,11 @@ func (z *zoneSession) ingressReady() bool {
 func (z *zoneSession) admin(a *adminInput) row {
 	cr, er := z.catalog.Revision(), z.egress.Revision()
 	r := z.executeAdmin(a)
+	if (r["ok"] == true || r["changed"] == true) && len(a.Argv) > 0 && a.Argv[0] == "filelink" {
+		if cmd, err := workspace.ParseCommand(a.Argv); err == nil {
+			z.forgetNewComm(cmd.ID)
+		}
+	}
 	// Failed refreshes may still update the last error. Replay these
 	// state changes even when the panel receives a failure response.
 	if r["ok"] == false && (cr != z.catalog.Revision() || er != z.egress.Revision()) {

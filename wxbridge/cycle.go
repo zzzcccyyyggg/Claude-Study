@@ -127,6 +127,16 @@ func (c *Cycle) HasSnapshot() bool { return c.snapshot }
 // can consume the observation. Only Begin advances the probe timer.
 func (c *Cycle) RecheckDue(now time.Time) bool { return c.due(c.checked, now, 30*time.Second) }
 
+// pollConfig is shared with the control-only watcher. Advance the deadline
+// even when the current contacts text still matches the launch snapshot.
+func (c *Cycle) pollConfig(now time.Time) bool {
+	if !c.due(c.configChecked, now, 30*time.Second) {
+		return false
+	}
+	c.configChecked.stamp(now)
+	return true
+}
+
 func (c *Cycle) healthy() bool {
 	return c.state == "running" || c.state == "paused" || c.state == "not-ready"
 }
@@ -192,8 +202,7 @@ func (c *Cycle) Begin(now time.Time, in CycleInput) CycleStep {
 			return c.end(now, "reload", 4)
 		}
 	}
-	if c.due(c.configChecked, now, 30*time.Second) {
-		c.configChecked.stamp(now)
+	if c.pollConfig(now) {
 		c.step.ConfigCheck = true
 		if in.ConfigChanged {
 			return c.end(now, "reload", 4)

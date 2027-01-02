@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"wscompute/gate"
@@ -166,6 +167,14 @@ func (s *localSlot) submitFixed(ctx context.Context, job *station.JobInfo, attem
 	return t, nil
 }
 
+// Only fixed task submissions create checks. A busy check can still obtain
+// a filtered jobs reply while the station owner or workspace has withdrawn
+// that tier. Such a reply says nothing about eviction of those submissions.
+func (s *localSlot) taskHistoryVisible() bool {
+	st := s.gateway.LocalStatus()
+	return st.Online && !st.Paused && slices.Contains(st.Effective, "task")
+}
+
 // list includes finished history in the same newest-first order as the
 // station. A lost local check is never recreated from a list observation.
 func (s *localSlot) list(ctx context.Context) ([]station.JobSummary, error) {
@@ -176,6 +185,7 @@ func (s *localSlot) list(ctx context.Context) ([]station.JobSummary, error) {
 		v, e := s.remote(stationCall{Op: "list"}, nil)
 		return v.Jobs, e
 	}
+	canPrune := len(s.checks) > 0 && s.taskHistoryVisible()
 	var reply station.JobsReply
 	if e := s.call(&labTask{}, "jobs", struct{}{}, &reply); e != nil {
 		return nil, e
@@ -191,9 +201,11 @@ func (s *localSlot) list(ctx context.Context) ([]station.JobSummary, error) {
 		}
 		seen[job.ID] = true
 	}
-	for id := range s.checks {
-		if !seen[id] {
-			s.forget(id)
+	if canPrune && s.taskHistoryVisible() {
+		for id := range s.checks {
+			if !seen[id] {
+				s.forget(id)
+			}
 		}
 	}
 	return reply.Jobs, nil

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"wscompute/proto"
 	"wscompute/station"
 	"wscompute/vmagent"
@@ -105,10 +106,26 @@ func (r *Replay) SetLocalVMFileTiers(tiers []string) error {
 		return err
 	}
 	r.peer.mu.Lock()
-	defer r.peer.mu.Unlock()
 	r.State.Policy.Set = slices.Clone(tiers)
-	if !slices.Contains(tiers, "native") && r.peer.localPortLocked() != nil {
+	withdrawn := !slices.Contains(tiers, "native")
+	if withdrawn && r.peer.localPortLocked() != nil {
 		r.peer.revokeStreamLocked()
+	}
+	r.peer.mu.Unlock()
+	// Restore access only from a current VM state. Without this barrier a
+	// fast re-grant can read the old "running" report and skip the next boot.
+	if withdrawn && r.localPreferences() && r.localStatusChanged != nil {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		for r.LocalStatus().VMState != "off" {
+			select {
+			case <-r.localStatusChanged:
+			case <-r.peer.sess.Done():
+				return errors.New("local station closed before guest stopped")
+			case <-timer.C:
+				return errors.New("local guest shutdown was not observed")
+			}
+		}
 	}
 	return nil
 }

@@ -52,17 +52,22 @@ type FilesListResult struct {
 	Workspaces []FilesInfoResult `json:"workspaces"`
 }
 
+// Present is optional. A record alone does not say whether this copy
+// includes a service unit. Neither value establishes live reachability.
+type fileUnitMetadata struct {
+	Name    string `json:"name"`
+	Present *bool  `json:"present,omitempty"`
+}
+
 // Static file-channel fields are derived from a validated record. Only the
-// simulated manager attaches service observations and synthetic grants.
+// simulated manager attaches live service observations and synthetic grants.
 type fileChannelMetadata struct {
-	Unit struct {
-		Name string `json:"name"`
-	} `json:"unit"`
-	Address       string `json:"address"`
-	Port          int    `json:"port"`
-	User          string `json:"user"`
-	WorkspaceUser string `json:"workspaceUser"`
-	SyncDir       string `json:"syncDir"`
+	Unit          fileUnitMetadata `json:"unit"`
+	Address       string           `json:"address"`
+	Port          int              `json:"port"`
+	User          string           `json:"user"`
+	WorkspaceUser string           `json:"workspaceUser"`
+	SyncDir       string           `json:"syncDir"`
 }
 
 func fileMetadata(rec Record) fileChannelMetadata {

@@ -46,8 +46,9 @@ from types import SimpleNamespace
 LAB = Path("/lab")
 CTL, STATION = str(LAB / "workspace-ctl"), str(LAB / "station")
 WX, WATCH_HOME = str(LAB / "wxbridge"), Path("/tmp/watch-store")
-RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(OfflineRoot(HostStatus|RetiredSummary|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
-WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree)"]
+RECORD_TEST = [str(LAB / "workspace.test"), "-test.v", "-test.timeout=90s", "-test.run=^Test(PanelWorkAllocations|OfflineRoot(HostStatus|RetiredSummary|FileUnit|FilesList|RecordStatus|Component|TaskPolicy|ComputeLimits|TaskResourceLimits)|InstalledProfile|InspectAgentTree)"]
+WX_CLI_TEST = [str(LAB / "watch-cli.test"), "-test.v", "-test.timeout=90s", "-test.run=^TestWatchLoop"]
+WX_TEST = [str(LAB / "wxbridge.test"), "-test.v", "-test.timeout=60s", "-test.run=^Test(Store|ModeTree|ControlWatch)"]
 
 def check(condition, reason):
     if not condition:
@@ -75,6 +76,7 @@ def restrict(event, args):
                    (executable == WX and argv[1:3] == ["--home", str(WATCH_HOME)]
                     and argv[3:] in (["watch", "--once"], ["pause", "status"], ["pause", "off"], ["status"])) or
                    (executable == WX_TEST[0] and argv == WX_TEST) or
+                   (executable == WX_CLI_TEST[0] and argv == WX_CLI_TEST) or
                    (executable == RECORD_TEST[0] and argv == RECORD_TEST))
         check(allowed, "unexpected guest program")
     if event in ("os.system", "os.exec", "os.spawn", "socket.connect", "socket.bind"):
@@ -516,6 +518,12 @@ def record_status():
                         failedStep=rec["failedStep"], setupVersion=rec["setupVersion"], setupMissing=rec["setupMissing"],
                         rdpPort=info["rdpPort"], novncPort=info["novncPort"],
                         components=lifecycle.components_view(rec), link=rec.get("link"), xfer=rec.get("xfer"))
+        # resize() writes all three templates, including the stopped unit.
+        # Other fixtures have no copied service directory and must omit files.
+        if root == Path("/tmp/resize"):
+            check(ws_id == "ws01" and (root / "etc/systemd/system/ws01-files.service").is_file(),
+                  "missing resized file-channel unit")
+            expected["files"] = dict(unit=dict(name="ws01-files.service", present=True), port=2222, syncDir="data")
         got = ctl("status", ws_id, root=root)
         check(got == expected, ("record status differs", ws_id, got, expected))
         return got
@@ -773,13 +781,25 @@ def run_bridge_tests():
                        env=dict(os.environ, HOME=str(home), TMPDIR=str(home), GOMAXPROCS="1"))
     text = p.stdout.decode("utf-8", "replace")
     passed = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
-    required = {"TestModeTreeLinuxLinksAndPipes", "TestModeTreeLinuxReplacedRoots",
+    required = {"TestControlWatchTimeline", "TestControlWatchOwnership", "TestControlWatchReopenStore",
+                "TestControlWatchRosterReversion",
+                "TestModeTreeLinuxLinksAndPipes", "TestModeTreeLinuxReplacedRoots",
                 "TestStoreModeWriteRetry", "TestStoreModeExplicitControl", "TestStoreModePrivateRosterBoundary",
                 "TestStoreNamesAndLinks", "TestStoreSymlinks", "TestStoreRestart"}
     check(p.returncode == 0 and text.rstrip().endswith("PASS") and "--- SKIP:" not in text
           and required.issubset(passed) and len(set(passed)) == len(passed),
           ("watch Go tests", p.returncode, text[-1400:]))
-    return passed
+    cli = subprocess.run(WX_CLI_TEST,
+                         cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         timeout=100, env=dict(os.environ, HOME=str(home), TMPDIR=str(home), GOMAXPROCS="1"))
+    text = cli.stdout.decode("utf-8", "replace")
+    cases = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
+    check(cli.returncode == 0 and text.rstrip().endswith("PASS") and "--- SKIP:" not in text
+          and {"TestWatchLoopExplicit", "TestWatchLoopReload", "TestWatchLoopInvalid",
+               "TestWatchLoopProcessReopen", "TestWatchLoopStoreContention",
+               "TestWatchLoopMovedHome"}.issubset(cases) and len(set(cases)) == len(cases),
+          ("watch cli tests", cli.returncode, text[-1400:]))
+    return passed + cases
 
 
 def run_record_tests():
@@ -800,7 +820,11 @@ def run_record_tests():
     names = ["TestOfflineRootRecordStatus" + key for key in
              ("NoLiveFields","SampleIsolation","RetainsSavedFailure","AfterResize","BlocksLinkedSamples")]
     links = [names[-1] + "/" + kind for kind in ("hard-link","linked-tree")]
+    names.append("TestPanelWorkAllocations")
     names.append("TestOfflineRootRecordStatusConfiguredAgents")
+    names.extend("TestOfflineRootFileUnit" + case for case in
+                 ("StaticObservation", "ComponentChoice", "Unavailable", "Symlinks",
+                  "RetiredTarget", "DoesNotAuthorizeDelivery"))
     names.extend("TestOfflineRootRecordStatusAgent" + case for case in
                  ("Scope", "FileChanges", "Cache", "LinkedFiles", "InvalidDirectories",
                   "LinkResolution", "UnixLinks"))
@@ -869,8 +893,8 @@ def main() -> int:
         return 1 if args.runtime else 0
     with tempfile.TemporaryDirectory(prefix="workspace-tests-") as temp:
         tests = {}
-        for package in ("workspace", "wxbridge"):
-            binary = Path(temp) / (package + ".test")
+        for name, package in (("workspace", "workspace"), ("wxbridge", "wxbridge"), ("watch-cli", "cmd/wxbridge")):
+            binary = Path(temp) / (name + ".test")
             subprocess.run([args.go, "test", "-c", "-o", str(binary), "./" + package], cwd=ROOT,
                            check=True, env=build_environment())
             tests[binary.name] = binary.read_bytes()
@@ -888,12 +912,12 @@ def main() -> int:
                  and result["record_status"]["index_unchanged"] and result["record_status"]["recovered"]
                  and result["record_status"]["resized"] and result["record_status"]["prefix_limits"] == [64,64,512]
                  and result["record_status"]["refused"] == ["symlink","hardlink","fifo","linked-slice"]
-                 and result["record_tests"]["passed"] >= 56 and not result["record_tests"]["skipped"]
+                 and result["record_tests"]["passed"] >= 63 and not result["record_tests"]["skipped"]
                  and len(result["record_tests"]["links"]) == 12
                  and result["component_policy"]["indexed"] and not result["component_policy"]["paired"]
                  and result["compute_limits"]["counts"] == [1, 0, 1, 0]
                  and not result["compute_limits"]["restored_grant"]
-                 and len(result["bridge_tests"]) >= 16
+                 and len(result["bridge_tests"]) >= 26
                  and result["watch_handoff"] == {"watch":7, "pause":7, "status":1, "applied":4,
                                                   "duplicate_ignored":True, "disabled_deferred":True,
                                                   "empty_deferred":True}

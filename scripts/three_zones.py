@@ -73,7 +73,7 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_scripts", "私聊解包、受控样例核验与后台批次逆序领取", 85, 2, 1))
         cases.append(("bridge_watch", "看守让出与重载后，私聊新增附件交给算力站复核", 48, 3, 1))
         cases.append(("assistant_tail", "正文送达后跨区迁移，仅原私聊领取剩余附件", 63, 4, 1))
-        cases.append(("assistant_exec", "二号站核对两个独立项目，原私聊分别领取结果", 106, 1, 1))
+        cases.append(("assistant_exec", "二号站核对两个独立项目，原私聊分别领取结果", 107, 1, 1))
         cases.append(("assistant_partial", "首段确认后两次迁移，原私聊继续收取余文与 ZIP", 84, 5, 1))
         cases.append(("assistant_intake", "收件到期清理，两次迁移后按原任务打包并交回", 39, 4, 1))
         cases.append(("assistant_tables", "双助手复核表格与列统计，按原私聊交付 CSV 和 Excel", 74, 5, 1))
@@ -121,6 +121,9 @@ def exercise(binary, root, *, include_all=False):
         cases.append(("assistant_file_results", "核对文件任务说明，领取原 ZIP 再解包，并验证校验失败的回执范围", 84, 7, 1))
         cases.append(("wechat_comm_profiles", "连续四次迁移通讯渠道配置，仅群聊时由原成员收取二号站结果", 77, 5, 1))
         cases.append(("assistant_query_extrema", "按区域查批次和日期范围，工作区重启后由原私聊领取两份 CSV", 56, 3, 1))
+        cases.append(("assistant_vm_capacity", "二号站内存预留、后台排队、关机唤醒、撤权和原会话取消", 247, 6, 1))
+        cases.append(("assistant_lost_jobs", "冷启动按原请求提示二号站任务结果未知，迁移与撤权后不重发", 184, 10, 1))
+        cases.append(("wechat_missing_channel", "私聊首次配属未开文件通道，确认正文后只提示一次，撤权与同号重建隔离", 109, 6, 1))
     total = sum(case[-1] for case in cases)
     completed = 0
     for name, title, count, processes, groups in cases:

@@ -18,7 +18,7 @@
 
 ## 只读边界
 
-只读取副本内的 `var/lib/workspace-ctl/state.json`，复用 [v1 清单校验](WORKSPACE-STATE.md)。不读取标准输入、家目录、功能配置、授权、密钥或服务状态，不创建写锁。响应省略 `files.ok`、`files.unit` 下的 `active`、`sub`、`present` 以及 `files.keys` 和 `files.hostKey`。外层 `ok` 仅表示命令成功。站端 [模拟文件通道](FILES.md) 仍可单独报告合成观测。
+读取副本内的 `var/lib/workspace-ctl/state.json`，复用 [v1 清单校验](WORKSPACE-STATE.md)。副本提供 `etc/systemd/system` 时还会核对[服务文件](WORKSPACE-FILE-UNIT.md)，能确定时才返回 `files.unit.present`。不读取标准输入、家目录、功能配置、授权、密钥或服务状态，不创建写锁。响应省略 `files.ok`、`files.unit` 下的 `active`、`sub` 以及 `files.keys` 和 `files.hostKey`。外层 `ok` 仅表示命令成功。站端 [模拟文件通道](FILES.md) 仍可单独报告合成观测。
 
 额外参数返回 2。`files-info wsNN` 在此入口仍返回 2，因为[原版查询会准备文件通道](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/files.py#L444)。状态目录缺失或不可用返回 3，清单缺失、损坏、超出 512 KiB 或清单文件经链接跳转返回 6。查询不校验目录索引，整份备份的一致性由 `station -offline-host-import` 检查。
 

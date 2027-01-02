@@ -17,6 +17,14 @@ func TestPanelTrialAfterStationChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPanelComputeFixture(t, false)
+			// A second tab may switch while a worker is still running in
+			// multi mode. Single mode is required to refuse that switch
+			// (TestSlotJobBusyStationCannotSwitch). Do not race the ZIP worker.
+			if tc.again == "0" {
+				if _, err := f.p.z.event(t.Context(), zoneInput{Op: "station-mode", Mode: "multi"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			runPanelPage(t, f.p, `
  const stop="`+tc.stop+`", key="`+tc.button+`", original=fetch;
  let swapped=false;

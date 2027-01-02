@@ -95,6 +95,17 @@ func TestPCExecLiveRevoke(t *testing.T) {
 	f.reject(q)
 	f.reject(pcObservation(a, "cancel", id))
 	f.panel("POST", "/ws01/compute/tiers", `{"tiers":["task","native"]}`, 200)
+	// A permission grant does not boot a guest. A failed wait must
+	// neither consume the cancelled job nor wake the station.
+	f.reject(q)
+	if f.z.slots[1].gateway.LocalStatus().VMState != "off" {
+		t.Fatal("grant or wait unexpectedly woke the guest")
+	}
+	boot := f.send(pcObservation(a, "exec", "true"), "completed")
+	steps, ok := boot["requests"].([]string)
+	if !ok || len(steps) < 5 || !slices.Equal(steps[:5], []string{"status", "vm.ensure", "status", "exec", "exec.read"}) {
+		t.Fatal("explicit boot missing", boot)
+	}
 	result := f.send(q, "completed")
 	if result["state"] != "cancelled" || result["exit_code"] != 1 || !strings.Contains(result["stderr"].(string), "（已取消）") {
 		t.Fatal(result)

@@ -63,7 +63,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	sess := proto.NewSession(conn, n, 5*time.Second, 40*time.Second)
 	defer sess.Close()
 	jobs := vmagent.NewFixedJobs(folder, 4)
-	defer jobs.Close()
+	if guest != nil && guest.fixture != nil {
+		guest.fixture.bindQueue(jobs)
+	}
 	scripts := slices.Contains(n.Caps, station.LiteralScriptCap)
 	if scripts {
 		jobs.SetPermissions(true, false)
@@ -92,6 +94,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 		return sess.Send(m)
 	}
 	if err = publish(); err != nil {
+		jobs.Close()
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,6 +108,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 	defer func() {
 		cancel()
 		sess.Close()
+		// A guest disconnect also releases its reservation. Freeze the
+		// queue before closing that stream during station shutdown.
+		jobs.Close()
 		if guest != nil {
 			guest.session.Close()
 		}
@@ -188,8 +194,9 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 			}
 			allowed = ownerLimits(owner, server)
 			authority.setPolicy(allowed)
+			stopForMemory := false
 			if owner != nil {
-				jobs.SetLocalPolicy(owner.MaxJobs, allowed.task, allowed.script)
+				stopForMemory = jobs.SetLocalSettings(*owner, allowed.task, allowed.script)
 			} else if scripts {
 				jobs.SetPermissions(allowed.task, allowed.script)
 			} else if !allowed.task {
@@ -203,7 +210,7 @@ func serveObserved(conn net.Conn, folder *vmagent.FolderService, guest *nativeLi
 				}
 			}
 			if guest != nil {
-				if err := ownerGuestPolicy(ctx, guest, m, p, allowed, owner, guestChanged); err != nil {
+				if err := ownerGuestPolicy(ctx, guest, m, p, allowed, owner, guestChanged, stopForMemory); err != nil {
 					guest.session.Close()
 					if changeOwner {
 						return err

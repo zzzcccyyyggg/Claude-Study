@@ -336,6 +336,7 @@ func (z *zoneSession) finishActivity(t *zoneTurn, answered bool, source string) 
 	if z.outputs != nil {
 		names, err = z.visibleOutputs(t.peer)
 	} else if z.manager.AuthorizeFiles(z.comm, t.work) != nil || !z.authorized(t) {
+		z.missingChannelNotice(t, source)
 		return
 	}
 	if err != nil {

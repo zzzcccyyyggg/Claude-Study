@@ -10,10 +10,11 @@ import (
 // A private query about a group is a private reply, not a message from
 // a member. Remember the subject separately from the destination.
 type replyRoute struct {
-	Subject string `json:"subject,omitempty"`
-	Self    string `json:"self,omitempty"`
-	Agent   string `json:"agent,omitempty"`
-	Files   bool   `json:"files,omitempty"`
+	Subject      string `json:"subject,omitempty"`
+	Self         string `json:"self,omitempty"`
+	Agent        string `json:"agent,omitempty"`
+	Files        bool   `json:"files,omitempty"`
+	Unconfigured bool   `json:"unconfigured,omitempty"`
 }
 
 // The reference private parser supplies this bridge's group names to each

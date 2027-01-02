@@ -158,6 +158,11 @@ func TestZoneVMGuestSyncPolicyAndAbort(t *testing.T) {
 	if err := s.gateway.SetLocalVMFileTiers([]string{"task", "native"}); err != nil {
 		t.Fatal(err)
 	}
+	if s.gateway.LocalStatus().VMState != "off" {
+		t.Fatal("grant started the guest")
+	}
+	guestProjectDenied(t, s, req)
+	requireVMFile(t, ctx, s, "ensure", "", nil, "running")
 	guestProjectDenied(t, s, req)
 	req.Op = "begin"
 	guestProjectOp(t, s, req)

@@ -52,6 +52,7 @@ type nativeLink struct {
 	pending       map[uint64]string
 	offline       bool
 	policyApplied <-chan struct{}
+	fixture       *zoneVMGuest // local scheduling only, absent on inherited pipes
 }
 
 // The station loop is the sole policy writer. The in-process guest processes

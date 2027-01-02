@@ -6,7 +6,7 @@
 
 ## 字段和来源
 
-对照[原版状态入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py)第 648–710 行。除范围标记外，基础查询返回以下 14 个原版字段。副本另有可读的 `setup/agents.conf` 时，会附加 [`agents` 和 `agentsBroken`](WORKSPACE-AGENT-STATUS.md)，分别表示静态安装结果和异常编号。
+对照[原版状态入口](../recovered/original-deployment/usr/local/lib/workspace-mgr/workspace_ctl/lifecycle.py)第 648–710 行。除范围标记外，基础查询返回以下 14 个原版字段。副本另有可读的 `setup/agents.conf` 时，会附加 [`agents` 和 `agentsBroken`](WORKSPACE-AGENT-STATUS.md)，分别表示静态安装结果和异常编号。能核对[文件通道的服务文件](WORKSPACE-FILE-UNIT.md)时还会附加 `files`。文件缺失时 `unit.present=false`，目录未提供或无法核实时省略整个 `files`。
 
 | 字段 | 解释 |
 | --- | --- |
@@ -24,7 +24,7 @@
 
 ### 范围和错误
 
-命令不读标准输入，不创建写锁，不改写文件或索引。它不读取宿主机的 cgroup、系统账号、密钥或连接信息，也不执行管理命令。响应省略实时推断状态、服务单元、监听、防火墙、桌面健康、代理出口、智能体现场、文件通道现场和开放端口状态。用户名、联系人、群成员及主机路径也不在响应中。索引一致性仍由 `station -offline-host-import` 检查。
+命令不读标准输入，不创建写锁，不改写文件或索引。它不读取宿主机的 cgroup、系统账号、密钥或连接信息，也不执行管理命令。响应省略实时推断状态、服务运行状态、监听、防火墙、桌面健康、代理出口、智能体现场、文件通道现场和开放端口状态。用户名、联系人、群成员及主机路径也不在响应中。索引一致性仍由 `station -offline-host-import` 检查。
 
 编号格式或数量错误返回 2，清单损坏返回 6，合法编号没有对应记录返回 7。单个内存样本不可用不会掩盖清单中的其他字段。
 

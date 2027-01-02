@@ -63,22 +63,23 @@ def history(step, key, jobs):
     check(default["slot"] == 1 and not default["jobs"], default)
 
 
-def submitted(step, key, args):
+def submitted(step, key, args, *, cold=False):
     row = pc(step, key, [*SECOND, *args], "submitted")
     job = row["job"]
+    expected = (["status", "vm.ensure"] if cold else []) + ["status", "exec"]
     check(re.fullmatch(r"vm-[A-Za-z0-9_-]{1,61}", job) and row["slot"] == 2 and row["exit_code"] == 0
           and row["fixture"] is True and row["task"] == TASK and row["state"] == "running"
-          and row["stdout"] == f"{job}  {TASK}  运行中" and row["requests"] == ["status", "exec"]
+          and row["stdout"] == f"{job}  {TASK}  运行中" and row["requests"] == expected
           and "result" not in row, row)
     return job
 
 
-def completed(step, key, expected, *, args=None, job=None, cancelled=False):
+def completed(step, key, expected, *, args=None, job=None, cancelled=False, cold=False):
     # Leave out the station on wait. Only this turn's receipt may be found.
     argv = ["pc", "wait", job] if job else [*SECOND, *args]
     row = pc(step, key, argv, "completed")
     # The output and its final exit status can arrive in separate reads.
-    prefix = [] if job else ["status", "exec"]
+    prefix = [] if job else (["status", "vm.ensure"] if cold else []) + ["status", "exec"]
     trace = row["requests"]
     check(row["slot"] == 2 and row["fixture"] is True and row["task"] == TASK
           and re.fullmatch(r"vm-[A-Za-z0-9_-]{1,61}", row["job"]) and (not job or job == row["job"])
@@ -93,7 +94,7 @@ def completed(step, key, expected, *, args=None, job=None, cancelled=False):
 
 
 def cancel_timer(step, first, other):
-    timer = submitted(step, first, TIMER)
+    timer = submitted(step, first, TIMER, cold=True)
     deny(step, other, ["cancel", timer])
     deny(step, other, ["wait", timer])
     stopped = pc(step, first, ["pc", "cancel", timer], "pc-exec-cancel")
@@ -120,7 +121,7 @@ def deliver(step, key, text):
 def turns(step):
     first, other = projects(step)
     print("1. 两个回合同步到二号站各自的项目。试运行、错站、串用文件和授权不足均不能提交核验。")
-    one = completed(step, first, PROJECT, args=DIRECTORY)
+    one = completed(step, first, PROJECT, args=DIRECTORY, cold=True)
     two = completed(step, other, PROJECT, args=DIRECTORY)
     digest = completed(step, first, hashlib.sha256(FILES["b.txt"]).hexdigest() + "  b.txt", args=DIGEST)
     history(step, first, [digest, one])
@@ -142,10 +143,13 @@ def turns(step):
     policy(step, ["task"])
     deny(step, other, ["wait", job])
     policy(step, ["task", "native"])
+    # The grant alone cannot start a stopped guest. The next explicit check
+    # boots the same private disk and leaves the previous receipt intact.
+    deny(step, other, ["wait", job])
+    timer = cancel_timer(step, first, other)
     check(completed(step, other, size, job=job)["stderr"] == counted["stderr"], counted)
     history(step, other, [counted, two])
-    print("2. 前台 SHA-256 与入件一致，后台计数按中文原文的 UTF-8 字节核对。恢复文件授权后可取回执。")
-    timer = cancel_timer(step, first, other)
+    print("2. 校验摘要和字节数。撤权关机，重新授权并显式开机后，原回合取回同一份计数回执。")
     check(len({timer["job"], job, digest["job"], one["job"], two["job"]}) == 5, "任务编号冲突")
     history(step, first, [timer, digest, one])
     history(step, other, [counted, two])

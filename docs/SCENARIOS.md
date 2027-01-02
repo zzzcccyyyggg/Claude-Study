@@ -1,12 +1,12 @@
 # 三区操作指南与场景索引
 
-[首页](../README.md) · [待办](../TODO.md) · [97 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
+[首页](../README.md) · [待办](../TODO.md) · [100 组联调](#运行联调) · [单项复测](#单独复测某个流程) · [本机面板](#打开本机面板) · [消息示例](#单独运行消息与面板示例) · [代码入口](#三个区域如何协作) · [命令速查](#常用命令)
 
 本页收录离线联调的详细步骤。所有命令均从仓库根目录运行。[Linux 客机的安装与核验](HOST-INSTALL.md)是独立检查，单独统计。
 
 ## 运行联调
 
-在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 97 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
+在 Windows x64 或 Linux amd64 上安装 Go 1.26+ 和 Python 3.10+，从仓库根目录运行下列命令即可**跑完 100 组联调**。Linux arm64 仅验证过交叉编译和版本清单，尚未在该架构实测联调。
 
 ```sh
 python scripts/three_zones.py --all
@@ -14,7 +14,7 @@ python scripts/three_zones.py --all
 
 [WebP 与 BMP 解码源码及许可](../third_party/ximage/README.md)随仓库提供。构建时会从本地目录读取，无需下载 Go 模块。
 
-完整联调使用合成数据和临时目录，按场景脚本统计为 [89 个分项](VALIDATION.md#仓库内可复测)，预期 **7,242 次交互、427 个外层会话**。
+完整联调使用合成数据和临时目录，按场景脚本统计为 [92 个分项](VALIDATION.md#仓库内可复测)，预期 **7,783 次交互、449 个外层会话**。
 
 | 组别 | 核对什么 |
 |---|---|
@@ -94,6 +94,9 @@ python scripts/three_zones.py --all
 | 95 | [文件任务回执](FIXED-FILE-MESSAGES.md)，两项任务同时交给二号站，重开后领取 ZIP 和校验结果，再取回解包文件。另查摘要不符的终端提示 |
 | 96 | [通讯渠道](PANEL-COMM-CREATE.md)，四次整机迁移保留完整名单。核对仅群模式下二号站自检、私聊停用和重开 |
 | 97 | [文本和数字范围](QUERY-TEXT-EXTREMA.md)，二号站处理两次查询。工作区重开后等原任务，私聊按原归属领取两份 CSV |
+| 98 | [共用内存](STATION-VM-CAPACITY.md)，二号站先开虚拟机、再排自检。关机或调高额度后接续原任务，也可单独取消 |
+| 99 | [提交后中断](ASSISTANT-LOST-JOBS.md)，二号站接单后丢失回执。重开时仅向原私聊提示，确认及迁移不重复派单 |
+| 100 | [未开通文件时的提示](WECHAT-MISSING-CHANNEL.md)，私聊先确认正文，再单独确认原因。撤权、同号重建及重开都不能用旧回执代替新回执 |
 
 - **只跑基础九组**可用 `python scripts/three_zones.py`。包含配对与撤权、跨区迁移、文件领取、双向续传和客机文件往返，共 799 次交互、47 个会话。两种命令均可加 `--json` 读取[分项统计](VALIDATION.md#仓库内可复测)。
 - **手动操作面板**可先[构建 Windows x64 体验包](#打包到另一台-windows-电脑)。解压后双击 `demo.cmd`，用浏览器打开窗口打印的本机地址。需要保留记录时使用 `resume.cmd`。[常规面板](#打开本机面板)无需 Go 或 Python。
@@ -114,7 +117,9 @@ python scripts/three_zones.py --all
 
 **测试按列取最小值与最大值**可运行 `python -I -B -X utf8 scripts/assistant_query_extrema.py`。第 97 组把未匹配的文字行也纳入类型判断，批次按文本比较，件数按数字比较。两次查询共 56 次交互、3 个外层会话。
 
-**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 97 组联调。
+**测试共用内存与冷启动**可分别运行 `python -I -B -X utf8 scripts/assistant_vm_capacity.py` 和 `python -I -B -X utf8 scripts/assistant_lost_jobs.py`。前者在原进程内保留正在排队的任务，后者模拟站端任务已经不可查。分别检查 247 次交互、6 个会话和 184 次交互、10 个会话。
+
+**测试空间耗尽**需准备[断网 Linux 运行时](OFFLINE-LAB.md)。使用 `python -I -B -X utf8 scripts/offline_lab.py --runtime "D:\lab\linux" --only wechat-enospc`，把路径换成本机运行时目录。此项不计入 100 组联调。
 
 **检查二号站失败原因与回合归属**可运行 `python -I -B -X utf8 scripts/assistant_job_details.py`。脚本对照两个回合各自的 `jobs` 和 `wait`，核对撤权与重开后的任务可见范围。
 
@@ -322,6 +327,9 @@ flowchart LR
 | [正文已确认后的附件迁移与领取](ASSISTANT-TAIL.md) | `python scripts/assistant_tail.py` |
 | [微信桥让出、重载与原私聊校验答复](BRIDGE-WATCH.md) | `python scripts/bridge_watch.py` |
 | [核验本轮项目文件，原私聊收到摘要和字节数](ASSISTANT-EXEC.md) | `python scripts/assistant_exec.py` |
+| [共用内存、调额和取消](STATION-VM-CAPACITY.md) | `python scripts/assistant_vm_capacity.py` |
+| [冷启动后提示结果未知](ASSISTANT-LOST-JOBS.md) | `python scripts/assistant_lost_jobs.py` |
+| [私聊只配会话，未开文件通道](WECHAT-MISSING-CHANNEL.md) | `python scripts/wechat_missing_channel.py` |
 | [两位助手核对列统计、交付 CSV 和 Excel](ASSISTANT-TABLES.md) | `python scripts/assistant_tables.py` |
 | [收件清理后按原任务交付](ASSISTANT-INTAKE.md) | `python scripts/assistant_intake.py` |
 | [私聊首段已确认，迁移其余正文与 ZIP 领取提示](ASSISTANT-PARTIAL.md) | `python scripts/assistant_partial.py` |

@@ -136,6 +136,9 @@ func (z *zoneSession) pcScript(ctx context.Context, q zoneInput) (row, error) {
 	if err != nil || !s.scriptInputs(t, b) {
 		return nil, errNoTurn
 	}
+	if !bg && s.guestHoldsQueue() {
+		return nil, errQueueHeld
+	}
 	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	trace := new(labTask)
@@ -230,6 +233,9 @@ func (z *zoneSession) pcScriptAction(ctx context.Context, t *zoneTurn, q zoneInp
 	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	lines, err := s.followScript(run, trace, item, q.Op, false)
+	if errors.Is(err, errStillQueued) {
+		return nil, errStillQueued
+	}
 	if err != nil {
 		return nil, errNoTurn
 	}
@@ -272,6 +278,9 @@ func (s *localSlot) followScript(ctx context.Context, trace *labTask, item *pcSc
 		}
 		if next.ID != id || station.ValidateLiteralJob(next) != nil {
 			return nil, errSlotJob
+		}
+		if op == "wait" && next.State == "queued" && s.guestHoldsQueue() {
+			return nil, errStillQueued
 		}
 		item.info = next
 		line := item.line(showName)

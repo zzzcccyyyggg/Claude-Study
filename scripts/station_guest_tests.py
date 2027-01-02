@@ -30,7 +30,13 @@ TestPanelWorkspaceDetailLifecycle TestPanelWorkspaceDetailIdentity TestPanelWork
 TestPanelWorkspaceDetailCaches TestPanelWorkspaceDetailIsolated TestPanelWorkspaceDetailStored
 TestPrivateLostAlignment TestPrivateLostAlignmentPanel TestPrivateLostAlignmentVisit TestPrivateLostAlignmentGroup TestPrivateLostAlignmentOldHistory
 TestStationRecountStatus TestStationJobListDetails TestStationGuestJobListDetails
-TestStationJobSnapshotHandoff TestStationJobSnapshotRows TestStationJobSnapshotVisibleQueue
+TestStationJobSnapshotHandoff TestStationJobSnapshotRows TestStationJobSnapshotVisibleQueue TestStationJobSnapshotRecoveryRoom
+TestGuestCapacityRelease TestPreferenceStationGuestPolicy TestPCExecLiveRevoke
+TestMissingChannelPrivate TestMissingChannelRevoke TestMissingChannelScope
+TestMissingChannelTwoRoutes TestMissingChannelHostMigration TestMissingChannelHistory44
+TestStationJobRegrantSelection TestStationJobRegrantRetiredOwner TestStationJobRegrantFile
+TestStationJobRegrantQueued TestStationJobRegrantEviction
+TestPanelTargetAllocationHTTP TestPanelTargetAllocationReopen
 TestPanelGroupStationChangedDuringRun TestPanelTrialExclusions
 TestConfirmationClockBoundaries TestConfirmationClockMigration TestConfirmationClockAfterFile TestConfirmationClockLegacy
 TestGroupClockStableRead TestGroupClockSameFrame TestGroupClockLegacy
@@ -68,22 +74,28 @@ if os.getuid() != 1000 or os.getgid() != 1000 or os.getgroups() or any(
     raise RuntimeError("unexpected test identity")
 env = dict(HOME="/tmp", TMPDIR="/tmp", PATH="/usr/bin:/bin", GOMAXPROCS="2", LANG="C.UTF-8", GOMEMLIMIT="128MiB")
 run = subprocess.run(["/lab/station.test", "-test.v", "-test.count=1",
-                      "-test.run=^Test(NativeArchive|NativeGroupInflight|ModelStatus|GroupHint|PCArchiveReceipts|PCArchiveFailedChecksum|PCArchiveMemberBudget|PCArchiveRetryAfterOverlongMember|PanelHostCapacityAdmission|PanelHostStorage(Read|DisplayLimits|NoInventory|Demo)|UnsentMissingNotice|ObservedIncomingDrop|PanelWorkspaceDetail|HostTaskPolicy|OperatorSession|AnswerSource|GroupWaiting|SessionInterrupt|FixedOutput|ObservedCLI|PrivateLostAlignment|ConfirmationClock|GroupClock|NoticeClock|AssistantJobs|StationRecountStatus|Station(Guest)?JobListDetails|StationJobSnapshot|PanelGroupStationChangedDuringRun|PanelTrialExclusions)", "-test.timeout=180s"],
+                      "-test.run=^(__STATION_TESTS__)$", "-test.timeout=180s"],
                      env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
 text = run.stdout.decode("utf-8", "replace")
 if run.returncode or "--- SKIP: " in text or not text.rstrip().endswith("PASS"):
+    print("\n".join(line for line in text.splitlines() if line.lstrip().startswith(("--- SKIP: ", "--- FAIL: ")))[:1200])
     print("\n".join(line for line in text.splitlines() if not line.strip().startswith(("===", "--- PASS: ", "zones_native_archive_collision_test.go:")))[-1900:])
     raise RuntimeError(("failed", run.returncode, run.stderr[-180:]))
 passed = [line.split()[2] for line in text.splitlines() if line.startswith("--- PASS: ")]
 rows = [json.loads(line.partition("archive-short ")[2]) for line in text.splitlines() if "archive-short " in line]
 print("STATION_GUEST_TESTS " + json.dumps(dict(uid=os.getuid(), no_nic=True, passed=passed, rows=rows)), flush=True)
 '''.encode()
+# Keep the guest selection and post-run validation identical. Prefixes such
+# as Reopen also match ReopenedDraft, a separate Node.js browser fixture.
+if not all(name.startswith("Test") and name.isascii() and name.isalnum() for name in REQUIRED):
+    raise ValueError("invalid station test name")
+GUEST = GUEST.replace(b"__STATION_TESTS__", "|".join(sorted(REQUIRED)).encode("ascii"))
 
 
 def verify(result):
     passed, rows = result["passed"], result.pop("rows")
     missing = REQUIRED.difference(passed)
-    if not result["no_nic"] or result["uid"] != 1000 or missing or len(set(passed)) != len(passed):
+    if not result["no_nic"] or result["uid"] != 1000 or missing or len(passed) != len(REQUIRED):
         raise RuntimeError(f"incomplete station tests, missing {sorted(missing)}")
     # Four private/group replies. Each live observation is followed by a
     # separate assertion that the prior durable snapshot survived unchanged.

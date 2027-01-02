@@ -18,10 +18,16 @@ type turnFiles struct {
 }
 
 func (z *zoneSession) allowFiles(enable bool) error {
+	var err error
 	if !enable {
-		return z.manager.SetFileLink(z.comm, workspace.Xfer{})
+		err = z.manager.SetFileLink(z.comm, workspace.Xfer{})
+	} else {
+		err = z.manager.ConnectFileLink(z.comm)
 	}
-	return z.manager.ConnectFileLink(z.comm)
+	if err == nil {
+		z.forgetNewComm(z.comm)
+	}
+	return err
 }
 
 func (z *zoneSession) newTransfer(now func() time.Time) (*xfer.Server, error) {

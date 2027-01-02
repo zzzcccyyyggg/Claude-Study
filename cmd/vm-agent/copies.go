@@ -8,10 +8,10 @@ import (
 	"wscompute/mux"
 )
 
-func (d *desktop) fileAccess(allow bool) {
+func (d *desktop) nativeAccess(allow bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.filesRevoked = !allow
+	d.nativeRevoked = !allow
 	if !allow {
 		for _, cancel := range d.copies {
 			cancel()
@@ -26,7 +26,7 @@ func (d *desktop) acceptCopies(parent context.Context, ms *mux.Session, wg *sync
 			return
 		}
 		d.mu.Lock()
-		if d.filesRevoked || d.files == nil || d.power.State() != "running" || len(d.copies) >= 16 {
+		if d.nativeRevoked || d.files == nil || d.power.State() != "running" || len(d.copies) >= 16 {
 			d.mu.Unlock()
 			st.Refuse("file transfer unavailable")
 			continue

@@ -21,20 +21,20 @@ type desktopFiles interface {
 // desktop owns the offline controller and serializes status events. Slow file
 // copies run outside the lock so stop, status and cancellation stay responsive.
 type desktop struct {
-	mu           sync.Mutex
-	guest        *vmagent.GuestSession
-	region       proto.WorkspaceRegion
-	page         station.DesktopMailbox
-	power        *station.Power
-	session      *proto.Session
-	initial      proto.StationStatus
-	jobs         *vmagent.LocalJobs
-	fixed        *vmagent.FixedJobs
-	projects     *vmagent.DiskProjects
-	files        desktopFiles
-	area         *vmagent.FileArea
-	copies       map[string]context.CancelFunc
-	filesRevoked bool
+	mu            sync.Mutex
+	guest         *vmagent.GuestSession
+	region        proto.WorkspaceRegion
+	page          station.DesktopMailbox
+	power         *station.Power
+	session       *proto.Session
+	initial       proto.StationStatus
+	jobs          *vmagent.LocalJobs
+	fixed         *vmagent.FixedJobs
+	projects      *vmagent.DiskProjects
+	files         desktopFiles
+	area          *vmagent.FileArea
+	copies        map[string]context.CancelFunc
+	nativeRevoked bool
 }
 
 func (d *desktop) activityLocked() station.GuestActivity {
@@ -130,6 +130,9 @@ func (d *desktop) publishLocked(state string) error {
 	if e := d.configureGuestLocked(state); e != nil {
 		return e
 	}
+	if state == "off" && d.fixed != nil && d.power.ReservedMB() == 0 {
+		d.fixed.ReleaseVM()
+	}
 	st := d.initial
 	st.VMState = state
 	if state != "running" && state != "configuring" {
@@ -200,7 +203,14 @@ func (d *desktop) controlContext(ctx context.Context, m proto.Msg) error {
 	var err error
 	switch m.T {
 	case "vm.ensure":
-		states, err = d.power.EnsureContext(ctx, time.Now())
+		if d.nativeRevoked {
+			return d.reject(m, "disabled", "当前策略不允许使用虚拟机")
+		}
+		if d.fixed == nil {
+			states, err = d.power.EnsureContext(ctx, time.Now())
+		} else {
+			states, err = d.power.EnsureWithReservation(ctx, time.Now(), d.fixed)
+		}
 	case "vm.stop":
 		states, err = d.power.StopContext(ctx, d.activityLocked())
 	}
@@ -259,7 +269,7 @@ func (d *desktop) fileRequest(parent context.Context, m proto.Msg, wg *sync.Wait
 		}
 		return d.reply(m, "reply", map[string]bool{"found": found})
 	}
-	if d.files == nil || d.power.State() != "running" {
+	if d.nativeRevoked || d.files == nil || d.power.State() != "running" {
 		return d.reject(m, "vm_off", "虚拟机没有开机")
 	}
 	if _, ok := d.copies[q.ID]; ok {
@@ -303,7 +313,7 @@ func (d *desktop) fileRequest(parent context.Context, m proto.Msg, wg *sync.Wait
 func (d *desktop) ready() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.power.State() != "running" {
+	if d.nativeRevoked || d.power.State() != "running" {
 		return false
 	}
 	d.power.Touch(time.Now())
@@ -324,7 +334,7 @@ func (d *desktop) openPage(m proto.Msg) error {
 	if station.DecodeStrict(m.Body, &q) != nil || q.Validate() != nil {
 		return d.reject(m, "bad_request", "只允许虚拟机回环网址")
 	}
-	if d.power.State() != "running" {
+	if d.nativeRevoked || d.power.State() != "running" {
 		return d.reject(m, "vm_off", "虚拟机尚未就绪")
 	}
 	if !d.page.Deliver(q) {

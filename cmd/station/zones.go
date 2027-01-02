@@ -137,6 +137,7 @@ type zoneSession struct {
 	legacySlotList, usedSlotList bool
 	legacyMentions               bool
 	usedReturnedNames            bool
+	missingChannel               missingChannelState
 	legacyListNames              bool
 	unboundModes                 map[string]pendingMode
 	legacyMessages, legacyReply  bool
@@ -531,6 +532,9 @@ func (z *zoneSession) act(ctx context.Context, q zoneInput) (row, error) {
 		if !z.replaying {
 			if s, e = z.prepareStation(ctx, slot.Slot, region); e != nil {
 				return nil, e
+			}
+			if !background && s.guestHoldsQueue() {
+				return nil, errQueueHeld
 			}
 		}
 	}

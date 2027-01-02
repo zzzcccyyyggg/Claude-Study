@@ -125,6 +125,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 		result, e := z.manager.DestroyObserved(id, keep, raw)
 		if e != nil {
 			if result.ChannelsRetired {
+				z.forgetNewComm(id)
 				z.stationDisconnected(id, 0)
 				for _, r := range z.routes {
 					if r.comm == id || r.work == id {
@@ -145,6 +146,7 @@ func (z *zoneSession) retireObserved(id string, keep bool, raw []byte) (any, err
 			view["deleted"] = true
 		}
 	}
+	z.forgetNewComm(id)
 	if keep && existed && previous.Role == workspace.Comm {
 		if r := z.routes[id]; r != nil {
 			if z.keptModes == nil {

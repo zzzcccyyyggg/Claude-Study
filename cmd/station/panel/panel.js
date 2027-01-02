@@ -9,6 +9,7 @@ const failures = {
   STORE_FULL:"本地会话记录已到容量上限，本次操作未执行。请保留原目录并换用新目录。",
   STORE_INPUT:"本次输入不适合写入本地会话记录，请改用不含敏感字段的合成数据。",
   STALE_ALLOCATION:"当前通讯区已重新创建。请关闭窗口并刷新面板，再次选择测试图片。",
+  STALE_TARGET:"目标工作区已拆除或重新分配，请重新选择工作区。",
   STALE_ROUTE:"当前通讯区或算力站已改变。请刷新面板，核对配属与任务后再操作。",
   OCR_INPUT:"请核对识别请求和群聊选项。",
   OCR_IMAGE:"无法读取图片，请选择 2 MiB 以内的静态 PNG。",
@@ -60,18 +61,29 @@ function notify(text){
   $("notice").hidden=false;
   noticeTimer=setTimeout(()=>{$("notice").hidden=true},3500);
 }
-async function request(path,body,commID,allocation){
+async function request(path,body,commID,allocation,targetAllocation){
+  const listRead=path==="/api/workspaces"&&body===undefined?++targetRead:0;
+  // Older HTTP clients may send a bare draft. This page must never lose
+  // the precondition for a choice it showed to the user.
+  if(path==="/api/workspaces"&&body?.role==="comm"&&!targetAllocation)
+    throw Object.assign(Error(failures.STALE_TARGET),{code:"STALE_TARGET"});
   const pinStation=path==="/lab/event"&&selected.slot&&
     (["compute","jobs","wait"].includes(body?.op)||body?.op==="message"&&body.message?.sender);
   const res=await fetch(path,{method:body===undefined?"GET":"POST",
     headers:{"X-Local-Panel":"1","Content-Type":"application/json",...(commID?{"X-Local-Comm":commID}:{}),
       ...(pinStation?{"X-Local-Station":String(selected.slot)}:{}),
+      ...(targetAllocation?{"X-Local-Target-Allocation":targetAllocation}:{}),
       ...(allocation!==undefined?{"X-Local-Allocation":allocation}:{})},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json();
   if(path==="/lab/download"&&!res.ok&&data.error?.code==="PRECONDITION")
     throw Error("这份回执已确认、已过期或当前联系人无权领取。请刷新后核对。");
-  if(!res.ok)throw Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。");
+  if(!res.ok)throw Object.assign(Error(failures[data.error?.code]||"无法完成操作，请检查本地服务。"),{code:data.error?.code});
+  if(listRead){
+    for(const rec of data)if(rec.role==="work")
+      Object.defineProperty(rec,"targetAllocation",{value:res.headers.get("X-Local-Target-Allocation-"+rec.id)});
+    if(listRead===targetRead)latestTargets=commTargets(data);
+  }
   if(path==="/lab/event"&&body.op==="status")data.allocation=res.headers.get("X-Local-Allocation");
   return data;
 }
@@ -233,14 +245,17 @@ function channelView(rec){
   }
   return view;
 }
+// Polling refreshes just the choices for new drafts, not the editable
+// inventory. A late response must not revive a choice rejected by a POST.
+let targetRead=0,latestTargets;
 function commTargets(list){
   return list.filter(x=>x.role==="work"&&x.state!=="destroyed"&&x.state!=="destroying")
-    .map(x=>[x.id,x.name?x.name+" · "+x.id:x.id]);
+    .map(x=>[x.id,x.name?x.name+" · "+x.id:x.id,x.targetAllocation]);
 }
 function create(role){
   const channels=hostChannels;
   if(role==="comm"&&!channels.comm)return show("创建通讯区",hint(channels.note));
-  let targets=commTargets(items), lost="";
+  let targets=latestTargets??commTargets(items), lost="";
   const choices=()=>[["",targets.length?"请选择工作区":"还没有工作区"],...targets];
   const type=field("类型","select",role||"work",Object.entries(roles).filter(([k])=>k==="work"||channels.comm));
   type.box.hidden=!channels.comm;
@@ -275,19 +290,34 @@ function create(role){
     }
     const identity=region.read(true);
     if(Object.keys(identity).length)q.identity=identity;
-    const item=await request("/api/workspaces",q);
+    const pin=q.role==="comm"?targets.find(([id])=>id===q.target)?.[2]:undefined;
+    let item;
+    try{item=await request("/api/workspaces",q,undefined,undefined,pin)}
+    catch(e){
+      if(e.code!=="STALE_TARGET")throw e;
+      // Keep the draft. Remove the stale option even if the follow-up
+      // read fails, then require a fresh, explicit choice.
+      lost=q.target;
+      latestTargets=targets.filter(([id])=>id!==lost);
+      setTargets(latestTargets);
+      try{f.syncCommTargets(await request("/api/workspaces"))}catch{/* normal polling retries */}
+      if(!target.el.disabled)target.el.focus();
+      throw Object.assign(e,{feedback:problem});
+    }
     kind="all";
     $("events").replaceChildren(node("li","",item.id+" 已完成准备，"+states[item.state]));
   },type.box,name.box,comm,resources.box,settings,hint("在本进程内分配编号和资源。不会安装真实软件。"));
   const submit=f.querySelector?.(".primary");
   function targetProblem(){
     const on=type.el.value==="comm";
-    const valid=targets.some(([id])=>id===target.el.value);
+    const choice=targets.find(([id])=>id===target.el.value);
+    const valid=!!choice&&choice[2]!==null;
     if(!valid&&target.el.value){
       lost=target.el.value;
       target.el.value="";
     }
-    const message=!on||valid?"":lost?"原来选择的 "+lost+" 已不可用，请重新选择工作区。":
+    const message=!on||valid?"":choice?"无法核对工作区的分配，请刷新后重试。":
+      lost?"原来选择的 "+lost+" 已被移除或重新分配，请重新选择工作区。":
       targets.length?"请选择通讯区要连接的工作区。":"请先创建工作区，再创建通讯区。";
     problem.textContent=message;
     problem.hidden=!message;
@@ -300,16 +330,18 @@ function create(role){
     if(target.el.value)lost="";
     targetProblem();
   };
-  f.syncCommTargets=list=>{
-    const next=commTargets(list);
-    if(next.length===targets.length&&next.every(([id,name],i)=>id===targets[i][0]&&name===targets[i][1]))return;
+  function setTargets(next){
+    if(next.length===targets.length&&next.every(([id,name,pin],i)=>
+      id===targets[i][0]&&name===targets[i][1]&&pin===targets[i][2]))return;
     const chosen=target.el.value;
+    const before=targets.find(([id])=>id===chosen);
+    if(chosen&&(!before||!next.some(([id,,pin])=>id===chosen&&pin===before[2])))lost=chosen;
     targets=next;
     target.el.replaceChildren(...choices().map(([id,label])=>new Option(label,id)));
-    if(chosen&&!targets.some(([id])=>id===chosen))lost=chosen;
     target.el.value=lost?"":chosen;
     targetProblem();
-  };
+  }
+  f.syncCommTargets=list=>setTargets(latestTargets??commTargets(list));
   type.el.onchange=()=>{
     const on=type.el.value==="comm";
     resources.setRole(type.el.value);

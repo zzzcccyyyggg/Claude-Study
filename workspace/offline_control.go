@@ -92,7 +92,7 @@ func runOfflineRoot(name string, argv []string, in io.Reader, clock func() time.
 		return nil, offlineStateFailure()
 	}
 	if cmd.Name == "files-list" {
-		return offlineFilesList(m.List()), nil
+		return offlineFilesList(root, m.List()), nil
 	}
 	var rec Record
 	if cmd.Name != "fw-compat" && cmd.Name != "host-status" {
